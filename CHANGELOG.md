@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- WHEP：SDP 应答里的 H.264 `profile-level-id` 改为取自实际码流的 SPS（mount 从首个关键帧注入的 fmtp、启动缓存或静态描述），不再固定/回显媒体引擎默认的 Baseline 3.1；高层级（如 5 MP）码流在浏览器侧看到的 profile/level 与 SDP 一致。SDP 重协商（PATCH）同样应用；媒体引擎协商用的 track fmtp 保持在其支持范围内，避免 `add_track` 因未知 profile 失败。
+
 ## [0.4.0] — 2026-11（浏览器分发、实验协议与依赖基线）
 
 ### Added
