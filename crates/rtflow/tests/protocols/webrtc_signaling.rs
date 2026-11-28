@@ -26,6 +26,7 @@ fn sdp_offer() -> String {
      a=mid:0\r\n\
      a=sendrecv\r\n\
      a=rtpmap:96 H264/90000\r\n\
+     a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n\
      a=ice-ufrag:testufrag\r\n\
      a=ice-pwd:testpassword12345678\r\n\
      a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\n\
@@ -187,6 +188,93 @@ async fn whep_post_returns_201_with_sdp_answer() {
     assert!(body.contains("v=0"), "SDP answer should start with v=0");
 }
 
+/// The answer must describe the real H.264 stream, not the media engine's
+/// fixed Baseline 3.1 defaults: the encoder's SPS level (4.2 here) has to be
+/// what the browser sees in `a=fmtp`.
+#[tokio::test]
+async fn whep_answer_uses_live_h264_profile_level() {
+    let (addr, mounts) = setup_server().await;
+    let mount = mounts.get_handle("/live/stream").expect("mount");
+    mount
+        .mount()
+        .announce_fmtp
+        .lock()
+        .expect("fmtp lock")
+        .insert(
+            0,
+            Arc::from(
+                "profile-level-id=42c02a;sprop-parameter-sets=Z0LAKpWoFAFuQA==,aM48gA==;packetization-mode=1",
+            ),
+        );
+
+    let offer = sdp_offer();
+    let (status, _headers, body) = http_request(
+        addr,
+        "POST",
+        "/whep/live/stream",
+        Some(&offer),
+        Some("application/sdp"),
+    )
+    .await;
+
+    assert_eq!(status, 201, "WHEP POST should return 201 Created");
+    assert!(
+        body.contains("profile-level-id=42c02a"),
+        "answer should carry the live SPS profile-level-id, got:\n{body}"
+    );
+    assert!(
+        !body.contains("profile-level-id=42e01f"),
+        "media engine default must not leak into the answer:\n{body}"
+    );
+}
+
+/// A session opened before `announce_fmtp` is populated (first keyframe
+/// right after boot) must still read the SPS from the startup cache.
+#[tokio::test]
+async fn whep_answer_uses_startup_cache_sps() {
+    let (addr, mounts) = setup_server().await;
+    let mount = mounts.get_handle("/live/stream").expect("mount");
+    let publisher = mount.publisher().expect("publisher");
+    // Annex-B: SPS (profile 66, constraint 0xc0, level 4.2) + PPS + IDR.
+    let keyframe: &[u8] = &[
+        0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x2a, 0x8c, 0x8d, 0x40, 0xa0, 0x2d, 0xd0, 0x80, 0, 0, 0, 1,
+        0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00, 0x10,
+    ];
+    publisher
+        .try_push(rtflow::media::AccessUnit::video(
+            0,
+            rtflow::media::Codec::H264,
+            Duration::ZERO,
+            0,
+            true,
+            bytes::Bytes::from_static(keyframe),
+        ))
+        .expect("push keyframe");
+    // Force the startup-cache path: the normal first keyframe also fills
+    // announce_fmtp, which would otherwise answer first.
+    mount
+        .mount()
+        .announce_fmtp
+        .lock()
+        .expect("fmtp lock")
+        .clear();
+
+    let offer = sdp_offer();
+    let (status, _headers, body) = http_request(
+        addr,
+        "POST",
+        "/whep/live/stream",
+        Some(&offer),
+        Some("application/sdp"),
+    )
+    .await;
+
+    assert_eq!(status, 201, "WHEP POST should return 201 Created");
+    assert!(
+        body.contains("profile-level-id=42c02a"),
+        "startup-cache SPS should drive the answer, got:\n{body}"
+    );
+}
 #[tokio::test]
 async fn whep_post_returns_404_for_unknown_mount() {
     let (addr, _mounts) = setup_server().await;

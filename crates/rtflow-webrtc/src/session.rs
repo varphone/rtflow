@@ -59,6 +59,10 @@ pub struct WebrtcSession {
     pub pc: Option<Arc<dyn PeerConnection>>,
     /// Transport state (ICE candidates, connection signals).
     pub pc_state: Option<Arc<PcState>>,
+    /// H.264 `profile-level-id` of the live bitstream, used to keep WHEP
+    /// answers (including renegotiation PATCHes) in sync with the encoder's
+    /// real SPS instead of the media engine's default level.
+    pub h264_profile_level_id: Option<String>,
     /// Media-plane tasks (publish/play loops) to abort on close.
     media_tasks: Vec<JoinHandle<()>>,
     /// Cancellation token for cleanup.
@@ -80,6 +84,7 @@ impl WebrtcSession {
             mount_path,
             pc: None,
             pc_state: None,
+            h264_profile_level_id: None,
             media_tasks: Vec::new(),
             cancel: CancellationToken::new(),
             created_at: now,
