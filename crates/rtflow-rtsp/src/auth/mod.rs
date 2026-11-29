@@ -48,6 +48,9 @@ pub struct AuthRequest<'a> {
     pub peer_addr: SocketAddr,
     pub role: AccessRole,
     pub authorization: Option<&'a str>,
+    /// 自定义 token 头（`X-Token` / `X-Auth-Token` / `Token`）；
+    /// 标准写法 `Authorization: Bearer <t>` 由认证器从 `authorization` 里解析。
+    pub token: Option<&'a str>,
 }
 
 #[derive(Clone, Debug)]

@@ -118,6 +118,8 @@ pub(super) async fn serve_connection(
     let session_id = new_session_token();
     let mut phase = ConnectionPhase::Init;
     let mut has_announced = false;
+    // 连接级认证：本连接有一次认证通过后，后续请求免认证（RTSP 会话绑定连接）
+    let mut authed = false;
     let mut selected_mount: Option<String> = None;
     let mut interleaved_depacketizers: HashMap<u8, Depacketizer> = HashMap::new();
     let mut interleaved_ssrcs: HashMap<u8, u32> = HashMap::new();
@@ -241,6 +243,7 @@ pub(super) async fn serve_connection(
                 &session_id,
                 phase,
                 has_announced,
+                &mut authed,
                 cseq.clone(),
             )
             .await?

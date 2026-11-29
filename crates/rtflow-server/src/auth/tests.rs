@@ -35,6 +35,7 @@ fn basic_role_is_enforced() {
             "Basic {}",
             base64::engine::general_purpose::STANDARD.encode("u:p")
         )),
+        token: None,
     };
     assert!(matches!(auth.authorize_sync(&request), AuthDecision::Allow));
 }
@@ -91,6 +92,7 @@ fn max_connections_is_enforced_per_peer() {
         peer_addr: peer.parse().unwrap(),
         role: AccessRole::Publish,
         authorization: Some(&header),
+        token: None,
     };
     assert!(matches!(
         auth.authorize_sync(&request("127.0.0.1:1000")),

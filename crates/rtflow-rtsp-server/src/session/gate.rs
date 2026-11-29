@@ -14,6 +14,7 @@ pub(super) async fn gate_request(
     session_id: &str,
     phase: ConnectionPhase,
     has_announced: bool,
+    authed: &mut bool,
     cseq: String,
 ) -> Result<bool> {
     if req.method == Method::Unsupported {
@@ -48,7 +49,7 @@ pub(super) async fn gate_request(
             return Ok(false);
         }
     }
-    if let Some(response) = authorize_request(req, peer, state, cseq.clone()).await {
+    if let Some(response) = authorize_request(req, peer, state, *authed, cseq.clone()).await {
         writer
             .lock()
             .await
@@ -56,6 +57,10 @@ pub(super) async fn gate_request(
             .await?;
         return Ok(false);
     }
+    // 认证已通过：本连接后续请求免认证。
+    // 客户端的 SETUP/PLAY 用的是 SDP 里的控制 URL（不带 token），
+    // 逐个请求重新验 token 会 401（ffmpeg 实测）。
+    *authed = true;
     let provided_session = req
         .headers
         .get("session")

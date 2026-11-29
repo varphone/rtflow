@@ -5,8 +5,15 @@ pub(crate) async fn authorize_request(
     req: &rtflow_rtsp::Request,
     peer: SocketAddr,
     state: &State,
+    already_authed: bool,
     cseq: String,
 ) -> Option<Response> {
+    // 连接级认证：一次通过后本连接后续请求直接放行。
+    // 原因：客户端普遍只在 DESCRIBE 的 URL 里带 token，SETUP/PLAY 用的是
+    // SDP 里的控制 URL（不带 query），逐个请求重新验 token 会 401。
+    if already_authed {
+        return None;
+    }
     let registered = registered_mount_for_uri(state, &req.uri).await;
     let path = registered
         .as_ref()
@@ -28,6 +35,14 @@ pub(crate) async fn authorize_request(
     } else {
         AccessRole::Read
     };
+    // token 三种传递方式：query（?token=，已在 auth_path 里）、
+    // Authorization: Bearer/Token（由认证器解析）、自定义头 X-Token 等。
+    let token_header = req
+        .headers
+        .get("x-token")
+        .or_else(|| req.headers.get("x-auth-token"))
+        .or_else(|| req.headers.get("token"))
+        .map(String::as_str);
     let decision = state
         .config
         .authenticator
@@ -37,6 +52,7 @@ pub(crate) async fn authorize_request(
             peer_addr: peer,
             role,
             authorization: req.headers.get("authorization").map(String::as_str),
+            token: token_header,
         })
         .await;
     if !matches!(decision, AuthDecision::Allow) {
