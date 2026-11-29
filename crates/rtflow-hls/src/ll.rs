@@ -391,16 +391,6 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                     // 这里**不能**用 tokio::time::timeout 等切片器就绪：实测在该运行
                     // 上下文里定时器不推进，handler 会一直挂着（客户端 0 字节直到超时）。
                     // 没数据就立刻 503，让播放器按自己的节奏重试（与 C 版行为一致）。
-                    let still_empty = {
-                        let state = channel
-                            .state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        state.parts.is_empty() && state.segments.is_empty()
-                    };
-                    // 没有分片时也返回 200 + 只有头部的播放列表（与 C 版一致）：
-                    // 客户端会按 TARGETDURATION 重试；返回 503 反而会在 keep-alive
-                    // 连接上把短响应体留到下一个响应里（实测会串）。
                     // LL-HLS 阻塞重载：_HLS_msn=<分片号>&_HLS_part=<part 序号>。
                     // 客户端请求"下一块"，服务端等它产出再回（最多 2 s），减少空轮询。
                     {
