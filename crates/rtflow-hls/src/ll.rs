@@ -95,7 +95,16 @@ impl LlHlsLiveManager {
         if *active {
             return;
         }
-        let description = mount.description();
+        // 与经典 HLS（create_hls_handlers）一致：把 mount 公布的 fmtp 补进轨道描述，
+        // 否则 track_spec() 拿不到 sprop-parameter-sets，H.264 轨道会被整条跳过，
+        // 切片器起不来（播放列表永远为空）。
+        let mut description = mount.description();
+        let announced_fmtp = mount.announce_fmtp();
+        for track in &mut description.tracks {
+            if let Some(fmtp) = announced_fmtp.get(&track.id) {
+                track.fmtp = Some(fmtp.clone());
+            }
+        }
         if description.tracks.is_empty() {
             tracing::warn!(mount = %mount.path(), "LL-HLS：挂载点没有轨道描述，切片器不启动");
             return;
@@ -389,11 +398,57 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         state.parts.is_empty() && state.segments.is_empty()
                     };
-                    if still_empty {
-                        writer
-                            .write_body(503, "text/plain", b"LL-HLS media not ready")
-                            .await?;
-                        return Ok(writer);
+                    // 没有分片时也返回 200 + 只有头部的播放列表（与 C 版一致）：
+                    // 客户端会按 TARGETDURATION 重试；返回 503 反而会在 keep-alive
+                    // 连接上把短响应体留到下一个响应里（实测会串）。
+                    // LL-HLS 阻塞重载：_HLS_msn=<分片号>&_HLS_part=<part 序号>。
+                    // 客户端请求"下一块"，服务端等它产出再回（最多 2 s），减少空轮询。
+                    {
+                        let want_msn = req
+                            .query
+                            .iter()
+                            .find(|(k, _)| k.as_str() == "_HLS_msn")
+                            .and_then(|(_, v)| v.parse::<u32>().ok());
+                        let want_part = req
+                            .query
+                            .iter()
+                            .find(|(k, _)| k.as_str() == "_HLS_part")
+                            .and_then(|(_, v)| v.parse::<u32>().ok());
+                        if let Some(msn) = want_msn {
+                            let deadline = tokio::time::Instant::now()
+                                + std::time::Duration::from_millis(2000);
+                            loop {
+                                let ready = {
+                                    let state = channel
+                                        .state
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    state.segments.contains_key(&msn)
+                                        || match want_part {
+                                            Some(idx) => state.parts.contains_key(&(msn, idx)),
+                                            None => state.parts.keys().any(|(m, _)| *m == msn),
+                                        }
+                                        || state
+                                            .segments
+                                            .keys()
+                                            .next_back()
+                                            .is_some_and(|last| msn < *last)
+                                };
+                                if ready {
+                                    break;
+                                }
+                                let left = deadline
+                                    .saturating_duration_since(tokio::time::Instant::now());
+                                if left.is_zero() {
+                                    break;
+                                }
+                                let _ = tokio::time::timeout(
+                                    left.min(std::time::Duration::from_millis(100)),
+                                    channel.ready.notified(),
+                                )
+                                .await;
+                            }
+                        }
                     }
                     let query = req
                         .query
