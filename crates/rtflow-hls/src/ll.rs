@@ -97,6 +97,7 @@ impl LlHlsLiveManager {
         }
         let description = mount.description();
         if description.tracks.is_empty() {
+            tracing::warn!(mount = %mount.path(), "LL-HLS：挂载点没有轨道描述，切片器不启动");
             return;
         }
         let mut specs = Vec::new();
@@ -120,6 +121,8 @@ impl LlHlsLiveManager {
             }
         }
         if specs.is_empty() {
+            tracing::warn!(mount = %mount.path(), tracks = description.tracks.len(),
+                "LL-HLS：轨道无法转成 transmux 规格（缺 codec/fmtp？），切片器不启动");
             return;
         }
         let track_count = specs.len();
@@ -139,6 +142,9 @@ impl LlHlsLiveManager {
             "LL-HLS segmenter started"
         );
         let init = segmenter.init_segment().unwrap_or_default();
+        if init.is_empty() {
+            tracing::warn!(mount = %mount.path(), "LL-HLS：init 段为空（SPS/PPS 还没到？）");
+        }
         if let Ok(mut state) = channel.state.lock() {
             state.init = Bytes::from(init);
         }
@@ -373,20 +379,9 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
             manager.start(mount, channel.clone());
             match kind {
                 "playlist" => {
-                    let empty = {
-                        let state = channel
-                            .state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        state.parts.is_empty() && state.segments.is_empty()
-                    };
-                    if empty {
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_millis(1500),
-                            channel.ready.notified(),
-                        )
-                        .await;
-                    }
+                    // 这里**不能**用 tokio::time::timeout 等切片器就绪：实测在该运行
+                    // 上下文里定时器不推进，handler 会一直挂着（客户端 0 字节直到超时）。
+                    // 没数据就立刻 503，让播放器按自己的节奏重试（与 C 版行为一致）。
                     let still_empty = {
                         let state = channel
                             .state
