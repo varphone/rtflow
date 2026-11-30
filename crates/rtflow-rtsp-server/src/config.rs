@@ -76,7 +76,9 @@ impl ServerConfig {
             startup_cache: StartupCacheConfig::default(),
             timeline: TimelineMode::Relative,
             consumer_queue_capacity: 256,
-            rtcp_report_interval: Duration::from_secs(5),
+            // 2 秒一次 SR（原来是 5 秒）：客户端更快建立 NTP↔RTP 映射，
+            // VLC 不必长期维持保守缓冲；与 C 版（已改 2 秒）一致。
+            rtcp_report_interval: Duration::from_secs(2),
             rtx: false,
             no_subscriber_grace: Duration::from_secs(5),
             shutdown_grace: Duration::from_secs(5),
