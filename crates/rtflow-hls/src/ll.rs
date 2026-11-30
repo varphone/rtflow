@@ -282,6 +282,13 @@ impl LlHlsLiveManager {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = String::from("#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+        // 别名端点（/live/main.m3u8）下，分片 URI 需要带上流名前缀，
+        // 播放器才会请求 /live/main/<name>；/llhls 端点保持空前缀。
+        let prefix = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("_PREFIX="))
+            .unwrap_or("")
+            .to_string();
         out.push_str(&format!(
             "#EXT-X-TARGETDURATION:{}\n",
             self.config.segment_duration.ceil().max(1.0) as u64
@@ -303,19 +310,19 @@ impl LlHlsLiveManager {
             .unwrap_or(0);
         out.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{first_sequence}\n"));
         out.push_str(&format!(
-            "#EXT-X-MAP:URI=\"init.m4s{}\"\n",
+            "#EXT-X-MAP:URI=\"{prefix}init.m4s{}\"\n",
             query_suffix(query)
         ));
         let last_segment = state.segments.keys().next_back().copied().unwrap_or(0);
         for (&seq, (_, duration)) in &state.segments {
             out.push_str(&format!(
-                "#EXTINF:{duration:.3},\n{seq}.m4s{}\n",
+                "#EXTINF:{duration:.3},\n{prefix}{seq}.m4s{}\n",
                 query_suffix(query)
             ));
         }
         for (&(msn, idx), part) in state.parts.range((last_segment + 1, 0)..) {
             out.push_str(&format!(
-                "#EXT-X-PART:DURATION={:.3},URI=\"part-{msn}-{idx}.m4s{}\",INDEPENDENT={}\n",
+                "#EXT-X-PART:DURATION={:.3},URI=\"{prefix}part-{msn}-{idx}.m4s{}\",INDEPENDENT={}\n",
                 part.duration,
                 query_suffix(query),
                 if part.independent { "YES" } else { "NO" }
@@ -323,7 +330,7 @@ impl LlHlsLiveManager {
         }
         if let Some(&(msn, _)) = state.parts.keys().next_back() {
             out.push_str(&format!(
-                "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part-{}-0.m4s{}\"\n",
+                "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"{prefix}part-{}-0.m4s{}\"\n",
                 msn + 1,
                 query_suffix(query)
             ));
@@ -339,7 +346,7 @@ fn query_suffix(query: &str) -> String {
         .split('&')
         .filter(|pair| {
             let key = pair.split_once('=').map(|(key, _)| key).unwrap_or(pair);
-            !key.starts_with("_HLS_")
+            !key.starts_with("_HLS_") && !key.starts_with("_PREFIX")
         })
         .collect::<Vec<_>>()
         .join("&");
