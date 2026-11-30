@@ -35,6 +35,9 @@ use tokio::{
     sync::{Mutex, Notify},
 };
 
+/// 慢速攻击（slowloris）防护：半截 RTSP 请求最多挂这么久。
+const PARTIAL_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 mod announce;
 mod frames;
 mod gate;
@@ -131,8 +134,24 @@ pub(super) async fn serve_connection(
     rtcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     rtcp_tick.tick().await;
     let mut last_activity = tokio::time::Instant::now();
+    let mut partial_since: Option<tokio::time::Instant> = None;
     let publisher_activity = Arc::new(AtomicU64::new(epoch_millis()));
     loop {
+        // 半截请求（有字节但凑不出完整帧）超过 10 秒没有进展就断开：
+        // 否则客户端每个字节挤一次就能永久占住会话与 peer 名额。
+        if framer.pending_bytes() > 0 {
+            let started = *partial_since.get_or_insert_with(tokio::time::Instant::now);
+            if started.elapsed() >= PARTIAL_REQUEST_TIMEOUT {
+                tracing::warn!(
+                    peer = %peer,
+                    pending = framer.pending_bytes(),
+                    "RTSP 请求不完整（10 秒无进展），断开"
+                );
+                break;
+            }
+        } else {
+            partial_since = None;
+        }
         let mount_cancel = if phase == ConnectionPhase::Recording {
             resources
                 .claims

@@ -18,13 +18,23 @@ use tokio::{net::TcpListener, sync::RwLock};
 use tokio_util::sync::CancellationToken;
 
 const DEFAULT_MAX_CONNECTIONS: usize = 1024;
+/// 单 IP HTTP 并发上限：浏览器一次开 6~8 条，24 留足余量又不让单 IP 占满槽位。
+const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 24;
 const READ_BUF_SIZE: usize = 8192;
 
 #[derive(Clone)]
 pub struct HttpConfig {
     pub listen: SocketAddr,
     pub max_connections: usize,
+    /// 单 IP 的 HTTP 并发连接上限（0 = 不限制；默认 24，与 C 版一致）。
+    pub max_connections_per_ip: usize,
     pub read_timeout: Duration,
+    /// Total budget for receiving one request's **headers** (slowloris guard,
+    /// aligned with the C implementation): a peer that drips one byte per
+    /// second is disconnected after this instead of holding a slot forever.
+    pub header_timeout: Duration,
+    /// Total budget for receiving one request's **body**.
+    pub body_timeout: Duration,
     pub shutdown_timeout: Duration,
     pub max_header_bytes: usize,
     pub max_body_bytes: usize,
@@ -48,7 +58,10 @@ impl HttpConfig {
         Self {
             listen,
             max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
             read_timeout: Duration::from_secs(30),
+            header_timeout: Duration::from_secs(10),
+            body_timeout: Duration::from_secs(60),
             shutdown_timeout: Duration::from_secs(5),
             max_header_bytes: 8 * 1024,
             max_body_bytes: 256 * 1024,
@@ -74,6 +87,8 @@ impl HttpConfig {
             return Err(Error::Limit("HTTP max connections"));
         }
         if self.read_timeout == Duration::ZERO
+            || self.header_timeout == Duration::ZERO
+            || self.body_timeout == Duration::ZERO
             || self.response_timeout == Duration::ZERO
             || self.shutdown_timeout == Duration::ZERO
         {
@@ -92,6 +107,67 @@ impl HttpConfig {
     }
 }
 
+/// 单 IP 的 HTTP 并发连接配额（与 C 版 guard 的 HTTP 24 对齐）。
+///
+/// 速率限制拦不住"开 24 条连接慢慢耗"的做法：每次连接都在预算内，
+/// 但会把 max_connections 的槽全占掉，控制面就没法用了。
+struct PerIpConnections {
+    limit: usize,
+    counts: std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, usize>>,
+}
+
+impl PerIpConnections {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            counts: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn acquire(self: &std::sync::Arc<Self>, ip: std::net::IpAddr) -> Option<PerIpLease> {
+        if self.limit == 0 {
+            return Some(PerIpLease {
+                owner: self.clone(),
+                ip,
+            });
+        }
+        let mut counts = self
+            .counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let used = counts.entry(ip).or_insert(0);
+        if *used >= self.limit {
+            return None;
+        }
+        *used += 1;
+        drop(counts);
+        Some(PerIpLease {
+            owner: self.clone(),
+            ip,
+        })
+    }
+}
+
+struct PerIpLease {
+    owner: std::sync::Arc<PerIpConnections>,
+    ip: std::net::IpAddr,
+}
+
+impl Drop for PerIpLease {
+    fn drop(&mut self) {
+        let mut counts = self
+            .owner
+            .counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(used) = counts.get_mut(&self.ip) {
+            *used = used.saturating_sub(1);
+            if *used == 0 {
+                counts.remove(&self.ip);
+            }
+        }
+    }
+}
 pub struct HttpServer {
     listener: Option<TcpListener>,
     router: Arc<RwLock<Router>>,
@@ -134,6 +210,8 @@ impl HttpServer {
         let security = self.config.security.clone();
         let metrics = self.config.metrics.clone();
         let read_timeout = self.config.read_timeout;
+        let header_timeout = self.config.header_timeout;
+        let body_timeout = self.config.body_timeout;
         let shutdown_timeout = self.config.shutdown_timeout;
         let max_header_bytes = self.config.max_header_bytes;
         let max_body_bytes = self.config.max_body_bytes;
@@ -143,6 +221,7 @@ impl HttpServer {
         #[cfg(feature = "tls")]
         let tls_handshake_timeout = self.config.tls_handshake_timeout;
         let connections = Arc::new(tokio::sync::Semaphore::new(self.config.max_connections));
+        let per_ip = Arc::new(PerIpConnections::new(self.config.max_connections_per_ip));
         let rate_limiter = Arc::new(rtflow_security::ConnectionRateLimiter::new(
             self.config.security.connection_rate_limit,
         )?);
@@ -181,6 +260,16 @@ impl HttpServer {
                             });
                             continue;
                         }
+                        let Some(ip_lease) = per_ip.clone().acquire(addr.ip()) else {
+                            tracing::warn!(peer = %addr, "HTTP connection rejected: per-IP limit");
+                            tokio::spawn(async move {
+                                let mut writer = ResponseWriter::new(stream);
+                                let _ = writer
+                                    .write_body(503, "text/plain", b"Too Many Connections")
+                                    .await;
+                            });
+                            continue;
+                        };
                         let Ok(permit) = connections.clone().try_acquire_owned() else {
                             // Connection capacity exhausted: same 429
                             // semantics as rate limiting.
@@ -199,6 +288,7 @@ impl HttpServer {
                         let tls = tls.clone();
                         tasks.spawn(async move {
                             let _permit = permit;
+                            let _ip_lease = ip_lease;
                             if let Some(metrics) = &metrics {
                                 use std::sync::atomic::Ordering;
                                 metrics.http_requests_total.fetch_add(1, Ordering::Relaxed);
@@ -223,6 +313,8 @@ impl HttpServer {
                                                     router,
                                                     security,
                                                     read_timeout,
+                                                    header_timeout,
+                                                    body_timeout,
                                                     max_header_bytes,
                                                     max_body_bytes,
                                                     response_timeout,
@@ -241,6 +333,8 @@ impl HttpServer {
                                             router,
                                             security,
                                             read_timeout,
+                                            header_timeout,
+                                            body_timeout,
                                             max_header_bytes,
                                             max_body_bytes,
                                             response_timeout,
@@ -258,6 +352,8 @@ impl HttpServer {
                                         router,
                                         security,
                                         read_timeout,
+                                        header_timeout,
+                                        body_timeout,
                                         max_header_bytes,
                                         max_body_bytes,
                                         response_timeout,
@@ -313,6 +409,8 @@ async fn handle_connection<R>(
     router: Arc<RwLock<Router>>,
     security: SecurityConfig,
     read_timeout: Duration,
+    header_timeout: Duration,
+    body_timeout: Duration,
     max_header_bytes: usize,
     max_body_bytes: usize,
     response_timeout: Duration,
@@ -330,12 +428,32 @@ where
     let mut writer =
         Some(ResponseWriter::new(write_half).with_write_timeout(Some(response_timeout)));
     let mut buf = Vec::with_capacity(READ_BUF_SIZE);
+    // 慢速攻击（slowloris）防护：从这里开始算这一条请求的总预算，
+    // 而不是每次 recv 单独计时 —— 每秒挤一个字节的连接也会被断开。
+    let mut request_started: Option<std::time::Instant> = None;
 
     loop {
+        let started = *request_started.get_or_insert_with(std::time::Instant::now);
+        let limit = if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            body_timeout
+        } else {
+            header_timeout
+        };
+        let elapsed = started.elapsed();
+        if elapsed >= limit {
+            // 半截请求 + 超预算：断开，别让它占着连接槽。
+            if let Some(writer) = writer.as_mut() {
+                let _ = writer
+                    .write_body(408, "text/plain", b"Request Timeout")
+                    .await;
+            }
+            return Err(Error::Limit("request timeout"));
+        }
+        let budget = (limit - elapsed).min(read_timeout);
         // Read request
         let mut temp = [0u8; READ_BUF_SIZE];
         let n = tokio::time::timeout(
-            read_timeout,
+            budget,
             tokio::io::AsyncReadExt::read(&mut read_half, &mut temp),
         )
         .await
@@ -351,6 +469,9 @@ where
         let req = match request::parse_request(&buf, max_header_bytes, max_body_bytes) {
             Ok(Some((req, consumed))) => {
                 buf.drain(..consumed);
+                request_started = None;
+                let mut req = req;
+                req.peer = peer;
                 req
             }
             Ok(None) => {

@@ -47,6 +47,8 @@ impl AsyncWrite for TimedWriter {
         match Pin::new(&mut this.inner).poll_write(cx, buf) {
             Poll::Ready(Ok(written)) => {
                 this.timer = None;
+                // 出口码率统计（RTSP interleaved / UDP 之外的 TCP 写出都走这里）。
+                rtflow_security::guard::global().note_egress(written as u64);
                 Poll::Ready(Ok(written))
             }
             other => other,

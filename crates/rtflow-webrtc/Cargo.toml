@@ -19,6 +19,7 @@ rtflow-media.workspace = true
 rtflow-rtp.workspace = true
 rtflow-mount.workspace = true
 rtflow-http.workspace = true
+rtflow-security.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 rtc.workspace = true

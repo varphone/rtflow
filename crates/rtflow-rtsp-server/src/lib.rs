@@ -6,6 +6,16 @@ mod tasks;
 mod timed_writer;
 mod vod_runtime;
 use session::serve_connection;
+
+/// RAII 释放接入防护名额：会话任务无论怎么结束都会归还。
+struct GuardLease(std::net::IpAddr);
+
+impl Drop for GuardLease {
+    fn drop(&mut self) {
+        rtflow_security::guard::global().release_media(self.0, rtflow_security::MediaKind::Rtsp);
+    }
+}
+
 #[cfg(feature = "multicast")]
 use tasks::{MediaCrypto, SenderInput, spawn_udp_sender_from};
 
@@ -265,6 +275,31 @@ impl RtspServer {
                                 drop((stream, slot));
                                 continue;
                             };
+                            // 接入防护（与 C 版 guard 对齐）：出口码率满 / 单 IP 并发 / 建连速率 / 封禁。
+                            if let Err(reason) = rtflow_security::guard::global()
+                                .admit_media(peer.ip(), rtflow_security::MediaKind::Rtsp)
+                            {
+                                tracing::warn!(%peer, reason, "RTSP connection rejected by guard");
+                                // 与 C 版一致：明确回 503 + Reason，客户端能区分"被限流"和网络故障。
+                                {
+                                    use tokio::io::AsyncWriteExt as _;
+                                    let mut rejected = stream;
+                                    let reply = format!(
+                                        "RTSP/1.0 503 Service Unavailable\r\nReason: {reason}\r\nContent-Length: 0\r\n\r\n"
+                                    );
+                                    let _ = rejected.write_all(reply.as_bytes()).await;
+                                    let _ = rejected.shutdown().await;
+                                }
+                                emit(
+                                    &task_state.config.event_sink,
+                                    FrameworkEvent::Session(SessionEvent::Rejected {
+                                        peer,
+                                        reason: RejectReason::RateLimited,
+                                    }),
+                                );
+                                drop((slot, peer_lease));
+                                continue;
+                            }
                             let id = SessionId::new(
                                 task_state.next_session.fetch_add(1, Ordering::Relaxed),
                             );
@@ -277,6 +312,7 @@ impl RtspServer {
                                 async move {
                                 let _slot = slot;
                                 let _peer_lease = peer_lease;
+                                let _guard_lease = GuardLease(peer.ip());
                                 let started = std::time::Instant::now();
                                 let local_addr = stream.local_addr()?;
                                 stream.set_nodelay(true)?;

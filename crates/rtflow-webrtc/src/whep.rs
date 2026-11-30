@@ -847,6 +847,9 @@ async fn spawn_play_task(
                         if sent_packets.len() > 256 {
                             sent_packets.pop_front();
                         }
+                        // 出口码率统计（SRTP 之后真正写出的字节）。
+                        rtflow_security::guard::global()
+                            .note_egress(rtp.payload.len() as u64 + 12);
                         if track.write_rtp(rtp).await.is_err() {
                             break;
                         }

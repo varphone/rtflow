@@ -42,6 +42,9 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
                 .map_err(|_| Error::Http("response write timed out".into()))??,
             None => self.inner.write_all(buf).await?,
         }
+        // 出口码率统计：HLS 分片、HTTP-FLV、网页/API 响应都从这里出去，
+        // 统一在这里记账（与 C 版的 guard_note_egress 对齐）。
+        rtflow_security::guard::global().note_egress(buf.len() as u64);
         Ok(())
     }
 

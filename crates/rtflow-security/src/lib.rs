@@ -1,4 +1,6 @@
 //! Network admission controls independent of a particular management plane.
+pub mod guard;
+pub use guard::{Guard, GuardConfig, GuardSnapshot, MediaKind};
 #[cfg(feature = "tls")]
 mod tls;
 

@@ -33,6 +33,9 @@ impl Method {
 pub struct HttpRequest {
     pub method: Method,
     pub path: String,
+    /// 客户端地址（accept 时已知；解析阶段为 None）。
+    /// 接入防护需要按来源 IP 限制并发与速率，所以必须一路传下来。
+    pub peer: Option<std::net::SocketAddr>,
     pub query: HashMap<String, String>,
     pub headers: Vec<(String, String)>,
     pub body: Bytes,
@@ -144,6 +147,7 @@ pub fn parse_request(
         HttpRequest {
             method,
             path,
+            peer: None,
             query,
             headers,
             body,

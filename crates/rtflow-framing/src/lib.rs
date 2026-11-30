@@ -25,6 +25,14 @@ impl ConnectionFramer {
     pub fn push(&mut self, data: &[u8]) {
         self.buffer.extend_from_slice(data)
     }
+
+    /// Bytes buffered but not yet consumed as a complete frame.
+    ///
+    /// Used by the RTSP server to implement the slowloris guard: a peer that
+    /// drips half a request and never finishes must not hold the session.
+    pub fn pending_bytes(&self) -> usize {
+        self.buffer.len()
+    }
     pub fn next_frame(&mut self) -> Result<Option<InboundFrame>> {
         if self.buffer.first() == Some(&b'$') {
             return InterleavedFrame::parse(&mut self.buffer, self.max_interleaved)

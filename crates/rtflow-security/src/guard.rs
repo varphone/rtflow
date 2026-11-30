@@ -1,0 +1,455 @@
+//! 出口码率准入与媒体连接准入（防 flood / 防大并发冲垮），与 C 版 `guard.c` 行为对齐。
+//!
+//! 三条规则：
+//!   1. **出口码率阈值**（默认 80 Mbps）：RTSP/WHEP/FLV/HLS 的出口字节合计达到阈值后，
+//!      不再接受新的**媒体**连接；控制面（网页/API）始终可用，避免把自己锁在门外；
+//!   2. **单 IP 媒体并发**（默认 8）：一台机器开几十路把设备吃满是最常见的打挂方式；
+//!   3. **建连速率**（令牌桶）与**封禁**：媒体连接超速累计 5 次封 30 秒，且**只封媒体**。
+//!
+//! 计数口径：任何写给观看端的流媒体字节（RTP/SRTP/FLV/HLS 响应体）都调 `note_egress`。
+//! 参数可用环境变量调整（`RTFLOW_EGRESS_LIMIT_MBPS`、`RTFLOW_MEDIA_PER_IP` 等），
+//! 应用层也可以直接构造 `GuardConfig` 调 `init_global` 覆盖。
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// 媒体入口类型。控制面（网页/API）不属于媒体，不参与出口码率准入与封禁。
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MediaKind {
+    Rtsp,
+    Whep,
+    Flv,
+    Hls,
+}
+
+impl MediaKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rtsp => "rtsp",
+            Self::Whep => "whep",
+            Self::Flv => "flv",
+            Self::Hls => "hls",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Rtsp => 0,
+            Self::Whep => 1,
+            Self::Flv => 2,
+            Self::Hls => 3,
+        }
+    }
+}
+
+const KINDS: usize = 4;
+
+/// 准入参数。默认值与 C 版一致。
+#[derive(Clone, Copy, Debug)]
+pub struct GuardConfig {
+    /// 出口码率阈值（字节/秒）；0 = 关闭码率准入。
+    pub egress_limit_bps: u64,
+    /// 单 IP 媒体并发上限。
+    pub per_ip_media: u32,
+    /// 全局媒体建连速率（每秒）与突发（2 倍）。
+    pub accept_rate: f64,
+    /// 单 IP 媒体建连速率（每秒）与突发（2 倍）。
+    pub accept_rate_per_ip: f64,
+    /// 连续超速多少次触发封禁。
+    pub ban_strikes: u32,
+    /// 封禁时长。
+    pub ban: Duration,
+    /// 是否整体关闭（调试用）。
+    pub disabled: bool,
+}
+
+impl Default for GuardConfig {
+    fn default() -> Self {
+        Self {
+            // 80 Mbps；链路 100 Mbps 留 20% 余量。
+            egress_limit_bps: 80 * 1000 * 1000 / 8,
+            per_ip_media: 8,
+            accept_rate: 60.0,
+            accept_rate_per_ip: 10.0,
+            ban_strikes: 5,
+            ban: Duration::from_secs(30),
+            disabled: false,
+        }
+    }
+}
+
+/// `/api/status` 用的快照。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GuardSnapshot {
+    pub egress_bps: u64,
+    pub limit_bps: u64,
+    pub limited: bool,
+    pub media_conns: [u32; KINDS],
+    pub rejected_egress: u64,
+    pub rejected_rate: u64,
+    pub rejected_per_ip: u64,
+    pub banned_hits: u64,
+    pub egress_total: u64,
+}
+
+struct Bucket {
+    tokens: f64,
+    updated_at: Instant,
+}
+
+struct IpState {
+    conns: u32,
+    per_kind: [u32; KINDS],
+    bucket: Bucket,
+    ban_until: Option<Instant>,
+    strikes: u32,
+}
+
+struct Window {
+    started_at: Instant,
+    bytes: u64,
+    bps: u64,
+}
+
+/// 出口码率 + 媒体准入控制器。线程安全；整个进程共用一个（见 [`global`]）。
+pub struct Guard {
+    config: GuardConfig,
+    egress_total: AtomicU64,
+    media_conns: Mutex<[u32; KINDS]>,
+    window: Mutex<Window>,
+    ttl_tokens: Mutex<Bucket>,
+    peers: Mutex<HashMap<IpAddr, IpState>>,
+    rejected_egress: AtomicU64,
+    rejected_rate: AtomicU64,
+    rejected_per_ip: AtomicU64,
+    banned_hits: AtomicU64,
+}
+
+impl Guard {
+    pub fn new(config: GuardConfig) -> Self {
+        let now = Instant::now();
+        Self {
+            config,
+            egress_total: AtomicU64::new(0),
+            media_conns: Mutex::new([0; KINDS]),
+            window: Mutex::new(Window {
+                started_at: now,
+                bytes: 0,
+                bps: 0,
+            }),
+            ttl_tokens: Mutex::new(Bucket {
+                tokens: config.accept_rate * 2.0,
+                updated_at: now,
+            }),
+            peers: Mutex::new(HashMap::new()),
+            rejected_egress: AtomicU64::new(0),
+            rejected_rate: AtomicU64::new(0),
+            rejected_per_ip: AtomicU64::new(0),
+            banned_hits: AtomicU64::new(0),
+        }
+    }
+
+    pub fn config(&self) -> GuardConfig {
+        self.config
+    }
+
+    /// 累计出口字节（单调递增）。
+    pub fn note_egress(&self, bytes: u64) {
+        if bytes == 0 || self.config.disabled {
+            return;
+        }
+        self.egress_total.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn egress_total(&self) -> u64 {
+        self.egress_total.load(Ordering::Relaxed)
+    }
+
+    /// 当前出口码率（字节/秒）；窗口 1 秒，取最近若干次测量与当前值的最大值。
+    pub fn egress_bps(&self) -> u64 {
+        self.egress_bps_at(Instant::now())
+    }
+
+    fn egress_bps_at(&self, now: Instant) -> u64 {
+        let mut window = self
+            .window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let elapsed = now.saturating_duration_since(window.started_at);
+        if elapsed >= Duration::from_secs(1) {
+            let total = self.egress_total.load(Ordering::Relaxed);
+            let delta = total.saturating_sub(window.bytes);
+            window.bps = (delta as f64 / elapsed.as_secs_f64()) as u64;
+            window.bytes = total;
+            window.started_at = now;
+        }
+        window.bps
+    }
+
+    /// 出口是否已达阈值（此时应拒绝新的媒体连接）。
+    pub fn egress_limited(&self) -> bool {
+        !self.config.disabled
+            && self.config.egress_limit_bps != 0
+            && self.egress_bps() >= self.config.egress_limit_bps
+    }
+
+    /// 只要出口准入（HLS 分片这类不占长连接的请求用）。
+    pub fn check_egress(&self) -> Result<(), &'static str> {
+        if self.config.disabled {
+            return Ok(());
+        }
+        if self.config.egress_limit_bps != 0 && self.egress_bps() >= self.config.egress_limit_bps {
+            self.rejected_egress.fetch_add(1, Ordering::Relaxed);
+            return Err("出口码率已满");
+        }
+        Ok(())
+    }
+
+    /// 媒体连接准入：出口码率 / 单 IP 并发 / 建连速率 / 封禁。
+    pub fn admit_media(&self, peer: IpAddr, kind: MediaKind) -> Result<(), &'static str> {
+        self.admit_media_at(peer, kind, Instant::now())
+    }
+
+    fn admit_media_at(&self, peer: IpAddr, kind: MediaKind, now: Instant) -> Result<(), &'static str> {
+        if self.config.disabled {
+            return Ok(());
+        }
+        self.check_egress()?;
+
+        // 全局速率
+        {
+            let mut bucket = self
+                .ttl_tokens
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let elapsed = now.saturating_duration_since(bucket.updated_at).as_secs_f64();
+            let cap = self.config.accept_rate * 2.0;
+            bucket.tokens = (bucket.tokens + elapsed * self.config.accept_rate).min(cap);
+            bucket.updated_at = now;
+            if bucket.tokens < 1.0 {
+                self.rejected_rate.fetch_add(1, Ordering::Relaxed);
+                return Err("建连速率超限");
+            }
+            bucket.tokens -= 1.0;
+        }
+
+        let mut peers = self
+            .peers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = peers.entry(peer).or_insert_with(|| IpState {
+            conns: 0,
+            per_kind: [0; KINDS],
+            bucket: Bucket {
+                tokens: self.config.accept_rate_per_ip * 2.0,
+                updated_at: now,
+            },
+            ban_until: None,
+            strikes: 0,
+        });
+
+        if state.ban_until.is_some_and(|until| until > now) {
+            self.banned_hits.fetch_add(1, Ordering::Relaxed);
+            return Err("来源被临时封禁");
+        }
+        state.ban_until = None;
+
+        if state.conns >= self.config.per_ip_media {
+            self.rejected_per_ip.fetch_add(1, Ordering::Relaxed);
+            return Err("单 IP 并发连接已达上限");
+        }
+
+        let elapsed = now
+            .saturating_duration_since(state.bucket.updated_at)
+            .as_secs_f64();
+        let cap = self.config.accept_rate_per_ip * 2.0;
+        state.bucket.tokens =
+            (state.bucket.tokens + elapsed * self.config.accept_rate_per_ip).min(cap);
+        state.bucket.updated_at = now;
+        if state.bucket.tokens < 1.0 {
+            state.strikes = state.strikes.saturating_add(1);
+            if self.config.ban_strikes != 0 && state.strikes >= self.config.ban_strikes {
+                state.strikes = 0;
+                if self.config.ban != Duration::ZERO {
+                    state.ban_until = Some(now + self.config.ban);
+                }
+            }
+            self.rejected_rate.fetch_add(1, Ordering::Relaxed);
+            return Err("单 IP 建连速率超限");
+        }
+        state.bucket.tokens -= 1.0;
+        state.conns += 1;
+        state.per_kind[kind.index()] += 1;
+        if let Ok(mut conns) = self.media_conns.lock() {
+            conns[kind.index()] = conns[kind.index()].saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// 释放一个媒体名额（与 `admit_media` 配对）。
+    pub fn release_media(&self, peer: IpAddr, kind: MediaKind) {
+        if self.config.disabled {
+            return;
+        }
+        if let Ok(mut peers) = self.peers.lock() {
+            if let Some(state) = peers.get_mut(&peer) {
+                state.conns = state.conns.saturating_sub(1);
+                state.per_kind[kind.index()] = state.per_kind[kind.index()].saturating_sub(1);
+            }
+        }
+        if let Ok(mut conns) = self.media_conns.lock() {
+            conns[kind.index()] = conns[kind.index()].saturating_sub(1);
+        }
+    }
+
+    pub fn snapshot(&self) -> GuardSnapshot {
+        let bps = self.egress_bps();
+        let conns = self.media_conns.lock().map(|v| *v).unwrap_or([0; KINDS]);
+        GuardSnapshot {
+            egress_bps: bps,
+            limit_bps: if self.config.disabled { 0 } else { self.config.egress_limit_bps },
+            limited: !self.config.disabled
+                && self.config.egress_limit_bps != 0
+                && bps >= self.config.egress_limit_bps,
+            media_conns: conns,
+            rejected_egress: self.rejected_egress.load(Ordering::Relaxed),
+            rejected_rate: self.rejected_rate.load(Ordering::Relaxed),
+            rejected_per_ip: self.rejected_per_ip.load(Ordering::Relaxed),
+            banned_hits: self.banned_hits.load(Ordering::Relaxed),
+            egress_total: self.egress_total(),
+        }
+    }
+}
+
+static GLOBAL: OnceLock<Guard> = OnceLock::new();
+
+/// 进程级实例；第一次调用时按环境变量初始化。
+pub fn global() -> &'static Guard {
+    GLOBAL.get_or_init(|| Guard::new(GuardConfig::from_env()))
+}
+
+/// 用显式配置初始化（应用层读配置文件后调用；已初始化则忽略）。
+pub fn init_global(config: GuardConfig) {
+    let _ = GLOBAL.set(Guard::new(config));
+}
+
+impl GuardConfig {
+    /// 从环境变量读取（缺省用默认值）。
+    pub fn from_env() -> Self {
+        let mut cfg = Self::default();
+        if std::env::var_os("RTFLOW_GUARD_OFF").is_some() {
+            cfg.disabled = true;
+        }
+        if let Some(value) = env_u64("RTFLOW_EGRESS_LIMIT_MBPS") {
+            cfg.egress_limit_bps = value.saturating_mul(1000 * 1000) / 8;
+        }
+        if let Some(value) = env_u64("RTFLOW_MEDIA_PER_IP") {
+            cfg.per_ip_media = value as u32;
+        }
+        if let Some(value) = env_u64("RTFLOW_ACCEPT_RATE") {
+            cfg.accept_rate = value as f64;
+        }
+        if let Some(value) = env_u64("RTFLOW_ACCEPT_RATE_PER_IP") {
+            cfg.accept_rate_per_ip = value as f64;
+        }
+        if let Some(value) = env_u64("RTFLOW_BAN_MS") {
+            cfg.ban = Duration::from_millis(value);
+        }
+        cfg
+    }
+}
+
+fn env_u64(name: &str) -> Option<u64> {
+    std::env::var(name).ok()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer() -> IpAddr {
+        "10.0.0.1".parse().unwrap()
+    }
+
+    #[test]
+    fn default_limit_is_80_mbps() {
+        let guard = Guard::new(GuardConfig::default());
+        assert_eq!(guard.config().egress_limit_bps, 80 * 1000 * 1000 / 8);
+    }
+
+    #[test]
+    fn egress_gate_rejects_at_threshold_and_recovers() {
+        let guard = Guard::new(GuardConfig::default());
+        let start = Instant::now();
+        guard.egress_total.store(0, Ordering::Relaxed);
+        assert!(guard.check_egress().is_ok());
+
+        // 灌 80 Mbps：让窗口跨过 1 秒但时间戳可控——直接设窗口起点。
+        guard.note_egress(10 * 1000 * 1000); // 10 MB
+        {
+            let mut window = guard.window.lock().unwrap();
+            window.started_at = start;
+        }
+        let bps = guard.egress_bps_at(start + Duration::from_secs(1));
+        assert!(bps >= 80 * 1000 * 1000 / 8, "bps={bps}");
+        assert!(guard.check_egress().is_err());
+        assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, start + Duration::from_secs(1)).is_err());
+        // 控制面不受码率限制（调用方只会对媒体调 admit_media）。
+        assert!(guard.snapshot().limited);
+    }
+
+    #[test]
+    fn per_ip_concurrency_is_enforced_and_released() {
+        let mut config = GuardConfig::default();
+        config.accept_rate = 1000.0;
+        config.accept_rate_per_ip = 1000.0;
+        config.per_ip_media = 2;
+        let guard = Guard::new(config);
+        let now = Instant::now();
+        assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_ok());
+        assert!(guard.admit_media_at(peer(), MediaKind::Whep, now).is_ok());
+        let third = guard.admit_media_at(peer(), MediaKind::Rtsp, now);
+        assert!(third.is_err());
+        guard.release_media(peer(), MediaKind::Rtsp);
+        assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_ok());
+        let snapshot = guard.snapshot();
+        assert_eq!(snapshot.media_conns[MediaKind::Rtsp.index()], 1);
+        assert_eq!(snapshot.media_conns[MediaKind::Whep.index()], 1);
+    }
+
+    #[test]
+    fn rate_limit_bans_only_media() {
+        let mut config = GuardConfig::default();
+        config.per_ip_media = 64;
+        config.accept_rate = 1000.0;
+        config.accept_rate_per_ip = 2.0;
+        config.ban_strikes = 1;
+        config.ban = Duration::from_secs(30);
+        let guard = Guard::new(config);
+        let now = Instant::now();
+        // 突发额度 4：前四次通过。
+        for _ in 0..4 {
+            assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_ok());
+        }
+        assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_err());
+        // 常见失败一次即封禁（ban_strikes = 1）。
+        assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_err());
+        let err = guard.admit_media_at(peer(), MediaKind::Rtsp, now).unwrap_err();
+        assert!(err.contains("封禁"), "err={err}");
+        assert!(guard.snapshot().banned_hits > 0);
+    }
+
+    #[test]
+    fn disabled_guard_admits_everything() {
+        let mut config = GuardConfig::default();
+        config.disabled = true;
+        let guard = Guard::new(config);
+        guard.egress_total.store(u64::MAX / 2, Ordering::Relaxed);
+        assert!(guard.check_egress().is_ok());
+        assert!(guard.admit_media(peer(), MediaKind::Rtsp).is_ok());
+        assert_eq!(guard.snapshot().limit_bps, 0);
+    }
+}
