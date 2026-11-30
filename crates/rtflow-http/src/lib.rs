@@ -107,6 +107,23 @@ impl HttpConfig {
     }
 }
 
+/// 活跃 HTTP 连接数（accept 时 +1、连接任务结束时 -1）。
+static ACTIVE_CONNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 连接任务结束时把活跃计数减回去（panic/提前返回也不漏）。
+struct ActiveConn;
+
+impl Drop for ActiveConn {
+    fn drop(&mut self) {
+        ACTIVE_CONNS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// 当前活跃的 HTTP 连接数（供 /api/status 的 guard.http 字段使用）。
+pub fn active_connections() -> usize {
+    ACTIVE_CONNS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// 单 IP 的 HTTP 并发连接配额（与 C 版 guard 的 HTTP 24 对齐）。
 ///
 /// 速率限制拦不住"开 24 条连接慢慢耗"的做法：每次连接都在预算内，
@@ -289,6 +306,8 @@ impl HttpServer {
                         tasks.spawn(async move {
                             let _permit = permit;
                             let _ip_lease = ip_lease;
+                            ACTIVE_CONNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let _active = ActiveConn;
                             if let Some(metrics) = &metrics {
                                 use std::sync::atomic::Ordering;
                                 metrics.http_requests_total.fetch_add(1, Ordering::Relaxed);
