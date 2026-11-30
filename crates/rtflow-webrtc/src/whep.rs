@@ -723,7 +723,15 @@ async fn spawn_play_task(
                 | rtflow_media::Codec::Vp9
                 | rtflow_media::Codec::Av1
         ) {
-            trim_startup(&mut startup, codec, Duration::from_millis(150));
+            // 起播**默认不回放缓存的旧帧**（对齐 C 版）：
+            // 之前回放最近 150 ms 的 startup 帧，客户端会把这 150 ms 当积压播出去，
+            // WebRTC 预览因此比 C 版多约 100 ms 延时。现在默认 0（只请求 IDR 后从当前帧开始），
+            // 需要时用 HI_IPC_WHEP_STARTUP_MS 调回。
+            let startup_ms: u64 = std::env::var("HI_IPC_WHEP_STARTUP_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            trim_startup(&mut startup, codec, Duration::from_millis(startup_ms));
         }
         let mut startup_iter = startup.into_iter();
         let mut sent_packets: VecDeque<RtpPacket> = VecDeque::new();

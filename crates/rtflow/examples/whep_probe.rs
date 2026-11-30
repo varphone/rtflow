@@ -190,6 +190,11 @@ async fn main() {
     let mut packets = 0usize;
     let mut bytes = 0usize;
     let mut first_packet: Option<Instant> = None;
+    // 用于估算"起播积压"：首包/末包的 RTP 时戳跨度 vs 墙钟跨度。
+    // 媒体跨度 > 墙钟跨度，说明开头灌了一段旧帧（客户端会把它当积压播出去）。
+    let mut first_ts: Option<u32> = None;
+    let mut last_ts: u32 = 0;
+    let mut last_arrival: Option<Instant> = None;
     while Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_millis(500), track.poll()).await {
             Ok(Some(TrackRemoteEvent::OnRtpPacket(p))) => {
@@ -199,6 +204,12 @@ async fn main() {
                 }
                 packets += 1;
                 bytes += p.payload.len();
+                let ts = p.header.timestamp;
+                if first_ts.is_none() {
+                    first_ts = Some(ts);
+                }
+                last_ts = ts;
+                last_arrival = Some(Instant::now());
             }
             Ok(Some(_)) => {}
             Ok(None) => break,
@@ -206,6 +217,11 @@ async fn main() {
         }
     }
     let dur = secs as f64;
+    if let (Some(f_ts), Some(f_at), Some(l_at)) = (first_ts, first_packet, last_arrival) {
+        let media_ms = (last_ts.wrapping_sub(f_ts) as f64) / 90.0;
+        let wall_ms = (l_at - f_at).as_secs_f64() * 1000.0;
+        println!("媒体跨度 {media_ms:.0} ms / 墙钟跨度 {wall_ms:.0} ms → 起播积压 {:+.0} ms", media_ms - wall_ms);
+    }
     println!(
         "收到 {packets} 个 RTP 包，载荷 {:.1} KB，平均 {:.1} kbps",
         bytes as f64 / 1024.0,
