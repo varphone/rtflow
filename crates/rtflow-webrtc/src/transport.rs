@@ -94,6 +94,34 @@ impl PeerConnectionEventHandler for PcHandler {
         }
     }
 
+    /// 对端推来的媒体轨（语音对讲的上行音频）。
+    ///
+    /// WHEP 本来是「只发不收」，网页要能说话就得在 answer 里回一条 recvonly 的
+    /// 音频 m-line；这里接住它，收 RTP → PCMA 解码 → 交给应用注册的出口
+    /// （`rtflow_webrtc::talkback::set_sink`，hi-ipc 指向 AO）。
+    async fn on_track(
+        &self,
+        track: std::sync::Arc<dyn webrtc::media_stream::track_remote::TrackRemote>,
+    ) {
+        // 没有 kind()：靠 codec/payload type 判断，PCMA 的静态 PT 是 8。
+        if !crate::talkback::has_sink() {
+            tracing::debug!("WebRTC: 收到对端音频轨，但没有注册 PCM 出口，丢弃");
+            return;
+        }
+        tracing::info!("WebRTC: 对端音频轨已接入（语音对讲上行）");
+        // PCMA 是静态 PT 8；网页端用 setCodecPreferences 把它排第一。
+        const PCMA_PT: u8 = 8;
+        loop {
+            match track.poll().await {
+                Some(webrtc::media_stream::track_remote::TrackRemoteEvent::OnRtpPacket(packet)) => {
+                    crate::talkback::on_rtp(PCMA_PT, &packet.payload);
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        tracing::info!("WebRTC: 对端音频轨结束");
+    }
     async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
         tracing::debug!(%state, "WebRTC: ICE connection state");
         *self.state.ice_state.write().await = state;

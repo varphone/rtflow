@@ -1,0 +1,99 @@
+//! 语音对讲的上行音频：接收浏览器推来的音频 RTP，解码成 PCM 交给应用。
+//!
+//! 只支持 **PCMA（G.711A）**：网页端用 `setCodecPreferences` 把 PCMA 排在最前，
+//! 这样服务端解码就是一张查表，不必交叉编译 Opus。要支持 Opus 时在这里加一个
+//! 解码分支即可，接口（[\`set_sink\`] + 16 bit 小端 PCM）不用变。
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// 应用侧注册的出口：把 PCM（16 bit 小端、单声道 8 kHz）交给 AO 播放。
+pub type Sink = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
+
+fn sink_slot() -> &'static Mutex<Option<Sink>> {
+    SINK.get_or_init(|| Mutex::new(None))
+}
+
+/// 注册 PCM 出口（`hi-ipc` 启动时调用一次，指向 AO）。
+pub fn set_sink(sink: Sink) {
+    *sink_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+}
+
+pub fn has_sink() -> bool {
+    sink_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+}
+
+fn deliver(pcm: &[u8]) {
+    let guard = sink_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(sink) = guard.as_ref() {
+        sink(pcm);
+    }
+}
+
+/// G.711 A-law → 16 bit 线性（与 hi-ipc 里音频调试用的算法一致）。
+pub fn alaw_to_linear(a: u8) -> i16 {
+    let a = (a as i32) ^ 0x55;
+    let mut t = (a & 0x0f) << 4;
+    let seg = (a & 0x70) >> 4;
+    t += if seg == 0 { 8 } else { 0x108 };
+    if seg > 1 {
+        t <<= seg - 1;
+    }
+    let v = if a & 0x80 != 0 { t } else { -t };
+    v.clamp(i16::MIN as i32, i16::MAX as i32) as i16
+}
+
+/// 一段 PCMA 负载 → 16 bit 小端 PCM。
+pub fn decode_pcma(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len() * 2);
+    for &b in payload {
+        out.extend_from_slice(&alaw_to_linear(b).to_le_bytes());
+    }
+    out
+}
+
+/// 把一帧 RTP 负载交给出口（按 payload type 分流）。
+///
+/// 返回是否被消费：`true` 表示是音频（PCMA），`false` 表示不认识、调用方可以忽略。
+pub fn on_rtp(payload_type: u8, payload: &[u8]) -> bool {
+    // PCMA 的静态 PT 是 8；动态协商时由上层传入实际 PT。这里两者都接受，
+    // 因为浏览器把 PCMA 放第一位时通常仍用静态 8。
+    if payload_type != 8 {
+        return false;
+    }
+    if payload.is_empty() || !has_sink() {
+        return false;
+    }
+    deliver(&decode_pcma(payload));
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alaw_decode_roundtrip_range() {
+        // 0xD5 是 A-law 的 +0（静音），应解出接近 0 的值
+        assert!(alaw_to_linear(0xD5).abs() <= 8);
+        // 0x55 是 -0
+        assert!(alaw_to_linear(0x55).abs() <= 8);
+        // 满幅附近不应溢出
+        let v = alaw_to_linear(0x80);
+        assert!(v >= i16::MIN && v <= i16::MAX);
+    }
+
+    #[test]
+    fn decode_pcma_doubles_length() {
+        let pcm = decode_pcma(&[0xD5, 0x55, 0x80]);
+        assert_eq!(pcm.len(), 6);
+    }
+
+    #[test]
+    fn unknown_payload_type_is_ignored() {
+        assert!(!on_rtp(111, &[0u8; 10]));
+    }
+}

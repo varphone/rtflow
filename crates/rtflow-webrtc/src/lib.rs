@@ -26,6 +26,7 @@
 //! # }
 //! ```
 pub mod session;
+pub mod talkback;
 pub mod transport;
 pub mod whep;
 pub mod whip;
