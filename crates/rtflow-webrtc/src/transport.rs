@@ -104,6 +104,8 @@ impl PeerConnectionEventHandler for PcHandler {
         track: std::sync::Arc<dyn webrtc::media_stream::track_remote::TrackRemote>,
     ) {
         // 没有 kind()：靠 codec/payload type 判断，PCMA 的静态 PT 是 8。
+        // 无条件先打一条：证明 on_track 到底有没有被调用（没有它说明引擎没建远端轨）。
+        tracing::info!("WHEP: on_track 被调用");
         if !crate::talkback::has_sink() {
             tracing::debug!("WebRTC: 收到对端音频轨，但没有注册 PCM 出口，丢弃");
             return;

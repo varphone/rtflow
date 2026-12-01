@@ -138,7 +138,7 @@ async fn main() {
 
     // 语音对讲：声明一条 sendonly 音频，验证服务端会不会回 recvonly。
     if std::env::var("WHEP_TALK").is_ok() {
-        let _ = pc
+        match pc
             .add_transceiver_from_kind(
                 RtpCodecKind::Audio,
                 Some(RTCRtpTransceiverInit {
@@ -147,8 +147,11 @@ async fn main() {
                     send_encodings: vec![RTCRtpEncodingParameters::default()],
                 }),
             )
-            .await;
-        println!("已声明 sendonly 音频（对讲）");
+            .await
+        {
+            Ok(_) => println!("已声明 sendonly 音频（对讲）"),
+            Err(e) => println!("音频转接器创建失败：{e}"),
+        }
     }
     let t0 = Instant::now();
     let offer = pc.create_offer(None).await.expect("create offer");
@@ -194,6 +197,7 @@ async fn main() {
         std::process::exit(1);
     }
     let answer_sdp = answer.clone();
+    println!("answer: len={} has_audio={} has_recvonly={}", answer.len(), answer.contains("m=audio"), answer.contains("recvonly"));
     pc.set_remote_description(RTCSessionDescription::answer(answer).unwrap())
         .await
         .expect("set remote");
