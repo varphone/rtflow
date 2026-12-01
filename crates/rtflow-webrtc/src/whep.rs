@@ -271,11 +271,10 @@ pub async fn handle_whep_post(
             tracing::debug!("WHEP: HI_WHEP_NO_AUDIO 已设置，跳过音频轨");
             continue;
         }
-        // 语音对讲：浏览器的音频段是 sendonly（它说、我们听），此时**不要**再往回发音频 ——
-        // 回发会多出一条音轨，而且音频播放时钟会把视频的 playout 抬高（见 docs/lessons.md）。
-        if talkback && track.kind == rtflow_media::MediaKind::Audio {
-            continue;
-        }
+        // 注：对讲时仍然挂上 mount 的音频轨 —— 它让引擎建立 sendrecv 的音频转接器，
+        // 浏览器的麦克风音频因此能通过 on_track 到达（实测不挂音频轨时收不到上行音频）。
+        // 代价是这条连接会同时收服务端音频（音频播放时钟会把视频 playout 抬高），
+        // 这是「要看画面又要说话」时的取舍，见 docs/lessons.md。
         let (kind, codec) = match track.kind {
             rtflow_media::MediaKind::Video => (RtpCodecKind::Video, track.codec),
             rtflow_media::MediaKind::Audio
@@ -372,16 +371,12 @@ pub async fn handle_whep_post(
         return respond_plain(writer, 406, "no offered WebRTC codec").await;
     }
 
-    // 语音对讲：视频轨都加完了，这里才加 recvonly 音频转接器，保证 m-line 顺序
-    // 与浏览器 offer 一致（video 在前、audio 在后）。
+    // 语音对讲**不额外加音频转接器**：mount 的音频轨已经让引擎建出 sendrecv 的
+    // 音频转接器，浏览器的麦克风音频因此能通过 on_track 到达。
+    // 再加一条 recvonly 音频会造成 answer 里出现两个 audio m-line，实测后果是
+    // 「WHEP 协商成功但没有收到视频轨」（视频段与 offer 的对应关系被打乱）。
     if talkback {
-        match pc
-            .add_transceiver_from_kind(RtpCodecKind::Audio, None)
-            .await
-        {
-            Ok(_) => tracing::info!("WHEP: 语音对讲模式（收到 sendonly 音频，回 recvonly）"),
-            Err(e) => tracing::warn!("WHEP: 对讲音频转接器添加失败: {e}"),
-        }
+        tracing::info!("WHEP: 语音对讲模式（浏览器在发音频，走 on_track 接收）");
     }
 
     // Answer and wait for ICE gathering so the SDP carries candidates.
