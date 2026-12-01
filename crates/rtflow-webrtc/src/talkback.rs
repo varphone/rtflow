@@ -95,4 +95,23 @@ mod tests {
     fn unknown_payload_type_is_ignored() {
         assert!(!on_rtp(111, &[0u8; 10]));
     }
+
+    #[test]
+    fn on_rtp_forwards_payload_type_to_sink() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        static SEEN_PT: AtomicU8 = AtomicU8::new(255);
+        static SEEN_LEN: AtomicU8 = AtomicU8::new(0);
+        set_sink(Arc::new(|pt: u8, payload: &[u8]| {
+            SEEN_PT.store(pt, Ordering::Relaxed);
+            SEEN_LEN.store(payload.len() as u8, Ordering::Relaxed);
+        }));
+        // Opus 的动态 PT：必须原样传下去（曾经写死 PCMA 的 8，把 Opus 当查表解码）
+        assert!(on_rtp(111, &[1, 2, 3, 4]));
+        assert_eq!(SEEN_PT.load(Ordering::Relaxed), 111);
+        assert_eq!(SEEN_LEN.load(Ordering::Relaxed), 4);
+        // PCMA 静态 PT
+        assert!(on_rtp(8, &[0u8; 160]));
+        assert_eq!(SEEN_PT.load(Ordering::Relaxed), 8);
+        assert_eq!(SEEN_LEN.load(Ordering::Relaxed), 160);
+    }
 }
