@@ -321,7 +321,14 @@ pub async fn handle_whep_post(
     };
     // playout-delay：摄像头预览要求低延迟，`min=max=0` 让浏览器「收到就播」，
     // 不让抖动缓冲随着时间越积越多（连续预览 600 s 涨到 250 ms 的根因在接收端）。
-    let playout_ext = offer_playout_delay_id(offer);
+    // **默认不启用**：手工往 RTP 头里塞扩展会被浏览器判成畸形包，
+    // 表现是「WHEP 协商成功但没有视频轨」（实测）。要试验时用环境变量打开：
+    //   HI_WHEP_PLAYOUT_DELAY=1  →  answer 里声明扩展并给每包挂 min=max=0
+    let playout_ext = if std::env::var("HI_WHEP_PLAYOUT_DELAY").is_ok() {
+        offer_playout_delay_id(offer)
+    } else {
+        None
+    };
     if let Some(id) = playout_ext {
         answer_sdp = add_playout_delay_extmap(&answer_sdp, id);
     }
