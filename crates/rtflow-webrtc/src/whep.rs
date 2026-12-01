@@ -209,6 +209,33 @@ pub async fn handle_whep_post(
     let offered = offered_encodings(offer);
     // 对讲：浏览器 offer 里有 sendonly/sendrecv 音频段时，加一条 recvonly 音频转接器，
     // 引擎就会答 recvonly；RTP 到达后走 on_track → talkback 解码 → AO。
+    // 诊断：把 offer 里音频段的方向打出来 —— 检测不到 talkback 时要能看出为什么。
+    {
+        let mut in_audio = false;
+        for line in offer.lines() {
+            let l = line.trim_end_matches('\r');
+            if l.starts_with("m=") {
+                in_audio = l.starts_with("m=audio");
+                if in_audio {
+                    tracing::info!("WHEP offer: {l}");
+                }
+                continue;
+            }
+            if in_audio
+                && (l.starts_with("a=sendonly")
+                    || l.starts_with("a=recvonly")
+                    || l.starts_with("a=sendrecv")
+                    || l.starts_with("a=inactive"))
+            {
+                tracing::info!("WHEP offer: {l}");
+            }
+        }
+    }
+    tracing::info!(
+        "WHEP talkback={} sink={}",
+        offer_has_sendonly_audio(offer),
+        crate::talkback::has_sink()
+    );
     let talkback = offer_has_sendonly_audio(offer) && crate::talkback::has_sink();
     if talkback {
         if let Err(e) = pc
