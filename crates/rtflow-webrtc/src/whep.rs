@@ -250,16 +250,9 @@ pub async fn handle_whep_post(
         crate::talkback::has_sink()
     );
     let talkback = offer_sends_audio(offer) && crate::talkback::has_sink();
-    if talkback {
-        if let Err(e) = pc
-            .add_transceiver_from_kind(RtpCodecKind::Audio, None)
-            .await
-        {
-            tracing::warn!("WHEP: 对讲音频转接器添加失败: {e}");
-        } else {
-            tracing::info!("WHEP: 语音对讲模式（收到 sendonly 音频，回 recvonly）");
-        }
-    }
+    // 注意：音频转接器**必须加在视频之后**（见下面的 senders 循环之后），
+    // 否则 answer 的 m-line 顺序会变成 audio 在 video 前，与浏览器 offer 对不上，
+    // 实测后果是「WHEP 协商成功但没有收到视频轨」。
     let mut senders = Vec::new();
     for track in &mount.description().tracks {
         if senders.len() >= config.max_tracks {
@@ -377,6 +370,18 @@ pub async fn handle_whep_post(
     if senders.is_empty() {
         let _ = session.write().await.close().await;
         return respond_plain(writer, 406, "no offered WebRTC codec").await;
+    }
+
+    // 语音对讲：视频轨都加完了，这里才加 recvonly 音频转接器，保证 m-line 顺序
+    // 与浏览器 offer 一致（video 在前、audio 在后）。
+    if talkback {
+        match pc
+            .add_transceiver_from_kind(RtpCodecKind::Audio, None)
+            .await
+        {
+            Ok(_) => tracing::info!("WHEP: 语音对讲模式（收到 sendonly 音频，回 recvonly）"),
+            Err(e) => tracing::warn!("WHEP: 对讲音频转接器添加失败: {e}"),
+        }
     }
 
     // Answer and wait for ICE gathering so the SDP carries candidates.
