@@ -822,6 +822,8 @@ async fn spawn_play_task(
         let mut frame_interval = Duration::from_millis(33);
         // playout-delay 扩展：值在整个会话里不变，预先构好，每包直接挂上。
         // min=max=0 → 接收方「收到就尽早渲染」，不做缓冲平滑（见 PLAYOUT_DELAY_URI）。
+        // 发送节流默认关闭（见下面的注释：摊开会造成只进不出的积压）。
+        let pacing = std::env::var("HI_WHEP_PACING").is_ok();
         let playout_extension: Option<RtpExtension> = playout_ext.map(|id| RtpExtension {
             id,
             payload: playout_delay_payload(0, 0),
@@ -927,11 +929,17 @@ async fn spawn_play_task(
                     for (idx, p) in packets.into_iter().enumerate() {
                         // 均摊：第 idx 个包应在一帧间隔的 idx/n 处发出。
                         // 只等「还差多少」，已经落后就不补偿（避免追帧造成新的突发）。
-                        let target = frame_started
-                            + frame_interval.mul_f64(idx as f64 / n_packets as f64);
-                        let now = Instant::now();
-                        if target > now {
-                            tokio::time::sleep(target - now).await;
+                        // **默认不 pace**：均匀摊开会把每帧的发送时间拉到接近一个帧间隔，
+                        // 消费速度和产出一模一样甚至更慢，队列只进不出 —— 浏览器
+                        // jitterBufferDelay 会一路涨到秒级（实测 2 s+）。原样立即发送反而
+                        // 不会累积。留着代码是因为限速场景可能有用，但要显式开。
+                        if pacing {
+                            let target = frame_started
+                                + frame_interval.mul_f64(idx as f64 / n_packets as f64);
+                            let now = Instant::now();
+                            if target > now {
+                                tokio::time::sleep(target - now).await;
+                            }
                         }
                         last_rtp_timestamp = p.header.timestamp;
                         packet_count = packet_count.saturating_add(1);
