@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// 应用侧注册的出口：把 PCM（16 bit 小端、单声道 8 kHz）交给 AO 播放。
-pub type Sink = Arc<dyn Fn(&[u8]) + Send + Sync>;
+pub type Sink = Arc<dyn Fn(u8, &[u8]) + Send + Sync>;
 
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
 
@@ -26,10 +26,10 @@ pub fn has_sink() -> bool {
         .is_some()
 }
 
-fn deliver(pcm: &[u8]) {
+fn deliver(pt: u8, payload: &[u8]) {
     let guard = sink_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(sink) = guard.as_ref() {
-        sink(pcm);
+        sink(pt, payload);
     }
 }
 
@@ -61,13 +61,12 @@ pub fn decode_pcma(payload: &[u8]) -> Vec<u8> {
 pub fn on_rtp(payload_type: u8, payload: &[u8]) -> bool {
     // PCMA 的静态 PT 是 8；动态协商时由上层传入实际 PT。这里两者都接受，
     // 因为浏览器把 PCMA 放第一位时通常仍用静态 8。
-    if payload_type != 8 {
-        return false;
-    }
     if payload.is_empty() || !has_sink() {
         return false;
     }
-    deliver(&decode_pcma(payload));
+    // 负载原样交给应用：PCMA 只是查表，但 Opus 要真解码器（hi-ipc 里静态链接了
+    // libopus），所以解码放在应用侧，这里只负责搬运。
+    deliver(payload_type, payload);
     true
 }
 
