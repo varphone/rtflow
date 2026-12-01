@@ -418,6 +418,18 @@ pub async fn handle_whep_post(
         Some(profile) => rewrite_h264_profile_level_id(&answer_sdp, profile),
         None => answer_sdp,
     };
+    // 诊断：answer 的 media 段与方向（对讲时确认 audio=recvonly、video 在前）。
+    for line in answer_sdp.lines().take(80) {
+        let l = line.trim_end_matches('\r');
+        if l.starts_with("m=")
+            || l.starts_with("a=sendonly")
+            || l.starts_with("a=recvonly")
+            || l.starts_with("a=sendrecv")
+            || l.starts_with("a=inactive")
+        {
+            tracing::info!("WHEP answer: {l}");
+        }
+    }
     // playout-delay：摄像头预览要求低延迟，`min=max=0` 让浏览器「收到就播」，
     // 不让抖动缓冲随着时间越积越多（连续预览 600 s 涨到 250 ms 的根因在接收端）。
     // 注意：**不要**在这里往 RTP 头里手工塞 playout-delay 扩展。SDP 里的
