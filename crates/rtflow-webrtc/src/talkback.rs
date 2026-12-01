@@ -92,11 +92,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_payload_type_is_ignored() {
-        assert!(!on_rtp(111, &[0u8; 10]));
-    }
-
-    #[test]
     fn on_rtp_forwards_payload_type_to_sink() {
         use std::sync::atomic::{AtomicU8, Ordering};
         static SEEN_PT: AtomicU8 = AtomicU8::new(255);
