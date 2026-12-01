@@ -188,9 +188,38 @@ pub async fn handle_whep_post(
         }
     }
 
+    /// offer 里是否有「只发不收」的音频段（语音对讲：浏览器 sendonly，我们要 recvonly 接住）。
+    fn offer_has_sendonly_audio(offer: &str) -> bool {
+        let mut in_audio = false;
+        for line in offer.lines() {
+            let line = line.trim_end_matches('\r');
+            if line.starts_with("m=") {
+                in_audio = line.starts_with("m=audio");
+                continue;
+            }
+            if in_audio && (line == "a=sendonly" || line == "a=sendrecv") {
+                return true;
+            }
+        }
+        false
+    }
+
     // Only add tracks whose codec the browser actually offered. This avoids
     // `add_track failed` for source-only codecs such as AAC/HEVC.
     let offered = offered_encodings(offer);
+    // 对讲：浏览器 offer 里有 sendonly/sendrecv 音频段时，加一条 recvonly 音频转接器，
+    // 引擎就会答 recvonly；RTP 到达后走 on_track → talkback 解码 → AO。
+    let talkback = offer_has_sendonly_audio(offer) && crate::talkback::has_sink();
+    if talkback {
+        if let Err(e) = pc
+            .add_transceiver_from_kind(RtpCodecKind::Audio, None)
+            .await
+        {
+            tracing::warn!("WHEP: 对讲音频转接器添加失败: {e}");
+        } else {
+            tracing::info!("WHEP: 语音对讲模式（收到 sendonly 音频，回 recvonly）");
+        }
+    }
     let mut senders = Vec::new();
     for track in &mount.description().tracks {
         if senders.len() >= config.max_tracks {
@@ -207,6 +236,11 @@ pub async fn handle_whep_post(
         if track.kind == rtflow_media::MediaKind::Audio && std::env::var("HI_WHEP_NO_AUDIO").is_ok()
         {
             tracing::debug!("WHEP: HI_WHEP_NO_AUDIO 已设置，跳过音频轨");
+            continue;
+        }
+        // 语音对讲：浏览器的音频段是 sendonly（它说、我们听），此时**不要**再往回发音频 ——
+        // 回发会多出一条音轨，而且音频播放时钟会把视频的 playout 抬高（见 docs/lessons.md）。
+        if talkback && track.kind == rtflow_media::MediaKind::Audio {
             continue;
         }
         let (kind, codec) = match track.kind {
