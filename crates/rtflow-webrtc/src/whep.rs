@@ -11,8 +11,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rtc::peer_connection::state::RTCIceConnectionState;
-use rtc::rtp::header::EXTENSION_PROFILE_ONE_BYTE;
-use rtc::rtp::header::Extension as RtpExtension;
 use rtc::rtp::header::Header as RtpHeader;
 use rtc::rtp::packet::Packet as RtpPacket;
 use rtc::rtp_transceiver::rtp_sender::{
@@ -328,23 +326,16 @@ pub async fn handle_whep_post(
     let answer_sdp = assemble_answer_sdp(pc_state.clone(), &answer).await;
     // Keep the answer truthful to the bitstream (RFC 6184 allows a different
     // level; the offered profile is kept when the stream uses another one).
-    let mut answer_sdp = match &h264_profile_level {
+    let answer_sdp = match &h264_profile_level {
         Some(profile) => rewrite_h264_profile_level_id(&answer_sdp, profile),
         None => answer_sdp,
     };
     // playout-delay：摄像头预览要求低延迟，`min=max=0` 让浏览器「收到就播」，
     // 不让抖动缓冲随着时间越积越多（连续预览 600 s 涨到 250 ms 的根因在接收端）。
-    // **默认不启用**：手工往 RTP 头里塞扩展会被浏览器判成畸形包，
-    // 表现是「WHEP 协商成功但没有视频轨」（实测）。要试验时用环境变量打开：
-    //   HI_WHEP_PLAYOUT_DELAY=1  →  answer 里声明扩展并给每包挂 min=max=0
-    let playout_ext = if std::env::var("HI_WHEP_PLAYOUT_DELAY").is_ok() {
-        offer_playout_delay_id(offer)
-    } else {
-        None
-    };
-    if let Some(id) = playout_ext {
-        answer_sdp = add_playout_delay_extmap(&answer_sdp, id);
-    }
+    // 注意：**不要**在这里往 RTP 头里手工塞 playout-delay 扩展。SDP 里的
+    // a=extmap 只是字符串，真正序列化扩展的是媒体引擎；自己拼 Header 会让浏览器
+    // 把包判成畸形，表现为「WHEP 协商成功但没有视频轨」（实测）。要做必须做进
+    // 引擎的扩展表。见 docs/lessons.md。
 
     // Start the play pipeline: mount → packetizer → RTP sender.
     for (track, sender, kind, codec, ssrc, track_id) in &senders {
@@ -366,7 +357,6 @@ pub async fn handle_whep_post(
             track.clone(),
             config.mtu,
             *track_id,
-            playout_ext,
         )
         .await;
     }
@@ -771,9 +761,6 @@ async fn spawn_play_task(
     track: Arc<TrackLocalStaticRTP>,
     mtu: usize,
     track_id: u8,
-    // playout-delay 扩展 id（浏览器 offer 过才有）；Some 时每个 RTP 包都带
-    // 「尽早渲染」的提示，把接收端抖动缓冲钉在低位。
-    playout_ext: Option<u8>,
 ) {
     let cancel = session.read().await.cancel.clone();
     let ssrc_value = ssrc.unwrap_or(0);
@@ -827,20 +814,6 @@ async fn spawn_play_task(
         let mut last_rtp_timestamp = 0u32;
         let mut packet_count = 0u32;
         let mut octet_count = 0u32;
-        // 发送节奏（pacing）：一帧的 NAL 包原来是**连续瞬间打出去**的，浏览器把这
-        // 种突发当成抖动，jitter buffer 逐秒抬高（实测 600 s 后 250 ms）。这里把一帧
-        // 的包按帧间隔均摊发送，到达节奏接近恒定码率，浏览器的缓冲就不再增长。
-        // 帧间隔用相邻两帧 PTS 差估计；拿不到时用 33 ms（30 fps）。
-        let mut last_pts: Option<Duration> = None;
-        let mut frame_interval = Duration::from_millis(33);
-        // playout-delay 扩展：值在整个会话里不变，预先构好，每包直接挂上。
-        // min=max=0 → 接收方「收到就尽早渲染」，不做缓冲平滑（见 PLAYOUT_DELAY_URI）。
-        // 发送节流默认关闭（见下面的注释：摊开会造成只进不出的积压）。
-        let pacing = std::env::var("HI_WHEP_PACING").is_ok();
-        let playout_extension: Option<RtpExtension> = playout_ext.map(|id| RtpExtension {
-            id,
-            payload: playout_delay_payload(0, 0),
-        });
         let mut awaiting_key = codec == rtflow_media::Codec::H264
             || codec == rtflow_media::Codec::H265
             || codec == rtflow_media::Codec::Vp8
@@ -929,31 +902,7 @@ async fn spawn_play_task(
                     ) {
                         continue;
                     }
-                    // 估计帧间隔（只接受 5~200 ms 的差值，异常值忽略）
-                    if let Some(prev) = last_pts {
-                        let d = unit.pts.saturating_sub(prev);
-                        if d >= Duration::from_millis(5) && d <= Duration::from_millis(200) {
-                            frame_interval = d;
-                        }
-                    }
-                    last_pts = Some(unit.pts);
-                    let frame_started = Instant::now();
-                    let n_packets = packets.len().max(1);
-                    for (idx, p) in packets.into_iter().enumerate() {
-                        // 均摊：第 idx 个包应在一帧间隔的 idx/n 处发出。
-                        // 只等「还差多少」，已经落后就不补偿（避免追帧造成新的突发）。
-                        // **默认不 pace**：均匀摊开会把每帧的发送时间拉到接近一个帧间隔，
-                        // 消费速度和产出一模一样甚至更慢，队列只进不出 —— 浏览器
-                        // jitterBufferDelay 会一路涨到秒级（实测 2 s+）。原样立即发送反而
-                        // 不会累积。留着代码是因为限速场景可能有用，但要显式开。
-                        if pacing {
-                            let target = frame_started
-                                + frame_interval.mul_f64(idx as f64 / n_packets as f64);
-                            let now = Instant::now();
-                            if target > now {
-                                tokio::time::sleep(target - now).await;
-                            }
-                        }
+                    for p in packets {
                         last_rtp_timestamp = p.header.timestamp;
                         packet_count = packet_count.saturating_add(1);
                         octet_count = octet_count.saturating_add(p.payload.len() as u32);
@@ -965,14 +914,6 @@ async fn spawn_play_task(
                                 sequence_number: p.header.sequence,
                                 timestamp: p.header.timestamp,
                                 ssrc: p.header.ssrc,
-                                // playout-delay：告诉浏览器这一帧应当尽快渲染
-                                extension: playout_extension.is_some(),
-                                extension_profile: if playout_extension.is_some() {
-                                    EXTENSION_PROFILE_ONE_BYTE
-                                } else {
-                                    0
-                                },
-                                extensions: playout_extension.clone().into_iter().collect(),
                                 ..Default::default()
                             },
                             payload: p.payload,
