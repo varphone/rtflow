@@ -189,19 +189,32 @@ pub async fn handle_whep_post(
     }
 
     /// offer 里是否有「只发不收」的音频段（语音对讲：浏览器 sendonly，我们要 recvonly 接住）。
-    fn offer_has_sendonly_audio(offer: &str) -> bool {
+    // SDP 的方向默认是 sendrecv（RFC 4566）：没有方向行等于双方都收发。
+    // 所以「浏览器会在发音频」的判定是：该音频段**不是** recvonly / inactive。
+    // 只认显式 a=sendonly 会漏判（Chrome 常用 sendrecv 或缺省），漏判就会走进
+    // 「给浏览器发音频」的老路径 —— 实测 remote-outbound-rtp 有 741 个 PCMA 包。
+    fn offer_sends_audio(offer: &str) -> bool {
         let mut in_audio = false;
+        let mut sends = false;
         for line in offer.lines() {
             let line = line.trim_end_matches('\r');
             if line.starts_with("m=") {
                 in_audio = line.starts_with("m=audio");
+                if in_audio {
+                    sends = true;
+                }
                 continue;
             }
-            if in_audio && (line == "a=sendonly" || line == "a=sendrecv") {
-                return true;
+            if !in_audio {
+                continue;
+            }
+            if line == "a=recvonly" || line == "a=inactive" {
+                sends = false;
+            } else if line == "a=sendonly" || line == "a=sendrecv" {
+                sends = true;
             }
         }
-        false
+        sends
     }
 
     // Only add tracks whose codec the browser actually offered. This avoids
@@ -233,10 +246,10 @@ pub async fn handle_whep_post(
     }
     tracing::info!(
         "WHEP talkback={} sink={}",
-        offer_has_sendonly_audio(offer),
+        offer_sends_audio(offer),
         crate::talkback::has_sink()
     );
-    let talkback = offer_has_sendonly_audio(offer) && crate::talkback::has_sink();
+    let talkback = offer_sends_audio(offer) && crate::talkback::has_sink();
     if talkback {
         if let Err(e) = pc
             .add_transceiver_from_kind(RtpCodecKind::Audio, None)
