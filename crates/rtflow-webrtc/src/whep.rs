@@ -530,61 +530,9 @@ fn replace_profile_level_id(fmtp: &str, actual: &str) -> String {
     out
 }
 
-/// Playout delay 扩展（webrtc.org 实验扩展，SDP: a=extmap:<id> playout-delay）。
-///
-/// 语义：**发送方**告诉接收方「这一帧最早/最晚应当在多久之后渲染」。接收方的抖动
-/// 缓冲把它当作上下界：`min=max=0` 就是「收到就尽快播，不要做平滑」。
-///
-/// 摄像头预览是交互式场景，可以用它把浏览器侧不断上涨的缓冲钉住 —— 实测连续预览
-/// 600 s 后延迟涨到约 250 ms，而服务端时间戳是稳的（180 s 实测只差 40 ms 固定相位），
-/// 说明涨的是浏览器侧。
-///
-/// 报文格式（one-byte 扩展，len=2，共 3 字节）：MIN 12 bit + MAX 12 bit，单位 10 ms。
-const PLAYOUT_DELAY_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
-
-/// 从 offer 里找 playout-delay 的 extmap id（浏览器只认它自己 offer 过的 id）。
-fn offer_playout_delay_id(offer: &str) -> Option<u8> {
-    for line in offer.lines() {
-        let line = line.trim_end_matches('\r');
-        let Some(rest) = line.strip_prefix("a=extmap:") else {
-            continue;
-        };
-        let mut parts = rest.splitn(2, ' ');
-        let id_part = parts.next()?.split('/').next()?;
-        if parts.next()?.trim() == PLAYOUT_DELAY_URI {
-            return id_part.trim().parse::<u8>().ok();
-        }
-    }
-    None
-}
-
-/// 把 playout-delay 的 extmap 加进 answer：插在 `m=video` 行之后（SDP 里
-/// extmap 的位置不限，只要在该 media 段内即可）。
-fn add_playout_delay_extmap(answer: &str, id: u8) -> String {
-    if answer.contains(PLAYOUT_DELAY_URI) {
-        return answer.to_owned();
-    }
-    let line = format!("a=extmap:{id} {PLAYOUT_DELAY_URI}");
-    let mut out = String::with_capacity(answer.len() + line.len() + 2);
-    let mut inserted = false;
-    for raw in answer.split_inclusive('\n') {
-        out.push_str(raw);
-        if !inserted && raw.trim_end_matches(['\r', '\n']).starts_with("m=video") {
-            out.push_str(&line);
-            out.push('\n');
-            inserted = true;
-        }
-    }
-    out
-}
-
-/// 4 位最小/最大延迟 → 3 字节扩展载荷（单位 10 ms，各 12 bit）。
-fn playout_delay_payload(min_ms: u16, max_ms: u16) -> bytes::Bytes {
-    let min = (min_ms / 10).min(0x0FFF) as u32;
-    let max = (max_ms / 10).min(0x0FFF) as u32;
-    let v: u32 = (min << 12) | max;
-    bytes::Bytes::copy_from_slice(&v.to_be_bytes()[1..])
-}
+// 关于 playout-delay：不要手工往 RTP 头里塞扩展。SDP 里的 a=extmap 只是字符串，
+// 真正序列化扩展的是媒体引擎；自己拼 Header 会让浏览器把包判成畸形，表现为
+// 「WHEP 协商成功但没有视频轨」（实测）。要做得扩进引擎的扩展表。见 docs/lessons.md。
 
 /// Rewrite every H.264 `profile-level-id` in an SDP answer so it describes
 /// the bitstream that is actually sent.
