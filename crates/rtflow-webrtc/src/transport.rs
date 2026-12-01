@@ -113,21 +113,29 @@ impl PeerConnectionEventHandler for PcHandler {
         tracing::info!("WebRTC: 对端音频轨已接入（语音对讲上行）");
         // **必须用包头里的实际 PT**：浏览器推 Opus 时 PT 是动态协商的（常见 111），
         // 写死成 PCMA 的 8 会让应用侧走查表解码，解出来是噪声。
-        let mut logged = false;
-        loop {
-            match track.poll().await {
-                Some(webrtc::media_stream::track_remote::TrackRemoteEvent::OnRtpPacket(packet)) => {
-                    let pt = packet.header.payload_type;
-                    if !logged {
-                        tracing::info!("WHEP: 对讲首包 pt={pt} len={}", packet.payload.len());
-                        logged = true;
+        // **必须 spawn**：on_track 由引擎 await，若在这里同步死循环收包，
+        // 引擎的后续事件（包括视频轨建立）永远轮不到 —— 实测表现就是
+        // 「WHEP 协商成功但没有收到视频轨」。
+        tokio::spawn(async move {
+            let mut logged = false;
+            loop {
+                match track.poll().await {
+                    Some(webrtc::media_stream::track_remote::TrackRemoteEvent::OnRtpPacket(
+                        packet,
+                    )) => {
+                        let pt = packet.header.payload_type;
+                        if !logged {
+                            tracing::info!("WHEP: 对讲首包 pt={pt} len={}", packet.payload.len());
+                            logged = true;
+                        }
+                        crate::talkback::on_rtp(pt, &packet.payload);
                     }
-                    crate::talkback::on_rtp(pt, &packet.payload);
+                    Some(_) => {}
+                    None => break,
                 }
-                Some(_) => {}
-                None => break,
             }
-        }
+            tracing::info!("WebRTC: 对端音频轨结束");
+        });
         tracing::info!("WebRTC: 对端音频轨结束");
     }
     async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
