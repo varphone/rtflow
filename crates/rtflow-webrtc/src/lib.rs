@@ -83,18 +83,33 @@ impl Default for WebRtcConfig {
 pub struct WebRtcHandlers {
     pub whip: Handler,
     pub whep: Handler,
+    /// 会话表：调用方可查某挂载点上在线的 WebRTC 会话数。
+    pub sessions: Arc<SessionRegistry>,
 }
 
 /// Named-constructor variant of [`create_webrtc_handlers`].
 pub fn create_webrtc_router(config: WebRtcConfig, mounts: Arc<MountRegistry>) -> WebRtcHandlers {
-    let (whip, whep) = create_webrtc_handlers(config, mounts);
-    WebRtcHandlers { whip, whep }
+    let (whip, whep, sessions) = create_webrtc_handlers_with_registry(config, mounts);
+    WebRtcHandlers {
+        whip,
+        whep,
+        sessions,
+    }
 }
 
 pub fn create_webrtc_handlers(
     config: WebRtcConfig,
     mounts: Arc<MountRegistry>,
 ) -> (Handler, Handler) {
+    let (whip, whep, _sessions) = create_webrtc_handlers_with_registry(config, mounts);
+    (whip, whep)
+}
+
+/// 同上，但把会话表一并交出来。
+pub fn create_webrtc_handlers_with_registry(
+    config: WebRtcConfig,
+    mounts: Arc<MountRegistry>,
+) -> (Handler, Handler, Arc<SessionRegistry>) {
     // Create shared session registry
     let sessions = match SessionRegistry::new_with_limits(
         config.session_timeout,
@@ -122,7 +137,11 @@ pub fn create_webrtc_handlers(
                     Ok(writer)
                 })
             });
-            return (error_handler.clone(), error_handler);
+            return (
+                error_handler.clone(),
+                error_handler,
+                Arc::new(SessionRegistry::new(Duration::from_secs(60)).expect("session registry")),
+            );
         }
     };
 
@@ -198,7 +217,7 @@ pub fn create_webrtc_handlers(
         })
     });
 
-    (whip_handler, whep_handler)
+    (whip_handler, whep_handler, sessions)
 }
 
 #[cfg(test)]

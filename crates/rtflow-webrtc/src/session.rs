@@ -336,6 +336,19 @@ impl SessionRegistry {
     pub async fn session_count(&self) -> usize {
         self.sessions.read().await.len()
     }
+
+    /// 某挂载点上还活着的会话数（页面的「在线客户端」需要把 WebRTC 算进去）。
+    pub async fn active_session_count_for_mount(&self, mount_path: &str) -> usize {
+        let sessions = self.sessions.read().await;
+        let mut count = 0usize;
+        for session in sessions.values() {
+            let s = session.read().await;
+            if s.mount_path == mount_path && s.state != SessionState::Closed {
+                count += 1;
+            }
+        }
+        count
+    }
 }
 
 /// Generate an unguessable session ID (128-bit SplitMix64 over a

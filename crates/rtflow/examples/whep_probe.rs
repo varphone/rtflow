@@ -61,6 +61,23 @@ async fn http_post(addr: (&str, u16), path: &str, body: &str) -> (u16, String) {
         addr.0,
         body.len()
     );
+    let auth = std::env::var("WHEP_AUTH_B64")
+        .map(|v| {
+            format!(
+                "Authorization: Basic {v}
+"
+            )
+        })
+        .unwrap_or_default();
+    let req = req.replacen(
+        "Connection: close
+",
+        &format!(
+            "Connection: close
+{auth}"
+        ),
+        1,
+    );
     stream.write_all(req.as_bytes()).await.unwrap();
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await.unwrap();
@@ -137,6 +154,22 @@ async fn main() {
         }
     }
 
+    // 声明支持 playout-delay（浏览器默认会 offer；探针不声明就测不到服务端是否挂扩展）。
+    // id 用 5，与 Chrome 的默认分配一致。
+    if std::env::var("WHEP_PLAYOUT").is_ok() && !offer_sdp.contains("playout-delay") {
+        let mut injected = String::with_capacity(offer_sdp.len() + 96);
+        let mut done = false;
+        for line in offer_sdp.split_inclusive('\n') {
+            injected.push_str(line);
+            if !done && line.starts_with("m=video") {
+                injected.push_str("a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay");
+                injected.push('\n');
+                done = true;
+            }
+        }
+        offer_sdp = injected;
+        println!("offer 已声明 playout-delay extmap:5");
+    }
     let (status, answer) = http_post(addr, &whep_path, &offer_sdp).await;
     println!("WHEP POST -> HTTP {status}");
     if status != 201 {
@@ -201,6 +234,20 @@ async fn main() {
                 if first_packet.is_none() {
                     first_packet = Some(Instant::now());
                     println!("首包到达，自发起起 {:?}", t0.elapsed());
+                    // 头部扩展：确认 playout-delay（id 由 offer 协商）真的挂上了
+                    let ids: Vec<u8> = p.header.extensions.iter().map(|e| e.id).collect();
+                    let pd = p
+                        .header
+                        .extensions
+                        .iter()
+                        .find(|e| e.payload.len() == 3)
+                        .map(|e| {
+                            let v = ((e.payload[0] as u32) << 16
+                                | (e.payload[1] as u32) << 8
+                                | e.payload[2] as u32) as u32;
+                            format!("id={} min={}ms max={}ms", e.id, (v >> 12) * 10, (v & 0xFFF) * 10)
+                        });
+                    println!("扩展 id={ids:?} playout-delay={pd:?}");
                 }
                 packets += 1;
                 bytes += p.payload.len();
@@ -220,7 +267,10 @@ async fn main() {
     if let (Some(f_ts), Some(f_at), Some(l_at)) = (first_ts, first_packet, last_arrival) {
         let media_ms = (last_ts.wrapping_sub(f_ts) as f64) / 90.0;
         let wall_ms = (l_at - f_at).as_secs_f64() * 1000.0;
-        println!("媒体跨度 {media_ms:.0} ms / 墙钟跨度 {wall_ms:.0} ms → 起播积压 {:+.0} ms", media_ms - wall_ms);
+        println!(
+            "媒体跨度 {media_ms:.0} ms / 墙钟跨度 {wall_ms:.0} ms → 起播积压 {:+.0} ms",
+            media_ms - wall_ms
+        );
     }
     println!(
         "收到 {packets} 个 RTP 包，载荷 {:.1} KB，平均 {:.1} kbps",

@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rtc::peer_connection::state::RTCIceConnectionState;
+use rtc::rtp::header::EXTENSION_PROFILE_ONE_BYTE;
+use rtc::rtp::header::Extension as RtpExtension;
 use rtc::rtp::header::Header as RtpHeader;
 use rtc::rtp::packet::Packet as RtpPacket;
 use rtc::rtp_transceiver::rtp_sender::{
@@ -313,10 +315,16 @@ pub async fn handle_whep_post(
     let answer_sdp = assemble_answer_sdp(pc_state.clone(), &answer).await;
     // Keep the answer truthful to the bitstream (RFC 6184 allows a different
     // level; the offered profile is kept when the stream uses another one).
-    let answer_sdp = match &h264_profile_level {
+    let mut answer_sdp = match &h264_profile_level {
         Some(profile) => rewrite_h264_profile_level_id(&answer_sdp, profile),
         None => answer_sdp,
     };
+    // playout-delay：摄像头预览要求低延迟，`min=max=0` 让浏览器「收到就播」，
+    // 不让抖动缓冲随着时间越积越多（连续预览 600 s 涨到 250 ms 的根因在接收端）。
+    let playout_ext = offer_playout_delay_id(offer);
+    if let Some(id) = playout_ext {
+        answer_sdp = add_playout_delay_extmap(&answer_sdp, id);
+    }
 
     // Start the play pipeline: mount → packetizer → RTP sender.
     for (track, sender, kind, codec, ssrc, track_id) in &senders {
@@ -338,6 +346,7 @@ pub async fn handle_whep_post(
             track.clone(),
             config.mtu,
             *track_id,
+            playout_ext,
         )
         .await;
     }
@@ -509,6 +518,62 @@ fn replace_profile_level_id(fmtp: &str, actual: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Playout delay 扩展（webrtc.org 实验扩展，SDP: a=extmap:<id> playout-delay）。
+///
+/// 语义：**发送方**告诉接收方「这一帧最早/最晚应当在多久之后渲染」。接收方的抖动
+/// 缓冲把它当作上下界：`min=max=0` 就是「收到就尽快播，不要做平滑」。
+///
+/// 摄像头预览是交互式场景，可以用它把浏览器侧不断上涨的缓冲钉住 —— 实测连续预览
+/// 600 s 后延迟涨到约 250 ms，而服务端时间戳是稳的（180 s 实测只差 40 ms 固定相位），
+/// 说明涨的是浏览器侧。
+///
+/// 报文格式（one-byte 扩展，len=2，共 3 字节）：MIN 12 bit + MAX 12 bit，单位 10 ms。
+const PLAYOUT_DELAY_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
+
+/// 从 offer 里找 playout-delay 的 extmap id（浏览器只认它自己 offer 过的 id）。
+fn offer_playout_delay_id(offer: &str) -> Option<u8> {
+    for line in offer.lines() {
+        let line = line.trim_end_matches('\r');
+        let Some(rest) = line.strip_prefix("a=extmap:") else {
+            continue;
+        };
+        let mut parts = rest.splitn(2, ' ');
+        let id_part = parts.next()?.split('/').next()?;
+        if parts.next()?.trim() == PLAYOUT_DELAY_URI {
+            return id_part.trim().parse::<u8>().ok();
+        }
+    }
+    None
+}
+
+/// 把 playout-delay 的 extmap 加进 answer：插在 `m=video` 行之后（SDP 里
+/// extmap 的位置不限，只要在该 media 段内即可）。
+fn add_playout_delay_extmap(answer: &str, id: u8) -> String {
+    if answer.contains(PLAYOUT_DELAY_URI) {
+        return answer.to_owned();
+    }
+    let line = format!("a=extmap:{id} {PLAYOUT_DELAY_URI}");
+    let mut out = String::with_capacity(answer.len() + line.len() + 2);
+    let mut inserted = false;
+    for raw in answer.split_inclusive('\n') {
+        out.push_str(raw);
+        if !inserted && raw.trim_end_matches(['\r', '\n']).starts_with("m=video") {
+            out.push_str(&line);
+            out.push('\n');
+            inserted = true;
+        }
+    }
+    out
+}
+
+/// 4 位最小/最大延迟 → 3 字节扩展载荷（单位 10 ms，各 12 bit）。
+fn playout_delay_payload(min_ms: u16, max_ms: u16) -> bytes::Bytes {
+    let min = (min_ms / 10).min(0x0FFF) as u32;
+    let max = (max_ms / 10).min(0x0FFF) as u32;
+    let v: u32 = (min << 12) | max;
+    bytes::Bytes::copy_from_slice(&v.to_be_bytes()[1..])
 }
 
 /// Rewrite every H.264 `profile-level-id` in an SDP answer so it describes
@@ -686,6 +751,9 @@ async fn spawn_play_task(
     track: Arc<TrackLocalStaticRTP>,
     mtu: usize,
     track_id: u8,
+    // playout-delay 扩展 id（浏览器 offer 过才有）；Some 时每个 RTP 包都带
+    // 「尽早渲染」的提示，把接收端抖动缓冲钉在低位。
+    playout_ext: Option<u8>,
 ) {
     let cancel = session.read().await.cancel.clone();
     let ssrc_value = ssrc.unwrap_or(0);
@@ -739,6 +807,18 @@ async fn spawn_play_task(
         let mut last_rtp_timestamp = 0u32;
         let mut packet_count = 0u32;
         let mut octet_count = 0u32;
+        // 发送节奏（pacing）：一帧的 NAL 包原来是**连续瞬间打出去**的，浏览器把这
+        // 种突发当成抖动，jitter buffer 逐秒抬高（实测 600 s 后 250 ms）。这里把一帧
+        // 的包按帧间隔均摊发送，到达节奏接近恒定码率，浏览器的缓冲就不再增长。
+        // 帧间隔用相邻两帧 PTS 差估计；拿不到时用 33 ms（30 fps）。
+        let mut last_pts: Option<Duration> = None;
+        let mut frame_interval = Duration::from_millis(33);
+        // playout-delay 扩展：值在整个会话里不变，预先构好，每包直接挂上。
+        // min=max=0 → 接收方「收到就尽早渲染」，不做缓冲平滑（见 PLAYOUT_DELAY_URI）。
+        let playout_extension: Option<RtpExtension> = playout_ext.map(|id| RtpExtension {
+            id,
+            payload: playout_delay_payload(0, 0),
+        });
         let mut awaiting_key = codec == rtflow_media::Codec::H264
             || codec == rtflow_media::Codec::H265
             || codec == rtflow_media::Codec::Vp8
@@ -827,7 +907,25 @@ async fn spawn_play_task(
                     ) {
                         continue;
                     }
-                    for p in packets {
+                    // 估计帧间隔（只接受 5~200 ms 的差值，异常值忽略）
+                    if let Some(prev) = last_pts {
+                        let d = unit.pts.saturating_sub(prev);
+                        if d >= Duration::from_millis(5) && d <= Duration::from_millis(200) {
+                            frame_interval = d;
+                        }
+                    }
+                    last_pts = Some(unit.pts);
+                    let frame_started = Instant::now();
+                    let n_packets = packets.len().max(1);
+                    for (idx, p) in packets.into_iter().enumerate() {
+                        // 均摊：第 idx 个包应在一帧间隔的 idx/n 处发出。
+                        // 只等「还差多少」，已经落后就不补偿（避免追帧造成新的突发）。
+                        let target = frame_started
+                            + frame_interval.mul_f64(idx as f64 / n_packets as f64);
+                        let now = Instant::now();
+                        if target > now {
+                            tokio::time::sleep(target - now).await;
+                        }
                         last_rtp_timestamp = p.header.timestamp;
                         packet_count = packet_count.saturating_add(1);
                         octet_count = octet_count.saturating_add(p.payload.len() as u32);
@@ -839,6 +937,14 @@ async fn spawn_play_task(
                                 sequence_number: p.header.sequence,
                                 timestamp: p.header.timestamp,
                                 ssrc: p.header.ssrc,
+                                // playout-delay：告诉浏览器这一帧应当尽快渲染
+                                extension: playout_extension.is_some(),
+                                extension_profile: if playout_extension.is_some() {
+                                    EXTENSION_PROFILE_ONE_BYTE
+                                } else {
+                                    0
+                                },
+                                extensions: playout_extension.clone().into_iter().collect(),
                                 ..Default::default()
                             },
                             payload: p.payload,
@@ -1101,5 +1207,45 @@ mod tests {
         assert_eq!(fmtp_param(fmtp, "profile-level-id"), Some("42c02a"));
         assert_eq!(fmtp_param(fmtp, "packetization-mode"), Some("1"));
         assert_eq!(fmtp_param("x-profile-level-id=1", "profile-level-id"), None);
+    }
+}
+#[cfg(test)]
+mod playout_delay_tests {
+    use super::*;
+
+    const OFFER: &str = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay\r\na=sendrecv\r\n";
+
+    #[test]
+    fn finds_offered_playout_delay_id() {
+        assert_eq!(offer_playout_delay_id(OFFER), Some(5));
+    }
+
+    #[test]
+    fn missing_when_peer_did_not_offer() {
+        let offer = OFFER.replace(
+            "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+            "urn:other",
+        );
+        assert_eq!(offer_playout_delay_id(&offer), None);
+    }
+
+    #[test]
+    fn answer_gets_extmap_once() {
+        let answer = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n";
+        let with = add_playout_delay_extmap(answer, 5);
+        assert!(
+            with.contains("a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay")
+        );
+        // 幂等：重复调用不会插两次
+        let twice = add_playout_delay_extmap(&with, 5);
+        assert_eq!(twice.matches("playout-delay").count(), 1);
+    }
+
+    #[test]
+    fn payload_encodes_min_max_in_10ms_units() {
+        // min=0,max=0 → 全 0
+        assert_eq!(&playout_delay_payload(0, 0)[..], &[0, 0, 0]);
+        // min=100ms(=10) → 高 12 位, max=400ms(=40) → 低 12 位: 0xA028
+        assert_eq!(&playout_delay_payload(100, 400)[..], &[0x00, 0xA0, 0x28]);
     }
 }
