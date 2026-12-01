@@ -198,13 +198,17 @@ pub async fn handle_whep_post(
         if senders.len() >= config.max_tracks {
             break;
         }
-        // **默认不挂音频轨**：WebRTC 的播放延迟由音频抖动缓冲主导 —— G.711 是 60 ms
-        // 一包，Chrome 的 NetEq 至少要留住 2~3 包（实测目标 152 ms），而音视频同步又以
-        // 音频播放时钟为基准，于是视频的 minPlayoutDelay 被一路抬到 185 ms：画面本身
-        // 只需 33 ms 缓冲，全被音频拖住了。摄像头预览以看画面为主，默认只发视频。
-        // 需要声音时设 HI_WHEP_AUDIO=1（或换更小帧长的编码，NetEq 目标会跟着降）。
-        if track.kind == rtflow_media::MediaKind::Audio && std::env::var("HI_WHEP_AUDIO").is_err() {
-            tracing::info!("WHEP: 预览默认不发音频（HI_WHEP_AUDIO=1 可开启）");
+        // 是否发音频**由对端协商决定**：页面不带 audio 转接器，offer 里就没有音频
+        // m-line，下面的 `offered` 判断会自然跳过，不必在这里拦。
+        //
+        // 为什么默认让页面不要声音：WebRTC 的播放延迟由音频抖动缓冲主导 —— G.711 是
+        // 60 ms 一包，Chrome 的 NetEq 至少留 2~3 包（实测目标 152 ms），而音视频同步以
+        // 音频播放时钟为基准，视频的 minPlayoutDelay 就被抬到 185 ms；画面本身只需 33 ms。
+        // 用户勾选网页上的「声音」时才会加音频轨，届时延迟回到那个水平是可接受的取舍。
+        // `HI_WHEP_NO_AUDIO=1` 可强制不发（排查用）。
+        if track.kind == rtflow_media::MediaKind::Audio && std::env::var("HI_WHEP_NO_AUDIO").is_ok()
+        {
+            tracing::debug!("WHEP: HI_WHEP_NO_AUDIO 已设置，跳过音频轨");
             continue;
         }
         let (kind, codec) = match track.kind {
