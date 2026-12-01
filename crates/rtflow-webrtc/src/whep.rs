@@ -275,6 +275,12 @@ pub async fn handle_whep_post(
         // 浏览器的麦克风音频因此能通过 on_track 到达（实测不挂音频轨时收不到上行音频）。
         // 代价是这条连接会同时收服务端音频（音频播放时钟会把视频 playout 抬高），
         // 这是「要看画面又要说话」时的取舍，见 docs/lessons.md。
+        // 对讲模式下**不挂** mount 的音频发送轨：浏览器 offer 里音频是 sendonly，
+        // 按 RFC 3264 answer 必须是 recvonly；若我们仍挂发送轨，answer 会变成 sendonly，
+        // 浏览器直接报「Incompatible receive direction」拒绝整个 answer。
+        if talkback && track.kind == rtflow_media::MediaKind::Audio {
+            continue;
+        }
         let (kind, codec) = match track.kind {
             rtflow_media::MediaKind::Video => (RtpCodecKind::Video, track.codec),
             rtflow_media::MediaKind::Audio
@@ -375,8 +381,16 @@ pub async fn handle_whep_post(
     // 音频转接器，浏览器的麦克风音频因此能通过 on_track 到达。
     // 再加一条 recvonly 音频会造成 answer 里出现两个 audio m-line，实测后果是
     // 「WHEP 协商成功但没有收到视频轨」（视频段与 offer 的对应关系被打乱）。
+    // 视频轨都加完之后再加 recvonly 音频转接器：保证 answer 的 m-line 顺序与 offer
+    // 一致（video 在前、audio 在后），且音频方向是 recvonly（对应浏览器的 sendonly）。
     if talkback {
-        tracing::info!("WHEP: 语音对讲模式（浏览器在发音频，走 on_track 接收）");
+        match pc
+            .add_transceiver_from_kind(RtpCodecKind::Audio, None)
+            .await
+        {
+            Ok(_) => tracing::info!("WHEP: 语音对讲模式（回 recvonly 收浏览器音频）"),
+            Err(e) => tracing::warn!("WHEP: 对讲音频转接器添加失败: {e}"),
+        }
     }
 
     // Answer and wait for ICE gathering so the SDP carries candidates.
