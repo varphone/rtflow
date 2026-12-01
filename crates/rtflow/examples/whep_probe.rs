@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
+use rtc::rtp_transceiver::rtp_sender::{RTCRtpEncodingParameters, RtpCodecKind};
 use rtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 use webrtc::media_stream::track_remote::TrackRemoteEvent;
 use webrtc::peer_connection::{
@@ -135,6 +135,21 @@ async fn main() {
     .await
     .expect("add transceiver");
 
+
+    // 语音对讲：声明一条 sendonly 音频，验证服务端会不会回 recvonly。
+    if std::env::var("WHEP_TALK").is_ok() {
+        let _ = pc
+            .add_transceiver_from_kind(
+                RtpCodecKind::Audio,
+                Some(RTCRtpTransceiverInit {
+                    direction: RTCRtpTransceiverDirection::Sendonly,
+                    streams: vec![],
+                    send_encodings: vec![RTCRtpEncodingParameters::default()],
+                }),
+            )
+            .await;
+        println!("已声明 sendonly 音频（对讲）");
+    }
     let t0 = Instant::now();
     let offer = pc.create_offer(None).await.expect("create offer");
     pc.set_local_description(offer.clone())
@@ -162,7 +177,9 @@ async fn main() {
         for line in offer_sdp.split_inclusive('\n') {
             injected.push_str(line);
             if !done && line.starts_with("m=video") {
-                injected.push_str("a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay");
+                injected.push_str(
+                    "a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+                );
                 injected.push('\n');
                 done = true;
             }
@@ -245,7 +262,12 @@ async fn main() {
                             let v = ((e.payload[0] as u32) << 16
                                 | (e.payload[1] as u32) << 8
                                 | e.payload[2] as u32) as u32;
-                            format!("id={} min={}ms max={}ms", e.id, (v >> 12) * 10, (v & 0xFFF) * 10)
+                            format!(
+                                "id={} min={}ms max={}ms",
+                                e.id,
+                                (v >> 12) * 10,
+                                (v & 0xFFF) * 10
+                            )
                         });
                     println!("扩展 id={ids:?} playout-delay={pd:?}");
                 }

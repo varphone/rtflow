@@ -109,12 +109,18 @@ impl PeerConnectionEventHandler for PcHandler {
             return;
         }
         tracing::info!("WebRTC: 对端音频轨已接入（语音对讲上行）");
-        // PCMA 是静态 PT 8；网页端用 setCodecPreferences 把它排第一。
-        const PCMA_PT: u8 = 8;
+        // **必须用包头里的实际 PT**：浏览器推 Opus 时 PT 是动态协商的（常见 111），
+        // 写死成 PCMA 的 8 会让应用侧走查表解码，解出来是噪声。
+        let mut logged = false;
         loop {
             match track.poll().await {
                 Some(webrtc::media_stream::track_remote::TrackRemoteEvent::OnRtpPacket(packet)) => {
-                    crate::talkback::on_rtp(PCMA_PT, &packet.payload);
+                    let pt = packet.header.payload_type;
+                    if !logged {
+                        tracing::info!("WHEP: 对讲首包 pt={pt} len={}", packet.payload.len());
+                        logged = true;
+                    }
+                    crate::talkback::on_rtp(pt, &packet.payload);
                 }
                 Some(_) => {}
                 None => break,
