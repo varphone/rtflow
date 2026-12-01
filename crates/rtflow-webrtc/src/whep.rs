@@ -198,6 +198,15 @@ pub async fn handle_whep_post(
         if senders.len() >= config.max_tracks {
             break;
         }
+        // **默认不挂音频轨**：WebRTC 的播放延迟由音频抖动缓冲主导 —— G.711 是 60 ms
+        // 一包，Chrome 的 NetEq 至少要留住 2~3 包（实测目标 152 ms），而音视频同步又以
+        // 音频播放时钟为基准，于是视频的 minPlayoutDelay 被一路抬到 185 ms：画面本身
+        // 只需 33 ms 缓冲，全被音频拖住了。摄像头预览以看画面为主，默认只发视频。
+        // 需要声音时设 HI_WHEP_AUDIO=1（或换更小帧长的编码，NetEq 目标会跟着降）。
+        if track.kind == rtflow_media::MediaKind::Audio && std::env::var("HI_WHEP_AUDIO").is_err() {
+            tracing::info!("WHEP: 预览默认不发音频（HI_WHEP_AUDIO=1 可开启）");
+            continue;
+        }
         let (kind, codec) = match track.kind {
             rtflow_media::MediaKind::Video => (RtpCodecKind::Video, track.codec),
             rtflow_media::MediaKind::Audio
