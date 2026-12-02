@@ -1153,7 +1153,12 @@ pub async fn handle_whep_delete(
         {
             return respond_plain(writer, 412, "etag mismatch").await;
         }
-        sessions.remove_session(&id).await;
+        // 客户端用 Location 里的会话 URL 删除时，删不到就是 404（WHEP 语义，
+        // 也让「会话已超时被回收」和「删成功」区分得开；挂载路径上的 DELETE
+        // 没有会话 id，仍按幂等处理返回 200）。
+        if sessions.remove_session(&id).await.is_none() {
+            return respond_plain(writer, 404, "session not found").await;
+        }
     }
     let mut writer = writer;
     writer.write_body(200, "text/plain", b"ok").await?;
