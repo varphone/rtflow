@@ -414,9 +414,15 @@ pub async fn handle_whep_post(
         return Err(Error::Http(format!("WHEP: set_local_description: {e}")));
     }
 
-    tokio::time::timeout(GATHER_TIMEOUT, pc_state.gather_done.notified())
-        .await
-        .ok();
+    // 同 PATCH 路径：先看状态位，避免 gathering 早已完成时白等满超时
+    if !pc_state
+        .gathered
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        tokio::time::timeout(GATHER_TIMEOUT, pc_state.gather_done.notified())
+            .await
+            .ok();
+    }
     let answer_sdp = assemble_answer_sdp(pc_state.clone(), &answer).await;
     // Keep the answer truthful to the bitstream (RFC 6184 allows a different
     // level; the offered profile is kept when the stream uses another one).
@@ -944,6 +950,17 @@ async fn spawn_play_task(
                     if unit.codec != codec {
                         continue;
                     }
+                    // **先判断 ICE 是否连上，再看要不要等关键帧**：反过来的话，
+                    // 建连瞬间到达的那个 IDR 会把 awaiting_key 清掉、然后被 ICE 检查丢掉，
+                    // 浏览器只能从 P 帧开始解（黑屏到下一个 GOP，PLI 还有 500ms 限流）。
+                    // ICE 没连上时对端地址还是 127.0.0.1:65535、SRTP 也没建好，
+                    // 每个包都会打一条 WARN（实测能把日志刷满），所以要挡在前面。
+                    if !matches!(
+                        *pc_state.ice_state.read().await,
+                        RTCIceConnectionState::Connected | RTCIceConnectionState::Completed
+                    ) {
+                        continue;
+                    }
                     if awaiting_key && unit.kind() == rtflow_media::MediaKind::Video {
                         if !unit.is_keyframe {
                             continue;
@@ -957,14 +974,6 @@ async fn spawn_play_task(
                             continue;
                         }
                     };
-                    // **ICE 没连上就不要写 RTP**：对端地址还是 127.0.0.1:65535，
-                    // SRTP 上下文还没建好，底层每个包都会打一条 WARN（实测能把日志刷满）。
-                    if !matches!(
-                        *pc_state.ice_state.read().await,
-                        RTCIceConnectionState::Connected | RTCIceConnectionState::Completed
-                    ) {
-                        continue;
-                    }
                     for p in packets {
                         last_rtp_timestamp = p.header.timestamp;
                         packet_count = packet_count.saturating_add(1);
@@ -1044,8 +1053,25 @@ pub async fn handle_whep_patch(
         };
         (pc, s.pc_state.clone(), s.h264_profile_level_id.clone())
     };
+    // **按 Content-Type 区分**，不能靠"body 里有没有 m="：RFC 8840 的 trickle sdpfrag
+    // 本身就带 m= 段，用嗅探会把合法的候选 PATCH 当成完整 offer 送进重协商（缺 v=/o=），
+    // 客户端只拿到 400。
+    let ctype = req
+        .header("content-type")
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_sdpfrag = ctype.starts_with("application/trickle-ice-sdpfrag");
+    let is_full_sdp = ctype.starts_with("application/sdp");
+    if !is_sdpfrag && !is_full_sdp {
+        return respond_plain(
+            writer,
+            415,
+            "Content-Type must be application/sdp or application/trickle-ice-sdpfrag",
+        )
+        .await;
+    }
     let text = String::from_utf8_lossy(body);
-    if text.contains("\r\nm=") || text.contains("\nm=") {
+    if is_full_sdp {
         let remote = RTCSessionDescription::offer(text.to_string())
             .map_err(|e| Error::Http(format!("WHEP: PATCH invalid offer: {e}")))?;
         if let Err(e) = pc.set_remote_description(remote).await {
@@ -1062,9 +1088,16 @@ pub async fn handle_whep_patch(
             return respond_plain(writer, 500, &format!("set_local_description: {e}")).await;
         }
         if let Some(pc_state) = &pc_state {
-            tokio::time::timeout(GATHER_TIMEOUT, pc_state.gather_done.notified())
-                .await
-                .ok();
+            // 先看状态位：gathering 常常在等待者注册之前就完成（LAN 上毫秒级），
+            // 只等 Notify 会白等满 GATHER_TIMEOUT（3 秒）才回 201。
+            if !pc_state
+                .gathered
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                tokio::time::timeout(GATHER_TIMEOUT, pc_state.gather_done.notified())
+                    .await
+                    .ok();
+            }
         }
         let sdp = match &pc_state {
             Some(pc_state) => {

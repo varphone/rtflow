@@ -31,6 +31,9 @@ pub struct PcState {
     pub candidates: RwLock<Vec<String>>,
     /// Signalled when ICE gathering completes (or the timeout elapses).
     pub gather_done: Notify,
+    /// gathering 是否已完成：Notify 不保存 permit，若完成事件早于等待者注册
+    /// （LAN 上常是毫秒级），只靠 notify_waiters 会让 201 白等满 GATHER_TIMEOUT。
+    pub gathered: std::sync::atomic::AtomicBool,
     /// Signalled when ICE connection reaches the connected state.
     pub connected: Notify,
     /// Signalled when the peer connection closes (or fails).
@@ -83,6 +86,9 @@ impl PeerConnectionEventHandler for PcHandler {
         }
         // The last candidate is signalled with an empty candidate string.
         if event.candidate.address.is_empty() {
+            self.state
+                .gathered
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             self.state.gather_done.notify_waiters();
         }
     }
@@ -90,6 +96,9 @@ impl PeerConnectionEventHandler for PcHandler {
     async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
         tracing::debug!(%state, "WebRTC: ICE gathering state");
         if state == RTCIceGatheringState::Complete {
+            self.state
+                .gathered
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             self.state.gather_done.notify_waiters();
         }
     }
