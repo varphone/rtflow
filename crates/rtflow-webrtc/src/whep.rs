@@ -361,10 +361,9 @@ pub async fn handle_whep_post(
                             typ: "ccm".into(),
                             parameter: "fir".into(),
                         },
-                        RTCPFeedback {
-                            typ: "goog-remb".into(),
-                            parameter: String::new(),
-                        },
+                        // 不再声明 goog-remb：声明了就表示我们处理接收侧码率估计，
+                        // 但实现里 RR/REMB/twcc 全部丢弃、也没有 pacer —— 说谎只会让
+                        // 浏览器的码率自适应以为有人在管。真要做自适应再连同 pacer 一起加。
                     ],
                 },
                 ..Default::default()
