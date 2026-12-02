@@ -95,8 +95,12 @@ pub async fn handle_whep_post(
         return respond_plain(writer, 400, "missing stream path").await;
     }
 
-    let offer = std::str::from_utf8(body)
-        .map_err(|_| Error::Http("WHEP: offer must be UTF-8 SDP".into()))?;
+    // 任何失败都必须回状态码：handler 返回 Err 时 HTTP 层一个字节都不写就断连，
+    // 客户端只看到"空响应"（浏览器报 ERR_EMPTY_RESPONSE），连"是不是 404"都判断不了。
+    let offer = match std::str::from_utf8(body) {
+        Ok(v) => v,
+        Err(_) => return respond_plain(writer, 400, "offer must be UTF-8 SDP").await,
+    };
     if !offer.contains("m=") {
         return respond_plain(writer, 400, "invalid SDP offer").await;
     }
@@ -108,9 +112,10 @@ pub async fn handle_whep_post(
     }
 
     // The mount must exist and offer at least one playable track.
-    let mount = mounts
-        .get_handle(&path)
-        .ok_or_else(|| Error::Http("WHEP: mount not found".into()))?;
+    let Some(mount) = mounts.get_handle(&path) else {
+        // 挂载点不存在 → 404（网页端靠这个状态码回退到抓图预览）
+        return respond_plain(writer, 404, "mount not found").await;
+    };
     // At least one WebRTC-playable track (video, or Opus/G.711/AAC audio)
     // must exist; audio-only mounts are valid (e.g. voice intercom).
     let playable = mount.description().tracks.iter().any(|t| match t.kind {
@@ -374,7 +379,8 @@ pub async fn handle_whep_post(
     }
     if senders.is_empty() {
         let _ = session.write().await.close().await;
-        return respond_plain(writer, 406, "no offered WebRTC codec").await;
+        // 406 在 WHEP 里是保留给 counter-offer 的，这里用 415（不支持的媒体类型）
+        return respond_plain(writer, 415, "no offered WebRTC codec").await;
     }
 
     // 语音对讲**不额外加音频转接器**：mount 的音频轨已经让引擎建出 sendrecv 的
@@ -457,6 +463,7 @@ pub async fn handle_whep_post(
             track.clone(),
             config.mtu,
             *track_id,
+            sessions.clone(),
         )
         .await;
     }
@@ -809,12 +816,20 @@ async fn spawn_play_task(
     track: Arc<TrackLocalStaticRTP>,
     mtu: usize,
     track_id: u8,
+    sessions: Arc<SessionRegistry>,
 ) {
     let cancel = session.read().await.cancel.clone();
     let ssrc_value = ssrc.unwrap_or(0);
 
-    let task_session = session.clone();
+    /* 任务收尾要从注册表摘掉会话：媒体管道结束（mount 消失 / packetizer 失败 / 正常结束）
+     * 之后如果只把 state 置 Closed，Connected 的会话不会被空闲清扫回收（那是给「连不上」
+     * 的会话用的），只能等 12 小时上限 —— 期间照占每挂载 16 个配额，表现为「反复预览几次
+     * 后新观众 503」。 */
+    let task_sessions = sessions.clone();
+    let task_session_id = session.read().await.id.clone();
+    let task_mount_path = mount_path.clone();
     let task = tokio::spawn(async move {
+        async move {
         let mut publisher = None;
         let (mut rx, mut startup) = match mounts.get_handle(&mount_path) {
             Some(mount) => {
@@ -992,13 +1007,14 @@ async fn spawn_play_task(
                 }
             }
         }
-        tracing::debug!("WHEP: play task ended ({mount_path})");
-        // The media pipeline ended: mark the session closed so the idle
-        // sweep reclaims its peer connection and UDP socket.
-        if let Ok(mut s) = task_session.try_write() {
-            s.state = SessionState::Closed;
         }
-        let _ = pc;
+        .await;
+        tracing::debug!("WHEP: play task ended ({task_mount_path})");
+        // 统一收尾：从注册表摘除（内部 cancel + abort + close），释放配额与 UDP 端口。
+        if let Some(s) = task_sessions.remove_session(&task_session_id).await {
+            let _ = s.write().await.close().await;
+        }
+        drop(pc);
     });
     session.write().await.spawn_media_task(task);
 }

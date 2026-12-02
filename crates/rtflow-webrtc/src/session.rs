@@ -242,35 +242,40 @@ impl SessionRegistry {
         session_type: SessionType,
         mount_path: String,
     ) -> Result<Arc<RwLock<WebrtcSession>>> {
-        {
-            let sessions = self.sessions.read().await;
-            if self.max_sessions > 0 && sessions.len() >= self.max_sessions {
-                return Err(rtflow_core::error::Error::Limit(
-                    "WebRTC session limit reached",
-                ));
+        // 计数与插入必须在同一把写锁里：先读锁计数、释放后再写锁插入的话，
+        // 两个并发 POST 会同时通过上限检查，实际超限一倍（每挂载 16 会变成 32）。
+        let mut sessions = self.sessions.write().await;
+        if self.max_sessions > 0 && sessions.len() >= self.max_sessions {
+            return Err(rtflow_core::error::Error::Limit(
+                "WebRTC session limit reached",
+            ));
+        }
+        if self.max_sessions_per_mount > 0 {
+            let mut per_mount = 0usize;
+            for session in sessions.values() {
+                // try_read 拿不到锁的会话算作同挂载（保守判断：宁可早拒，不可超限）
+                let same = match session.try_read() {
+                    Ok(s) => s.mount_path == mount_path,
+                    Err(_) => true,
+                };
+                if same {
+                    per_mount += 1;
+                }
             }
-            if self.max_sessions_per_mount > 0 {
-                let mut per_mount = 0usize;
-                for session in sessions.values() {
-                    if session.read().await.mount_path == mount_path {
-                        per_mount += 1;
-                    }
-                }
-                if per_mount >= self.max_sessions_per_mount {
-                    return Err(rtflow_core::error::Error::Limit(
-                        "WebRTC per-mount session limit reached",
-                    ));
-                }
+            if per_mount >= self.max_sessions_per_mount {
+                return Err(rtflow_core::error::Error::Limit(
+                    "WebRTC per-mount session limit reached",
+                ));
             }
         }
         let id = generate_session_id();
-        let session = WebrtcSession::new(id.clone(), session_type, mount_path);
-
-        let session = Arc::new(RwLock::new(session));
-        self.sessions
-            .write()
-            .await
-            .insert(id.clone(), session.clone());
+        let session = Arc::new(RwLock::new(WebrtcSession::new(
+            id.clone(),
+            session_type,
+            mount_path,
+        )));
+        sessions.insert(id.clone(), session.clone());
+        drop(sessions);
 
         #[cfg(feature = "metrics")]
         if let Some(metrics) = &self.metrics {
