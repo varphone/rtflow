@@ -213,7 +213,12 @@ impl Guard {
         self.admit_media_at(peer, kind, Instant::now())
     }
 
-    fn admit_media_at(&self, peer: IpAddr, kind: MediaKind, now: Instant) -> Result<(), &'static str> {
+    fn admit_media_at(
+        &self,
+        peer: IpAddr,
+        kind: MediaKind,
+        now: Instant,
+    ) -> Result<(), &'static str> {
         if self.config.disabled {
             return Ok(());
         }
@@ -225,7 +230,9 @@ impl Guard {
                 .ttl_tokens
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let elapsed = now.saturating_duration_since(bucket.updated_at).as_secs_f64();
+            let elapsed = now
+                .saturating_duration_since(bucket.updated_at)
+                .as_secs_f64();
             let cap = self.config.accept_rate * 2.0;
             bucket.tokens = (bucket.tokens + elapsed * self.config.accept_rate).min(cap);
             bucket.updated_at = now;
@@ -310,7 +317,11 @@ impl Guard {
         let conns = self.media_conns.lock().map(|v| *v).unwrap_or([0; KINDS]);
         GuardSnapshot {
             egress_bps: bps,
-            limit_bps: if self.config.disabled { 0 } else { self.config.egress_limit_bps },
+            limit_bps: if self.config.disabled {
+                0
+            } else {
+                self.config.egress_limit_bps
+            },
             limited: !self.config.disabled
                 && self.config.egress_limit_bps != 0
                 && bps >= self.config.egress_limit_bps,
@@ -396,7 +407,11 @@ mod tests {
         let bps = guard.egress_bps_at(start + Duration::from_secs(1));
         assert!(bps >= 80 * 1000 * 1000 / 8, "bps={bps}");
         assert!(guard.check_egress().is_err());
-        assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, start + Duration::from_secs(1)).is_err());
+        assert!(
+            guard
+                .admit_media_at(peer(), MediaKind::Rtsp, start + Duration::from_secs(1))
+                .is_err()
+        );
         // 控制面不受码率限制（调用方只会对媒体调 admit_media）。
         assert!(guard.snapshot().limited);
     }
@@ -437,7 +452,9 @@ mod tests {
         assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_err());
         // 常见失败一次即封禁（ban_strikes = 1）。
         assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_err());
-        let err = guard.admit_media_at(peer(), MediaKind::Rtsp, now).unwrap_err();
+        let err = guard
+            .admit_media_at(peer(), MediaKind::Rtsp, now)
+            .unwrap_err();
         assert!(err.contains("封禁"), "err={err}");
         assert!(guard.snapshot().banned_hits > 0);
     }
