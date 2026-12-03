@@ -135,7 +135,6 @@ async fn main() {
     .await
     .expect("add transceiver");
 
-
     // 语音对讲：声明一条 sendonly 音频，验证服务端会不会回 recvonly。
     if std::env::var("WHEP_TALK").is_ok() {
         match pc
@@ -197,7 +196,12 @@ async fn main() {
         std::process::exit(1);
     }
     let answer_sdp = answer.clone();
-    println!("answer: len={} has_audio={} has_recvonly={}", answer.len(), answer.contains("m=audio"), answer.contains("recvonly"));
+    println!(
+        "answer: len={} has_audio={} has_recvonly={}",
+        answer.len(),
+        answer.contains("m=audio"),
+        answer.contains("recvonly")
+    );
     pc.set_remote_description(RTCSessionDescription::answer(answer).unwrap())
         .await
         .expect("set remote");
