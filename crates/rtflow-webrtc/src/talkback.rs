@@ -2,7 +2,7 @@
 //!
 //! 只支持 **PCMA（G.711A）**：网页端用 `setCodecPreferences` 把 PCMA 排在最前，
 //! 这样服务端解码就是一张查表，不必交叉编译 Opus。要支持 Opus 时在这里加一个
-//! 解码分支即可，接口（[\`set_sink\`] + 16 bit 小端 PCM）不用变。
+//! 解码分支即可，接口（[`set_sink`] + 16 bit 小端 PCM）不用变。
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// 应用侧注册的出口：把 PCM（16 bit 小端、单声道 8 kHz）交给 AO 播放。
@@ -80,9 +80,13 @@ mod tests {
         assert!(alaw_to_linear(0xD5).abs() <= 8);
         // 0x55 是 -0
         assert!(alaw_to_linear(0x55).abs() <= 8);
-        // 满幅附近不应溢出
-        let v = alaw_to_linear(0x80);
-        assert!(v >= i16::MIN && v <= i16::MAX);
+        // 满幅码字解出 ±32256：i16 装得下、也不会被 clamp 截断。
+        // （原来的 `v >= i16::MIN && v <= i16::MAX` 对 i16 恒为真，clippy 的
+        //   absurd_extreme_comparisons 抓不到任何回归。）
+        assert_eq!(alaw_to_linear(0xAA), 32_256);
+        assert_eq!(alaw_to_linear(0x2A), -32_256);
+        // 0x80 是分段中点而不是满幅，顺带把解码表锁住。
+        assert_eq!(alaw_to_linear(0x80), 5_504);
     }
 
     #[test]

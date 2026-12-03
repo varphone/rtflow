@@ -267,9 +267,9 @@ async fn main() {
                         .iter()
                         .find(|e| e.payload.len() == 3)
                         .map(|e| {
-                            let v = ((e.payload[0] as u32) << 16
+                            let v = (e.payload[0] as u32) << 16
                                 | (e.payload[1] as u32) << 8
-                                | e.payload[2] as u32) as u32;
+                                | e.payload[2] as u32;
                             format!(
                                 "id={} min={}ms max={}ms",
                                 e.id,

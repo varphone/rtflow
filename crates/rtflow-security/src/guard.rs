@@ -316,11 +316,12 @@ impl Guard {
         if self.config().disabled {
             return;
         }
-        if let Ok(mut peers) = self.peers.lock() {
-            if let Some(state) = peers.get_mut(&peer) {
-                state.conns = state.conns.saturating_sub(1);
-                state.per_kind[kind.index()] = state.per_kind[kind.index()].saturating_sub(1);
-            }
+        // 折叠成 let-chain（clippy::collapsible_if；edition 2024 支持）
+        if let Ok(mut peers) = self.peers.lock()
+            && let Some(state) = peers.get_mut(&peer)
+        {
+            state.conns = state.conns.saturating_sub(1);
+            state.per_kind[kind.index()] = state.per_kind[kind.index()].saturating_sub(1);
         }
         if let Ok(mut conns) = self.media_conns.lock() {
             conns[kind.index()] = conns[kind.index()].saturating_sub(1);
@@ -433,10 +434,12 @@ mod tests {
 
     #[test]
     fn per_ip_concurrency_is_enforced_and_released() {
-        let mut config = GuardConfig::default();
-        config.accept_rate = 1000.0;
-        config.accept_rate_per_ip = 1000.0;
-        config.per_ip_media = 2;
+        let config = GuardConfig {
+            accept_rate: 1000.0,
+            accept_rate_per_ip: 1000.0,
+            per_ip_media: 2,
+            ..Default::default()
+        };
         let guard = Guard::new(config);
         let now = Instant::now();
         assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_ok());
@@ -452,12 +455,14 @@ mod tests {
 
     #[test]
     fn rate_limit_bans_only_media() {
-        let mut config = GuardConfig::default();
-        config.per_ip_media = 64;
-        config.accept_rate = 1000.0;
-        config.accept_rate_per_ip = 2.0;
-        config.ban_strikes = 1;
-        config.ban = Duration::from_secs(30);
+        let config = GuardConfig {
+            per_ip_media: 64,
+            accept_rate: 1000.0,
+            accept_rate_per_ip: 2.0,
+            ban_strikes: 1,
+            ban: Duration::from_secs(30),
+            ..Default::default()
+        };
         let guard = Guard::new(config);
         let now = Instant::now();
         // 突发额度 4：前四次通过。
@@ -476,9 +481,10 @@ mod tests {
 
     #[test]
     fn disabled_guard_admits_everything() {
-        let mut config = GuardConfig::default();
-        config.disabled = true;
-        let guard = Guard::new(config);
+        let guard = Guard::new(GuardConfig {
+            disabled: true,
+            ..Default::default()
+        });
         guard.egress_total.store(u64::MAX / 2, Ordering::Relaxed);
         assert!(guard.check_egress().is_ok());
         assert!(guard.admit_media(peer(), MediaKind::Rtsp).is_ok());

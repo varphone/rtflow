@@ -270,7 +270,7 @@ pub(super) fn validate_response_cseq(response: &Response, cseq: u32) -> Result<(
     // 服务端**在解析请求之前**就拒绝时会回 4xx/5xx 且不带 CSeq（典型是接入防护的
     // 503「单 IP 并发连接已达上限」）。以前这里一律报「CSeq 不匹配」，让人以为是
     // 协议错乱；把状态码与服务端给的 Reason 带出来，现场/日志能直接看出被限流了。
-    if response.headers.get("cseq").is_none() && (400..=599).contains(&response.status) {
+    if !response.headers.contains_key("cseq") && (400..=599).contains(&response.status) {
         let reason = response
             .headers
             .get("reason")
