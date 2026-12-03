@@ -434,8 +434,8 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                                 if ready {
                                     break;
                                 }
-                                let left = deadline
-                                    .saturating_duration_since(tokio::time::Instant::now());
+                                let left =
+                                    deadline.saturating_duration_since(tokio::time::Instant::now());
                                 if left.is_zero() {
                                     break;
                                 }
