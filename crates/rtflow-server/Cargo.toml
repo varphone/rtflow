@@ -56,6 +56,8 @@ rustls.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+# 测试进程启动时注入初始化（放宽进程级接入防护，见 tests/*.rs）
+ctor = "0.1"
 rcgen.workspace = true
 rtflow-testkit.workspace = true
 tempfile = "3"

@@ -192,6 +192,8 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
+# 测试进程启动时注入初始化（放宽进程级接入防护，见 tests/*/main.rs）
+ctor = "0.1"
 base64.workspace = true
 async-trait.workspace = true
 rtc.workspace = true
