@@ -6,7 +6,6 @@
     "crates/rtflow-server/src/api/mod.rs (831 lines)",
     "crates/rtflow-server/src/config/mod.rs (943 lines)",
     "crates/rtflow-server/src/server.rs (921 lines)",
-    "crates/rtflow-webrtc/src/whep.rs (841 lines)",
     "crates/rtflow/tests/protocols/hls.rs (920 lines)"
   ],
   "root_entries": [

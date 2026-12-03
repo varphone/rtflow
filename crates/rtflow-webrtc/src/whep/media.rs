@@ -1,0 +1,294 @@
+//! 媒体发送：RTP 打包、启动缓存裁剪、SR/NACK/PLI 处理（会话播放循环）。
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rtc::peer_connection::state::RTCIceConnectionState;
+use rtc::rtcp::payload_feedbacks::{
+    full_intra_request::FullIntraRequest, picture_loss_indication::PictureLossIndication,
+};
+use rtc::rtp::header::Header as RtpHeader;
+use rtc::rtp::packet::Packet as RtpPacket;
+use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
+use rtc_rtcp::sender_report::SenderReport;
+use rtc_rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack;
+use tokio::sync::RwLock;
+use webrtc::media_stream::track_local::static_rtp::TrackLocalStaticRTP;
+use webrtc::media_stream::track_local::{TrackLocal, TrackLocalEvent};
+use webrtc::peer_connection::PeerConnection;
+
+use crate::session::{SessionRegistry, WebrtcSession};
+use crate::transport::PcState;
+use rtflow_media::Codec;
+use rtflow_mount::MountRegistry;
+use rtflow_rtp::Packetizer;
+
+/// Random 32-bit SSRC for a sent track (RFC 3550: chosen uniformly so
+/// collisions are unlikely in a single session).
+pub(super) fn rand_ssrc() -> u32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos();
+    // SplitMix64-style mixing for a decent spread without a rand dep.
+    let mut z = u64::from(seed).wrapping_add(0x9E3779B97F4A7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    (z ^ (z >> 31)) as u32 & 0x7fff_ffff
+}
+
+fn ntp_now() -> u64 {
+    const NTP_EPOCH_OFFSET: u64 = 2_208_988_800;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let seconds = now.as_secs().saturating_add(NTP_EPOCH_OFFSET);
+    let fraction = (u64::from(now.subsec_nanos()) << 32) / 1_000_000_000;
+    (seconds << 32) | fraction
+}
+
+/// Keep only a short, keyframe-aligned startup window. Replaying a full
+/// cached GOP would add its whole duration to the first displayed frame.
+fn trim_startup(frames: &mut Vec<Arc<rtflow_media::AccessUnit>>, codec: Codec, max: Duration) {
+    let Some(last) = frames.iter().rfind(|frame| frame.codec == codec) else {
+        return;
+    };
+    let cutoff = last.pts.saturating_sub(max);
+    let Some(position) = frames
+        .iter()
+        .position(|frame| frame.codec == codec && frame.is_keyframe && frame.pts >= cutoff)
+    else {
+        frames.clear();
+        return;
+    };
+    frames.drain(..position);
+}
+
+/// The play loop: subscribe to the mount, packetize access units and
+/// write them to the RTP sender. H.264/H.265/VP8/VP9 Annex-B frames are
+/// converted by the shared packetizer; RTP timestamps come from the
+/// access unit's RTP clock (90 kHz video / 48 kHz Opus).
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn spawn_play_task(
+    session: &Arc<RwLock<WebrtcSession>>,
+    pc: Arc<dyn PeerConnection>,
+    // ICE 状态：**没连上之前不要往 track 写 RTP**。写了会触发对端地址还是占位符
+    // （`127.0.0.1:65535`），底层 SRTP 每个包打一条 `local_srtp_context is not set yet`
+    // 的 WARN —— 一个观众就能把日志刷满。
+    pc_state: Arc<PcState>,
+    mounts: Arc<MountRegistry>,
+    mount_path: String,
+    _kind: RtpCodecKind,
+    codec: Codec,
+    payload_type: u8,
+    ssrc: Option<u32>,
+    track: Arc<TrackLocalStaticRTP>,
+    mtu: usize,
+    track_id: u8,
+    sessions: Arc<SessionRegistry>,
+) {
+    let cancel = session.read().await.cancel.clone();
+    let ssrc_value = ssrc.unwrap_or(0);
+
+    /* 任务收尾要从注册表摘掉会话：媒体管道结束（mount 消失 / packetizer 失败 / 正常结束）
+     * 之后如果只把 state 置 Closed，Connected 的会话不会被空闲清扫回收（那是给「连不上」
+     * 的会话用的），只能等 12 小时上限 —— 期间照占每挂载 16 个配额，表现为「反复预览几次
+     * 后新观众 503」。 */
+    let task_sessions = sessions.clone();
+    let task_session_id = session.read().await.id.clone();
+    let task_mount_path = mount_path.clone();
+    let task = tokio::spawn(async move {
+        async move {
+            let mut publisher = None;
+            let (mut rx, mut startup) = match mounts.get_handle(&mount_path) {
+                Some(mount) => {
+                    let (rx, startup) = mount.subscribe_with_startup();
+                    if let Ok(handle) = mount.publisher() {
+                        handle.request_keyframe(track_id);
+                        publisher = Some(handle);
+                    }
+                    (rx, startup)
+                }
+                None => {
+                    tracing::error!("WHEP: mount vanished: {mount_path}");
+                    return;
+                }
+            };
+            let mut packetizer = match Packetizer::new(codec, payload_type, ssrc_value, mtu) {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::error!("WHEP: packetizer init failed: {e}");
+                    return;
+                }
+            };
+            let mut last_keyframe_request = Instant::now();
+            if matches!(
+                codec,
+                rtflow_media::Codec::H264
+                    | rtflow_media::Codec::H265
+                    | rtflow_media::Codec::Vp8
+                    | rtflow_media::Codec::Vp9
+                    | rtflow_media::Codec::Av1
+            ) {
+                // 起播**默认不回放缓存的旧帧**（对齐 C 版）：
+                // 之前回放最近 150 ms 的 startup 帧，客户端会把这 150 ms 当积压播出去，
+                // WebRTC 预览因此比 C 版多约 100 ms 延时。现在默认 0（只请求 IDR 后从当前帧开始），
+                // 需要时用 HI_IPC_WHEP_STARTUP_MS 调回。
+                let startup_ms: u64 = std::env::var("HI_IPC_WHEP_STARTUP_MS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                trim_startup(&mut startup, codec, Duration::from_millis(startup_ms));
+            }
+            let mut startup_iter = startup.into_iter();
+            let mut sent_packets: VecDeque<RtpPacket> = VecDeque::new();
+            let mut last_sr = Instant::now();
+            let mut last_rtp_timestamp = 0u32;
+            let mut packet_count = 0u32;
+            let mut octet_count = 0u32;
+            let mut awaiting_key = codec == rtflow_media::Codec::H264
+                || codec == rtflow_media::Codec::H265
+                || codec == rtflow_media::Codec::Vp8
+                || codec == rtflow_media::Codec::Vp9
+                || codec == rtflow_media::Codec::Av1;
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    event = track.poll() => {
+                        let Some(TrackLocalEvent::OnRtcpPacket(packets)) = event else {
+                            break;
+                        };
+                        for packet in &packets {
+                            if let Some(nack) = packet
+                                .as_any()
+                                .downcast_ref::<TransportLayerNack>()
+                            {
+                                for pair in &nack.nacks {
+                                    for sequence in pair.packet_list() {
+                                        if let Some(rtp) = sent_packets
+                                            .iter()
+                                            .find(|rtp| rtp.header.sequence_number == sequence)
+                                        {
+                                            let _ = track.write_rtp(rtp.clone()).await;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let wants_keyframe = packets.iter().any(|packet| {
+                            packet.as_any().downcast_ref::<PictureLossIndication>().is_some()
+                                || packet.as_any().downcast_ref::<FullIntraRequest>().is_some()
+                        });
+                        if wants_keyframe
+                            && last_keyframe_request.elapsed() >= Duration::from_millis(500)
+                        {
+                            if let Some(publisher) = &publisher {
+                                publisher.request_keyframe(track_id);
+                            }
+                            last_keyframe_request = Instant::now();
+                        }
+                    }
+                    frame = async {
+                        if let Some(unit) = startup_iter.next() {
+                            Ok(unit)
+                        } else {
+                            rx.recv().await
+                        }
+                    } => {
+                        let unit = match frame {
+                            Ok(unit) => unit,
+                            Err(rtflow_mount::FrameRecvError::Lagged(count)) => {
+                                tracing::debug!(count, "WHEP lagged; waiting for a keyframe");
+                                awaiting_key = true;
+                                if let Some(mount) = mounts.get_handle(&mount_path)
+                                    && let Ok(publisher) = mount.publisher()
+                                {
+                                    publisher.request_keyframe(track_id);
+                                }
+                                continue;
+                            }
+                            Err(rtflow_mount::FrameRecvError::Closed) => break,
+                        };
+
+                        if unit.codec != codec {
+                            continue;
+                        }
+                        // **先判断 ICE 是否连上，再看要不要等关键帧**：反过来的话，
+                        // 建连瞬间到达的那个 IDR 会把 awaiting_key 清掉、然后被 ICE 检查丢掉，
+                        // 浏览器只能从 P 帧开始解（黑屏到下一个 GOP，PLI 还有 500ms 限流）。
+                        // ICE 没连上时对端地址还是 127.0.0.1:65535、SRTP 也没建好，
+                        // 每个包都会打一条 WARN（实测能把日志刷满），所以要挡在前面。
+                        if !matches!(
+                            *pc_state.ice_state.read().await,
+                            RTCIceConnectionState::Connected | RTCIceConnectionState::Completed
+                        ) {
+                            continue;
+                        }
+                        if awaiting_key && unit.kind() == rtflow_media::MediaKind::Video {
+                            if !unit.is_keyframe {
+                                continue;
+                            }
+                            awaiting_key = false;
+                        }
+                        let packets = match packetizer.packetize(&unit) {
+                            Ok(pkts) => pkts,
+                            Err(e) => {
+                                tracing::debug!("WHEP: packetize error: {e}");
+                                continue;
+                            }
+                        };
+                        for p in packets {
+                            last_rtp_timestamp = p.header.timestamp;
+                            packet_count = packet_count.saturating_add(1);
+                            octet_count = octet_count.saturating_add(p.payload.len() as u32);
+                            let rtp = RtpPacket {
+                                header: RtpHeader {
+                                    version: 2,
+                                    marker: p.header.marker,
+                                    payload_type: p.header.payload_type,
+                                    sequence_number: p.header.sequence,
+                                    timestamp: p.header.timestamp,
+                                    ssrc: p.header.ssrc,
+                                    ..Default::default()
+                                },
+                                payload: p.payload,
+                            };
+                            sent_packets.push_back(rtp.clone());
+                            if sent_packets.len() > 256 {
+                                sent_packets.pop_front();
+                            }
+                            // 出口码率统计（SRTP 之后真正写出的字节）。
+                            rtflow_security::guard::global()
+                                .note_egress(rtp.payload.len() as u64 + 12);
+                            if track.write_rtp(rtp).await.is_err() {
+                                break;
+                            }
+                        }
+                        if last_sr.elapsed() >= Duration::from_secs(1) {
+                            let sr = SenderReport {
+                                ssrc: ssrc_value,
+                                ntp_time: ntp_now(),
+                                rtp_time: last_rtp_timestamp,
+                                packet_count,
+                                octet_count,
+                                ..Default::default()
+                            };
+                            let _ = track.write_rtcp(vec![Box::new(sr)]).await;
+                            last_sr = Instant::now();
+                        }
+                    }
+                }
+            }
+        }
+        .await;
+        tracing::debug!("WHEP: play task ended ({task_mount_path})");
+        // 统一收尾：从注册表摘除（内部 cancel + abort + close），释放配额与 UDP 端口。
+        if let Some(s) = task_sessions.remove_session(&task_session_id).await {
+            let _ = s.write().await.close().await;
+        }
+        drop(pc);
+    });
+    session.write().await.spawn_media_task(task);
+}
