@@ -29,7 +29,27 @@ fn gst_depay(codec: Codec) -> &'static str {
     }
 }
 
+/// 夹具检查：ffmpeg / gst-launch 任一不可用就跳过（用例在 media job 里显式跑）。
+fn tools_ready(codec: Codec) -> bool {
+    if !rtflow_testkit::fixture_available("ffmpeg", &["-hide_banner", "-encoders"], "ffmpeg") {
+        return false;
+    }
+    if !rtflow_testkit::fixture_available("gst-launch-1.0", &["--version"], "gst-launch-1.0") {
+        return false;
+    }
+    // 解码链里每个 element 都要有（缺 plugin 时 gst-launch 会直接失败）。
+    for element in gst_depay(codec).split(" ! ") {
+        if !rtflow_testkit::fixture_available("gst-inspect-1.0", &[element], element) {
+            return false;
+        }
+    }
+    true
+}
+
 async fn run(codec: Codec) {
+    if !tools_ready(codec) {
+        return;
+    }
     let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();

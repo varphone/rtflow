@@ -7,15 +7,26 @@ use rtflow_testkit::{description, wait_until, within};
 use std::{collections::HashSet, process::Stdio, sync::Arc, time::Duration};
 use tokio::process::{Child, Command};
 
-fn require_ffmpeg() {
+/// 夹具检查：没有 ffmpeg / libx264 / aac 就**跳过**这个用例（而不是断言失败）。
+fn ffmpeg_ready() -> bool {
+    if !rtflow_testkit::fixture_available("ffmpeg", &["-hide_banner", "-encoders"], "ffmpeg") {
+        return false;
+    }
     let output = std::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-encoders"])
         .output()
-        .expect("FFmpeg is required for this test");
-    assert!(output.status.success(), "FFmpeg could not list encoders");
+        .ok();
+    let Some(output) = output else {
+        return rtflow_testkit::skip("拿不到 ffmpeg 编码器列表");
+    };
     let encoders = String::from_utf8_lossy(&output.stdout);
-    assert!(encoders.contains("libx264"), "FFmpeg libx264 is required");
-    assert!(encoders.contains("aac"), "FFmpeg AAC encoder is required");
+    for encoder in ["libx264", "aac"] {
+        if !encoders.contains(encoder) {
+            eprintln!("SKIP: 缺少夹具 ffmpeg 编码器 {encoder}");
+            return false;
+        }
+    }
+    true
 }
 
 fn spawn_ffmpeg(location: &str, transport: &str) -> Child {
@@ -77,7 +88,9 @@ fn spawn_ffmpeg(location: &str, transport: &str) -> Child {
 }
 
 async fn run_publish(transport: &str) {
-    require_ffmpeg();
+    if !ffmpeg_ready() {
+        return;
+    }
     let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();

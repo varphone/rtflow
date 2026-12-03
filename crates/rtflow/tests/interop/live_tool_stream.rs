@@ -3,20 +3,17 @@ use rtflow_testkit::{description, wait_until};
 use std::{process::Stdio, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command};
 
-fn require_command(command: &str, args: &[&str]) {
-    let status = std::process::Command::new(command)
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap_or_else(|error| panic!("{command} is required: {error}"));
-    assert!(status.success(), "{command} {:?} failed", args);
+/// 夹具检查：命令不可用时打印 SKIP 并返回 false（调用方 return，用例算跳过）。
+fn command_available(command: &str, args: &[&str]) -> bool {
+    rtflow_testkit::fixture_available(command, args, command)
 }
 
 #[tokio::test]
 #[ignore = "requires FFmpeg encoders and GStreamer RTSP/RTP plugins"]
 async fn ffmpeg_generated_stream_is_forwarded_to_gstreamer() {
-    require_command("ffmpeg", &["-hide_banner", "-encoders"]);
+    if !command_available("ffmpeg", &["-hide_banner", "-encoders"]) {
+        return;
+    }
     for element in [
         "rtspsrc",
         "queue",
@@ -28,7 +25,9 @@ async fn ffmpeg_generated_stream_is_forwarded_to_gstreamer() {
         "avdec_aac",
         "fakesink",
     ] {
-        require_command("gst-inspect-1.0", &[element]);
+        if !command_available("gst-inspect-1.0", &[element]) {
+            return;
+        }
     }
 
     let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
