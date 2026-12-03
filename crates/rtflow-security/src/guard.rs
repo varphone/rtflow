@@ -116,7 +116,9 @@ struct Window {
 
 /// 出口码率 + 媒体准入控制器。线程安全；整个进程共用一个（见 [`global`]）。
 pub struct Guard {
-    config: GuardConfig,
+    // **可在运行期替换**：测试进程里几十个连接并发时，默认「单 IP 8 并发 / 10 次每秒」
+    // 会把正常连接当成攻击（503）。应用热更新策略时也用得上，不必重启。
+    config: std::sync::RwLock<GuardConfig>,
     egress_total: AtomicU64,
     media_conns: Mutex<[u32; KINDS]>,
     window: Mutex<Window>,
@@ -132,7 +134,7 @@ impl Guard {
     pub fn new(config: GuardConfig) -> Self {
         let now = Instant::now();
         Self {
-            config,
+            config: std::sync::RwLock::new(config),
             egress_total: AtomicU64::new(0),
             media_conns: Mutex::new([0; KINDS]),
             window: Mutex::new(Window {
@@ -153,12 +155,23 @@ impl Guard {
     }
 
     pub fn config(&self) -> GuardConfig {
-        self.config
+        *self
+            .config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 运行期替换策略（测试放宽、应用热更新）。已累计的封禁/令牌桶状态保留。
+    pub fn set_config(&self, config: GuardConfig) {
+        *self
+            .config
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
     }
 
     /// 累计出口字节（单调递增）。
     pub fn note_egress(&self, bytes: u64) {
-        if bytes == 0 || self.config.disabled {
+        if bytes == 0 || self.config().disabled {
             return;
         }
         self.egress_total.fetch_add(bytes, Ordering::Relaxed);
@@ -191,17 +204,19 @@ impl Guard {
 
     /// 出口是否已达阈值（此时应拒绝新的媒体连接）。
     pub fn egress_limited(&self) -> bool {
-        !self.config.disabled
-            && self.config.egress_limit_bps != 0
-            && self.egress_bps() >= self.config.egress_limit_bps
+        !self.config().disabled
+            && self.config().egress_limit_bps != 0
+            && self.egress_bps() >= self.config().egress_limit_bps
     }
 
     /// 只要出口准入（HLS 分片这类不占长连接的请求用）。
     pub fn check_egress(&self) -> Result<(), &'static str> {
-        if self.config.disabled {
+        if self.config().disabled {
             return Ok(());
         }
-        if self.config.egress_limit_bps != 0 && self.egress_bps() >= self.config.egress_limit_bps {
+        if self.config().egress_limit_bps != 0
+            && self.egress_bps() >= self.config().egress_limit_bps
+        {
             self.rejected_egress.fetch_add(1, Ordering::Relaxed);
             return Err("出口码率已满");
         }
@@ -219,7 +234,7 @@ impl Guard {
         kind: MediaKind,
         now: Instant,
     ) -> Result<(), &'static str> {
-        if self.config.disabled {
+        if self.config().disabled {
             return Ok(());
         }
         self.check_egress()?;
@@ -233,8 +248,8 @@ impl Guard {
             let elapsed = now
                 .saturating_duration_since(bucket.updated_at)
                 .as_secs_f64();
-            let cap = self.config.accept_rate * 2.0;
-            bucket.tokens = (bucket.tokens + elapsed * self.config.accept_rate).min(cap);
+            let cap = self.config().accept_rate * 2.0;
+            bucket.tokens = (bucket.tokens + elapsed * self.config().accept_rate).min(cap);
             bucket.updated_at = now;
             if bucket.tokens < 1.0 {
                 self.rejected_rate.fetch_add(1, Ordering::Relaxed);
@@ -251,7 +266,7 @@ impl Guard {
             conns: 0,
             per_kind: [0; KINDS],
             bucket: Bucket {
-                tokens: self.config.accept_rate_per_ip * 2.0,
+                tokens: self.config().accept_rate_per_ip * 2.0,
                 updated_at: now,
             },
             ban_until: None,
@@ -264,7 +279,7 @@ impl Guard {
         }
         state.ban_until = None;
 
-        if state.conns >= self.config.per_ip_media {
+        if state.conns >= self.config().per_ip_media {
             self.rejected_per_ip.fetch_add(1, Ordering::Relaxed);
             return Err("单 IP 并发连接已达上限");
         }
@@ -272,16 +287,16 @@ impl Guard {
         let elapsed = now
             .saturating_duration_since(state.bucket.updated_at)
             .as_secs_f64();
-        let cap = self.config.accept_rate_per_ip * 2.0;
+        let cap = self.config().accept_rate_per_ip * 2.0;
         state.bucket.tokens =
-            (state.bucket.tokens + elapsed * self.config.accept_rate_per_ip).min(cap);
+            (state.bucket.tokens + elapsed * self.config().accept_rate_per_ip).min(cap);
         state.bucket.updated_at = now;
         if state.bucket.tokens < 1.0 {
             state.strikes = state.strikes.saturating_add(1);
-            if self.config.ban_strikes != 0 && state.strikes >= self.config.ban_strikes {
+            if self.config().ban_strikes != 0 && state.strikes >= self.config().ban_strikes {
                 state.strikes = 0;
-                if self.config.ban != Duration::ZERO {
-                    state.ban_until = Some(now + self.config.ban);
+                if self.config().ban != Duration::ZERO {
+                    state.ban_until = Some(now + self.config().ban);
                 }
             }
             self.rejected_rate.fetch_add(1, Ordering::Relaxed);
@@ -298,7 +313,7 @@ impl Guard {
 
     /// 释放一个媒体名额（与 `admit_media` 配对）。
     pub fn release_media(&self, peer: IpAddr, kind: MediaKind) {
-        if self.config.disabled {
+        if self.config().disabled {
             return;
         }
         if let Ok(mut peers) = self.peers.lock() {
@@ -317,14 +332,14 @@ impl Guard {
         let conns = self.media_conns.lock().map(|v| *v).unwrap_or([0; KINDS]);
         GuardSnapshot {
             egress_bps: bps,
-            limit_bps: if self.config.disabled {
+            limit_bps: if self.config().disabled {
                 0
             } else {
-                self.config.egress_limit_bps
+                self.config().egress_limit_bps
             },
-            limited: !self.config.disabled
-                && self.config.egress_limit_bps != 0
-                && bps >= self.config.egress_limit_bps,
+            limited: !self.config().disabled
+                && self.config().egress_limit_bps != 0
+                && bps >= self.config().egress_limit_bps,
             media_conns: conns,
             rejected_egress: self.rejected_egress.load(Ordering::Relaxed),
             rejected_rate: self.rejected_rate.load(Ordering::Relaxed),
