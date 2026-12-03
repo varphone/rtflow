@@ -233,6 +233,8 @@ mod tests {
         HttpRequest {
             method: Method::Get,
             path: "/live/stream.m3u8".into(),
+            // 单测没有真实连接：peer 由服务端 accept 时填，这里不影响播放列表逻辑。
+            peer: None,
             query: HashMap::new(),
             headers,
             body: Bytes::new(),
