@@ -27,6 +27,22 @@ python3 scripts/check-tree.py
 > 显式 opt-in，不在默认 `full` 中）。真正的 no-default 验证用 `cargo check --no-default-features --lib`
 > （该目标不构建 dev-dependencies）。
 
+## 测试约定
+
+每个测试二进制（`tests/<域>/main.rs`、`rtflow-server/tests/<名字>.rs`）都要在 crate 根加
+进程初始化，放宽**进程级**接入防护，否则并行用例会被判成 DoS 攻击、出现「单跑绿、整套红」：
+
+```rust
+#[ctor::ctor]
+fn relax_admission_guard_for_tests() {
+    rtflow_testkit::relax_guard_for_tests();
+}
+```
+
+依赖宿主机工具（ffmpeg、GStreamer）的用例必须做到「夹具不可用则跳过」，用
+`rtflow_testkit::fixture_available(..)` / `rtflow_testkit::skip(..)`，不要用 `assert!`
+断言工具存在。详见 [docs/guides/testing.md](docs/guides/testing.md)。
+
 ## 模块布局规则
 
 - 目录结构 = 模块结构，禁止 `#[path]`（ADR-0002）。
