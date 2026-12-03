@@ -19,6 +19,45 @@ use tokio::{
     sync::Mutex,
 };
 
+/// 外部夹具（ffmpeg / gst-launch 等）是否可用：不可用时打印一行 `SKIP` 返回 false，
+/// 调用方直接 `return` 即把用例标记为跳过（Rust 测试没有原生 skip）。
+///
+/// 为什么要这个：这些用例依赖宿主机上的命令行工具，缺工具时应当「明确跳过」而不是
+/// 「断言失败」—— 否则在所有没装 ffmpeg/GStreamer 的机器上整套测试永远是红的，
+/// CI 里真正的回归会被淹没。
+pub fn fixture_available(bin: &str, args: &[&str], what: &str) -> bool {
+    let ok = std::process::Command::new(bin)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("SKIP: 缺少夹具 {what}（{bin} {} 不可用）", args.join(" "));
+    }
+    ok
+}
+
+/// 跳过当前用例（如夹具不可用）：打印原因后返回 true，调用方 `if skip(...) { return; }`。
+pub fn skip(reason: &str) -> bool {
+    eprintln!("SKIP: {reason}");
+    true
+}
+
+/// 放宽**进程级**接入防护（`rtflow::security::guard::global()`）。
+///
+/// 默认策略是「单 IP 8 路媒体并发 + 每 IP 每秒 10 次建连」，那是给现场防 DoS 用的；
+/// 单元/集成测试里几十个客户端都从 127.0.0.1 进来，会被判成攻击并收到
+/// 503「单 IP 并发连接已达上限」—— 用例之间互相干扰，表现为「单跑通过、整套失败」。
+/// 测试进程启动后、建服务器之前调用一次即可（可重复调用）。
+pub fn relax_guard_for_tests() {
+    rtflow::security::guard::global().set_config(rtflow::security::GuardConfig {
+        disabled: true,
+        ..Default::default()
+    });
+}
+
 pub fn description(name: &str, codecs: &[Codec]) -> MediaDescription {
     MediaDescription {
         session_name: Arc::from(name),
