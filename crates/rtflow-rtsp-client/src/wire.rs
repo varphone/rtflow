@@ -264,12 +264,28 @@ pub(super) fn candidate_headers_cseq(response: &Response) -> Option<u32> {
 }
 
 pub(super) fn validate_response_cseq(response: &Response, cseq: u32) -> Result<()> {
-    if response.headers.get("cseq").map(String::as_str) != Some(cseq.to_string().as_str()) {
-        return Err(Error::Rtsp(
-            "RTSP response CSeq does not match request".into(),
-        ));
+    if response.headers.get("cseq").map(String::as_str) == Some(cseq.to_string().as_str()) {
+        return Ok(());
     }
-    Ok(())
+    // 服务端**在解析请求之前**就拒绝时会回 4xx/5xx 且不带 CSeq（典型是接入防护的
+    // 503「单 IP 并发连接已达上限」）。以前这里一律报「CSeq 不匹配」，让人以为是
+    // 协议错乱；把状态码与服务端给的 Reason 带出来，现场/日志能直接看出被限流了。
+    if response.headers.get("cseq").is_none() && (400..=599).contains(&response.status) {
+        let reason = response
+            .headers
+            .get("reason")
+            .map(String::as_str)
+            .unwrap_or("");
+        return Err(Error::Rtsp(if reason.is_empty() {
+            format!("服务端以 {} 拒绝连接", response.status)
+        } else {
+            format!("服务端以 {} 拒绝连接：{reason}", response.status)
+        }));
+    }
+    Err(Error::Rtsp(format!(
+        "RTSP 响应的 CSeq 与请求不一致（期望 {cseq}，收到 {:?}）",
+        response.headers.get("cseq")
+    )))
 }
 
 #[allow(clippy::too_many_arguments)]
