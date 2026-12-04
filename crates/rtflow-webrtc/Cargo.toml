@@ -25,7 +25,6 @@ bytes.workspace = true
 rtc.workspace = true
 rtc-rtcp = "0.21"
 serde.workspace = true
-serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
