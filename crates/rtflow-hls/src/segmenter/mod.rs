@@ -20,6 +20,18 @@ use self::util::{annex_b_to_length_prefixed, codec_config_from_annex_b, codec_co
 /// Hard safety bound for a segment whose timestamps never advance.
 const MAX_SAMPLES_PER_SEGMENT: usize = 10_000;
 
+/// Un-cut hold bounds for the live segmenters. A stream whose encoder never
+/// produces the sync sample a segment must open on is refused (the error is
+/// logged and the mount stops producing) instead of buffering without limit;
+/// 7200 samples is 4 minutes at 30 fps, 32 MiB bounds the coded bytes.
+pub(crate) fn pending_limits() -> transmux::segmenter::PendingLimits {
+    transmux::segmenter::PendingLimits {
+        max_samples: std::num::NonZeroUsize::new(7_200).expect("non-zero pending sample bound"),
+        max_bytes: std::num::NonZeroUsize::new(32 * 1024 * 1024)
+            .expect("non-zero pending byte bound"),
+    }
+}
+
 /// Configuration for the fMP4 segmenter.
 #[derive(Clone, Debug)]
 pub struct SegmenterConfig {

@@ -4,10 +4,13 @@
 //! per-track as required by DASH-IF low-latency IOP. A segment URL is served
 //! with HTTP chunked transfer: chunks already produced are written immediately
 //! and the response stays open until the segment completes.
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::Stage;
 use bytes::Bytes;
 use rtflow_hls::segmenter::track_spec;
 use rtflow_http::{Handler, HttpRequest, ResponseWriter};
 use rtflow_media::{AccessUnit, Codec, MediaKind, TrackDescription};
+use std::num::NonZeroUsize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
@@ -15,7 +18,8 @@ use std::{
 };
 use tokio::io::AsyncWrite;
 use tokio::sync::Notify;
-use transmux::{Chunk, LlSegmenter, Sample, TrackId};
+use transmux::mux_stage::MuxOutput;
+use transmux::{LlSegmenter, Sample};
 
 #[derive(Clone, Debug)]
 pub struct LlDashConfig {
@@ -51,6 +55,8 @@ struct LlTrackState {
     init: Bytes,
     segments: Mutex<BTreeMap<u64, Vec<Bytes>>>,
     complete: Mutex<BTreeSet<u64>>,
+    /// Next 1-based segment number (the MPD's `startNumber`).
+    next_segment: Mutex<u64>,
     retain_segments: u64,
     notify: Notify,
 }
@@ -96,9 +102,13 @@ pub fn create_ll_dash_handlers(
         let chunk_samples = chunk_samples(track, config.chunk_duration);
         let Ok(segmenter) = LlSegmenter::new(
             vec![spec],
-            broadcast_common::timescale!(90_000),
+            broadcast_core::timescale!(90_000),
             config.segment_duration,
             chunk_samples,
+            transmux::segment_log::LogCapacity::Window(
+                NonZeroUsize::new(2).expect("non-zero log window"),
+            ),
+            pending_limits(),
         ) else {
             continue;
         };
@@ -110,6 +120,7 @@ pub fn create_ll_dash_handlers(
             init: Bytes::from(init),
             segments: Mutex::new(BTreeMap::new()),
             complete: Mutex::new(BTreeSet::new()),
+            next_segment: Mutex::new(1),
             retain_segments: (config.time_shift.as_secs_f64()
                 / config.segment_duration.as_secs_f64().max(0.001))
             .ceil()
@@ -171,7 +182,7 @@ pub fn create_ll_dash_handlers(
                 {
                     continue;
                 }
-                let chunks = plans[index].1.take_ready();
+                let chunks = drain_chunks(&mut plans[index].1);
                 if !chunks.is_empty() {
                     task_state.mark_start();
                 }
@@ -180,7 +191,7 @@ pub fn create_ll_dash_handlers(
         }
         for (track, segmenter) in &mut plans {
             let _ = segmenter.flush();
-            store_chunks(track, segmenter.take_ready());
+            store_chunks(track, drain_chunks(segmenter));
             track
                 .complete
                 .lock()
@@ -289,7 +300,54 @@ fn to_sample(unit: &AccessUnit, track: &TrackDescription) -> Option<Sample> {
     sample.ok()
 }
 
-fn store_chunks(track: &LlTrackState, chunks: Vec<Chunk>) {
+/// Un-cut hold bounds for the LL-DASH segmenter (see the HLS segmenter's
+/// identical bound): a stream that never produces a sync sample is refused
+/// instead of buffering without limit.
+fn pending_limits() -> transmux::segmenter::PendingLimits {
+    transmux::segmenter::PendingLimits {
+        max_samples: NonZeroUsize::new(7_200).expect("non-zero pending sample bound"),
+        max_bytes: NonZeroUsize::new(32 * 1024 * 1024).expect("non-zero pending byte bound"),
+    }
+}
+
+/// Drain the segmenter's finished chunks. Each chunk is a CMAF fragment
+/// (`MuxOutput::Bytes`); a chunk that opens a segment starts with a `styp`
+/// (segment type) box, which is how the per-segment HTTP response is split.
+fn drain_chunks(segmenter: &mut LlSegmenter) -> Vec<Bytes> {
+    let mut out = Vec::new();
+    while let Some(output) = segmenter.poll() {
+        if let MuxOutput::Bytes(bytes) = output {
+            out.push(bytes);
+        }
+    }
+    out
+}
+
+fn chunk_starts_segment(bytes: &Bytes) -> bool {
+    bytes.len() >= 8 && &bytes[4..8] == b"styp"
+}
+
+/// Segment number for each chunk of a batch. `current` is the segment being
+/// written and `open` whether it already holds chunks; a chunk that starts
+/// with `styp` opens the next segment, completing the previous one.
+fn next_segments(current: u64, open: bool, chunks: &[Bytes]) -> Vec<u64> {
+    let mut segment = current;
+    let mut open = open;
+    let mut out = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let starts = chunk_starts_segment(chunk);
+        if starts && open {
+            segment += 1;
+        }
+        if starts {
+            open = true;
+        }
+        out.push(segment);
+    }
+    out
+}
+
+fn store_chunks(track: &LlTrackState, chunks: Vec<Bytes>) {
     if chunks.is_empty() {
         return;
     }
@@ -301,21 +359,20 @@ fn store_chunks(track: &LlTrackState, chunks: Vec<Chunk>) {
         .complete
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for chunk in chunks {
-        if chunk.is_segment_start {
-            for number in segments
-                .keys()
-                .copied()
-                .filter(|number| *number < chunk.segment_number)
-            {
-                complete.insert(number);
-            }
+    let mut next = track
+        .next_segment
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut current = *next;
+    let numbers = next_segments(current, segments.contains_key(&current), &chunks);
+    for (number, chunk) in numbers.into_iter().zip(chunks) {
+        if number != current {
+            complete.insert(current);
+            current = number;
         }
-        segments
-            .entry(chunk.segment_number)
-            .or_default()
-            .push(Bytes::from(chunk.data));
+        segments.entry(number).or_default().push(chunk);
     }
+    *next = current;
     if let Some(last) = segments.keys().next_back().copied() {
         let cutoff = last.saturating_sub(track.retain_segments);
         segments.retain(|number, _| *number > cutoff);
@@ -325,7 +382,6 @@ fn store_chunks(track: &LlTrackState, chunks: Vec<Chunk>) {
     drop(complete);
     track.notify.notify_waiters();
 }
-
 fn parse_track<'a>(
     file: &str,
     tracks: &'a [Arc<LlTrackState>],
@@ -541,4 +597,37 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(box_type: &[u8; 4]) -> Bytes {
+        let mut bytes = vec![0u8, 0, 0, 16];
+        bytes.extend_from_slice(box_type);
+        bytes.extend_from_slice(&[0u8; 8]);
+        Bytes::from(bytes)
+    }
+
+    #[test]
+    fn styp_opens_a_new_segment_only_once_one_is_open() {
+        let chunks = [
+            chunk(b"styp"),
+            chunk(b"moof"),
+            chunk(b"styp"),
+            chunk(b"moof"),
+        ];
+        // First batch: nothing is open yet, the opening chunk belongs to 1.
+        assert_eq!(next_segments(1, false, &chunks[..2]), vec![1, 1]);
+        // Later batch: the previous segment was open, so `styp` starts 2.
+        assert_eq!(next_segments(1, true, &chunks[2..]), vec![2, 2]);
+    }
+
+    #[test]
+    fn chunk_starts_segment_requires_a_styp_at_the_head() {
+        assert!(chunk_starts_segment(&chunk(b"styp")));
+        assert!(!chunk_starts_segment(&chunk(b"moof")));
+        assert!(!chunk_starts_segment(&Bytes::from_static(b"short")));
+    }
 }

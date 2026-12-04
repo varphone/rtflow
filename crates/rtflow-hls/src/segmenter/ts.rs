@@ -7,18 +7,32 @@
 //! its IR (`TrackSpec` + `Sample`) and expose the result as an HLS `Segment`.
 
 use super::sps::{h264_dimensions_from_avcc, h265_dimensions_from_hvcc};
-use super::{Segment, SegmentFormat, SegmenterConfig};
-use broadcast_common::timescale::Timescale;
+use super::{Segment, SegmentFormat, SegmenterConfig, pending_limits};
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::timescale::Timescale;
 use bytes::Bytes;
-use rtflow_media::{Codec, MediaDescription, MediaKind};
-use std::time::Duration;
-use transmux::avc_config::AVCConfigurationBox;
-use transmux::hevc_config::HEVCConfigurationBox;
-use transmux::mp4esds::{
+use isobmff::avc_config::AVCConfigurationBox;
+use isobmff::hevc_config::HEVCConfigurationBox;
+use isobmff::mp4esds::{
     DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
 };
+use rtflow_media::{Codec, MediaDescription, MediaKind};
+use std::time::Duration;
+use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::ts_hls::StreamingTsHlsSegmenter;
-use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
+use transmux::ts_hls::TsHlsTimings;
+use transmux::{CodecConfig, Sample, TrackSpec};
+
+/// PCR fill and audio catch-up policy: fill decode-time gaps up to 10 s with
+/// PCR-only packets, and hold a cut at most 1 s for lagging audio (the values
+/// the transmux CLI uses).
+fn timings() -> TsHlsTimings {
+    TsHlsTimings {
+        max_pcr_fill: Duration::from_secs(10),
+        catch_up_hold: Duration::from_secs(1),
+    }
+}
 
 pub(super) struct TsPipeline {
     segmenter: StreamingTsHlsSegmenter,
@@ -197,8 +211,14 @@ impl TsPipeline {
             return None;
         }
         let target_secs = config.segment_duration.as_secs().max(1) as u32;
-        let segmenter =
-            StreamingTsHlsSegmenter::new(specs, target_secs, config.lookback_count.max(3)).ok()?;
+        let segmenter = StreamingTsHlsSegmenter::new(
+            specs,
+            target_secs,
+            config.lookback_count.max(3),
+            pending_limits(),
+            timings(),
+        )
+        .ok()?;
         Some(Self {
             segmenter,
             sequence_offset: 0,
@@ -248,7 +268,11 @@ impl TsPipeline {
         let Ok(sample) = sample else {
             return Vec::new();
         };
-        if let Err(error) = self.segmenter.push(track_id, sample) {
+        let input = MuxInput::Sample {
+            track: track_id,
+            sample,
+        };
+        if let Err(error) = self.segmenter.feed(input, Instant::ZERO) {
             tracing::warn!(?error, "transmux TS-HLS push failed");
         }
         self.drain()
@@ -266,30 +290,35 @@ impl TsPipeline {
     }
 
     fn drain(&mut self) -> Vec<Segment> {
-        self.segmenter
-            .take_ready()
-            .into_iter()
-            .map(|segment| {
-                let duration = segment.duration.max(Duration::from_millis(1));
-                self.timestamp += duration;
-                let discontinuity_sequence = if segment.discontinuous {
-                    self.discontinuity_sequence = self.discontinuity_sequence.saturating_add(1);
-                    Some(self.discontinuity_sequence)
-                } else {
-                    None
-                };
-                Segment {
-                    sequence: segment.sequence + self.sequence_offset,
-                    duration,
-                    init: Bytes::new(),
-                    data: Bytes::from(segment.bytes),
-                    starts_with_keyframe: true,
-                    discontinuity: segment.discontinuous,
-                    discontinuity_sequence,
-                    timestamp: self.timestamp,
-                    format: SegmentFormat::MpegTs,
-                }
-            })
-            .collect()
+        let mut out = Vec::new();
+        while let Some(output) = self.segmenter.poll() {
+            let MuxOutput::Segment(segment) = output else {
+                continue;
+            };
+            let timescale = u64::from(segment.summary.timescale.max(1));
+            let duration = Duration::from_micros(
+                segment.summary.duration.saturating_mul(1_000_000) / timescale,
+            )
+            .max(Duration::from_millis(1));
+            self.timestamp += duration;
+            let discontinuity_sequence = if segment.summary.discontinuous {
+                self.discontinuity_sequence = self.discontinuity_sequence.saturating_add(1);
+                Some(self.discontinuity_sequence)
+            } else {
+                None
+            };
+            out.push(Segment {
+                sequence: segment.summary.sequence + self.sequence_offset,
+                duration,
+                init: Bytes::new(),
+                data: segment.bytes,
+                starts_with_keyframe: segment.summary.independent,
+                discontinuity: segment.summary.discontinuous,
+                discontinuity_sequence,
+                timestamp: self.timestamp,
+                format: SegmentFormat::MpegTs,
+            });
+        }
+        out
     }
 }

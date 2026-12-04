@@ -5,7 +5,8 @@
 //! emit CMAF parts (`#EXT-X-PART`) as they close, plus the completed segments
 //! and a preload hint. Part/segment bytes are served from memory.
 
-use super::segmenter::track_spec;
+use super::segmenter::{pending_limits, track_spec};
+use broadcast_core::ids::TrackId;
 use bytes::Bytes;
 use rtflow_http::Handler;
 use rtflow_media::{Codec, MediaKind};
@@ -14,8 +15,8 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
 };
+use transmux::Sample;
 use transmux::ll_hls::LlHlsSegmenter;
-use transmux::{Sample, TrackId};
 
 #[derive(Clone, Debug)]
 pub struct LlHlsConfig {
@@ -137,9 +138,10 @@ impl LlHlsLiveManager {
         let track_count = specs.len();
         let Ok(mut segmenter) = LlHlsSegmenter::with_part_target(
             specs,
-            broadcast_common::timescale!(90_000),
+            broadcast_core::timescale!(90_000),
             std::time::Duration::from_secs_f64(self.config.segment_duration.max(0.001)),
             std::time::Duration::from_millis(u64::from(self.config.part_target_ms.max(1))),
+            pending_limits(),
         ) else {
             return;
         };

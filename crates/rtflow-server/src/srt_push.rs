@@ -1,6 +1,12 @@
 //! SRT push destinations: mux a mount to MPEG-TS and send it as SRT caller.
 use crate::config::{Config, SrtPush};
-use broadcast_common::Package;
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::{Instant, Stage};
+use isobmff::avc_config::AVCConfigurationBox;
+use isobmff::hevc_config::HEVCConfigurationBox;
+use isobmff::mp4esds::{
+    DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
+};
 use rtflow::{
     AccessUnit, Codec, MediaDescription, MediaKind, MountHandle, MountRegistry,
     media::TrackDescription,
@@ -8,14 +14,8 @@ use rtflow::{
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
-use transmux::{
-    CodecConfig, Media, Sample, StreamingTsMux, Track, TrackId, TrackSpec,
-    avc_config::AVCConfigurationBox,
-    hevc_config::HEVCConfigurationBox,
-    mp4esds::{
-        DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
-    },
-};
+use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::{CodecConfig, Sample, TrackSpec, TsMuxStage};
 
 /// Runtime status of one configured push destination.
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -269,17 +269,20 @@ async fn pump(
 
 /// Minimal MPEG-TS muxer for live mounts (H.264/H.265/AAC).
 struct TsMuxer {
-    mux: StreamingTsMux,
-    specs: Vec<TrackSpec>,
-    /// Media track id → index in `specs`.
-    mapping: HashMap<u8, usize>,
+    mux: TsMuxStage,
+    /// Media track id → transmux track id.
+    mapping: HashMap<u8, TrackId>,
     timescales: HashMap<u8, u32>,
     durations: HashMap<u8, u32>,
 }
 
 impl TsMuxer {
     fn new(description: &MediaDescription) -> Option<Self> {
-        let mut specs = Vec::new();
+        let mut mux = TsMuxStage::new(
+            Some(transmux::DEFAULT_PSI_INTERVAL),
+            4 * 1024 * 1024,
+            Duration::from_secs(10),
+        );
         let mut mapping = HashMap::new();
         let mut timescales = HashMap::new();
         let mut durations = HashMap::new();
@@ -287,7 +290,14 @@ impl TsMuxer {
             let Some(spec) = track_spec(track) else {
                 continue;
             };
-            mapping.insert(track.id, specs.len());
+            let track_id = spec.track_id;
+            if mux
+                .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+                .is_err()
+            {
+                continue;
+            }
+            mapping.insert(track.id, track_id);
             timescales.insert(track.id, track.clock_rate);
             let duration = match track.kind {
                 MediaKind::Video => track
@@ -300,14 +310,12 @@ impl TsMuxer {
                 MediaKind::Audio => 1024,
             };
             durations.insert(track.id, duration.max(1));
-            specs.push(spec);
         }
-        if specs.is_empty() {
+        if mapping.is_empty() {
             return None;
         }
         Some(Self {
-            mux: StreamingTsMux::new(),
-            specs,
+            mux,
             mapping,
             timescales,
             durations,
@@ -315,7 +323,7 @@ impl TsMuxer {
     }
 
     fn push(&mut self, unit: &AccessUnit) -> rtflow::Result<Vec<u8>> {
-        let Some(&index) = self.mapping.get(&unit.track_id) else {
+        let Some(&track_id) = self.mapping.get(&unit.track_id) else {
             return Ok(Vec::new());
         };
         let timescale = u64::from(
@@ -348,20 +356,22 @@ impl TsMuxer {
         let Ok(sample) = sample else {
             return Ok(Vec::new());
         };
-
-        let mut tracks = Vec::with_capacity(self.specs.len());
-        for (track_index, spec) in self.specs.iter().enumerate() {
-            let samples = if track_index == index {
-                vec![sample.clone()]
-            } else {
-                Vec::new()
-            };
-            tracks.push(Track::new(spec.clone(), samples));
-        }
-        let media = Media::new(tracks, broadcast_common::timescale!(90_000));
         self.mux
-            .package(&media)
-            .map_err(|error| rtflow::Error::Media(format!("SRT push mux: {error}")))
+            .feed(
+                MuxInput::Sample {
+                    track: track_id,
+                    sample,
+                },
+                Instant::ZERO,
+            )
+            .map_err(|error| rtflow::Error::Media(format!("SRT push mux: {error}")))?;
+        let mut out = Vec::new();
+        while let Some(item) = self.mux.poll() {
+            if let MuxOutput::Bytes(bytes) = item {
+                out.extend_from_slice(&bytes);
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -430,7 +440,7 @@ fn track_spec(track: &TrackDescription) -> Option<TrackSpec> {
             let avcc = AVCConfigurationBox::parse_body(&config).ok()?;
             Some(TrackSpec::new(
                 TrackId::new(u32::from(track.id) + 1),
-                broadcast_common::timescale::Timescale::try_new(track.clock_rate).ok()?,
+                broadcast_core::timescale::Timescale::try_new(track.clock_rate).ok()?,
                 CodecConfig::Avc {
                     config: avcc,
                     width: track.width.unwrap_or(0) as u16,
@@ -459,7 +469,7 @@ fn track_spec(track: &TrackDescription) -> Option<TrackSpec> {
             let hvcc = HEVCConfigurationBox::parse_body(&config).ok()?;
             Some(TrackSpec::new(
                 TrackId::new(u32::from(track.id) + 1),
-                broadcast_common::timescale::Timescale::try_new(track.clock_rate).ok()?,
+                broadcast_core::timescale::Timescale::try_new(track.clock_rate).ok()?,
                 CodecConfig::Hevc {
                     config: hvcc,
                     width: track.width.unwrap_or(0) as u16,
@@ -469,7 +479,7 @@ fn track_spec(track: &TrackDescription) -> Option<TrackSpec> {
         }
         Codec::Aac => Some(TrackSpec::new(
             TrackId::new(u32::from(track.id) + 1),
-            broadcast_common::timescale::Timescale::try_new(track.clock_rate).ok()?,
+            broadcast_core::timescale::Timescale::try_new(track.clock_rate).ok()?,
             CodecConfig::Aac {
                 esds: aac_esds(track.clock_rate, track.channels.unwrap_or(2) as u16),
                 channel_count: track.channels.unwrap_or(2) as u16,
