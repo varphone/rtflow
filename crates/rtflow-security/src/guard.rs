@@ -327,7 +327,9 @@ impl Guard {
         } else {
             &mut state.bucket
         };
-        let elapsed = now.saturating_duration_since(bucket.updated_at).as_secs_f64();
+        let elapsed = now
+            .saturating_duration_since(bucket.updated_at)
+            .as_secs_f64();
         let cap = rate * 2.0;
         bucket.tokens = (bucket.tokens + elapsed * rate).min(cap);
         bucket.updated_at = now;
@@ -596,7 +598,9 @@ mod tests {
         let ip: IpAddr = "10.5.5.5".parse().expect("ip");
         let mut banned = false;
         for _ in 0..80 {
-            if g.admit_media(ip, MediaKind::Whep).is_err_and(|e| e.contains("封禁")) {
+            if g.admit_media(ip, MediaKind::Whep)
+                .is_err_and(|e| e.contains("封禁"))
+            {
                 banned = true;
                 break;
             }
