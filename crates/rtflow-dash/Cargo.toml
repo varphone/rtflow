@@ -15,13 +15,14 @@ metrics = []
 
 [dependencies]
 rtflow-core.workspace = true
+rtflow-hls.workspace = true
+rtflow-http.workspace = true
 rtflow-media.workspace = true
 rtflow-mount.workspace = true
-rtflow-http.workspace = true
-rtflow-hls.workspace = true
-transmux.workspace = true
+
 broadcast-core.workspace = true
 bytes.workspace = true
-tokio.workspace = true
 tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+transmux.workspace = true

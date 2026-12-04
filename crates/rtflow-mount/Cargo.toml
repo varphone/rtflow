@@ -21,9 +21,10 @@ rtflow-media.workspace = true
 rtflow-rtp.workspace = true
 rtflow-rtsp.workspace = true
 rtflow-security.workspace = true
+
 bytes.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
-tracing.workspace = true
 getrandom.workspace = true
+tokio-util.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 url.workspace = true

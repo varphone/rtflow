@@ -11,10 +11,11 @@ publish = true
 
 [dependencies]
 rtflow-core.workspace = true
+
 bytes.workspace = true
 futures.workspace = true
-tokio.workspace = true
 tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

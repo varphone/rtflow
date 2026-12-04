@@ -10,11 +10,12 @@ readme = false
 publish = true
 
 [dependencies]
-bytes.workspace = true
 rtflow-core.workspace = true
 rtflow-media.workspace = true
 rtflow-runtime.workspace = true
+
+bytes.workspace = true
 futures.workspace = true
-tokio.workspace = true
 tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true

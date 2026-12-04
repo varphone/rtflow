@@ -15,17 +15,18 @@ metrics = []
 
 [dependencies]
 rtflow-core.workspace = true
-rtflow-media.workspace = true
-rtflow-rtp.workspace = true
-rtflow-mount.workspace = true
 rtflow-http.workspace = true
+rtflow-media.workspace = true
+rtflow-mount.workspace = true
+rtflow-rtp.workspace = true
 rtflow-security.workspace = true
+
 async-trait.workspace = true
 bytes.workspace = true
-rtc.workspace = true
 rtc-rtcp = "0.21"
+rtc.workspace = true
 serde.workspace = true
-tokio.workspace = true
 tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 webrtc.workspace = true

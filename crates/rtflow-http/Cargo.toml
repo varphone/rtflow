@@ -18,8 +18,9 @@ tls = ["rtflow-security/tls", "dep:tokio-rustls"]
 rtflow-core.workspace = true
 rtflow-rtsp.workspace = true
 rtflow-security.workspace = true
+
 bytes.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
 tokio-rustls = { workspace = true, optional = true }
+tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true

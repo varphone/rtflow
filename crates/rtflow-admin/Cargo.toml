@@ -11,17 +11,18 @@ publish = true
 
 [dependencies]
 rtflow-core.workspace = true
+rtflow-hls.workspace = true
+rtflow-http.workspace = true
 rtflow-media.workspace = true
 rtflow-mount.workspace = true
-rtflow-http.workspace = true
-rtflow-hls.workspace = true
+
 argon2.workspace = true
 base64.workspace = true
-getrandom.workspace = true
 futures.workspace = true
-subtle.workspace = true
-serde.workspace = true
+getrandom.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+serde.workspace = true
+subtle.workspace = true
 tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true

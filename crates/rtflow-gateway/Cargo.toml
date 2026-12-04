@@ -17,11 +17,12 @@ srt = []
 
 [dependencies]
 rtflow-core.workspace = true
+rtflow-http.workspace = true
 rtflow-media.workspace = true
 rtflow-mount.workspace = true
-rtflow-http.workspace = true
-rtflow-rtsp-server.workspace = true
 rtflow-rtmp.workspace = true
+rtflow-rtsp-server.workspace = true
 rtflow-srt.workspace = true
-tokio.workspace = true
+
 tokio-util.workspace = true
+tokio.workspace = true

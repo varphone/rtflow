@@ -12,4 +12,5 @@ publish = true
 [dependencies]
 rtflow-core.workspace = true
 rtflow-rtsp.workspace = true
+
 bytes.workspace = true

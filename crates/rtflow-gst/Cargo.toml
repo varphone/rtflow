@@ -14,9 +14,10 @@ rtflow-core.workspace = true
 rtflow-media.workspace = true
 rtflow-mount.workspace = true
 rtflow-rtsp-server.workspace = true
-gstreamer.workspace = true
-gstreamer-app.workspace = true
+
 bytes.workspace = true
-tokio.workspace = true
+gstreamer-app.workspace = true
+gstreamer.workspace = true
 tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true
