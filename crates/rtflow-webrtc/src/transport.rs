@@ -114,7 +114,7 @@ impl PeerConnectionEventHandler for PcHandler {
     ) {
         // 没有 kind()：靠 codec/payload type 判断，PCMA 的静态 PT 是 8。
         // 无条件先打一条：证明 on_track 到底有没有被调用（没有它说明引擎没建远端轨）。
-        tracing::info!("WHEP: on_track 被调用");
+        tracing::debug!("WHEP: on_track 被调用");
         if !crate::talkback::has_sink() {
             tracing::debug!("WebRTC: 收到对端音频轨，但没有注册 PCM 出口，丢弃");
             return;
@@ -134,7 +134,7 @@ impl PeerConnectionEventHandler for PcHandler {
                     )) => {
                         let pt = packet.header.payload_type;
                         if !logged {
-                            tracing::info!("WHEP: 对讲首包 pt={pt} len={}", packet.payload.len());
+                            tracing::debug!("WHEP: 对讲首包 pt={pt} len={}", packet.payload.len());
                             logged = true;
                         }
                         crate::talkback::on_rtp(pt, &packet.payload);

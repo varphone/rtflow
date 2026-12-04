@@ -185,7 +185,7 @@ pub async fn handle_whep_post(
             if l.starts_with("m=") {
                 in_audio = l.starts_with("m=audio");
                 if in_audio {
-                    tracing::info!("WHEP offer: {l}");
+                    tracing::debug!("WHEP offer: {l}");
                 }
                 continue;
             }
@@ -195,7 +195,7 @@ pub async fn handle_whep_post(
                     || l.starts_with("a=sendrecv")
                     || l.starts_with("a=inactive"))
             {
-                tracing::info!("WHEP offer: {l}");
+                tracing::debug!("WHEP offer: {l}");
             }
         }
     }
@@ -385,7 +385,7 @@ pub async fn handle_whep_post(
             || l.starts_with("a=sendrecv")
             || l.starts_with("a=inactive")
         {
-            tracing::info!("WHEP answer: {l}");
+            tracing::debug!("WHEP answer: {l}");
         }
     }
     // playout-delay：摄像头预览要求低延迟，`min=max=0` 让浏览器「收到就播」，
