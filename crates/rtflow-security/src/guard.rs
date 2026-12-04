@@ -58,6 +58,13 @@ pub struct GuardConfig {
     pub accept_rate: f64,
     /// 单 IP 媒体建连速率（每秒）与突发（2 倍）。
     pub accept_rate_per_ip: f64,
+    /// 单 IP WHEP 建连速率（每秒）。WHEP 是「一次 POST 建一个会话」，浏览器刷新/
+    /// 多标签页会瞬间连开几条，与 RTSP 长连接共用 10/s 必然误伤（实测两块浏览器就触发封禁）。
+    pub whep_rate_per_ip: f64,
+    /// 单 IP WHEP 并发会话上限。
+    pub whep_per_ip_max: u32,
+    /// 只有「窗口内累计超限多少次」才封禁（单次超限只拒这一条）。
+    pub ban_window: Duration,
     /// 连续超速多少次触发封禁。
     pub ban_strikes: u32,
     /// 封禁时长。
@@ -74,7 +81,10 @@ impl Default for GuardConfig {
             per_ip_media: 8,
             accept_rate: 60.0,
             accept_rate_per_ip: 10.0,
-            ban_strikes: 5,
+            whep_rate_per_ip: 20.0,
+            whep_per_ip_max: 16,
+            ban_strikes: 20,
+            ban_window: Duration::from_secs(10),
             ban: Duration::from_secs(30),
             disabled: false,
         }
@@ -104,8 +114,12 @@ struct IpState {
     conns: u32,
     per_kind: [u32; KINDS],
     bucket: Bucket,
+    /// WHEP 独立令牌桶（额度更宽）。
+    whep_bucket: Bucket,
     ban_until: Option<Instant>,
     strikes: u32,
+    /// strikes 统计窗口起点。
+    strikes_at: Option<Instant>,
 }
 
 struct Window {
@@ -269,32 +283,65 @@ impl Guard {
                 tokens: self.config().accept_rate_per_ip * 2.0,
                 updated_at: now,
             },
+            whep_bucket: Bucket {
+                tokens: self.config().whep_rate_per_ip * 2.0,
+                updated_at: now,
+            },
             ban_until: None,
             strikes: 0,
+            strikes_at: None,
         });
 
         if state.ban_until.is_some_and(|until| until > now) {
             self.banned_hits.fetch_add(1, Ordering::Relaxed);
             return Err("来源被临时封禁");
         }
-        state.ban_until = None;
+        // 封禁刚到期：令牌加满、strikes 清零。否则封禁期间攒下的重试会在解封瞬间
+        // 把额度打空、立刻再判「建连过快」——「关掉浏览器等几分钟再开还是 503」就是它。
+        if state.ban_until.take().is_some() {
+            state.strikes = 0;
+            state.strikes_at = None;
+            state.bucket.tokens = self.config().accept_rate_per_ip * 2.0;
+            state.bucket.updated_at = now;
+            state.whep_bucket.tokens = self.config().whep_rate_per_ip * 2.0;
+            state.whep_bucket.updated_at = now;
+        }
 
-        if state.conns >= self.config().per_ip_media {
+        let cap_ip = if kind == MediaKind::Whep {
+            self.config().whep_per_ip_max
+        } else {
+            self.config().per_ip_media
+        };
+        if state.conns >= cap_ip {
             self.rejected_per_ip.fetch_add(1, Ordering::Relaxed);
             return Err("单 IP 并发连接已达上限");
         }
 
-        let elapsed = now
-            .saturating_duration_since(state.bucket.updated_at)
-            .as_secs_f64();
-        let cap = self.config().accept_rate_per_ip * 2.0;
-        state.bucket.tokens =
-            (state.bucket.tokens + elapsed * self.config().accept_rate_per_ip).min(cap);
-        state.bucket.updated_at = now;
-        if state.bucket.tokens < 1.0 {
+        let rate = if kind == MediaKind::Whep {
+            self.config().whep_rate_per_ip
+        } else {
+            self.config().accept_rate_per_ip
+        };
+        let bucket = if kind == MediaKind::Whep {
+            &mut state.whep_bucket
+        } else {
+            &mut state.bucket
+        };
+        let elapsed = now.saturating_duration_since(bucket.updated_at).as_secs_f64();
+        let cap = rate * 2.0;
+        bucket.tokens = (bucket.tokens + elapsed * rate).min(cap);
+        bucket.updated_at = now;
+        if bucket.tokens < 1.0 {
+            // 窗口化计数：只有「同一来源在 ban_window 内反复超限」才封禁。
+            let window_start = state.strikes_at.get_or_insert(now);
+            if now.saturating_duration_since(*window_start) > self.config().ban_window {
+                state.strikes = 0;
+                state.strikes_at = Some(now);
+            }
             state.strikes = state.strikes.saturating_add(1);
             if self.config().ban_strikes != 0 && state.strikes >= self.config().ban_strikes {
                 state.strikes = 0;
+                state.strikes_at = None;
                 if self.config().ban != Duration::ZERO {
                     state.ban_until = Some(now + self.config().ban);
                 }
@@ -302,7 +349,9 @@ impl Guard {
             self.rejected_rate.fetch_add(1, Ordering::Relaxed);
             return Err("单 IP 建连速率超限");
         }
-        state.bucket.tokens -= 1.0;
+        bucket.tokens -= 1.0;
+        state.strikes = 0;
+        state.strikes_at = None;
         state.conns += 1;
         state.per_kind[kind.index()] += 1;
         if let Ok(mut conns) = self.media_conns.lock() {
@@ -381,6 +430,18 @@ impl GuardConfig {
         }
         if let Some(value) = env_u64("RTFLOW_ACCEPT_RATE_PER_IP") {
             cfg.accept_rate_per_ip = value as f64;
+        }
+        if let Some(value) = env_u64("RTFLOW_WHEP_RATE_PER_IP") {
+            cfg.whep_rate_per_ip = value as f64;
+        }
+        if let Some(value) = env_u64("RTFLOW_WHEP_PER_IP_MAX") {
+            cfg.whep_per_ip_max = value as u32;
+        }
+        if let Some(value) = env_u64("RTFLOW_BAN_WINDOW_MS") {
+            cfg.ban_window = Duration::from_millis(value);
+        }
+        if let Some(value) = env_u64("RTFLOW_BAN_STRIKES") {
+            cfg.ban_strikes = value as u32;
         }
         if let Some(value) = env_u64("RTFLOW_BAN_MS") {
             cfg.ban = Duration::from_millis(value);
@@ -489,5 +550,62 @@ mod tests {
         assert!(guard.check_egress().is_ok());
         assert!(guard.admit_media(peer(), MediaKind::Rtsp).is_ok());
         assert_eq!(guard.snapshot().limit_bps, 0);
+    }
+
+    /// WHEP 有自己更宽的额度：RTSP 压到 2/s 时 WHEP 仍能开 10 个（两三个浏览器标签页）。
+    /// 这是现场「两块浏览器同时看就被封禁」的回归护栏。
+    #[test]
+    fn whep_gets_wider_budget_than_rtsp() {
+        let cfg = GuardConfig {
+            accept_rate_per_ip: 2.0,
+            whep_rate_per_ip: 20.0,
+            egress_limit_bps: 0,
+            ..GuardConfig::default()
+        };
+        let g = Guard::new(cfg);
+        let ip: IpAddr = "10.6.6.6".parse().expect("ip");
+        let mut whep_ok = 0;
+        for _ in 0..10 {
+            if g.admit_media(ip, MediaKind::Whep).is_ok() {
+                whep_ok += 1;
+            }
+        }
+        assert_eq!(whep_ok, 10, "WHEP 不该被 RTSP 的额度卡住");
+        let mut rtsp_denied = 0;
+        for _ in 0..10 {
+            if g.admit_media(ip, MediaKind::Rtsp).is_err() {
+                rtsp_denied += 1;
+            }
+        }
+        assert!(rtsp_denied > 0, "RTSP 的额度仍应生效");
+    }
+
+    /// 持续滥用仍会封禁；封禁到期后第一次重试要能成功（令牌补满）。
+    /// 现场「关掉浏览器等几分钟再开还是 503」就是解封瞬间额度仍是 0 导致的。
+    #[test]
+    fn ban_expiry_refills_budget() {
+        let cfg = GuardConfig {
+            whep_rate_per_ip: 1.0,
+            ban_strikes: 10,
+            ban_window: Duration::from_secs(10),
+            ban: Duration::from_millis(120),
+            egress_limit_bps: 0,
+            ..GuardConfig::default()
+        };
+        let g = Guard::new(cfg);
+        let ip: IpAddr = "10.5.5.5".parse().expect("ip");
+        let mut banned = false;
+        for _ in 0..80 {
+            if g.admit_media(ip, MediaKind::Whep).is_err_and(|e| e.contains("封禁")) {
+                banned = true;
+                break;
+            }
+        }
+        assert!(banned, "持续滥用应触发封禁");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            g.admit_media(ip, MediaKind::Whep).is_ok(),
+            "封禁到期后第一次重试必须放行（令牌要补满）"
+        );
     }
 }
