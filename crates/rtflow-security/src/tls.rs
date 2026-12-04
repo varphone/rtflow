@@ -12,6 +12,9 @@ use std::{io::Cursor, sync::Arc, time::Duration};
 fn ensure_crypto_provider() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
+        // ring is this workspace's TLS backend (no C/cmake toolchain); the
+        // deprecation only names its lack of post-quantum algorithms.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }
