@@ -16,7 +16,7 @@
 | OS | Linux 7.0.0-43-generic x86_64 |
 | workspace | 32 个 crate（30 个可发布；`rtflow-server`、`rtflow-testkit` 为 `publish = false`） |
 | 代码规模 | 396 个 `.rs`；源码 76,692 行，测试 18,136 行 |
-| 版本 | 全部可发布 crate 与内部依赖 0.4.0；`rtflow-testkit` 0.0.0 |
+| 版本 | 全部可发布 crate 与内部依赖 0.4.0；`rtflow-testkit` 也跟随 workspace（0.4.0） |
 
 ## 2. 门禁结果
 
