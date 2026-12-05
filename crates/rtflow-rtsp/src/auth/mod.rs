@@ -87,7 +87,7 @@ mod tests;
 mod verify;
 
 pub use basic::basic_authorization;
-pub use digest::{DigestNonceManager, ManagedDigestAuthenticator};
+pub use digest::{DigestNonceManager, ManagedDigestAuthenticator, NonceStatus};
 pub use verify::{
     DigestStatus, authorization_from_challenge, verify_basic, verify_digest, verify_digest_managed,
     verify_digest_managed_status,

@@ -153,7 +153,7 @@ pub use rtflow_mount::{
 pub use rtflow_multicast as multicast;
 pub use rtflow_rtsp::auth::{
     AccessRole, AuthDecision, Authenticator, Credentials, DigestNonceManager,
-    ManagedDigestAuthenticator,
+    ManagedDigestAuthenticator, NonceStatus,
 };
 pub use rtflow_rtsp::{auth, token_auth, transport};
 #[cfg(feature = "server")]
