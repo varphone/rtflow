@@ -99,7 +99,7 @@ impl LlHlsLiveManager {
         // 与经典 HLS（create_hls_handlers）一致：把 mount 公布的 fmtp 补进轨道描述，
         // 否则 track_spec() 拿不到 sprop-parameter-sets，H.264 轨道会被整条跳过，
         // 切片器起不来（播放列表永远为空）。
-        let mut description = mount.description();
+        let mut description = (*mount.description()).clone();
         let announced_fmtp = mount.announce_fmtp();
         for track in &mut description.tracks {
             if let Some(fmtp) = announced_fmtp.get(&track.id) {

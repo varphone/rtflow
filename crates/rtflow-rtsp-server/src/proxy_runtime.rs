@@ -251,7 +251,7 @@ async fn run_proxy(
                 if let Some(description) = upstream.cached_description.clone() {
                     match RtspClient::connect_with_description(
                         endpoint.url.clone(),
-                        description,
+                        (*description).clone(),
                         options.clone(),
                     )
                     .await

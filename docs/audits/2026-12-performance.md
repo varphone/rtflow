@@ -121,9 +121,9 @@
 ## 5. 下一阶段（按收益/风险排序）
 
 1. **FrameBus 扇出模型（已决策：保持现状）**：多线程测量（`tests/system/fanout_threads.rs`）三次取样波动约 2×，`RwLock` 实测更慢并已回退；扇出由每订阅者一次唤醒 + 调度主导。
-2. **pipeline relay task**：去掉会改变 link `QueueConfig` 背压语义，需 API 决策（0.5）。`Box::pin(process)` 每帧堆分配受 `Arc<dyn Element>` 对象安全限制。
-3. **客户端 RTCP 会话本地化**：`observe_quality` 每包一把 `Mutex<HashMap>`；按单会话约 350 包/s 估算 ~14 µs/s，属小项。
-4. **MetricsRegistry 填充**：`frames_*`/`rtp_*` 相邻共享 cache line；公开字段，改类型属 0.5 breaking。
+2. **pipeline relay task（0.6 已落地）**：去掉每条 link 的独立通道与中继任务，上游直接投递到目标 ingress；`queue.capacity` 改为只抬高目标 ingress 容量，`overflow`/`block_timeout` 仍在上游生效（见 `docs/guides/migration/0.5-to-0.6.md`）。`Box::pin(process)` 每帧堆分配仍受 `Arc<dyn Element>` 对象安全限制，未处理。
+3. **客户端 RTCP 会话本地化**：`observe_quality` 每包一把 `Mutex<HashMap>`；按单会话约 350 包/s 估算 ~14 µs/s，属小项（0.6 计划内，未落地）。
+4. **MetricsRegistry 填充（0.6 已落地）**：原子计数字段改为 `CachePadded<AtomicU64>/<AtomicI64>`，`Deref` 保持 `.load()/.fetch_add()` 调用点不变。
 5. **按账号/密钥维度的认证限流**：当前按 IP 计量，NAT 后的合法用户与攻击者共享配额；如需更细粒度，应在 `AppAuth`/`KeyStore` 内按身份计量（需决定锁与状态上限）。
 6. **VOD 剩余阻塞点**（低频）：`ensure()` 缓存失效时的 `read_dir`/`remove_dir_all`、`cache_valid` 的小文件读取仍在运行时线程上。
 

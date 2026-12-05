@@ -57,6 +57,11 @@ impl PipelineBuilder {
         Ok(self)
     }
 
+    /// Connect two elements.
+    ///
+    /// The queue capacity raises the target ingress queue size (it is never
+    /// smaller than the target input capacity); overflow and block timeout are
+    /// applied by the upstream element when it delivers.
     pub fn link(
         &mut self,
         from: ElementId,
@@ -110,10 +115,23 @@ impl PipelineBuilder {
         let supervisor = TaskSupervisor::new(self.event_sink.clone());
         let cancel = supervisor.cancellation_token();
         let (state_tx, state_rx) = watch::channel(PipelineState::Ready);
+        // Ingress capacity per node: its own input queue, raised by any incoming
+        // link that asks for more room. Links no longer own a channel and a
+        // relay task: the upstream element delivers straight into the target
+        // ingress, applying the link overflow policy there.
+        let mut capacities = self
+            .nodes
+            .iter()
+            .map(|node| node.input.capacity)
+            .collect::<Vec<_>>();
+        for link in &self.links {
+            let slot = &mut capacities[link.to.0];
+            *slot = (*slot).max(link.queue.capacity);
+        }
         let mut inputs = Vec::with_capacity(self.nodes.len());
         let mut receivers = Vec::with_capacity(self.nodes.len());
-        for node in &self.nodes {
-            let (sender, receiver) = mpsc::channel(node.input.capacity);
+        for (node, capacity) in self.nodes.iter().zip(capacities) {
+            let (sender, receiver) = mpsc::channel(capacity);
             inputs.push(IngressPort {
                 sender,
                 queue: node.input,
@@ -128,34 +146,11 @@ impl PipelineBuilder {
             .map(|_| Vec::new())
             .collect::<Vec<_>>();
         for link in &self.links {
-            let (edge_sender, mut edge_receiver) = mpsc::channel(link.queue.capacity);
             outgoing_by_node[link.from.0].push(EdgeRuntime {
-                sender: edge_sender,
+                sender: inputs[link.to.0].sender.clone(),
                 queue: link.queue,
                 dropped: Arc::new(AtomicU64::new(0)),
             });
-            let target = inputs[link.to.0].sender.clone();
-            let edge_cancel = cancel.clone();
-            supervisor.spawn(
-                TaskSpec::new(
-                    format!("pipeline-edge-{}-{}", link.from.0, link.to.0),
-                    Operation::PipelineProcess,
-                ),
-                async move {
-                    loop {
-                        let unit = tokio::select! {
-                            _ = edge_cancel.cancelled() => return Ok(()),
-                            unit = edge_receiver.recv() => match unit {
-                                Some(unit) => unit,
-                                None => return Ok(()),
-                            },
-                        };
-                        if target.send(unit).await.is_err() {
-                            return Ok(());
-                        }
-                    }
-                },
-            );
         }
         for (index, node) in self.nodes.iter().enumerate() {
             let outgoing = std::mem::take(&mut outgoing_by_node[index]);

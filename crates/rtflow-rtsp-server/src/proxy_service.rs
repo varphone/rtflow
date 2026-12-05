@@ -164,7 +164,8 @@ impl ProxyService {
         }
         prepare_upstream(&mut upstream, &self.policy).await?;
         if upstream.cached_description.is_none() {
-            upstream.cached_description = Some(describe_prepared(&upstream).await?);
+            upstream.cached_description =
+                Some(std::sync::Arc::new(describe_prepared(&upstream).await?));
         }
         let status_upstream = upstream.clone();
         let config = MountConfig::Proxy {
@@ -249,6 +250,7 @@ impl ProxyService {
         entries.insert(path.clone(), entry.clone());
         drop(entries);
         if let Some(description) = self.load_cached(&path) {
+            let description = std::sync::Arc::new(description);
             let mut upstream = entry
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -328,7 +330,7 @@ impl ProxyService {
             match described {
                 Ok(description) => {
                     self.store_cached(&path, &description);
-                    upstream.cached_description = Some(description.clone());
+                    upstream.cached_description = Some(std::sync::Arc::new(description.clone()));
                     let existing = {
                         let guard = entry
                             .lock()
@@ -444,14 +446,14 @@ impl ProxyService {
                         continue;
                     };
                     if subscribers == 0
-                        && mount.description() != description
+                        && *mount.description() != description
                         && mount.update_description(description.clone()).is_ok()
                     {
                         entry
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .upstream
-                            .cached_description = Some(description);
+                            .cached_description = Some(std::sync::Arc::new(description));
                         tracing::info!(path = %path, "proxy description refreshed");
                     }
                 }

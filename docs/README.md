@@ -12,6 +12,7 @@
 | [guides/migration/0.2-to-0.3.md](guides/migration/0.2-to-0.3.md) | 0.2 → 0.3 迁移（布局重构、弃用路径、feature 语义） |
 | [guides/migration/0.3-to-0.4.md](guides/migration/0.3-to-0.4.md) | 0.3 → 0.4 迁移（MSRV 1.95、依赖升级、TLS provider、feature 门控） |
 | [guides/migration/0.4-to-0.5.md](guides/migration/0.4-to-0.5.md) | 0.4 → 0.5 迁移（性能与实时性、认证缓存/限流、VOD 指纹缓存、0.6 计划） |
+| [guides/migration/0.5-to-0.6.md](guides/migration/0.5-to-0.6.md) | 0.5 → 0.6 迁移（Arc 化描述、MetricsRegistry 填充、pipeline 去 relay） |
 | [guides/release.md](guides/release.md) | 发布流程：门禁、打包、crates.io 拓扑发布、回滚 |
 | [guides/testing.md](guides/testing.md) | 测试约定：目标布局、进程级接入防护初始化、夹具缺失跳过 |
 | [audits/](audits/README.md) | 代码/功能/可用性/嵌入式资源/实时兼容审计与状态 |

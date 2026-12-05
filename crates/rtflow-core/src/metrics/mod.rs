@@ -20,30 +20,54 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 /// Number of error code variants for the error counter array.
 const ERROR_CODE_COUNT: usize = 12;
 
+/// Cache-line padded wrapper for hot atomics.
+///
+/// A counter updated from every worker thread must not share a cache line with
+/// counters other threads write: each update would invalidate the line for
+/// them (false sharing). `Deref` keeps `counter.load(..)` / `fetch_add(..)`
+/// call sites unchanged.
+#[derive(Debug, Default)]
+#[repr(align(64))]
+pub struct CachePadded<T>(pub T);
+
+impl<T> CachePadded<T> {
+    pub const fn new(value: T) -> Self {
+        Self(value)
+    }
+}
+
+impl<T> std::ops::Deref for CachePadded<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
 /// Metrics registry containing all server-level counters and histograms.
 ///
 /// All fields use atomic types for lock-free access. Recording is designed
 /// to have minimal impact on the hot path.
 pub struct MetricsRegistry {
     // Connection layer
-    pub connections_total: AtomicU64,
-    pub connections_active: AtomicI64,
-    pub connections_rejected: AtomicU64,
+    pub connections_total: CachePadded<AtomicU64>,
+    pub connections_active: CachePadded<AtomicI64>,
+    pub connections_rejected: CachePadded<AtomicU64>,
 
     // Session layer
-    pub sessions_total: AtomicU64,
-    pub sessions_active: AtomicI64,
+    pub sessions_total: CachePadded<AtomicU64>,
+    pub sessions_active: CachePadded<AtomicI64>,
     pub session_duration: Histogram,
 
     // Mount layer
-    pub mounts_active: AtomicI64,
-    pub frames_accepted: AtomicU64,
-    pub frames_dropped: AtomicU64,
+    pub mounts_active: CachePadded<AtomicI64>,
+    pub frames_accepted: CachePadded<AtomicU64>,
+    pub frames_dropped: CachePadded<AtomicU64>,
 
     // RTP layer
-    pub rtp_packets_sent: AtomicU64,
-    pub rtp_octets_sent: AtomicU64,
-    pub rtp_packets_received: AtomicU64,
+    pub rtp_packets_sent: CachePadded<AtomicU64>,
+    pub rtp_octets_sent: CachePadded<AtomicU64>,
+    pub rtp_packets_received: CachePadded<AtomicU64>,
 
     // RTCP quality
     pub rtcp_loss_ratio: Histogram,
@@ -51,97 +75,97 @@ pub struct MetricsRegistry {
     pub rtcp_rtt_ms: Histogram,
 
     // Errors by code
-    pub errors_by_code: [AtomicU64; ERROR_CODE_COUNT],
+    pub errors_by_code: [CachePadded<AtomicU64>; ERROR_CODE_COUNT],
 
     // Proxy
-    pub proxy_reconnects: AtomicU64,
-    pub proxy_failovers: AtomicU64,
+    pub proxy_reconnects: CachePadded<AtomicU64>,
+    pub proxy_failovers: CachePadded<AtomicU64>,
     /// Configured proxy mounts.
-    pub proxy_configured: AtomicI64,
+    pub proxy_configured: CachePadded<AtomicI64>,
     /// Proxy mounts currently streaming.
-    pub proxy_streaming: AtomicI64,
+    pub proxy_streaming: CachePadded<AtomicI64>,
 
     // Client (outbound RTSP play sessions)
-    pub client_sessions_total: AtomicU64,
-    pub client_sessions_active: AtomicI64,
-    pub client_reconnect_attempts: AtomicU64,
-    pub client_keep_alive_failures: AtomicU64,
-    pub client_fallbacks: AtomicU64,
+    pub client_sessions_total: CachePadded<AtomicU64>,
+    pub client_sessions_active: CachePadded<AtomicI64>,
+    pub client_reconnect_attempts: CachePadded<AtomicU64>,
+    pub client_keep_alive_failures: CachePadded<AtomicU64>,
+    pub client_fallbacks: CachePadded<AtomicU64>,
 
     // Protocol-level: RTMP
-    pub rtmp_connections_total: AtomicU64,
-    pub rtmp_publishers_active: AtomicI64,
-    pub rtmp_players_active: AtomicI64,
+    pub rtmp_connections_total: CachePadded<AtomicU64>,
+    pub rtmp_publishers_active: CachePadded<AtomicI64>,
+    pub rtmp_players_active: CachePadded<AtomicI64>,
 
     // Protocol-level: SRT
-    pub srt_connections_total: AtomicU64,
-    pub srt_streams_active: AtomicI64,
+    pub srt_connections_total: CachePadded<AtomicU64>,
+    pub srt_streams_active: CachePadded<AtomicI64>,
     /// Last measured SRT round-trip time, microseconds.
-    pub srt_rtt_us: AtomicU64,
+    pub srt_rtt_us: CachePadded<AtomicU64>,
     /// Packets declared lost by NAK/TSBPD gap detection.
-    pub srt_loss_packets: AtomicU64,
+    pub srt_loss_packets: CachePadded<AtomicU64>,
     /// Packets skipped by TLPKTDROP.
-    pub srt_skipped_packets: AtomicU64,
+    pub srt_skipped_packets: CachePadded<AtomicU64>,
     /// Rejected SRT handshakes (any reason).
-    pub srt_handshake_failures: AtomicU64,
+    pub srt_handshake_failures: CachePadded<AtomicU64>,
 
     // Protocol-level: WebRTC
-    pub webrtc_sessions_total: AtomicU64,
-    pub webrtc_sessions_active: AtomicI64,
+    pub webrtc_sessions_total: CachePadded<AtomicU64>,
+    pub webrtc_sessions_active: CachePadded<AtomicI64>,
 
     // Protocol-level: HTTP
-    pub http_requests_total: AtomicU64,
-    pub hls_segments_served: AtomicU64,
-    pub dash_segments_served: AtomicU64,
-    pub flv_streams_active: AtomicI64,
+    pub http_requests_total: CachePadded<AtomicU64>,
+    pub hls_segments_served: CachePadded<AtomicU64>,
+    pub dash_segments_served: CachePadded<AtomicU64>,
+    pub flv_streams_active: CachePadded<AtomicI64>,
 }
 
 impl MetricsRegistry {
     /// Create a new metrics registry with all counters at zero.
     pub fn new() -> Self {
         Self {
-            connections_total: AtomicU64::new(0),
-            connections_active: AtomicI64::new(0),
-            connections_rejected: AtomicU64::new(0),
-            sessions_total: AtomicU64::new(0),
-            sessions_active: AtomicI64::new(0),
+            connections_total: CachePadded::new(AtomicU64::new(0)),
+            connections_active: CachePadded::new(AtomicI64::new(0)),
+            connections_rejected: CachePadded::new(AtomicU64::new(0)),
+            sessions_total: CachePadded::new(AtomicU64::new(0)),
+            sessions_active: CachePadded::new(AtomicI64::new(0)),
             session_duration: Histogram::latency_ms(),
-            mounts_active: AtomicI64::new(0),
-            frames_accepted: AtomicU64::new(0),
-            frames_dropped: AtomicU64::new(0),
-            rtp_packets_sent: AtomicU64::new(0),
-            rtp_octets_sent: AtomicU64::new(0),
-            rtp_packets_received: AtomicU64::new(0),
+            mounts_active: CachePadded::new(AtomicI64::new(0)),
+            frames_accepted: CachePadded::new(AtomicU64::new(0)),
+            frames_dropped: CachePadded::new(AtomicU64::new(0)),
+            rtp_packets_sent: CachePadded::new(AtomicU64::new(0)),
+            rtp_octets_sent: CachePadded::new(AtomicU64::new(0)),
+            rtp_packets_received: CachePadded::new(AtomicU64::new(0)),
             rtcp_loss_ratio: Histogram::new(&[
                 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0,
             ]),
             rtcp_jitter_ms: Histogram::latency_ms(),
             rtcp_rtt_ms: Histogram::latency_ms(),
-            errors_by_code: std::array::from_fn(|_| AtomicU64::new(0)),
-            proxy_reconnects: AtomicU64::new(0),
-            proxy_failovers: AtomicU64::new(0),
-            proxy_configured: AtomicI64::new(0),
-            proxy_streaming: AtomicI64::new(0),
-            client_sessions_total: AtomicU64::new(0),
-            client_sessions_active: AtomicI64::new(0),
-            client_reconnect_attempts: AtomicU64::new(0),
-            client_keep_alive_failures: AtomicU64::new(0),
-            client_fallbacks: AtomicU64::new(0),
-            rtmp_connections_total: AtomicU64::new(0),
-            rtmp_publishers_active: AtomicI64::new(0),
-            rtmp_players_active: AtomicI64::new(0),
-            srt_connections_total: AtomicU64::new(0),
-            srt_streams_active: AtomicI64::new(0),
-            srt_rtt_us: AtomicU64::new(0),
-            srt_loss_packets: AtomicU64::new(0),
-            srt_skipped_packets: AtomicU64::new(0),
-            srt_handshake_failures: AtomicU64::new(0),
-            webrtc_sessions_total: AtomicU64::new(0),
-            webrtc_sessions_active: AtomicI64::new(0),
-            http_requests_total: AtomicU64::new(0),
-            hls_segments_served: AtomicU64::new(0),
-            dash_segments_served: AtomicU64::new(0),
-            flv_streams_active: AtomicI64::new(0),
+            errors_by_code: std::array::from_fn(|_| CachePadded::new(AtomicU64::new(0))),
+            proxy_reconnects: CachePadded::new(AtomicU64::new(0)),
+            proxy_failovers: CachePadded::new(AtomicU64::new(0)),
+            proxy_configured: CachePadded::new(AtomicI64::new(0)),
+            proxy_streaming: CachePadded::new(AtomicI64::new(0)),
+            client_sessions_total: CachePadded::new(AtomicU64::new(0)),
+            client_sessions_active: CachePadded::new(AtomicI64::new(0)),
+            client_reconnect_attempts: CachePadded::new(AtomicU64::new(0)),
+            client_keep_alive_failures: CachePadded::new(AtomicU64::new(0)),
+            client_fallbacks: CachePadded::new(AtomicU64::new(0)),
+            rtmp_connections_total: CachePadded::new(AtomicU64::new(0)),
+            rtmp_publishers_active: CachePadded::new(AtomicI64::new(0)),
+            rtmp_players_active: CachePadded::new(AtomicI64::new(0)),
+            srt_connections_total: CachePadded::new(AtomicU64::new(0)),
+            srt_streams_active: CachePadded::new(AtomicI64::new(0)),
+            srt_rtt_us: CachePadded::new(AtomicU64::new(0)),
+            srt_loss_packets: CachePadded::new(AtomicU64::new(0)),
+            srt_skipped_packets: CachePadded::new(AtomicU64::new(0)),
+            srt_handshake_failures: CachePadded::new(AtomicU64::new(0)),
+            webrtc_sessions_total: CachePadded::new(AtomicU64::new(0)),
+            webrtc_sessions_active: CachePadded::new(AtomicI64::new(0)),
+            http_requests_total: CachePadded::new(AtomicU64::new(0)),
+            hls_segments_served: CachePadded::new(AtomicU64::new(0)),
+            dash_segments_served: CachePadded::new(AtomicU64::new(0)),
+            flv_streams_active: CachePadded::new(AtomicI64::new(0)),
         }
     }
 

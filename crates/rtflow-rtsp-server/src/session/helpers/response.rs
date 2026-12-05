@@ -165,7 +165,7 @@ pub(crate) async fn handle_request(
                     body: vec![],
                 };
             };
-            let mut d = mount.description_snapshot();
+            let mut d = (*mount.description_snapshot()).clone();
             if d.tracks.is_empty() {
                 return Response {
                     status: 503,

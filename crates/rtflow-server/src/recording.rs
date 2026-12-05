@@ -334,7 +334,7 @@ impl RecordingSupervisor {
             sync_on_finalize: true,
             ..RecordingConfig::default()
         };
-        let recorder = SegmentRecorder::start(recording_config, description)
+        let recorder = SegmentRecorder::start(recording_config, (*description).clone())
             .await
             .map_err(|error| error.to_string())?;
         let sink = recorder.sink();

@@ -202,7 +202,7 @@ pub(super) async fn handle_setup(
     {
         #[cfg(feature = "multicast")]
         {
-            let connection = mount.description_snapshot().connection;
+            let connection = mount.description_snapshot().connection.clone();
             let Some(connection) =
                 connection.filter(|connection| connection.address.is_multicast())
             else {

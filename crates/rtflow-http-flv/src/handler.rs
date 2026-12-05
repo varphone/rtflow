@@ -10,7 +10,7 @@ use rtflow_media::{AccessUnit, Codec, MediaDescription};
 pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
     _req: HttpRequest,
     mut writer: ResponseWriter<W>,
-    description: MediaDescription,
+    description: std::sync::Arc<MediaDescription>,
     mut receiver: rtflow_mount::FrameReceiver,
     startup: Vec<std::sync::Arc<AccessUnit>>,
     fmtp_source: rtflow_mount::MountHandle,

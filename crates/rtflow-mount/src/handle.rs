@@ -24,7 +24,9 @@ pub struct Mount {
     pub stats: StreamCounters,
     /// Live media description. RTMP/SRT publishers update this from
     /// sequence headers/metadata after the mount was created.
-    pub description: std::sync::RwLock<MediaDescription>,
+    /// Shared so control-plane readers (per request / per segment) clone an
+    /// `Arc` instead of the whole description.
+    pub description: std::sync::RwLock<Arc<MediaDescription>>,
     pub startup_cache: Mutex<KeyframeCache>,
     #[allow(dead_code)] // read by update_description from protocol crates
     pub startup_cache_config: crate::continuity::StartupCacheConfig,
@@ -159,7 +161,7 @@ impl Mount {
     }
 
     /// Current media description snapshot.
-    pub fn description_snapshot(&self) -> MediaDescription {
+    pub fn description_snapshot(&self) -> Arc<MediaDescription> {
         self.description
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -179,7 +181,7 @@ impl Mount {
             .description
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *current = description.clone();
+        *current = Arc::new(description.clone());
         *self
             .codec_by_track
             .write()
@@ -384,7 +386,7 @@ impl Mount {
 #[derive(Clone)]
 pub struct MountHandle {
     pub path: rtflow_core::identity::MountId,
-    pub description: MediaDescription,
+    pub description: Arc<MediaDescription>,
     pub(crate) inner: Arc<Mount>,
 }
 
@@ -395,7 +397,7 @@ impl MountHandle {
     }
 
     /// Current dynamic description (reflects RTMP/SRT sequence headers).
-    pub fn description(&self) -> MediaDescription {
+    pub fn description(&self) -> Arc<MediaDescription> {
         self.inner.description_snapshot()
     }
 

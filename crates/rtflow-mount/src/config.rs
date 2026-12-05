@@ -45,9 +45,13 @@ pub fn description_for(config: &MountConfig) -> Result<MediaDescription> {
         MountConfig::Local { description } | MountConfig::Publisher { description, .. } => {
             Ok(description.clone())
         }
-        MountConfig::Proxy { upstream } => upstream.cached_description.clone().ok_or_else(|| {
-            Error::Rtsp("proxy mount requires cached SDP description before serving".into())
-        }),
+        MountConfig::Proxy { upstream } => upstream
+            .cached_description
+            .as_deref()
+            .cloned()
+            .ok_or_else(|| {
+                Error::Rtsp("proxy mount requires cached SDP description before serving".into())
+            }),
         MountConfig::Vod { source } => Ok(source.description().clone()),
     }
 }

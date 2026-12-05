@@ -7,7 +7,6 @@ pub mod segmenter;
 pub mod vod;
 
 use rtflow_http::Handler;
-use rtflow_media::MediaDescription;
 use segment_ring::SegmentRing;
 use segmenter::{Segmenter, SegmenterConfig};
 use std::time::Duration;
@@ -79,7 +78,7 @@ pub fn create_hls_handlers(
     ));
     let target_duration = config.segment_duration;
     let is_live = config.live;
-    let mut description: MediaDescription = mount.description();
+    let mut description = (*mount.description()).clone();
     let announced_fmtp = mount.announce_fmtp();
     for track in &mut description.tracks {
         if let Some(fmtp) = announced_fmtp.get(&track.id) {

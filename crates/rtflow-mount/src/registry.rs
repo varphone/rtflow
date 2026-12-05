@@ -293,7 +293,7 @@ impl MountRegistry {
                 }
                 counters
             },
-            description: std::sync::RwLock::new(description.clone()),
+            description: std::sync::RwLock::new(Arc::new(description.clone())),
             startup_cache: Mutex::new(startup_cache),
             startup_cache_config: options.startup_cache_config.unwrap_or_default(),
             bootstrap: Mutex::new(std::array::from_fn(|_| None)),
@@ -316,7 +316,7 @@ impl MountRegistry {
         self.insert(path.clone(), mount.clone())?;
         Ok(MountHandle {
             path: MountId::from(path),
-            description,
+            description: Arc::new(description),
             inner: mount,
         })
     }
@@ -344,11 +344,13 @@ impl MountRegistry {
         tracing::info!(path, "mount unregistered");
         Some(MountHandle {
             path: removed.id.clone(),
-            description: description_for(&removed.config).unwrap_or_else(|_| MediaDescription {
-                session_name: path.into(),
-                tracks: Vec::new(),
-                connection: None,
-            }),
+            description: Arc::new(description_for(&removed.config).unwrap_or_else(|_| {
+                MediaDescription {
+                    session_name: path.into(),
+                    tracks: Vec::new(),
+                    connection: None,
+                }
+            })),
             inner: removed,
         })
     }
@@ -363,11 +365,11 @@ impl MountRegistry {
             .map(|(path, mount)| {
                 let handle = MountHandle {
                     path: path.clone(),
-                    description: MediaDescription {
+                    description: Arc::new(MediaDescription {
                         session_name: path.as_str().into(),
                         tracks: Vec::new(),
                         connection: None,
-                    },
+                    }),
                     inner: mount.clone(),
                 };
                 (path.clone(), handle.snapshot())

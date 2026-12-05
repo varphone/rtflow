@@ -109,7 +109,7 @@ pub fn create_dash_handlers(
     #[cfg(feature = "metrics")]
     let metrics = rtflow_core::metrics::registry_from_sink(&mount.mount().event_sink);
     let dash_state = Arc::new(DashState::new());
-    let mut description: MediaDescription = mount.description();
+    let mut description = (*mount.description()).clone();
     let announced_fmtp = mount.announce_fmtp();
     for track in &mut description.tracks {
         if let Some(fmtp) = announced_fmtp.get(&track.id) {

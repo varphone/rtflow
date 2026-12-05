@@ -150,7 +150,7 @@ pub struct ProxyRoute {
     pub failover: FailoverPolicy,
     pub continuity: ContinuityPolicy,
     pub startup_cache: StartupCacheConfig,
-    pub cached_description: Option<MediaDescription>,
+    pub cached_description: Option<Arc<MediaDescription>>,
 }
 
 impl ProxyRoute {
@@ -235,7 +235,7 @@ pub struct UpstreamConfig {
     pub jitter: JitterBufferConfig,
     #[cfg(feature = "tls")]
     pub tls: Option<TlsClientConfig>,
-    pub cached_description: Option<MediaDescription>,
+    pub cached_description: Option<Arc<MediaDescription>>,
     pub continuity: ContinuityPolicy,
     pub startup_cache: StartupCacheConfig,
     pub fallbacks: Vec<UpstreamEndpoint>,

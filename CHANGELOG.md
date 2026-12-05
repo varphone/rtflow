@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Changed (0.6.0, breaking)
+
+- `MountHandle::description()` 与 `Mount::description_snapshot()` 返回 `Arc<MediaDescription>`（原为按值克隆），`MountHandle::description` 字段同步改为 `Arc<MediaDescription>`，`Mount::description` 内部改为 `RwLock<Arc<MediaDescription>>`；控制面每请求/每分片不再深拷贝轨道描述。需要拥有值时用 `(*handle.description()).clone()`。
+- `MetricsRegistry` 的原子计数字段改为 `CachePadded<AtomicU64>` / `CachePadded<AtomicI64>`（cache line 填充，避免多 worker 写同一行）。`Deref` 让 `.load()` / `.fetch_add()` 调用点保持不变；显式类型标注或 `AtomicU64::new(..)` 构造需改为 `CachePadded::new(AtomicU64::new(..))`。
+- pipeline：去掉每条 link 的独立通道与中继任务，上游元素直接把帧投递到目标元素 ingress（每帧少一次任务唤醒与一次通道跳）。`PipelineBuilder::link` 的 `queue.capacity` 现在只**抬高**目标 ingress 容量（不会低于目标自身 input 容量），`overflow` 与 `block_timeout` 仍在上游投递时生效。
+
 ## [0.5.0] — 2026-12（运行时性能与实时性）
 
 ### Added
@@ -813,20 +819,3 @@
 - 路线图/发布：SRTP 接收/发布与精确收包状态更新；crate 包排除依赖未发布 testkit 的 examples；CI semver 说明。
 - NACK 缓存在 SRTP 会话同样启用：重传原始受保护字节/索引，不再限制为明文 RTP。
 - VOD 自然播放结束：广播样本排空后通知连接并关闭 RTSP 会话（RTSP 无 EOS 方法）。
-- UDP 发送快路径：socket 可写时直接用 `try_send_to`，仅 WouldBlock 回退异步 send，减少每包 task 唤醒；NACK 重传同样使用。
-- MountRegistry 以 `MountId` 为键（`paths()` 返回 `Vec<MountId>`），路径字符串仅保留在 URI/展示边界。
-- 会话类型主名称改为 `PlaySession`/`RecordSession`/`ReconnectingPlaySession`，旧名保留为类型别名。
-- 客户端重连/keepalive 抖动改为进程内原子 PRNG 的独立采样，避免多个客户端按 attempt 同步重连。
-- RTMP chunk stream 数上限 4096，避免仅发头部造成每连接状态膨胀；新增回归测试。
-- Proxy 上游重试抖动改为每次独立随机采样，避免多个 proxy mount 同步重连。
-- `MountHandle.path` 改为 `MountId`，`path()` 仍返回 `&str`；RTMP/HLS/HTTP 边界显式转换。
-- `MountRegistry::snapshots` 返回 `MountId`，metrics 只在展示边界转字符串。
-- `ServerConfig::rtcp_report_interval` 可配置（默认 5s），UDP/interleaved/组播发送端统一使用；0 值在 validate 拒绝。
-- interleaved 发送端加入 512 包 NACK 缓存；RTCP NACK 经 mount 反馈通道重传（含 SRTP），不再只请求关键帧。
-- UDP/interleaved 共用 `RetransmitCache`，消除两份 512 包缓存实现；测试同步。
-- `MountRegistry::paths()`/`snapshots()` 按路径稳定排序，metrics/挂载列表输出可复现。
-- 新增 interleaved NACK 转发单测（PID+BLP 展开）。
-- `RtspServer::bind_with` 为 Gateway 预注册的 proxy mount 启动订阅者 watcher，HLS/HTTP-FLV 在 server 绑定前注册也能按需拉流。
-- 新增 RtcpSession 动态 interval 回归测试（首次固定间隔后按 RtcpInterval 计算）。
-- `ClientOptions::rtcp_report_interval`（默认 5s）统一 interleaved/组播 RR tick 与 UDP 质量报告会话。
-- 新增 ClientOptions::rtcp_report_interval 零值校验测试。
