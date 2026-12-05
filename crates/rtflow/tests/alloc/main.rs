@@ -11,15 +11,30 @@ use bytes::Bytes;
 use rtflow::media::{AccessUnit, Codec};
 use rtflow::rtp::Packetizer;
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 use std::time::Duration;
 
 struct CountingAllocator;
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+
+// Count per allocating thread: the test binary runs several budget tests in
+// parallel, and a process-wide counter would attribute another test allocations
+// to the measured region (the source of a flaky 2.05 vs 2.00).
+thread_local! {
+    static THREAD_ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn note_allocation() {
+    // try_with: a thread may be past TLS teardown when it deallocates.
+    let _ = THREAD_ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+}
+
+fn allocations() -> usize {
+    THREAD_ALLOCATIONS.with(Cell::get)
+}
 
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        note_allocation();
         unsafe { System.alloc(layout) }
     }
 
@@ -28,7 +43,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        note_allocation();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -36,7 +51,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
-/// Allocation counts are process-wide, so the budget tests must not overlap.
+/// Budget tests share process-wide state, so keep them from overlapping; the
+/// counts themselves are per thread.
 fn serialized() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|error| error.into_inner())
@@ -62,7 +78,7 @@ fn packetization_allocations_are_bounded_per_packet() {
             packet.encode_into(&mut wire);
         }
     }
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     let mut packets = 0usize;
     for _ in 0..50 {
         for mut packet in packetizer.packetize(&frame).unwrap() {
@@ -71,7 +87,7 @@ fn packetization_allocations_are_bounded_per_packet() {
             packets += 1;
         }
     }
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    let allocations = allocations() - before;
     let per_packet = allocations as f64 / packets as f64;
     eprintln!("packetizer: {packets} packets, {allocations} allocations, {per_packet:.2}/packet");
     assert!(
@@ -93,7 +109,7 @@ fn packetization_allocations_are_bounded_per_keyframe() {
             packet.encode_into(&mut wire);
         }
     }
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     let mut frames = 0usize;
     let mut packets = 0usize;
     for _ in 0..20 {
@@ -105,7 +121,7 @@ fn packetization_allocations_are_bounded_per_keyframe() {
         }
         frames += 1;
     }
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    let allocations = allocations() - before;
     let per_frame = allocations as f64 / frames as f64;
     eprintln!(
         "keyframe packetizer: {packets} packets, {allocations} allocations, {per_frame:.2}/frame"
@@ -145,7 +161,7 @@ fn wire_frame_allocations_are_bounded_per_frame() {
         }
         let _ = frame.segments();
     }
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     let mut frames = 0usize;
     let mut segments = 0usize;
     for _ in 0..20 {
@@ -156,7 +172,7 @@ fn wire_frame_allocations_are_bounded_per_frame() {
         segments += frame.segments().len();
         frames += 1;
     }
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    let allocations = allocations() - before;
     let per_frame = allocations as f64 / frames as f64;
     eprintln!("wire frame: {segments} segments, {allocations} allocations, {per_frame:.2}/frame");
     assert!(
@@ -187,17 +203,17 @@ fn flv_tag_allocations_are_bounded_per_frame_and_subscriber() {
         let _ = first.encode_cached(&frame, &cache);
         let _ = second.encode_cached(&frame, &cache);
     }
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     for _ in 0..20 {
         let _ = first.encode_cached(&frame, &cache);
     }
-    let one_viewer = (ALLOCATIONS.load(Ordering::Relaxed) - before) as f64 / 20.0;
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let one_viewer = (allocations() - before) as f64 / 20.0;
+    let before = allocations();
     for _ in 0..20 {
         let _ = first.encode_cached(&frame, &cache);
         let _ = second.encode_cached(&frame, &cache);
     }
-    let two_viewers = (ALLOCATIONS.load(Ordering::Relaxed) - before) as f64 / 20.0;
+    let two_viewers = (allocations() - before) as f64 / 20.0;
     eprintln!("flv: {one_viewer:.2} allocations/frame with 1 viewer, {two_viewers:.2} with 2");
     assert!(
         one_viewer <= 6.0,
@@ -246,19 +262,18 @@ fn srtp_allocations_are_bounded_per_packet() {
     // own `Vec`, which must not be attributed to SRTP.
     let inputs = (100..200u16).map(packet).collect::<Vec<_>>();
     let mut protected_packets = Vec::with_capacity(inputs.len());
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     for input in &inputs {
         protected_packets.push(sender.protect_rtp(input).unwrap());
     }
-    let protect_allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    let protect_allocations = allocations() - before;
     let protect_per_packet = protect_allocations as f64 / protected_packets.len() as f64;
 
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     for protected in &protected_packets {
         let _ = receiver.unprotect_rtp(protected).unwrap();
     }
-    let unprotect_per_packet =
-        (ALLOCATIONS.load(Ordering::Relaxed) - before) as f64 / protected_packets.len() as f64;
+    let unprotect_per_packet = (allocations() - before) as f64 / protected_packets.len() as f64;
 
     eprintln!(
         "srtp: {protect_per_packet:.2} allocations/protect, {unprotect_per_packet:.2}/unprotect"
@@ -313,13 +328,13 @@ fn depacketizer_allocations_are_bounded_per_access_unit() {
     for round in 0..3u16 {
         assert_eq!(feed(&mut depacketizer, &packets, round), 1);
     }
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     let mut frames = 0u32;
     for round in 3..23u16 {
         assert_eq!(feed(&mut depacketizer, &packets, round), 1);
         frames += 1;
     }
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    let allocations = allocations() - before;
     let per_frame = allocations as f64 / f64::from(frames);
     eprintln!(
         "depacketizer: {} packets/AU, {allocations} allocations, {per_frame:.2}/AU",

@@ -39,7 +39,7 @@ async fn login<W: tokio::io::AsyncWrite + Unpin>(
         && state
             .config
             .password
-            .verify_login(req.peer, &body.password)
+            .verify_login(req.peer, &state.config.username, &body.password)
             .await;
     if !password_ok {
         tracing::warn!(username = %body.username, "admin login rejected: invalid credentials");

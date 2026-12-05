@@ -62,10 +62,11 @@ impl PasswordDigest {
     pub(crate) async fn verify_login(
         &self,
         peer: Option<std::net::SocketAddr>,
+        identity: &str,
         password: &str,
     ) -> bool {
         if let Some(peer) = peer
-            && !rtflow_security::guard::global().admit_verification(peer.ip())
+            && !rtflow_security::guard::global().admit_verification(peer.ip(), Some(identity))
         {
             return false;
         }

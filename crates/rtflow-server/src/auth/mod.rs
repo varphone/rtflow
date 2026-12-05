@@ -360,7 +360,7 @@ impl AppAuth {
         // Only cache misses pay for Argon2, so only they consume the per-IP
         // budget: a legitimate viewer (cached after the first request) is never
         // throttled, while a peer cycling credentials runs out of budget.
-        if !rtflow::security::guard::global().admit_verification(peer) {
+        if !rtflow::security::guard::global().admit_verification(peer, Some(username)) {
             return false;
         }
         let allowed = password_matches(password, secret);

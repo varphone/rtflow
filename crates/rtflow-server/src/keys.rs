@@ -261,7 +261,7 @@ impl KeyStore {
         }
         // Only cache misses pay for Argon2, so only they consume the per-IP
         // budget (see `AppAuth`): a viewer replaying one key is never throttled.
-        if !rtflow::security::guard::global().admit_verification(peer) {
+        if !rtflow::security::guard::global().admit_verification(peer, Some(kid)) {
             return None;
         }
         let parsed = PasswordHash::new(&key.hash).ok()?;

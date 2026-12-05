@@ -124,7 +124,7 @@
 2. **pipeline relay task（0.6 已落地）**：去掉每条 link 的独立通道与中继任务，上游直接投递到目标 ingress；`queue.capacity` 改为只抬高目标 ingress 容量，`overflow`/`block_timeout` 仍在上游生效（见 `docs/guides/migration/0.5-to-0.6.md`）。`Box::pin(process)` 每帧堆分配仍受 `Arc<dyn Element>` 对象安全限制，未处理。
 3. **客户端 RTCP 会话本地化**：`observe_quality` 每包一把 `Mutex<HashMap>`；按单会话约 350 包/s 估算 ~14 µs/s，属小项（0.6 计划内，未落地）。
 4. **MetricsRegistry 填充（0.6 已落地）**：原子计数字段改为 `CachePadded<AtomicU64>/<AtomicI64>`，`Deref` 保持 `.load()/.fetch_add()` 调用点不变。
-5. **按账号/密钥维度的认证限流**：当前按 IP 计量，NAT 后的合法用户与攻击者共享配额；如需更细粒度，应在 `AppAuth`/`KeyStore` 内按身份计量（需决定锁与状态上限）。
+5. **按账号/密钥维度的认证限流（0.6 已落地）**：`Guard::admit_verification(peer, identity)` 在 per-IP 之外增加 per-identity 桶（默认 5 次/秒、突发 2×，4096 条上限、空闲 300 s 清理），`AppAuth` 传用户名、`KeyStore` 传密钥 id、管理台登录传配置用户名。
 6. **VOD 剩余阻塞点**（低频）：`ensure()` 缓存失效时的 `read_dir`/`remove_dir_all`、`cache_valid` 的小文件读取仍在运行时线程上。
 
 > 收尾判断：目标形态（≤100 路 fan-out、嵌入式 IPC、VOD、带认证分发）下，VOD 每请求 8600 次 stat、认证每请求 30 ms Argon2 两处「量级级」问题已修复，并补上认证级 CPU 配额。剩余项都需要 0.5 的 API 决策，或缺少量化目标/目标硬件 profile 支撑。

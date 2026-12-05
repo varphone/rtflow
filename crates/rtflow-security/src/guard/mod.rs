@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod verify;
+use verify::{IdentityBucket, auth_identity_rate_from_env, auth_rate_from_env};
+
 /// 媒体入口类型。控制面（网页/API）不属于媒体，不参与出口码率准入与封禁。
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum MediaKind {
@@ -178,6 +181,10 @@ pub struct Guard {
     banned_hits: AtomicU64,
     /// 每 IP 每秒允许的昂贵凭证校验次数（0 = 不限）。
     auth_rate: f64,
+    /// 每身份（用户名 / 密钥 id）每秒允许的昂贵凭证校验次数（0 = 不限）。
+    auth_identity_rate: f64,
+    /// 按身份的校验令牌桶；空闲条目按 TTL 清理，容量有上限。
+    identity_tokens: Mutex<HashMap<Box<str>, IdentityBucket>>,
 }
 
 impl Guard {
@@ -203,6 +210,8 @@ impl Guard {
             rejected_per_ip: AtomicU64::new(0),
             banned_hits: AtomicU64::new(0),
             auth_rate: auth_rate_from_env(),
+            auth_identity_rate: auth_identity_rate_from_env(),
+            identity_tokens: Mutex::new(HashMap::new()),
         }
     }
 
@@ -392,45 +401,6 @@ impl Guard {
         Ok(())
     }
 
-    /// 昂贵凭证校验（Argon2）的每 IP 准入。
-    ///
-    /// 只应在**缓存未命中、即将做一次昂贵校验**时调用：正常客户端每连接/
-    /// 每分钟只付一次（结果被缓存命中），因此不会被限流；不断更换凭证的
-    /// 来源会持续消耗额度，从而无法用 CPU 耗尽运行时。
-    pub fn admit_verification(&self, peer: IpAddr) -> bool {
-        self.admit_verification_at(peer, Instant::now())
-    }
-
-    fn admit_verification_at(&self, peer: IpAddr, now: Instant) -> bool {
-        let config = self.config();
-        if config.disabled || self.auth_rate <= 0.0 {
-            return true;
-        }
-        let rate = self.auth_rate;
-        let mut peers = self
-            .peers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let state = peers
-            .entry(peer)
-            .or_insert_with(|| IpState::new(now, &config, rate));
-        // 已被媒体准入封禁的来源同样不能消耗校验额度。
-        if state.ban_until.is_some_and(|until| until > now) {
-            return false;
-        }
-        let elapsed = now
-            .saturating_duration_since(state.verify_bucket.updated_at)
-            .as_secs_f64();
-        let cap = rate * 2.0;
-        state.verify_bucket.tokens = (state.verify_bucket.tokens + elapsed * rate).min(cap);
-        state.verify_bucket.updated_at = now;
-        if state.verify_bucket.tokens < 1.0 {
-            return false;
-        }
-        state.verify_bucket.tokens -= 1.0;
-        true
-    }
-
     /// 释放一个媒体名额（与 `admit_media` 配对）。
     pub fn release_media(&self, peer: IpAddr, kind: MediaKind) {
         if self.config().disabled {
@@ -519,19 +489,6 @@ impl GuardConfig {
         }
         cfg
     }
-}
-
-/// 每 IP 的昂贵凭证校验速率（次/秒），可用 `RTFLOW_AUTH_RATE_PER_IP` 调整。
-///
-/// Argon2 单次约 30 ms：正常客户端每连接/每分钟只付一次（结果被缓存），
-/// 而不断更换凭证的来源会持续触发；配额只对**缓存未命中**计费。
-const DEFAULT_AUTH_RATE_PER_IP: f64 = 10.0;
-
-fn auth_rate_from_env() -> f64 {
-    std::env::var("RTFLOW_AUTH_RATE_PER_IP")
-        .ok()
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .unwrap_or(DEFAULT_AUTH_RATE_PER_IP)
 }
 
 fn env_u64(name: &str) -> Option<u64> {
@@ -636,8 +593,28 @@ mod tests {
         assert_eq!(guard.snapshot().limit_bps, 0);
     }
 
-    /// WHEP 有自己更宽的额度：RTSP 压到 2/s 时 WHEP 仍能开 10 个（两三个浏览器标签页）。
-    /// 这是现场「两块浏览器同时看就被封禁」的回归护栏。
+    #[test]
+    fn verification_budget_is_per_identity_too() {
+        if std::env::var("RTFLOW_AUTH_RATE_IDENTITY").is_ok()
+            || std::env::var("RTFLOW_AUTH_RATE_PER_IP").is_ok()
+        {
+            return;
+        }
+        let guard = Guard::new(GuardConfig::default());
+        let now = Instant::now();
+        let mut admitted = 0;
+        // Many distinct peers, one identity: the identity bucket is the bound.
+        for index in 0..1_000u32 {
+            let peer: IpAddr = format!("10.1.0.{}", (index % 200) + 1).parse().unwrap();
+            if guard.admit_verification_at(peer, Some("alice"), now) {
+                admitted += 1;
+            }
+        }
+        assert_eq!(admitted, 10, "identity burst is 2x the identity rate");
+        // A different identity is unaffected by alice exhausting her budget.
+        let peer: IpAddr = "10.2.0.1".parse().unwrap();
+        assert!(guard.admit_verification_at(peer, Some("bob"), now));
+    }
     #[test]
     fn verification_budget_limits_expensive_checks_per_ip() {
         if std::env::var("RTFLOW_AUTH_RATE_PER_IP").is_ok() {
@@ -650,22 +627,27 @@ mod tests {
         let now = Instant::now();
         let mut admitted = 0;
         for _ in 0..1_000 {
-            if guard.admit_verification_at(peer, now) {
+            if guard.admit_verification_at(peer, None, now) {
                 admitted += 1;
             }
         }
         assert_eq!(admitted, 20, "default burst is 2x the per-IP rate");
-        assert!(!guard.admit_verification_at(peer, now), "budget exhausted");
         assert!(
-            guard.admit_verification_at(other, now),
+            !guard.admit_verification_at(peer, None, now),
+            "budget exhausted"
+        );
+        assert!(
+            guard.admit_verification_at(other, None, now),
             "the budget is per IP, so another peer is unaffected"
         );
         assert!(
-            guard.admit_verification_at(peer, now + Duration::from_secs(5)),
+            guard.admit_verification_at(peer, None, now + Duration::from_secs(5)),
             "the bucket refills over time"
         );
     }
 
+    /// WHEP 有自己更宽的额度：RTSP 压到 2/s 时 WHEP 仍能开 10 个（两三个浏览器标签页）。
+    /// 这是现场「两块浏览器同时看就被封禁」的回归护栏。
     #[test]
     fn whep_gets_wider_budget_than_rtsp() {
         let cfg = GuardConfig {

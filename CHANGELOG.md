@@ -10,6 +10,7 @@
 - `MountHandle::description()` 与 `Mount::description_snapshot()` 返回 `Arc<MediaDescription>`（原为按值克隆），`MountHandle::description` 字段同步改为 `Arc<MediaDescription>`，`Mount::description` 内部改为 `RwLock<Arc<MediaDescription>>`；控制面每请求/每分片不再深拷贝轨道描述。需要拥有值时用 `(*handle.description()).clone()`。
 - `MetricsRegistry` 的原子计数字段改为 `CachePadded<AtomicU64>` / `CachePadded<AtomicI64>`（cache line 填充，避免多 worker 写同一行）。`Deref` 让 `.load()` / `.fetch_add()` 调用点保持不变；显式类型标注或 `AtomicU64::new(..)` 构造需改为 `CachePadded::new(AtomicU64::new(..))`。
 - pipeline：去掉每条 link 的独立通道与中继任务，上游元素直接把帧投递到目标元素 ingress（每帧少一次任务唤醒与一次通道跳）。`PipelineBuilder::link` 的 `queue.capacity` 现在只**抬高**目标 ingress 容量（不会低于目标自身 input 容量），`overflow` 与 `block_timeout` 仍在上游投递时生效。
+- 认证限流从 per-IP 扩展到 per-IP + per-identity：`Guard::admit_verification(peer, identity: Option<&str>)`（用户名或密钥 id；默认 5 次/秒、突发 2×，`RTFLOW_AUTH_RATE_IDENTITY` 可调），挡住「大量来源轮换同一账号/密钥」；`AppAuth` 传用户名、`KeyStore::verify` 传密钥 id、管理台登录传配置的用户名。
 
 ## [0.5.0] — 2026-12（运行时性能与实时性）
 
@@ -812,10 +813,3 @@
 - API/文档：0.3.0 版本对齐；`MediaDescription::new`；`ServerConfig`/`MountOptions` non_exhaustive；`prelude` 补全；`PushResult::Dropped`；README 可编译示例；CI 增加 experimental 测试；矩阵计数更新。
 - API 可诊断性：`ClientOptions`/`ServerConfig`/`MountOptions` 增加脱敏 Debug；`MediaDescription::new`；header 大小写不敏感访问。
 - Proxy 订阅者 watcher：HLS/HTTP-FLV 等非 RTSP 订阅也能触发按需上游；删除未使用的 `TrackKey`；新增 SRTP fuzz target 与 CI protocol clippy。
-- 性能：客户端 RTCP 质量统计改用 std Mutex（移除每包 await），jitter earliest deadline 缓存避免每包/每定时 O(n) 扫描。
-- 生命周期：`MountRegistry::cancel_all` 在 server/gateway 关闭时取消并清空 mount；Gateway 实现 Drop 取消协议任务；mount 路径统一由 registry 校验并返回 `InvalidConfig`。
-- UDP 发送端支持 RFC 4585 NACK 重传缓存（512 包，仅明文 RTP；SRTP 仍走关键帧请求），PLI/FIR/NACK 触发本地源关键帧。
-- RTCP `RtcpSession::with_interval` 接入动态 bandwidth interval；mount 单帧字节上限生效（超限计 dropped，不进入缓存/广播）；新增 PlaySession/RecordSession 别名。
-- 路线图/发布：SRTP 接收/发布与精确收包状态更新；crate 包排除依赖未发布 testkit 的 examples；CI semver 说明。
-- NACK 缓存在 SRTP 会话同样启用：重传原始受保护字节/索引，不再限制为明文 RTP。
-- VOD 自然播放结束：广播样本排空后通知连接并关闭 RTSP 会话（RTSP 无 EOS 方法）。
