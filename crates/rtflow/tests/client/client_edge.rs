@@ -617,3 +617,41 @@ async fn describe_succeeds_over_ipv6_loopback() {
         .expect("describe should work over IPv6 loopback");
     assert_eq!(received.tracks.len(), 1);
 }
+/// The server advertises `a=rtcp-mux`; with the default `rtcp_mux: None` the
+/// client must ask for it in SETUP (the parser, not a text scan, decides).
+#[tokio::test]
+async fn setup_requests_rtcp_mux_when_sdp_advertises_it() {
+    let description = single_h264();
+    let server = RawRtspServer::start(Box::new(move |request| match request.method {
+        Method::Describe => {
+            let mut response = describe_reply(request, &description);
+            let body = String::from_utf8(response.body.clone()).unwrap_or_default();
+            response.body = format!("{body}a=rtcp-mux\r\n").into_bytes();
+            ServerReply::Response(response)
+        }
+        Method::Setup => ServerReply::Response(with_header(
+            with_header(reply(request, 200, "OK"), "session", "s1"),
+            "transport",
+            "RTP/AVP;unicast;client_port=0;rtcp-mux;server_port=0-0",
+        )),
+        _ => ServerReply::Response(reply(request, 200, "OK")),
+    }))
+    .await;
+    let url = url::Url::parse(&format!("rtsp://{}/live", server.address())).unwrap();
+    let options = ClientOptions::builder()
+        .transport(UpstreamTransport::Udp)
+        .build()
+        .unwrap();
+    // The scripted ports make the handshake fail; only the SETUP matters here.
+    let _ = RtspClient::connect(url, options).await;
+    let requests = server.requests().await;
+    let setup = requests
+        .iter()
+        .find(|request| request.method == Method::Setup)
+        .expect("client sent SETUP");
+    let transport = setup.headers.get("transport").expect("transport header");
+    assert!(
+        transport.contains("rtcp-mux"),
+        "SETUP must request rtcp-mux when the SDP advertises it: {transport}"
+    );
+}

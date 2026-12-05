@@ -7,6 +7,10 @@
 
 ### Added
 
+- SDP：新增 `rtflow_rtsp::sdp::parse_with_extras` 与 `SdpExtras`，解析此前被忽略的属性——`a=rtcp-mux`（RFC 5761）、`a=source-filter`（RFC 4570）、`a=ssrc`（RFC 5576）、`a=setup`（RFC 4145），并提供 `rtcp_mux_for`/`ssrc_for` 查询；畸形条目跳过，不影响整条流。客户端改用解析结果判断 `rtcp-mux`（原先扫描原始文本）。
+
+### Added
+
 - RTSP 客户端：接收侧 RTCP NACK（RFC 4585）——缺口后 **15ms** 定时触发首次请求（早于 40ms jitter buffer 的播放截止）、30ms 重试、每序列最多 3 次、跳变 ≥128 视为流重启；UDP（`rtcp-mux` 与非复用）与 interleaved 三条路径都发送，SRTP 会话走 SRTCP 保护。端到端用例 `tests/client/nack_loss.rs`（脚本化上游丢包 → 断言 NACK 序列号 → 重传后恢复出帧）。
 - RTSP 响应统一补 `Date`（RFC 1123）与 `Server: rtflow/<version>` 头（RFC 2326 §12.18；调用方已设置则不覆盖）。
 
@@ -825,6 +829,3 @@
   "resource limit exceeded: Digest nonce secret"。
 
 - RTSP：`Content-Base` 非绝对 URI、`Proxy-Require` 未处理、SDP track 无上限、
-  客户端 interleaved RTCP 写无超时、服务端 UDP 接收多一次拷贝。
-- RTSP client keep-alive 失败无退避（审计 R23）、控制面与媒体串行
-  （RT-7/RT-8）、jitter 轮询（RT-17）。

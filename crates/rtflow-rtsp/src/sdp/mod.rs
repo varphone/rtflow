@@ -2,7 +2,11 @@ use rtflow_core::error::{Error, Result};
 use rtflow_media::{
     Codec, MediaDescription, MediaKind, RtcpAddress, RtxConfig, SdpDirection, TrackDescription,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    sync::Arc,
+};
 
 /// SDP connection information (RFC 4566 §5.7).
 pub use rtflow_media::connection::SdpConnection;
@@ -23,12 +27,78 @@ impl Default for SdpLimits {
     }
 }
 
+/// RFC 4570 source-specific multicast filter.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceFilter {
+    /// true = incl (only these sources), false = excl.
+    pub include: bool,
+    pub nettype: String,
+    pub addrtype: String,
+    pub destination: IpAddr,
+    pub sources: Vec<IpAddr>,
+}
+
+/// One a=ssrc:<id> <name>[:<value>] attribute (RFC 5576).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SsrcAttribute {
+    pub ssrc: u32,
+    pub name: String,
+    pub value: Option<String>,
+}
+
+/// RFC 4145 a=setup role.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SetupRole {
+    Active,
+    Passive,
+    ActPass,
+}
+
+/// SDP attributes that are not represented in MediaDescription.
+///
+/// The RTSP media model only keeps what senders need; these attributes are
+/// exposed separately so existing consumers are unaffected. Malformed
+/// individual attributes are skipped rather than rejecting the stream.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SdpExtras {
+    /// Session-level a=rtcp-mux (RFC 5761).
+    pub session_rtcp_mux: bool,
+    /// Media sections (track ids) advertising a=rtcp-mux.
+    pub rtcp_mux_tracks: HashSet<u8>,
+    /// Session-level a=source-filter (RFC 4570).
+    pub source_filters: Vec<SourceFilter>,
+    /// Per-track a=ssrc attributes.
+    pub ssrc_attributes: HashMap<u8, Vec<SsrcAttribute>>,
+    /// Per-track a=setup role.
+    pub setup_roles: HashMap<u8, SetupRole>,
+}
+
+impl SdpExtras {
+    /// Whether a=rtcp-mux applies to this track.
+    pub fn rtcp_mux_for(&self, track_id: u8) -> bool {
+        self.session_rtcp_mux || self.rtcp_mux_tracks.contains(&track_id)
+    }
+
+    /// The first SSRC advertised for a track, if any.
+    pub fn ssrc_for(&self, track_id: u8) -> Option<u32> {
+        self.ssrc_attributes
+            .get(&track_id)
+            .and_then(|attributes| attributes.first())
+            .map(|attribute| attribute.ssrc)
+    }
+}
+
 pub fn parse(data: &[u8]) -> Result<MediaDescription> {
     parse_with_limits(data, SdpLimits::default())
 }
 
 /// Parse SDP with explicit resource bounds.
 pub fn parse_with_limits(data: &[u8], limits: SdpLimits) -> Result<MediaDescription> {
+    parse_with_extras(data, limits).map(|(description, _)| description)
+}
+
+/// Parse SDP and return the attributes the media model does not carry.
+pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescription, SdpExtras)> {
     if limits.max_tracks == 0 {
         return Err(Error::Limit("SDP tracks"));
     }
@@ -39,6 +109,7 @@ pub fn parse_with_limits(data: &[u8], limits: SdpLimits) -> Result<MediaDescript
     let mut session_control: Option<String> = None;
     let mut connection: Option<SdpConnection> = None;
     let mut tracks = Vec::new();
+    let mut extras = SdpExtras::default();
     let mut current: Option<TrackDescription> = None;
     let mut mapped_payloads = HashSet::new();
     let mut payload_candidates: HashSet<u8> = HashSet::new();
@@ -175,6 +246,19 @@ pub fn parse_with_limits(data: &[u8], limits: SdpLimits) -> Result<MediaDescript
         } else if let Some(value) = line.strip_prefix("a=") {
             let value = value.trim();
             if let Some(track) = current.as_mut() {
+                if value.eq_ignore_ascii_case("rtcp-mux") {
+                    extras.rtcp_mux_tracks.insert(track.id);
+                } else if let Some(rest) = value.strip_prefix("ssrc:") {
+                    if let Some(attribute) = parse_ssrc(rest) {
+                        extras
+                            .ssrc_attributes
+                            .entry(track.id)
+                            .or_default()
+                            .push(attribute);
+                    }
+                } else if let Some(role) = value.strip_prefix("setup:").and_then(parse_setup_role) {
+                    extras.setup_roles.insert(track.id, role);
+                }
                 if let Some(direction) = SdpDirection::parse(value) {
                     track.direction = Some(direction);
                 } else if let Some(ptime) = value.strip_prefix("ptime:") {
@@ -238,6 +322,12 @@ pub fn parse_with_limits(data: &[u8], limits: SdpLimits) -> Result<MediaDescript
                     };
                     track.control = Arc::from(control);
                 }
+            } else if value.eq_ignore_ascii_case("rtcp-mux") {
+                extras.session_rtcp_mux = true;
+            } else if let Some(filter) = value.strip_prefix("source-filter:") {
+                if let Some(filter) = parse_source_filter(filter) {
+                    extras.source_filters.push(filter);
+                }
             } else if let Some(control) = value.strip_prefix("control:")
                 && session_control.is_none()
             {
@@ -291,10 +381,67 @@ pub fn parse_with_limits(data: &[u8], limits: SdpLimits) -> Result<MediaDescript
             track.control = Arc::from(format!("trackID={}", track.id));
         }
     }
-    Ok(MediaDescription {
-        session_name: name,
-        tracks,
-        connection,
+    Ok((
+        MediaDescription {
+            session_name: name,
+            tracks,
+            connection,
+        },
+        extras,
+    ))
+}
+
+/// Parse the remainder of an a=ssrc line: <id> <name>[:<value>].
+fn parse_ssrc(rest: &str) -> Option<SsrcAttribute> {
+    let (ssrc, rest) = rest.split_once(char::is_whitespace)?;
+    let ssrc = ssrc.trim().parse::<u32>().ok()?;
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let (name, value) = match rest.split_once(':') {
+        Some((name, value)) => (name, Some(value.trim().to_string())),
+        None => (rest, None),
+    };
+    Some(SsrcAttribute {
+        ssrc,
+        name: name.trim().to_string(),
+        value,
+    })
+}
+
+/// Parse an a=setup role (RFC 4145).
+fn parse_setup_role(value: &str) -> Option<SetupRole> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "active" => Some(SetupRole::Active),
+        "passive" => Some(SetupRole::Passive),
+        "actpass" => Some(SetupRole::ActPass),
+        _ => None,
+    }
+}
+
+/// Parse an a=source-filter value (RFC 4570):
+/// <incl|excl> <nettype> <addrtype> <dest> <src>...
+fn parse_source_filter(value: &str) -> Option<SourceFilter> {
+    let mut fields = value.split_whitespace();
+    let mode = fields.next()?.to_ascii_lowercase();
+    let include = match mode.as_str() {
+        "incl" | "include" => true,
+        "excl" | "exclude" => false,
+        _ => return None,
+    };
+    let nettype = fields.next()?.to_string();
+    let addrtype = fields.next()?.to_string();
+    let destination = fields.next()?.parse::<IpAddr>().ok()?;
+    let sources = fields
+        .filter_map(|field| field.parse::<IpAddr>().ok())
+        .collect();
+    Some(SourceFilter {
+        include,
+        nettype,
+        addrtype,
+        destination,
+        sources,
     })
 }
 

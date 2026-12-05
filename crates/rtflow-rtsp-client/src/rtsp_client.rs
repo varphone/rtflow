@@ -658,13 +658,9 @@ async fn open_and_describe_once(
         .map(|value| sdp::control_uri(&uri, value))
         .transpose()?
         .unwrap_or_else(|| uri.clone());
-    let rtcp_mux = std::str::from_utf8(&response.body)
-        .map(|sdp| {
-            sdp.lines()
-                .any(|line| line.trim().eq_ignore_ascii_case("a=rtcp-mux"))
-        })
-        .unwrap_or(false);
-    let description = sdp::parse(&response.body)?;
+    let (description, extras) = sdp::parse_with_extras(&response.body, sdp::SdpLimits::default())?;
+    // Follow the server's rtcp-mux advertisement unless the caller decided.
+    let rtcp_mux = extras.session_rtcp_mux || !extras.rtcp_mux_tracks.is_empty();
     Ok(DescribeOutcome::Ready(
         stream,
         uri,

@@ -277,3 +277,44 @@ a=control:trackID=0\r\n";
     assert_eq!(rtx.payload_type, 97);
     assert_eq!(rtx.apt, 96);
 }
+#[test]
+fn extras_parse_rtcp_mux_ssrc_setup_and_source_filter() {
+    let sdp = b"v=0\r\n\
+s=cam\r\n\
+a=rtcp-mux\r\n\
+a=source-filter:incl IN IP4 232.1.1.1 198.51.100.7\r\n\
+m=video 0 RTP/AVP 96\r\n\
+a=rtpmap:96 H264/90000\r\n\
+a=control:trackID=0\r\n\
+a=ssrc:305419896 cname:rtflow@camera\r\n\
+a=ssrc:305419896 msid:stream track\r\n\
+a=setup:passive\r\n";
+    let (description, extras) = parse_with_extras(sdp, SdpLimits::default()).unwrap();
+    assert_eq!(description.tracks.len(), 1);
+    assert!(extras.session_rtcp_mux);
+    assert!(extras.rtcp_mux_for(0));
+    assert_eq!(extras.ssrc_for(0), Some(305_419_896));
+    assert_eq!(extras.setup_roles.get(&0), Some(&SetupRole::Passive));
+    let filter = extras.source_filters.first().expect("source filter");
+    assert!(filter.include);
+    assert_eq!(filter.destination.to_string(), "232.1.1.1");
+    assert_eq!(filter.sources.len(), 1);
+    assert_eq!(filter.sources[0].to_string(), "198.51.100.7");
+
+    // The legacy entry point keeps returning only the description.
+    assert_eq!(parse(sdp).unwrap().tracks.len(), 1);
+}
+
+#[test]
+fn malformed_extras_are_skipped_not_fatal() {
+    let sdp = b"v=0\r\ns=cam\r\nm=video 0 RTP/AVP 96\r\n\
+a=rtpmap:96 H264/90000\r\n\
+a=ssrc:not-a-number cname:x\r\n\
+a=setup:weird\r\n\
+a=source-filter:sideways IN IP4 not-an-ip 1.2.3.4\r\n";
+    let (description, extras) = parse_with_extras(sdp, SdpLimits::default()).unwrap();
+    assert_eq!(description.tracks.len(), 1);
+    assert!(extras.ssrc_attributes.is_empty());
+    assert!(extras.setup_roles.is_empty());
+    assert!(extras.source_filters.is_empty());
+}

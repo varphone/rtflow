@@ -26,9 +26,9 @@ pub struct ClientOptions {
     /// memory-constrained embedded clients can lower it at the cost of burst
     /// tolerance. Applies to UDP transport only.
     pub udp_recv_buffer: Option<usize>,
-    /// Request RTCP multiplexing (`rtcp-mux`). `Some(true)` requests it in
-    /// SETUP; `Some(false)` or `None` (default) asks for a separate RTCP
-    /// port. The server's SDP `a=rtcp-mux` is not consulted yet.
+    /// Request RTCP multiplexing (`rtcp-mux`). `None` (default) follows the
+    /// server's SDP advertisement, `Some(true)` requests it unconditionally
+    /// and `Some(false)` disables it.
     pub rtcp_mux: Option<bool>,
     /// `Require` feature tokens sent on OPTIONS/DESCRIBE/PLAY/SETUP.
     pub require: Vec<String>,
