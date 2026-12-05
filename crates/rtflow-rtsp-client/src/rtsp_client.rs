@@ -64,7 +64,7 @@ impl RtspClient {
         let url = url.into_rtsp_url()?;
         tracing::debug!(host = url.host_str().unwrap_or(""), path = %url.path(), "RTSP client DESCRIBE");
         validate_options(&options)?;
-        let (_, _, _, description, _, _) = open_and_describe(&url, &options).await?;
+        let (_, _, _, description, _, _, _) = open_and_describe(&url, &options).await?;
         Ok(description)
     }
 
@@ -150,6 +150,9 @@ impl RtspClient {
             return Err(status_error("OPTIONS", response.status));
         }
         let capabilities = ServerCapabilities::from_response(&response);
+        // No DESCRIBE here: the caller supplied the description, so there is
+        // no SDP a=ssrc hint to pre-anchor on.
+        let expected_ssrc = std::collections::HashMap::new();
         setup::connect(
             stream,
             uri.clone(),
@@ -158,6 +161,7 @@ impl RtspClient {
             capabilities,
             options,
             next_client_session_id(),
+            &expected_ssrc,
         )
         .await
         .map_err(|failure| failure.error)
@@ -174,7 +178,7 @@ impl RtspClient {
         );
         let sink = options.event_sink.clone();
         if options.transport != UpstreamTransport::Auto {
-            let (stream, uri, setup_base, description, sdp_mux, capabilities) =
+            let (stream, uri, setup_base, description, sdp_mux, ssrcs, capabilities) =
                 open_and_describe(&url, &options).await?;
             let mut options = options;
             if options.rtcp_mux.is_none() {
@@ -188,6 +192,7 @@ impl RtspClient {
                 capabilities,
                 options,
                 next_client_session_id(),
+                &ssrcs,
             )
             .await
             .map_err(|failure| failure.error);
@@ -196,7 +201,7 @@ impl RtspClient {
         let mut udp_options = options.clone();
         udp_options.transport = UpstreamTransport::Udp;
         let udp_open = open_and_describe(&url, &udp_options).await;
-        let (stream, uri, setup_base, description, sdp_mux, capabilities) = match udp_open {
+        let (stream, uri, setup_base, description, sdp_mux, ssrcs, capabilities) = match udp_open {
             Ok(value) => value,
             Err(error) if should_fallback_to_tcp(&error) => {
                 let id = next_client_session_id();
@@ -211,7 +216,7 @@ impl RtspClient {
                 );
                 let mut tcp_options = options.clone();
                 tcp_options.transport = UpstreamTransport::TcpInterleaved;
-                let (stream, uri, setup_base, description, fallback_mux, capabilities) =
+                let (stream, uri, setup_base, description, fallback_mux, ssrcs, capabilities) =
                     open_and_describe(&url, &tcp_options).await?;
                 let mut tcp_options = tcp_options;
                 if tcp_options.rtcp_mux.is_none() {
@@ -225,6 +230,7 @@ impl RtspClient {
                     capabilities,
                     tcp_options,
                     id,
+                    &ssrcs,
                 )
                 .await
                 .map_err(|failure| failure.error);
@@ -244,6 +250,7 @@ impl RtspClient {
             capabilities.clone(),
             udp_options,
             id,
+            &ssrcs,
         )
         .await
         {
@@ -271,6 +278,7 @@ impl RtspClient {
                     capabilities.clone(),
                     tcp_options.clone(),
                     id,
+                    &ssrcs,
                 )
                 .await;
                 match reused {
@@ -278,8 +286,15 @@ impl RtspClient {
                     Err(_) => {
                         // The server may have closed the connection after the
                         // rejection; recover with a fresh one.
-                        let (stream, uri, setup_base, description, fallback_mux, capabilities) =
-                            open_and_describe(&url, &tcp_options).await?;
+                        let (
+                            stream,
+                            uri,
+                            setup_base,
+                            description,
+                            fallback_mux,
+                            ssrcs,
+                            capabilities,
+                        ) = open_and_describe(&url, &tcp_options).await?;
                         let mut tcp_options = tcp_options;
                         if tcp_options.rtcp_mux.is_none() {
                             tcp_options.rtcp_mux = Some(fallback_mux);
@@ -292,6 +307,7 @@ impl RtspClient {
                             capabilities,
                             tcp_options,
                             id,
+                            &ssrcs,
                         )
                         .await
                         .map_err(|failure| failure.error)
@@ -497,6 +513,7 @@ enum DescribeOutcome {
         String,
         MediaDescription,
         bool,
+        std::collections::HashMap<u8, u32>,
         ServerCapabilities,
     ),
     Redirect(url::Url),
@@ -533,14 +550,15 @@ async fn open_and_describe(
     String,
     MediaDescription,
     bool,
+    std::collections::HashMap<u8, u32>,
     ServerCapabilities,
 )> {
     let mut current = url.clone();
     let mut options = options.clone();
     for _ in 0..5 {
         match open_and_describe_once(&current, &options).await? {
-            DescribeOutcome::Ready(stream, uri, base, description, mux, capabilities) => {
-                return Ok((stream, uri, base, description, mux, capabilities));
+            DescribeOutcome::Ready(stream, uri, base, description, mux, ssrcs, capabilities) => {
+                return Ok((stream, uri, base, description, mux, ssrcs, capabilities));
             }
             DescribeOutcome::Redirect(target) => {
                 // A DNS-pinned peer address belongs to the original origin;
@@ -661,12 +679,20 @@ async fn open_and_describe_once(
     let (description, extras) = sdp::parse_with_extras(&response.body, sdp::SdpLimits::default())?;
     // Follow the server's rtcp-mux advertisement unless the caller decided.
     let rtcp_mux = extras.session_rtcp_mux || !extras.rtcp_mux_tracks.is_empty();
+    // RFC 5576 a=ssrc gives the sender SSRC up front: the receive tasks use it
+    // to reject stray packets before the first media packet arrives.
+    let expected_ssrc: std::collections::HashMap<u8, u32> = description
+        .tracks
+        .iter()
+        .filter_map(|track| extras.ssrc_for(track.id).map(|ssrc| (track.id, ssrc)))
+        .collect();
     Ok(DescribeOutcome::Ready(
         stream,
         uri,
         setup_base,
         description,
         rtcp_mux,
+        expected_ssrc,
         capabilities,
     ))
 }

@@ -26,6 +26,7 @@ pub(super) async fn connect_udp(
     options: ClientOptions,
     id: SessionId,
     keyframe_tx: tokio::sync::broadcast::Sender<u8>,
+    expected_ssrc: &std::collections::HashMap<u8, u32>,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
     #[cfg(feature = "multicast")]
     if let Some(connection) = &description.connection
@@ -40,6 +41,7 @@ pub(super) async fn connect_udp(
             options,
             id,
             keyframe_tx,
+            expected_ssrc,
         )
         .await;
     }
@@ -362,6 +364,7 @@ pub(super) async fn connect_udp(
         let mut keyframe_rx = keyframe_tx.subscribe();
         let mut rtcp_keyframe_rx = keyframe_tx.subscribe();
         let (nack_tx, mut nack_rx) = mpsc::channel::<Vec<u16>>(8);
+        let ssrc_hint = expected_ssrc.get(&track_id).copied();
         let media_ssrc = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let rtcp_media_ssrc = media_ssrc.clone();
         tasks.push(tokio::spawn(async move {
@@ -369,7 +372,12 @@ pub(super) async fn connect_udp(
             // Server SSRC is not signaled in SETUP; anchor on the first
             // packet and reject any later SSRC change (RFC 3550 conflict
             // handling — a restarted server reconnects instead of mixing).
-            let mut expected_ssrc: Option<u32> = None;
+            // RFC 5576 a=ssrc pre-anchors the sender SSRC; a stream that
+            // keeps advertising a different one is adopted after a grace
+            // period (quirky encoders) instead of never playing.
+            let mut expected_ssrc: Option<u32> = ssrc_hint;
+            let mut adopted = expected_ssrc.is_none();
+            let started = std::time::Instant::now();
             let mut nack = super::NackTracker::default();
             let mut depacketizer = Depacketizer::new(track.codec, track.id, track.clock_rate);
             if let Some(sequence) = rtp_info.sequence {
@@ -516,7 +524,25 @@ pub(super) async fn connect_udp(
                             continue;
                         }
                         match expected_ssrc {
-                            Some(expected) if packet.header.ssrc != expected => continue,
+                            Some(expected) if packet.header.ssrc != expected => {
+                                if !adopted
+                                    && started.elapsed() >= std::time::Duration::from_secs(2)
+                                {
+                                    tracing::warn!(
+                                        advertised = expected,
+                                        actual = packet.header.ssrc,
+                                        "SDP a=ssrc mismatch; adopting the received SSRC"
+                                    );
+                                    expected_ssrc = Some(packet.header.ssrc);
+                                    adopted = true;
+                                    media_ssrc.store(
+                                        packet.header.ssrc,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                } else {
+                                    continue;
+                                }
+                            }
                             None => {
                                 expected_ssrc = Some(packet.header.ssrc);
                                 media_ssrc.store(

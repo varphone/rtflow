@@ -106,6 +106,7 @@ pub(super) struct SetupFailure {
     pub(super) description: MediaDescription,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn connect(
     stream: ControlConnection,
     uri: String,
@@ -114,6 +115,7 @@ pub(super) async fn connect(
     capabilities: crate::ServerCapabilities,
     options: ClientOptions,
     id: SessionId,
+    expected_ssrc: &std::collections::HashMap<u8, u32>,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
     // Keyframe requests (RTCP PLI) flow from the session to the per-track
     // transport tasks through this broadcast channel.
@@ -129,6 +131,7 @@ pub(super) async fn connect(
                 options,
                 id,
                 keyframe_tx,
+                expected_ssrc,
             )
             .await
         }
@@ -142,6 +145,7 @@ pub(super) async fn connect(
                 options,
                 id,
                 keyframe_tx,
+                expected_ssrc,
             )
             .await
         }

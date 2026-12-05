@@ -11,6 +11,7 @@ pub(super) async fn connect_interleaved(
     options: ClientOptions,
     id: SessionId,
     keyframe_tx: tokio::sync::broadcast::Sender<u8>,
+    expected_ssrc: &std::collections::HashMap<u8, u32>,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
     let mut cseq = 3u32;
     let mut session_id = None;
@@ -267,6 +268,11 @@ pub(super) async fn connect_interleaved(
     let quality = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let reader_quality = quality.clone();
     let reader_keyframe_tx = keyframe_tx.clone();
+    // RFC 5576 a=ssrc pre-anchors the sender SSRC per RTP channel.
+    let channel_ssrc: HashMap<u8, Option<u32>> = tracks
+        .iter()
+        .map(|(channel, entry)| (*channel, expected_ssrc.get(&entry.2).copied()))
+        .collect();
     let media_for_control = tx.clone();
     let redirect_id = id;
     let redirect_sink = options.event_sink.clone();
@@ -276,6 +282,8 @@ pub(super) async fn connect_interleaved(
         let mut dropped = 0u64;
         let mut keyframe_rx = reader_keyframe_tx.subscribe();
         let mut nacks: HashMap<u8, super::NackTracker> = HashMap::new();
+        let mut adopted_ssrc: std::collections::HashSet<u8> = std::collections::HashSet::new();
+        let started = std::time::Instant::now();
         // Media SSRC per RTP channel, learned from the first packet; PLI needs it.
         let mut server_ssrc: HashMap<u8, u32> = HashMap::new();
         #[cfg(feature = "srtp")]
@@ -527,6 +535,22 @@ pub(super) async fn connect_interleaved(
                                             continue;
                                         }
                                     };
+                                    if let Some(hint) =
+                                        channel_ssrc.get(&frame.channel).copied().flatten()
+                                        && hint != packet.header.ssrc
+                                    {
+                                        if adopted_ssrc.contains(&frame.channel)
+                                            || started.elapsed() < std::time::Duration::from_secs(2)
+                                        {
+                                            continue;
+                                        }
+                                        tracing::warn!(
+                                            advertised = hint,
+                                            actual = packet.header.ssrc,
+                                            "SDP a=ssrc mismatch; adopting the received SSRC"
+                                        );
+                                        adopted_ssrc.insert(frame.channel);
+                                    }
                                     server_ssrc.insert(frame.channel, packet.header.ssrc);
                                     nacks.entry(frame.channel).or_default().on_packet(
                                         packet.header.sequence,

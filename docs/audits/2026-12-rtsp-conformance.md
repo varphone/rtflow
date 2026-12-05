@@ -63,7 +63,7 @@
 | 505 版本响应 | 已修：`message::peek_version` + 会话层对非 `RTSP/1.0` 首行回 505 |
 | 客户端 NACK | 已修：`NackTracker` 定时驱动（缺口后 15ms 首发、30ms 重试、3 次上限、流重启不误报）+ `encode_nack`，接入 UDP（mux/非 mux）与 interleaved；端到端丢包用例验证 NACK 序列号与重传恢复 |
 | `Date`/`Server` 响应头 | 已修：`encode_response` 统一补 RFC 1123 `Date` 与 `Server: rtflow/<version>`（调用方已设置时不覆盖） |
-| SDP `rtcp-mux`/`source-filter`/`ssrc`/`setup` | 已修：`sdp::parse_with_extras` 解析这四类属性（`SdpExtras`，含 `rtcp_mux_for`/`ssrc_for` 辅助），畸形条目跳过而不拒绝整条流；客户端改用解析结果判断 `rtcp-mux`（不再文本嗅探）。`Range: smpte` 仍未做（编辑场景） |
+| SDP `rtcp-mux`/`source-filter`/`ssrc`/`setup` | 已修：`sdp::parse_with_extras` 解析这四类属性（`SdpExtras`，含 `rtcp_mux_for`/`ssrc_for` 辅助），畸形条目跳过而不拒绝整条流；客户端改用解析结果判断 `rtcp-mux`（不再文本嗅探），并用 `a=ssrc` 预锚定发送端 SSRC（首个包前即可拒绝杂包；SDP 与实际不符时 2 秒宽限后自适应并告警）。`Range: smpte` 仍未做（编辑场景） |
 ## 4. 建议优先级
 
 | 项 | 收益 | 工作量 |

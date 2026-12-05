@@ -11,6 +11,7 @@ pub(super) async fn connect_multicast(
     options: ClientOptions,
     id: SessionId,
     _keyframe_tx: tokio::sync::broadcast::Sender<u8>,
+    _expected_ssrc: &std::collections::HashMap<u8, u32>,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
     let Some(connection) = description
         .connection

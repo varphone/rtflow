@@ -16,5 +16,6 @@ mod publish;
 mod publish_rtcp;
 mod redirect;
 mod rtsp_methods;
+mod ssrc_anchor;
 mod tcp_play;
 mod udp_play;

@@ -7,7 +7,7 @@
 
 ### Added
 
-- SDP：新增 `rtflow_rtsp::sdp::parse_with_extras` 与 `SdpExtras`，解析此前被忽略的属性——`a=rtcp-mux`（RFC 5761）、`a=source-filter`（RFC 4570）、`a=ssrc`（RFC 5576）、`a=setup`（RFC 4145），并提供 `rtcp_mux_for`/`ssrc_for` 查询；畸形条目跳过，不影响整条流。客户端改用解析结果判断 `rtcp-mux`（原先扫描原始文本）。
+- SDP：新增 `rtflow_rtsp::sdp::parse_with_extras` 与 `SdpExtras`，解析此前被忽略的属性——`a=rtcp-mux`（RFC 5761）、`a=source-filter`（RFC 4570）、`a=ssrc`（RFC 5576）、`a=setup`（RFC 4145），并提供 `rtcp_mux_for`/`ssrc_for` 查询；畸形条目跳过，不影响整条流。客户端改用解析结果判断 `rtcp-mux`（原先扫描原始文本），并用 `a=ssrc` 预锚定发送端 SSRC：首包前即可丢弃杂包；若 SDP 广告的 SSRC 与实际不符，2 秒宽限后自适应并告警。UDP 与 interleaved 两条路径都生效。
 
 ### Added
 
@@ -822,10 +822,3 @@
   CONTRIBUTING、SECURITY、`deny.toml`。
 
 ### Fixed
-
-- SRT TSBPD 时间基重复扣除握手时间戳，导致数据包到达即被判过期：抖动缓冲
-  和 ARQ 实际失效。修正后丢包可经 NAK/重传恢复（10% 丢包下 0 跳过）。
-- `auth.token_secrets` 少于 32 字节时给出明确配置错误，避免启动期
-  "resource limit exceeded: Digest nonce secret"。
-
-- RTSP：`Content-Base` 非绝对 URI、`Proxy-Require` 未处理、SDP track 无上限、
