@@ -351,7 +351,9 @@ impl Guard {
         } else {
             self.config().per_ip_media
         };
-        if state.conns >= cap_ip {
+        // 按**本类**连接数比上限，而不是该 IP 的连接总数：播放器同时开 RTSP+FLV+WHEP、
+        // 或者浏览器已开着十几条 HTTP 连接时，拿总数比小上限会把不同协议互相顶掉。
+        if state.per_kind[kind.index()] >= cap_ip {
             self.rejected_per_ip.fetch_add(1, Ordering::Relaxed);
             return Err("单 IP 并发连接已达上限");
         }
@@ -544,15 +546,22 @@ mod tests {
         };
         let guard = Guard::new(config);
         let now = Instant::now();
+        // 上限是**按类**算的：RTSP 自己有 2 个名额，WHEP 不占它的额度。
         assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_ok());
         assert!(guard.admit_media_at(peer(), MediaKind::Whep, now).is_ok());
+        assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_ok());
         let third = guard.admit_media_at(peer(), MediaKind::Rtsp, now);
-        assert!(third.is_err());
+        assert!(third.is_err(), "RTSP 本类已达 2 个，第 3 个该拒绝");
+        // 另一类不受影响（WHEP 额度 16）
+        assert!(guard.admit_media_at(peer(), MediaKind::Whep, now).is_ok());
         guard.release_media(peer(), MediaKind::Rtsp);
         assert!(guard.admit_media_at(peer(), MediaKind::Rtsp, now).is_ok());
+        guard.release_media(peer(), MediaKind::Whep);
+        guard.release_media(peer(), MediaKind::Whep);
         let snapshot = guard.snapshot();
-        assert_eq!(snapshot.media_conns[MediaKind::Rtsp.index()], 1);
-        assert_eq!(snapshot.media_conns[MediaKind::Whep.index()], 1);
+        // RTSP：进 2 + 退 1 + 再进 1 = 2；WHEP：进 2 + 退 2 = 0
+        assert_eq!(snapshot.media_conns[MediaKind::Rtsp.index()], 2);
+        assert_eq!(snapshot.media_conns[MediaKind::Whep.index()], 0);
     }
 
     #[test]
