@@ -115,6 +115,9 @@ pub(super) async fn connect(
     options: ClientOptions,
     id: SessionId,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
+    // Keyframe requests (RTCP PLI) flow from the session to the per-track
+    // transport tasks through this broadcast channel.
+    let (keyframe_tx, _) = tokio::sync::broadcast::channel(16);
     match options.transport {
         rtflow_rtsp::transport::UpstreamTransport::Udp => {
             connect_udp(
@@ -125,6 +128,7 @@ pub(super) async fn connect(
                 capabilities,
                 options,
                 id,
+                keyframe_tx,
             )
             .await
         }
@@ -137,6 +141,7 @@ pub(super) async fn connect(
                 capabilities,
                 options,
                 id,
+                keyframe_tx,
             )
             .await
         }

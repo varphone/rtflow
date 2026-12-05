@@ -1,6 +1,7 @@
 use super::control::ControlCommand;
 use super::queue::FrameReceiver;
 use super::*;
+use tokio::sync::broadcast;
 
 /// Parameters for a PLAY request (RFC 2326 §10.5).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,6 +47,23 @@ impl PlayRequest {
     }
 }
 
+/// Handle for asking the upstream for a keyframe (RTCP PLI).
+///
+/// Cloned from a [`PlaySession`] so a control-plane task can request IDRs
+/// while the media loop owns the session.
+#[derive(Clone)]
+pub struct KeyframeHandle {
+    tx: broadcast::Sender<u8>,
+}
+
+impl KeyframeHandle {
+    /// Request an IDR on `track_id`; false when the transport cannot signal
+    /// it (multicast) or the session is already gone.
+    pub fn request(&self, track_id: u8) -> bool {
+        self.tx.send(track_id).is_ok()
+    }
+}
+
 pub struct PlaySession {
     pub description: MediaDescription,
     id: SessionId,
@@ -57,6 +75,7 @@ pub struct PlaySession {
     cancel: CancellationToken,
     tasks: Vec<JoinHandle<()>>,
     quality: Arc<std::sync::Mutex<HashMap<u8, RtcpSession>>>,
+    keyframe_tx: Option<broadcast::Sender<u8>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -77,6 +96,7 @@ pub(super) struct SessionParts {
     pub(super) cancel: CancellationToken,
     pub(super) tasks: Vec<JoinHandle<()>>,
     pub(super) quality: Arc<std::sync::Mutex<HashMap<u8, RtcpSession>>>,
+    pub(super) keyframe_tx: Option<broadcast::Sender<u8>>,
 }
 
 impl PlaySession {
@@ -92,6 +112,7 @@ impl PlaySession {
             cancel: parts.cancel,
             tasks: parts.tasks,
             quality: parts.quality,
+            keyframe_tx: parts.keyframe_tx,
         }
     }
 
@@ -133,6 +154,18 @@ impl PlaySession {
     /// Receive the next access unit. Media consumption never blocks on the
     /// control plane: keep-alives run in the dedicated control task
     /// (audit RT-7/RT-8) and failures surface as error frames.
+    /// Cloneable handle for requesting keyframes from the upstream.
+    pub fn keyframe_handle(&self) -> Option<KeyframeHandle> {
+        self.keyframe_tx.clone().map(|tx| KeyframeHandle { tx })
+    }
+
+    /// Request an IDR on a track (RTCP PLI to the upstream).
+    pub fn request_keyframe(&self, track_id: u8) -> bool {
+        self.keyframe_tx
+            .as_ref()
+            .is_some_and(|tx| tx.send(track_id).is_ok())
+    }
+
     pub async fn next(&mut self) -> Option<Result<AccessUnit>> {
         self.receiver.recv().await
     }

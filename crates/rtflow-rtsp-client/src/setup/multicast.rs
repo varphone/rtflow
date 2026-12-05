@@ -1,6 +1,7 @@
 use super::*;
 
 #[cfg(feature = "multicast")]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn connect_multicast(
     mut stream: ControlConnection,
     uri: String,
@@ -9,6 +10,7 @@ pub(super) async fn connect_multicast(
     capabilities: crate::ServerCapabilities,
     options: ClientOptions,
     id: SessionId,
+    _keyframe_tx: tokio::sync::broadcast::Sender<u8>,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
     let Some(connection) = description
         .connection
@@ -378,5 +380,6 @@ pub(super) async fn connect_multicast(
         cancel,
         tasks,
         quality,
+        keyframe_tx: None,
     }))
 }

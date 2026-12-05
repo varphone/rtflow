@@ -165,6 +165,45 @@ fn env_expansion_requires_values() {
 }
 
 #[test]
+fn proxy_upstream_jitter_overrides_are_parsed_and_validated() {
+    let text = r#"
+[proxy]
+enabled = true
+
+[[proxy.mounts]]
+path = "/cam"
+
+[[proxy.mounts.upstreams]]
+url = "rtsp://127.0.0.1/live"
+jitter = { max_packets = 256, max_reorder_window = 32, max_delay = "15ms" }
+"#;
+    let config: Config = toml::from_str(text).expect("parse");
+    let jitter = config.proxy.mounts[0].upstreams[0].jitter;
+    assert_eq!(jitter.max_packets, 256);
+    assert_eq!(jitter.max_reorder_window, 32);
+    assert_eq!(jitter.max_delay, Duration::from_millis(15));
+    let endpoint = config.proxy.mounts[0].upstreams[0]
+        .endpoint()
+        .expect("endpoint");
+    assert_eq!(endpoint.jitter.max_packets, 256);
+    assert_eq!(endpoint.jitter.max_reorder_window, 32);
+    assert_eq!(endpoint.jitter.max_delay, Duration::from_millis(15));
+
+    // The defaults follow the client default (40 ms).
+    let defaults = Config::default();
+    let default_jitter = rtflow::rtp::JitterBufferConfig::default();
+    assert_eq!(
+        ProxyUpstream::default().jitter.max_delay,
+        default_jitter.max_delay
+    );
+    let _ = defaults;
+
+    // Zero values are rejected instead of producing a broken buffer.
+    let mut broken = ProxyUpstream::default();
+    broken.jitter.max_delay = Duration::ZERO;
+    assert!(broken.endpoint().is_err());
+}
+#[test]
 fn proxy_outputs_defaults_and_validation() {
     let outputs: ProxyOutputs = serde_json::from_str(r#"{"record":true}"#).unwrap();
     assert!(outputs.read && outputs.hls && outputs.flv);

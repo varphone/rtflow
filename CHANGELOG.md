@@ -7,6 +7,16 @@
 
 ### Added
 
+- RTSP 客户端 `PlaySession::request_keyframe(track_id)` / `keyframe_handle()`：向拉流上游发送 RTCP PLI（UDP、rtcp-mux、interleaved 三条路径）；组播会话返回 false。
+- 代理关键帧转发：`mount.keyframe_requests` → 上游 PLI（300 ms/轨节流），观众加入时不再等一个完整 GOP。
+- `[[proxy.mounts.upstreams]].jitter = { max_delay = "20ms", max_packets = 128, max_reorder_window = 64 }`：per-upstream jitter buffer 配置（默认沿用客户端 40 ms），零值被拒绝。
+
+### Fixed
+
+- WHEP 播放任务此前通过 `mount.publisher()` 请求关键帧，而 proxy/VOD mount 的 `publisher()` 直接返回错误，导致这类挂载点的观众从不触发 IDR 请求；改用 `MountHandle::request_keyframe`。
+
+### Added
+
 - RTSP `Range: clock=`（绝对时间）解析：`rtflow_rtsp::ClockRange`（ISO 8601 basic UTC，含日期换算与反向区间校验）；在 `ServerUptime`/`Unix`/`Absolute` 时间轴上映射到 NPT，`Relative` 直播与 VOD 仍按 457 拒绝。
 - RTSP 一致性矩阵（`tests/rtsp/conformance.rs`）：Range 单位、`Accept`、Transport 参数、Session 超时、RTP-Info 完整性。
 - WebRTC 一致性矩阵（`tests/protocols/webrtc_conformance.rs`）：`Location`/`ETag`/`If-Match`、trickle ICE `sdpfrag`、重协商、ICE restart、TURN `Link`、未知会话 DELETE。
@@ -821,5 +831,3 @@
 - RTSP 客户端连接建立阶段自动跟随 server-initiated REDIRECT（同源；跨源需显式开启）。
 - REDIRECT 在 `connect_reconnecting` 中自动切换目标；551 解析为带 token 的 `Error::RtspUnsupported`。
 - RTSP 客户端完成 RTSP 1.0 方法面与连接行为审计（OPTIONS/DESCRIBE/ANNOUNCE/SETUP/PLAY/PAUSE/RECORD/TEARDOWN/GET_PARAMETER/SET_PARAMETER、REDIRECT、Require、RTP-Info、Range/Scale/Speed、认证/TLS/SRTP/组播、并发与低内存基线）。
-- RTCP 完整包型：APP、RTPFB/PSFB（NACK/PLI/FIR/REMB）、XR；新增反馈计数 `FeedbackSnapshot`。
-- RTCP `RtcpInterval`（带宽/成员数/随机化）与 `RtcpSession::bye` compound 构造。

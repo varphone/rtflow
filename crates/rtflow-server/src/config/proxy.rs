@@ -265,6 +265,33 @@ pub struct ProxyUpstream {
     pub request_timeout: Duration,
     #[serde(with = "humantime_serde")]
     pub media_idle_timeout: Duration,
+    /// Jitter buffer overrides for this upstream (reordering window, delay).
+    pub jitter: JitterSection,
+}
+
+/// Per-upstream jitter buffer tuning.
+///
+/// The defaults match the client default: a 40 ms reordering delay is enough
+/// for typical LAN/edge jitter; a LAN-only deployment can lower it to 10-20 ms
+/// to cut steady-state latency, a lossy WAN can raise it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct JitterSection {
+    pub max_packets: usize,
+    pub max_reorder_window: u16,
+    #[serde(with = "humantime_serde")]
+    pub max_delay: Duration,
+}
+
+impl Default for JitterSection {
+    fn default() -> Self {
+        let defaults = rtflow::rtp::JitterBufferConfig::default();
+        Self {
+            max_packets: defaults.max_packets,
+            max_reorder_window: defaults.max_reorder_window,
+            max_delay: defaults.max_delay,
+        }
+    }
 }
 
 impl Default for ProxyUpstream {
@@ -276,6 +303,7 @@ impl Default for ProxyUpstream {
             password: None,
             request_timeout: Duration::from_secs(5),
             media_idle_timeout: Duration::from_secs(15),
+            jitter: JitterSection::default(),
         }
     }
 }
@@ -373,10 +401,33 @@ impl ProxyUpstream {
         if self.media_idle_timeout.is_zero() {
             return Err("proxy upstream media_idle_timeout is zero".into());
         }
+        if self.jitter.max_packets == 0 {
+            return Err(format!(
+                "proxy upstream {:?}: jitter.max_packets is zero",
+                self.url
+            ));
+        }
+        if self.jitter.max_reorder_window == 0 {
+            return Err(format!(
+                "proxy upstream {:?}: jitter.max_reorder_window is zero",
+                self.url
+            ));
+        }
+        if self.jitter.max_delay.is_zero() {
+            return Err(format!(
+                "proxy upstream {:?}: jitter.max_delay is zero",
+                self.url
+            ));
+        }
         let mut endpoint =
             rtflow::mount::upstream::UpstreamEndpoint::new(url, self.transport.to_upstream());
         endpoint.request_timeout = self.request_timeout;
         endpoint.media_idle_timeout = self.media_idle_timeout;
+        endpoint.jitter = rtflow::rtp::JitterBufferConfig {
+            max_packets: self.jitter.max_packets,
+            max_reorder_window: self.jitter.max_reorder_window,
+            max_delay: self.jitter.max_delay,
+        };
         if let (Some(username), Some(password)) = (&self.username, &self.password) {
             endpoint.credentials = Some(rtflow::auth::Credentials {
                 username: username.clone(),

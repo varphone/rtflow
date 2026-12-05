@@ -1,6 +1,7 @@
 use super::*;
 use tokio::sync::Mutex;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn connect_interleaved(
     mut stream: ControlConnection,
     uri: String,
@@ -9,12 +10,15 @@ pub(super) async fn connect_interleaved(
     capabilities: crate::ServerCapabilities,
     options: ClientOptions,
     id: SessionId,
+    keyframe_tx: tokio::sync::broadcast::Sender<u8>,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
     let mut cseq = 3u32;
     let mut session_id = None;
     let mut session_timeout = None;
     let mut tracks = HashMap::new();
     let mut rtcp_channels = HashMap::new();
+    // track id -> (rtp channel, rtcp channel), for keyframe requests.
+    let mut track_channels: HashMap<u8, (u8, u8)> = HashMap::new();
     let mut rtx_map = HashMap::new();
     #[cfg(feature = "srtp")]
     let mut interleaved_crypto: HashMap<
@@ -177,6 +181,17 @@ pub(super) async fn connect_interleaved(
             },
             channel,
         );
+        track_channels.insert(
+            track.id,
+            (
+                channel,
+                if negotiated_mux {
+                    channel
+                } else {
+                    channel.saturating_add(1)
+                },
+            ),
+        );
     }
     let Some(session_id) = session_id else {
         return Err(Box::new(SetupFailure {
@@ -251,6 +266,7 @@ pub(super) async fn connect_interleaved(
     let reader_cancel = cancel.clone();
     let quality = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let reader_quality = quality.clone();
+    let reader_keyframe_tx = keyframe_tx.clone();
     let media_for_control = tx.clone();
     let redirect_id = id;
     let redirect_sink = options.event_sink.clone();
@@ -258,6 +274,9 @@ pub(super) async fn connect_interleaved(
         let mut framer = ConnectionFramer::new(16 * 1024, 256 * 1024, 65_536);
         let mut scratch = [0u8; 4096];
         let mut dropped = 0u64;
+        let mut keyframe_rx = reader_keyframe_tx.subscribe();
+        // Media SSRC per RTP channel, learned from the first packet; PLI needs it.
+        let mut server_ssrc: HashMap<u8, u32> = HashMap::new();
         #[cfg(feature = "srtp")]
         let rr_enabled = !interleaved_crypto.is_empty();
         #[cfg(not(feature = "srtp"))]
@@ -274,6 +293,40 @@ pub(super) async fn connect_interleaved(
                 .min();
             let read = tokio::select! {
                 _ = reader_cancel.cancelled() => return,
+                request = keyframe_rx.recv() => {
+                    if let Ok(track_id) = request
+                        && let Some((rtp_channel, rtcp_channel)) =
+                            track_channels.get(&track_id).copied()
+                        && let Some(ssrc) = server_ssrc.get(&rtp_channel).copied()
+                        && ssrc != 0
+                    {
+                        let local_ssrc = tracks
+                            .get(&rtp_channel)
+                            .map(|entry| entry.4)
+                            .unwrap_or(0);
+                        tracing::debug!(track = track_id, ssrc, "client: RTCP PLI (interleaved)");
+                        if let Ok(bytes) = RtcpPacket::pli(local_ssrc, ssrc).try_encode() {
+                            #[cfg(feature = "srtp")]
+                            let bytes = match interleaved_crypto.get_mut(&rtp_channel) {
+                                Some((_, srtcp)) => match srtcp.protect(&bytes) {
+                                    Ok(bytes) => bytes,
+                                    Err(_) => continue,
+                                },
+                                None => bytes,
+                            };
+                            if let Ok(wire) = (InterleavedFrame {
+                                channel: rtcp_channel,
+                                payload: bytes,
+                            })
+                            .try_encode()
+                                && rtcp_writer.lock().await.write_all(&wire).await.is_err()
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 _ = rr_tick.tick(), if rr_enabled => {
                     // SRTCP receiver reports: no SR-driven report blocks yet,
                     // but keep the peer's RTCP state alive (and prove the
@@ -433,6 +486,7 @@ pub(super) async fn connect_interleaved(
                                             continue;
                                         }
                                     };
+                                    server_ssrc.insert(frame.channel, packet.header.ssrc);
                                     if let Err(error) = observe_quality(
                                         &reader_quality,
                                         *track_id,
@@ -595,5 +649,6 @@ pub(super) async fn connect_interleaved(
         cancel,
         tasks: vec![reader_task, control_task_handle],
         quality,
+        keyframe_tx: Some(keyframe_tx),
     }))
 }

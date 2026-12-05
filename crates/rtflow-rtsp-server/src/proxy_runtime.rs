@@ -14,6 +14,10 @@ use rtflow_runtime::{TaskSpec, TaskSupervisor};
 /// Window during which a freshly started proxy ignores the no-subscriber
 /// grace, so a SETUP-phase warmup survives until the session issues PLAY.
 const PROXY_WARMUP_HOLDOFF: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Minimum spacing between forwarded keyframe requests per track. A burst of
+/// viewers joining together must not turn into a PLI storm at the camera.
+const KEYFRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(300);
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering},
@@ -266,6 +270,9 @@ async fn run_proxy(
             } => result,
         };
         let mut failure_code = rtflow_core::error::ErrorCode::UpstreamUnavailable;
+        // Per-attempt token: the keyframe forwarder must stop when this
+        // session ends, not linger until the next reconnect.
+        let keyframe_cancel = CancellationToken::new();
         match connected {
             Ok(mut session) => {
                 let compatibility =
@@ -290,6 +297,41 @@ async fn run_proxy(
                             mount: mount.id.clone(),
                         }),
                     );
+                    // Viewers joining this mount (RTSP/HLS/HTTP-FLV/WHEP) ask
+                    // for a keyframe through the mount; forward it upstream as
+                    // an RTCP PLI so the first frame does not wait a full GOP.
+                    if let Some(handle) = session.keyframe_handle() {
+                        let cancel = keyframe_cancel.clone();
+                        let mount_cancel = mount.cancel.clone();
+                        let server = server_cancel.clone();
+                        let mut requests = mount.keyframe_requests.subscribe();
+                        tokio::spawn(async move {
+                            let mut last: HashMap<u8, Instant> = HashMap::new();
+                            loop {
+                                tokio::select! {
+                                    _ = cancel.cancelled() => return,
+                                    _ = mount_cancel.cancelled() => return,
+                                    _ = server.cancelled() => return,
+                                    request = requests.recv() => match request {
+                                        Ok(track) => {
+                                            let now = Instant::now();
+                                            if last
+                                                .get(&track)
+                                                .is_some_and(|at| now.duration_since(*at) < KEYFRAME_REQUEST_INTERVAL)
+                                            {
+                                                continue;
+                                            }
+                                            last.insert(track, now);
+                                            tracing::debug!(track, "proxy: forwarding keyframe request upstream");
+                                            handle.request(track);
+                                        }
+                                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                                        Err(_) => return,
+                                    },
+                                }
+                            }
+                        });
+                    }
                     let mut idle_since = None;
                     let mut had_subscriber = false;
                     let interval_duration = no_subscriber_grace
@@ -442,6 +484,7 @@ async fn run_proxy(
                 );
             }
         }
+        keyframe_cancel.cancel();
         health[endpoint_index].record_failure(
             failure_code,
             &upstream.failover,

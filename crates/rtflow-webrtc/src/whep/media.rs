@@ -101,14 +101,13 @@ pub(super) async fn spawn_play_task(
     let task_mount_path = mount_path.clone();
     let task = tokio::spawn(async move {
         async move {
-            let mut publisher = None;
             let (mut rx, mut startup) = match mounts.get_handle(&mount_path) {
                 Some(mount) => {
                     let (rx, startup) = mount.subscribe_with_startup();
-                    if let Ok(handle) = mount.publisher() {
-                        handle.request_keyframe(track_id);
-                        publisher = Some(handle);
-                    }
+                    // Ask for an IDR right away: for a proxy mount this is
+                    // forwarded upstream as an RTCP PLI (publisher() is only
+                    // valid for ingest mounts, so go through the mount).
+                    mount.request_keyframe(track_id);
                     (rx, startup)
                 }
                 None => {
@@ -184,8 +183,8 @@ pub(super) async fn spawn_play_task(
                         if wants_keyframe
                             && last_keyframe_request.elapsed() >= Duration::from_millis(500)
                         {
-                            if let Some(publisher) = &publisher {
-                                publisher.request_keyframe(track_id);
+                            if let Some(mount) = mounts.get_handle(&mount_path) {
+                                mount.request_keyframe(track_id);
                             }
                             last_keyframe_request = Instant::now();
                         }
@@ -202,10 +201,8 @@ pub(super) async fn spawn_play_task(
                             Err(rtflow_mount::FrameRecvError::Lagged(count)) => {
                                 tracing::debug!(count, "WHEP lagged; waiting for a keyframe");
                                 awaiting_key = true;
-                                if let Some(mount) = mounts.get_handle(&mount_path)
-                                    && let Ok(publisher) = mount.publisher()
-                                {
-                                    publisher.request_keyframe(track_id);
+                                if let Some(mount) = mounts.get_handle(&mount_path) {
+                                    mount.request_keyframe(track_id);
                                 }
                                 continue;
                             }

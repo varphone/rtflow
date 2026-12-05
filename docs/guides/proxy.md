@@ -45,7 +45,12 @@ jitter = { max_delay = "40ms", max_packets = 128, max_reorder_window = 64 }
 ```
 
 第一个 `upstreams` 为主源，其余为 fallback。代理启动时异步 DESCRIBE；失败进入
-`backoff` 并自动重试，不阻塞其他代理/协议。`persist_runtime=true` 时，运行时 API
+`backoff` 并自动重试，不阻塞其他代理/协议。
+
+`jitter` 控制上游收流的抖动缓冲（`max_delay` 默认 40ms）：局域网部署可降到
+10–20ms 换取更低的稳态延时，丢包/乱序多的公网链路应保持或调高。观众加入时，
+代理会把 `keyframe_requests` 转发为上游 RTCP PLI（每轨 300ms 节流），首帧不再
+等一个完整 GOP；不支持 PLI 的相机会忽略它，行为退回按自然 IDR 间隔出帧。`persist_runtime=true` 时，运行时 API
 的变更会写入 `state_dir/proxies.toml`（0600），重启后覆盖配置文件的 mount 列表。
 
 ## 输出与路径策略

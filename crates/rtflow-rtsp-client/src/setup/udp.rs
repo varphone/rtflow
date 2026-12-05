@@ -16,6 +16,7 @@ struct ReceiverSpec {
     srtcp_rr: Option<rtflow_srtp::SrtcpContext>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn connect_udp(
     mut stream: ControlConnection,
     uri: String,
@@ -24,6 +25,7 @@ pub(super) async fn connect_udp(
     capabilities: crate::ServerCapabilities,
     options: ClientOptions,
     id: SessionId,
+    keyframe_tx: tokio::sync::broadcast::Sender<u8>,
 ) -> std::result::Result<PlaySession, Box<SetupFailure>> {
     #[cfg(feature = "multicast")]
     if let Some(connection) = &description.connection
@@ -37,6 +39,7 @@ pub(super) async fn connect_udp(
             capabilities,
             options,
             id,
+            keyframe_tx,
         )
         .await;
     }
@@ -356,6 +359,10 @@ pub(super) async fn connect_udp(
         let mux = rtcp_mux;
         let clock_rate = track.clock_rate;
         let local_ssrc = client_ssrc(id, track_id);
+        let mut keyframe_rx = keyframe_tx.subscribe();
+        let mut rtcp_keyframe_rx = keyframe_tx.subscribe();
+        let media_ssrc = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let rtcp_media_ssrc = media_ssrc.clone();
         tasks.push(tokio::spawn(async move {
             let mut jitter = JitterBuffer::new(jitter_config);
             // Server SSRC is not signaled in SETUP; anchor on the first
@@ -379,6 +386,28 @@ pub(super) async fn connect_udp(
                 let deadline = jitter.next_deadline();
                 let received = tokio::select! {
                     _ = rtp_cancel.cancelled() => return,
+                    request = keyframe_rx.recv() => {
+                        // rtcp-mux carries RTCP on the RTP socket; the
+                        // non-multiplexed path signals from the RTCP task.
+                        if mux && matches!(request, Ok(track) if track == track_id) {
+                            let ssrc = media_ssrc.load(std::sync::atomic::Ordering::Relaxed);
+                            tracing::debug!(track = track_id, ssrc, "client: RTCP PLI (udp-mux)");
+                            if ssrc != 0
+                                && let Ok(bytes) = RtcpPacket::pli(local_ssrc, ssrc).try_encode()
+                            {
+                                #[cfg(feature = "srtp")]
+                                let bytes = match srtcp.as_mut() {
+                                    Some(context) => match context.protect(&bytes) {
+                                        Ok(bytes) => bytes,
+                                        Err(_) => continue,
+                                    },
+                                    None => bytes,
+                                };
+                                let _ = pair.rtp.send_to(&bytes, mux_rtcp_target).await;
+                            }
+                        }
+                        continue;
+                    }
                     _ = wait_for_deadline(deadline) => {
                         for result in drain_jitter(&mut jitter, &mut depacketizer) {
                             if !try_deliver(&tx, result, &mut dropped) {
@@ -459,7 +488,13 @@ pub(super) async fn connect_udp(
                         }
                         match expected_ssrc {
                             Some(expected) if packet.header.ssrc != expected => continue,
-                            None => expected_ssrc = Some(packet.header.ssrc),
+                            None => {
+                                expected_ssrc = Some(packet.header.ssrc);
+                                media_ssrc.store(
+                                    packet.header.ssrc,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                );
+                            }
                             _ => {}
                         }
                         if let Err(error) = observe_quality(
@@ -496,6 +531,27 @@ pub(super) async fn connect_udp(
                 loop {
                     let received = tokio::select! {
                         _ = rtcp_cancel.cancelled() => return,
+                        request = rtcp_keyframe_rx.recv() => {
+                            if matches!(request, Ok(track) if track == track_id) {
+                                let ssrc = rtcp_media_ssrc
+                                    .load(std::sync::atomic::Ordering::Relaxed);
+                                tracing::debug!(track = track_id, ssrc, "client: RTCP PLI (udp)");
+                                if ssrc != 0
+                                    && let Ok(bytes) = RtcpPacket::pli(local_ssrc, ssrc).try_encode()
+                                {
+                                    #[cfg(feature = "srtp")]
+                                    let bytes = match srtcp_rr.as_mut() {
+                                        Some(context) => match context.protect(&bytes) {
+                                            Ok(bytes) => bytes,
+                                            Err(_) => continue,
+                                        },
+                                        None => bytes,
+                                    };
+                                    let _ = rtcp_pair.rtcp.send_to(&bytes, rtcp_target).await;
+                                }
+                            }
+                            continue;
+                        }
                         result = rtcp_pair.rtcp.recv_from(&mut buffer) => result,
                     };
                     let Ok((size, _)) = received else {
@@ -575,5 +631,6 @@ pub(super) async fn connect_udp(
         cancel,
         tasks,
         quality,
+        keyframe_tx: Some(keyframe_tx),
     }))
 }
