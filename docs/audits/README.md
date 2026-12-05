@@ -12,6 +12,7 @@
 | [realtime-compat.md](realtime-compat.md) | 实时链路兼容性（RT-*） | 多数已修复/列入路线图 |
 | [completion.md](completion.md) | 交付完整性核对 | 历史快照 |
 | [2026-11-release-readiness.md](2026-11-release-readiness.md) | 0.4.0 发布前全面审查（构建门禁/正确性/安全/性能/文档） | 见文内结论 |
+| [2026-12-rtsp-conformance.md](2026-12-rtsp-conformance.md) | RTSP 服务端/客户端 RFC 2326 与事实标准一致性审核（2026-12） |
 | [2026-12-performance.md](2026-12-performance.md) | 运行时性能与实时性（分配预算/锁/定时器/扇出），含本轮修复与后续路线 | 本轮修复已落地，路线见 §5 |
 
 ## 布局重构相关（2026-11，0.3）
