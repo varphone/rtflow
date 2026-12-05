@@ -5,9 +5,57 @@
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12（运行时性能与实时性）
+
+### Added
+
+- `rtflow_rtp::WireFrame`：整帧 wire 缓冲（一次分配 + `Bytes` 切片，帧间保留容量），UDP 与 interleaved 发送共用。
+- `rtflow_mount::derived::DerivedPayloadCache`：按 `Arc<AccessUnit>` 身份共享「派生负载」，HTTP-FLV 与 RTMP 播放共用同一份 Annex-B→AVCC 转换结果。
+- `Guard::admit_verification`：昂贵凭证校验（Argon2）的 per-IP 配额，`RTFLOW_AUTH_RATE_PER_IP` 可调。
+- `SegmentRing::latest_sequence` / `notified`：HLS 阻塞重载的通知接口（不再轮询整窗快照）。
+- `rtflow_rtmp::flv::{build_video_tag_cached, video_payload_cached}`：播放侧复用 mount 共享的 AVCC 负载。
+- 基准与工具：criterion 基准 `rtp_send`/`mount_fanout`/`flv_mux`/`depacketize`/`rtmp_play`，`scripts/perf-baseline.sh`，`tests/alloc` 每帧分配预算断言，`tests/system/fanout_threads.rs` 多线程扇出测量。
+
+### Changed
+
+- `AccessUnit::nal_offsets` 现在由 depacketizer 填好（`[nal_start…, len]`）：代理重打包走偏移切片，不再扫描 Annex-B 起始码；不读取该字段的消费者行为不变。
+- 组播与 SRT 收包缓冲改为显式 `SO_RCVBUF`（组播 4 MiB 收 / 1 MiB 发；SRT 使用 `SrtConfig::recv_buffer_size` + 4 MiB 发），超出 `net.core.rmem_max` 仍会被内核截断。
+- HLS/DASH VOD 的源指纹按 id 缓存 2 s（仍在录制的目录最多 2 s 后可见变化），管理台 VOD 列表的缓存统计移出运行时。
+- 认证：`$argon2id$…` 凭证的校验结果缓存 60 s（拒绝 10 s），并新增 per-IP 校验配额（默认 10 次/秒、突发 2×）。
+- `[profile.release.package.rtflow-{rtp,srtp,rtcp}] opt-level = 3`，其余保持 `s`（`rtflow-server` release 体积 +0.21%）。
+- `rtflow-admin` 的登录处理器拆分到 `api/login.rs`（`api/mod.rs` 894 → 846 行）。
+
 ### Fixed
 
+- WS-FLV：`write_vectored` 单次调用返回短写时尾部字节被丢弃（慢客户端/弱网下 FLV 帧错位、播放器花屏）。改为推进 iovec 直到整帧写完，并用定时器 `interval` 取代每帧新建的 200 ms `sleep`。
+- RTSP：`FrameBus` 的 `Notify` 未提前注册，`send` 落在「状态检查」与「await」之间时唤醒丢失（低帧率流多等一帧、发布端暂停时最后一帧滞留）。改为 `Notified::enable()` 后再查状态，并补竞争回归测试。
+- RTSP：删除发送任务中不可达的周期 RR 分支（`last_sr_ntp` 从未赋值；接收侧 RR 由 `RtcpSession::poll_report` 发送）。
 - WHEP：SDP 应答里的 H.264 `profile-level-id` 改为取自实际码流的 SPS（mount 从首个关键帧注入的 fmtp、启动缓存或静态描述），不再固定/回显媒体引擎默认的 Baseline 3.1；高层级（如 5 MP）码流在浏览器侧看到的 profile/level 与 SDP 一致。SDP 重协商（PATCH）同样应用；媒体引擎协商用的 track fmtp 保持在其支持范围内，避免 `add_track` 因未知 profile 失败。
+
+### Performance
+
+- RTP 发送：新增整帧 `WireFrame`（`rtflow_rtp::WireFrame`），UDP 与 interleaved 发送从「每包一个 `BytesMut` + `split().freeze()`」改为「整帧一块 arena + `Bytes` 切片」，并在帧间保留容量（26 包整帧由约 27 次分配降到 2 次）。
+- `sendmmsg` 批发送在 `EWOULDBLOCK` 时按 socket 可写重试剩余包，不再退化为逐包 `send_to().await`（IDR 突发时最明显）。
+- HTTP-FLV：Annex-B→AVCC 每帧只转换一次并在 mount 内共享给所有订阅者（`DerivedPayloadCache`，按 `Arc` 身份匹配），单遍「分类→尺寸→转换」取代 3~4 遍全帧扫描；60 KB 帧每订阅者编码由 102 µs 降到 0.7 µs，2 个订阅者共享同一帧时每帧分配量由线性翻倍降到 0.25 次。
+- 出口码率记账去掉每次写一次的 `RwLock` 读，写侧每 64 KiB 汇总上报；`egress_total` 按 cache line 对齐。
+- RTSP 写路径：`TimedWriter` 每条连接复用一个 `Sleep`，删除重复的外层 `timeout`（原先每次写一次堆分配 + 两次定时器注册）。
+- NACK 重传缓存改为 `seq & mask` 定长环（O(1) 查找，原为每次最多 512 项线性扫描），并直接复用已解析的 `RtpPacket`。
+- 新增 bench `rtp_send`、`mount_fanout`、`flv_mux` 与 `[profile.bench] opt-level=3`；`tests/alloc` 增加每帧分配预算断言；新增 `scripts/perf-baseline.sh`。
+- 修复既有 SRTP bench：复用同一序号会被 SRTP 重排/重放检查拒绝（`unwrap` panic），改为每次递增序号；unprotect 改为 protect+unprotect 往返。
+- SRTP/SRTCP：`Aes128Cm::apply` 改为栈上 16 字节块原地 XOR，认证新增分段 `tag_parts`/`verify_parts`，protect/unprotect 直接在输出缓冲内加解密。每包分配 protect 4→2、unprotect 6→1（`tests/alloc` 断言）。
+- JitterBuffer：`BTreeMap` 改为 `sequence & mask` 定长环，去掉每包一次节点分配/释放与释放最早包的全表重扫（行为由既有重排/去重/回绕/超时用例锁定）。
+- 组播与 SRT 收包缓冲：此前用内核默认 `SO_RCVBUF`（约 208 KiB，20 Mbit/s 下不足 80 ms），IDR 突发直接丢包；现设 4 MiB 接收（`SrtConfig::recv_buffer_size` 此前无读者）与 1 MiB/4 MiB 发送。
+- 管理服务：录制目录 `VodCatalog::refresh`（每 2 s）与 `prune` 从 tokio worker 移到 `spawn_blocking`，大目录不再卡住数据面。
+- 小项：`MountId: Borrow<str>`（注册表查找不再每次分配 `Arc<str>`）、管线 `One` 输出零分配迭代、SDES CNAME 的 `HOSTNAME` 缓存为进程内 `OnceLock`。
+- 构建：`[profile.release.package.rtflow-{rtp,srtp,rtcp}] opt-level = 3`，其余保持 `s`（`rtflow-server` release 体积 +0.21%）。
+- RTMP 解块：每个 chunk 的 `to_vec` + `extend_from_slice` 双拷贝改为 `split_to` 零拷贝挂接（单 chunk 消息完全不拷贝，多 chunk 消息完成时合并一次），并补上此前只声明未使用的 `MAX_REASSEMBLY_BYTES` 重组预算检查。
+- HLS：`_HLS_msn` 阻塞重载改为「`SegmentRing` push 通知 + 先注册再复查」，不再每 50 ms 克隆整窗轮询；LL-HLS 只在实际产出 part/segment 时 `notify_waiters`（原为每帧），阻塞重载由 100 ms 轮询改为一次等待剩余预算，flush 路径补通知。
+- `/metrics`：计数器/仪表/直方图渲染改用 `writeln!` 直写，去掉每指标 3 次 `format!` 临时分配。
+- RTP 接收：H.264/H.265/opaque 视频的访问单元改为直接在单块 `BytesMut` 内按 Annex-B 组装并在标记包处 `freeze` 交付，每 AU 的整帧拷贝由 2 遍降为 1 遍；`AccessUnit::nal_offsets` 由 depacketizer 填好，代理重打包不再扫描起始码。新增 `depacketize` bench 与每 AU 分配预算断言。
+- RTMP 播放：Annex-B→AVCC 转换结果按 `Arc` 身份缓存在 mount 的 `DerivedPayloadCache` 上（与 HTTP-FLV 共用），同一 mount 的第 2 个及以后播放者不再重复转换；新增 `rtmp_play` bench 与缓存命中用例。
+- HLS/DASH VOD：`ensure()` 此前每次请求（含每个分片请求）都在运行时线程上遍历录制目录计算指纹（一天 10 s 分片约 8600 次 `stat`）；改为按 id 缓存 2 s 并在 `spawn_blocking` 计算，管理台 VOD 列表的缓存目录统计同样移出运行时。
+- 认证：`$argon2id$…` 用户口令/流密钥的 Argon2 校验此前在每次认证请求上执行（release 实测约 30 ms/次，HTTP/HLS 每个分片一次）；新增短 TTL 校验缓存（接受 60 s / 拒绝 10 s，键为身份+口令摘要，不存明文），管理员登录的校验改到 `spawn_blocking`。
+- 认证：新增 `Guard::admit_verification` per-IP 令牌桶（默认 10 次/秒、突发 2×，`RTFLOW_AUTH_RATE_PER_IP` 可调），只对 Argon2 缓存未命中计费，已接入 RTSP/RTMP/SRT/HTTP/管理台登录，防止轮换凭证耗尽 CPU；管理台登录处理器拆到 `api/login.rs`（`api/mod.rs` 894→846 行）。
 
 ## [0.4.0] — 2026-11（浏览器分发、实验协议与依赖基线）
 
@@ -782,36 +830,3 @@
 - 新增 RtcpSession 动态 interval 回归测试（首次固定间隔后按 RtcpInterval 计算）。
 - `ClientOptions::rtcp_report_interval`（默认 5s）统一 interleaved/组播 RR tick 与 UDP 质量报告会话。
 - 新增 ClientOptions::rtcp_report_interval 零值校验测试。
-- ServerConfigBuilder 增加 rtcp_report_interval，保持 builder 与新增字段一致。
-- `MountOptions::builder()` 提供与 ClientOptions/ServerConfig 一致的构造方式，并覆盖新增单测。
-- `Gateway` Drop 取消 HTTP server，避免 drop 后 accept loop 继续持有端口。
-- RTCP `nack_sequences()` 统一 PID+BLP 展开，UDP/interleaved 共用并补充单测。
-- RTP 重传缓存增加 2 MiB 字节预算，避免大帧 × 512 包导致每 sender 内存膨胀。
-- Gateway::http_addr 与 Drop 后 HTTP accept loop 停止的回归测试。
-- RtmpServer/SrtServer 实现 Drop cancel，未进入 run 即被丢弃时不会残留 accept 任务。
-- NACK 重传发送路径抽出 `retransmit_cached` 并用真实 UDP socket 回归测试。
-- HLS/DASH/WebRTC 增加命名 handler struct（HlsHandlers/DashHandlers/WebRtcHandlers）与 create_*_router，避免位置元组。
-- 新增 registry 路径边界、稳定排序与 cancel_all 单测。
-- HLS SegmentRing 窗口硬上限 128，错误配置不会无限保留 segment/keyframe；补充 clamp 单测。
-- HlsConfig/DashConfig/MpdConfig 增加 validate（0 段时长/timescale 拒绝）与单测。
-- ServerConfigBuilder::rtcp_report_interval 的 0 值拒绝/正常值单测。
-- 新增 LocalPublisher 超大帧直接 Dropped 且不进入广播的回归测试。
-- prelude 补齐客户端：PlaySession/RecordSession/ReconnectingPlaySession、ClientQualitySnapshot、UpstreamTransport。
-- `RtspClient` 入口统一接受 `IntoRtspUrl`（Url/&str/&String/String），删除 `options_str`/`describe_str`/`connect_str`/`publish_str` 重复 API。
-- 新增 raw RTSP + 真实 UDP socket 的 NACK 端到端测试，验证重传缓存生效。
-- broadcast ring 容量 clamp 到 4096，并在 MountSnapshot 暴露生效值；避免错误配置分配无界队列。
-- 全 feature 测试 435 passed；默认 368、experimental 435。
-- 新增 FrameBus 基础实现：帧数+字节双预算、Lagged/Closed、可等待接收；单测覆盖淘汰、唤醒与超大帧拒绝（尚未接入 Mount）。
-- Mount 帧通道从 broadcast 切换为 FrameBus：帧数+字节双预算生效，VOD 输出、RTSP/HLS/FLV/RTMP/WebRTC 消费端适配；Mount Drop 关闭 receiver。
-- Startup cache 与 FrameBus 共享 Arc<AccessUnit>：发布只分配一次，cache/broadcast/startup snapshot 复用；HLS/DASH 仅在需要修改时间戳时 clone。
-- UDP 媒体帧与 NACK 重传使用 Linux `sendmmsg` 批量发送（nix 0.31，target linux）；非 Linux/部分发送/错误自动回退逐包。FrameBus/Startup cache 共享 Arc<AccessUnit>。
-- RTX（RFC 4588）服务端：`ServerConfig.rtx` 开启后 SDP 广告独立 PT/SSRC，NACK 以 RTX 包（OSN+原 payload）重传；SRTP/非 Linux 保持原包重传。客户端 RTX 解包仍未实现。
-- 客户端 RTX：SDP 解析保存 `TrackDescription.rtx`（PT/apt），UDP/interleaved/组播收到 RTX 包后按 OSN 还原原 sequence/PT/payload；新增解析与解包单测。
-- 全 feature 445 passed；RTX 客户端/服务端闭环；all-features clippy 干净。
-- SRTP 轨不再广告 RTX（无独立 SRTP context），NACK 保持加密原包重传；RTMP 播放 lag 后等待下一个视频关键帧；FrameBus 增加订阅起点/Lagged 计数/close 排空/receiver_count 单测。
-- WHEP 消费端把 FrameBus `Lagged` 从“关闭流”改为等待下一个关键帧；RTMP/WHEP 的 lag 处理与 HLS/DASH/FLV 一致。
-- SRTP RTX 独立流：RTX 包使用同一 SrtpContext 按 RTX SSRC 加密/解密（SRTP IV 含 SSRC），SDP SAVP 保留 `rtx`/`apt`；组播客户端为 RTX PT 建立独立接收 context。
-## [0.2.0] — 2026-08
-
-WebRTC（WHIP/WHEP）、客户端事件与指标、传输自动回退、存储/VOD、HLS/DASH、
-RTMP/SRT、示例与夹具矩阵。详见迁移指南 `docs/guides/migration/0.1-to-0.2.md`。
