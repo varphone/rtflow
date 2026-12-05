@@ -66,7 +66,30 @@ pub(super) async fn handle_play(
             MountConfig::Vod { source } => Some(source.clone()),
             _ => None,
         });
+    // A clock= range (absolute time) is parsed separately: it can only be
+    // mapped once the mount timeline mode is known (below).
+    let mut requested_clock: Option<rtsp::ClockRange> = None;
     let requested_range = match req.headers.get("range") {
+        Some(value) if value.trim_start().starts_with("clock=") => {
+            match rtsp::ClockRange::parse(value) {
+                Ok(range) => {
+                    requested_clock = Some(range);
+                    None
+                }
+                Err(_) => {
+                    writer
+                        .lock()
+                        .await
+                        .write_all(&rtsp::encode_response(&simple_response(
+                            457,
+                            "Invalid Range",
+                            cseq,
+                        )))
+                        .await?;
+                    return Ok(());
+                }
+            }
+        }
         Some(value) => match NptRange::parse(value) {
             Ok(range) => Some(range),
             Err(_) => {
@@ -132,6 +155,45 @@ pub(super) async fn handle_play(
         // `TimelineMode` is `#[non_exhaustive]`.
         _ => None,
     };
+    // A clock range maps onto Normal Play Time only when the presentation has
+    // an absolute anchor. Live playback cannot rewind, so a past start means
+    // "start now"; a future start, a relative timeline or a VOD source (which
+    // has no clock anchor here) is rejected with 457.
+    if let Some(clock) = requested_clock {
+        let position = match timeline_position {
+            Some(NptPosition::Time(position)) if vod_source.is_none() => position,
+            _ => {
+                writer
+                    .lock()
+                    .await
+                    .write_all(&rtsp::encode_response(&simple_response(
+                        457,
+                        "Invalid Range",
+                        cseq,
+                    )))
+                    .await?;
+                return Ok(());
+            }
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if clock.start.is_none_or(|start| start > now) {
+            writer
+                .lock()
+                .await
+                .write_all(&rtsp::encode_response(&simple_response(
+                    457,
+                    "Invalid Range",
+                    cseq,
+                )))
+                .await?;
+            return Ok(());
+        }
+        // In the past (or now): live playback starts from the live edge.
+        let _ = position;
+    }
     let start = requested_range
         .map(|range| match range.start {
             NptPosition::Time(position) => position,
@@ -232,8 +294,14 @@ pub(super) async fn handle_play(
             // confirms the effective Normal Play Time range. This lets
             // RTSP clients distinguish a live stream from a response
             // that omitted range semantics altogether.
-            response.headers.insert(
-                "range".into(),
+            let rendered_range = if requested_clock.is_some() {
+                // Echo the absolute range the client asked for; live playback
+                // itself starts at the live edge.
+                req.headers
+                    .get("range")
+                    .map(|value| value.trim().to_string())
+                    .unwrap_or_else(|| "clock=-".to_string())
+            } else {
                 timeline_position
                     .map(|start| NptRange { start, end: None })
                     .or(requested_range)
@@ -241,8 +309,9 @@ pub(super) async fn handle_play(
                         start: NptPosition::Now,
                         end: None,
                     })
-                    .render(),
-            );
+                    .render()
+            };
+            response.headers.insert("range".into(), rendered_range);
         }
         if !rtp_info.is_empty() {
             response

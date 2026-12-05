@@ -184,12 +184,11 @@ pub async fn handle_whip_post(
     }
     let mut writer = writer;
     let answer_len = answer_sdp.len().to_string();
-    let ice_link = config
-        .ice_servers
-        .iter()
-        .map(|url| format!("<{url}>; rel=\"ice-server\""))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let ice_link = super::transport::ice_server_link(
+        &config.ice_servers,
+        &config.ice_username,
+        &config.ice_credential,
+    );
     writer
         .write_headers(
             201,
@@ -492,7 +491,11 @@ pub async fn handle_whip_delete(
         {
             return respond_plain(writer, 412, "etag mismatch").await;
         }
-        sessions.remove_session(&id).await;
+        // Like WHEP, a session URL that no longer exists is a 404: it lets a
+        // publisher distinguish "already gone" from "deleted by this call".
+        if sessions.remove_session(&id).await.is_none() {
+            return respond_plain(writer, 404, "session not found").await;
+        }
     }
     let mut writer = writer;
     writer.write_body(200, "text/plain", b"ok").await?;

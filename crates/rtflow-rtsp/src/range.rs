@@ -65,6 +65,85 @@ impl NptRange {
     }
 }
 
+/// Absolute-time `clock=` range (RFC 2326 §12.24).
+///
+/// Endpoints are Unix seconds; `None` means the endpoint was omitted. The
+/// server maps them onto its own Normal Play Time when the presentation has an
+/// absolute timeline (see [`TimelineMode`]); a relative live timeline has no
+/// anchor and must reject the request with 457.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClockRange {
+    pub start: Option<u64>,
+    pub end: Option<u64>,
+}
+
+impl ClockRange {
+    pub fn parse(value: &str) -> Result<Self> {
+        let value = value
+            .trim()
+            .strip_prefix("clock=")
+            .ok_or_else(|| Error::Rtsp("unsupported RTSP Range unit".into()))?;
+        let (start, end) = value
+            .split_once('-')
+            .ok_or_else(|| Error::Rtsp("invalid clock range".into()))?;
+        let start = (!start.trim().is_empty())
+            .then(|| parse_clock(start))
+            .transpose()?;
+        let end = (!end.trim().is_empty())
+            .then(|| parse_clock(end))
+            .transpose()?;
+        if let (Some(start), Some(end)) = (start, end)
+            && end < start
+        {
+            return Err(Error::Rtsp("clock range end precedes start".into()));
+        }
+        Ok(Self { start, end })
+    }
+}
+
+/// Parse `YYYYMMDDTHHMMSSZ` (ISO 8601 basic form, UTC) into Unix seconds.
+fn parse_clock(value: &str) -> Result<u64> {
+    let value = value.trim();
+    let bytes = value.as_bytes();
+    let invalid = || Error::Rtsp("invalid clock timestamp".into());
+    if bytes.len() != 16 || bytes[8] != b'T' || bytes[15] != b'Z' {
+        return Err(invalid());
+    }
+    let number = |range: std::ops::Range<usize>| -> Result<i64> {
+        let digits = value.get(range).ok_or_else(invalid)?;
+        if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        digits.parse::<i64>().map_err(|_| invalid())
+    };
+    let year = number(0..4)?;
+    let month = number(4..6)?;
+    let day = number(6..8)?;
+    let hour = number(9..11)?;
+    let minute = number(11..13)?;
+    let second = number(13..15)?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return Err(invalid());
+    }
+    let days = days_from_civil(year, month, day);
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second.min(59);
+    u64::try_from(seconds).map_err(|_| invalid())
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
 fn parse_seconds(value: &str) -> Result<Duration> {
     let value = value
         .trim()
@@ -91,6 +170,24 @@ fn render_seconds(value: Duration) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn clock_range_parses_iso8601_basic_utc() {
+        let range = ClockRange::parse("clock=20261205T120000Z-20261205T130000Z").unwrap();
+        assert_eq!(range.start, Some(1_796_472_000));
+        assert_eq!(range.end, Some(1_796_475_600));
+        assert_eq!(
+            ClockRange::parse("clock=-20261205T130000Z").unwrap().start,
+            None
+        );
+        assert_eq!(
+            ClockRange::parse("clock=20261205T120000Z-").unwrap().end,
+            None
+        );
+        // Reverse and malformed values are rejected.
+        assert!(ClockRange::parse("clock=20261205T130000Z-20261205T120000Z").is_err());
+        assert!(ClockRange::parse("clock=2026-12-05T12:00:00Z-").is_err());
+        assert!(ClockRange::parse("npt=0-").is_err());
+    }
     #[test]
     fn npt_range_round_trips_and_rejects_reverse_ranges() {
         let range = NptRange::parse("npt=12.5-20").unwrap();

@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- RTSP `Range: clock=`（绝对时间）解析：`rtflow_rtsp::ClockRange`（ISO 8601 basic UTC，含日期换算与反向区间校验）；在 `ServerUptime`/`Unix`/`Absolute` 时间轴上映射到 NPT，`Relative` 直播与 VOD 仍按 457 拒绝。
+- RTSP 一致性矩阵（`tests/rtsp/conformance.rs`）：Range 单位、`Accept`、Transport 参数、Session 超时、RTP-Info 完整性。
+- WebRTC 一致性矩阵（`tests/protocols/webrtc_conformance.rs`）：`Location`/`ETag`/`If-Match`、trickle ICE `sdpfrag`、重协商、ICE restart、TURN `Link`、未知会话 DELETE。
+- `docs/architecture/webrtc-matrix.md`：WHIP/WHEP 端点、编解码、媒体面与已知边界。
+
+### Changed
+
+- RTSP `DESCRIBE` 校验 `Accept`：客户端只接受非 SDP 格式时返回 406（RFC 2326 §10.2）。
+- WebRTC 201/OPTIONS 的 `Link: rel="ice-server"` 现在携带 TURN `username`/`credential`/`credential-type`（RFC 9725 §4.3），WHIP 同样输出该头。
+- WHIP `DELETE` 未知会话返回 404（与 WHEP 一致），不再对不存在的会话报成功。
+
 ## [0.6.0] — 2026-12（描述 Arc 化、Metrics 填充、pipeline 去 relay、认证身份限流）
 
 ### Changed (breaking)
@@ -815,4 +828,3 @@
 - 安全修复：SRTP 发送 ROC 滚动与序号回绕、SRTCP replay/index、SAVP SDP、interleaved/UDP/组播 SRTCP 路径、RTCP BYE；SRTP 扩展/填充边界校验。
 - 架构修复：`RtspServer::bind_with` 共享 Gateway registry；server 统一走 `MountRegistry::register_with`，`MountOptions`（queue/cache/timeline/cancel）生效；rtcp-mux 使用配置的 UDP receive buffer。
 - 稳定性：RTSP 写超时、WS 写超时/帧上限、RTMP writer 退出唤醒、HTTP accept 退避、HLS ring 无 panic/样本上限、`InterleavedFrame::encode` 返回 Result、`SdpCrypto` Debug 脱敏。
-- 低延迟/内存：客户端媒体队列改为字节+条目双上限、满时丢最旧帧（覆盖重连会话）；SSRC/CNAME 按会话随机/唯一；静默失败（packetize/SRTP/录制/发布 keepalive）改为计数与日志；重复 SETUP 拒绝、PLAY 播放中允许重新 PLAY、组播轨计入上限、代理 SDP 去除上游 a=rtcp。

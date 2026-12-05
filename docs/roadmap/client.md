@@ -52,6 +52,7 @@
 - [x] M5.1 发布客户端（ANNOUNCE/RECORD，UDP + TCP interleaved）：`src/client/publish.rs`，`PublisherSession::push(AccessUnit)`，多轨与并发测试
 - [x] M5.2 SRTP 接收/发布：`RTP/SAVP` + SDP `a=crypto`，复用 `src/srtp`
 - [ ] M5.3 WHEP 客户端：`src/client/whep.rs`（feature `webrtc`），与 `ClientSession::next()` 同形态出帧；扩展 `tests/webrtc_e2e.rs`
+  - 0.7.0 未实现：本轮完成了服务端 WHEP/WHIP 一致性矩阵（`tests/protocols/webrtc_conformance.rs`）与 `docs/architecture/webrtc-matrix.md`，客户端可作为下一个独立批次（需要 client-role ICE/DTLS，`tests/protocols/webrtc_e2e.rs` 的 browser harness 可直接复用）。
 
 ## M6 — RTSP 1.0 方法面
 

@@ -157,6 +157,23 @@ pub(crate) async fn handle_request(
             }
         }
         Method::Describe => {
+            // RFC 2326 §10.2: the only presentation format offered is SDP.
+            // Answer 406 when the client accepts nothing else, so it can fall
+            // back instead of failing on a body it cannot parse.
+            if let Some(accept) = req.headers.get("accept") {
+                let accepts_sdp = accept.split(',').any(|item| {
+                    let media = item.split(';').next().unwrap_or("").trim();
+                    media.eq_ignore_ascii_case("application/sdp") || media == "*/*" || media == "*"
+                });
+                if !accepts_sdp {
+                    return Response {
+                        status: 406,
+                        reason: "Not Acceptable".into(),
+                        headers,
+                        body: vec![],
+                    };
+                }
+            }
             let Some(mount) = mount else {
                 return Response {
                     status: 404,

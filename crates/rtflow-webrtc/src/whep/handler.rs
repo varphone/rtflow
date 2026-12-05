@@ -427,12 +427,11 @@ pub async fn handle_whep_post(
     }
     let mut writer = writer;
     let answer_len = answer_sdp.len().to_string();
-    let ice_link = config
-        .ice_servers
-        .iter()
-        .map(|url| format!("<{url}>; rel=\"ice-server\""))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let ice_link = crate::transport::ice_server_link(
+        &config.ice_servers,
+        &config.ice_username,
+        &config.ice_credential,
+    );
     writer
         .write_headers(
             201,

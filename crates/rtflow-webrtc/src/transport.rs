@@ -18,6 +18,26 @@ use webrtc::peer_connection::{
 
 use rtflow_core::error::Result;
 
+/// Build the RFC 9725 `Link: rel="ice-server"` header value.
+///
+/// TURN credentials are carried as Link parameters because browsers do not
+/// otherwise learn them from the SDP answer. Without credentials the
+/// parameter set is omitted (plain STUN servers need none).
+pub(crate) fn ice_server_link(ice_servers: &[String], username: &str, credential: &str) -> String {
+    ice_servers
+        .iter()
+        .map(|url| {
+            if username.is_empty() && credential.is_empty() {
+                format!("<{url}>; rel=\"ice-server\"")
+            } else {
+                format!(
+                    "<{url}>; rel=\"ice-server\"; username=\"{username}\"; credential=\"{credential}\"; credential-type=\"password\""
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 /// Timeout for ICE gathering before the answer is assembled. Host
 /// candidates on a LAN gather in milliseconds; the timeout only guards
 /// against a stuck agent.

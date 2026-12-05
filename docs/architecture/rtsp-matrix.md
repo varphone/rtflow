@@ -8,10 +8,10 @@
 | 方法 | 成功 | 主要错误 | 说明 |
 |---|---|---|---|
 | OPTIONS | 200 | 400/401 | 任意 URI（含 `*`）；返回 `Public` |
-| DESCRIBE | 200 + SDP | 404/503 | 绝对 `Content-Base`；支持 IPv4/IPv6 `c=` 与 multicast |
+| DESCRIBE | 200 + SDP | 404/406/503 | 绝对 `Content-Base`；支持 IPv4/IPv6 `c=` 与 multicast；`Accept` 不含 SDP 时 406 |
 | ANNOUNCE | 200 | 400/405/409/453/455 | 校验 SDP 与 mount 描述一致；`dynamic_publishers` 开启时可为未知路径创建 Publisher mount；支持 `a=crypto` |
 | SETUP | 200 + Session/Transport | 404/453/454/455/459/461 | UDP、TCP interleaved、`rtcp-mux`、multicast、`RTP/SAVP` |
-| PLAY | 200 + RTP-Info | 454/455/457/551 | `Range: npt=`；Scale/Speed 仅 1.0，其他 551 |
+| PLAY | 200 + RTP-Info | 454/455/457/551 | `Range: npt=`；`Range: clock=`（ISO 8601，需 `ServerUptime`/`Unix`/`Absolute` 时间轴，`Relative` 直播 457）；Scale/Speed 仅 1.0，其他 551 |
 | PAUSE | 200 | 454/455 | 保留 NPT 游标 |
 | RECORD | 200 | 409/454/455 | 必须先 ANNOUNCE；发布者认领与接收任务 |
 | TEARDOWN | 200 | 454 | 释放全部会话资源并关闭连接 |

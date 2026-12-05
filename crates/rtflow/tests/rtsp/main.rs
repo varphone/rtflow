@@ -12,6 +12,7 @@ mod authorization_roles;
 mod builtin_source;
 mod builtin_source_decode;
 mod codec_matrix;
+mod conformance;
 mod fragmentation_integration;
 mod gateway;
 mod gop_alignment;
