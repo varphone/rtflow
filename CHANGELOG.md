@@ -11,6 +11,7 @@
 - RTSP 一致性矩阵（`tests/rtsp/conformance.rs`）：Range 单位、`Accept`、Transport 参数、Session 超时、RTP-Info 完整性。
 - WebRTC 一致性矩阵（`tests/protocols/webrtc_conformance.rs`）：`Location`/`ETag`/`If-Match`、trickle ICE `sdpfrag`、重协商、ICE restart、TURN `Link`、未知会话 DELETE。
 - `docs/architecture/webrtc-matrix.md`：WHIP/WHEP 端点、编解码、媒体面与已知边界。
+- WHEP 客户端（roadmap M5.3）：`rtflow::client::whep::WhepClient`（feature `webrtc`），真实 ICE/DTLS/SRTP 收流并按 `AccessUnit` 出帧；`close()` 会 DELETE 会话 URL。`rtflow-rtsp-client` 新增 `webrtc` feature（reqwest + ring）。
 
 ### Changed
 
@@ -822,9 +823,3 @@
 - RTSP 客户端完成 RTSP 1.0 方法面与连接行为审计（OPTIONS/DESCRIBE/ANNOUNCE/SETUP/PLAY/PAUSE/RECORD/TEARDOWN/GET_PARAMETER/SET_PARAMETER、REDIRECT、Require、RTP-Info、Range/Scale/Speed、认证/TLS/SRTP/组播、并发与低内存基线）。
 - RTCP 完整包型：APP、RTPFB/PSFB（NACK/PLI/FIR/REMB）、XR；新增反馈计数 `FeedbackSnapshot`。
 - RTCP `RtcpInterval`（带宽/成员数/随机化）与 `RtcpSession::bye` compound 构造。
-- RTCP 反馈动作：PLI/FIR/NACK 触发本地源关键帧请求；SSRC collision 检测、reduced-size compound、XR RRTR/DLRR。
-- RTSP 服务端新增 `TimelineMode`（Relative/ServerUptime/Unix/Absolute），可选择摄像机风格的绝对 NPT 进度。
-- 绝对 NPT 模式的发送端 RTCP SR NTP 与 Range/RTP-Info 使用同一时间轴。
-- 安全修复：SRTP 发送 ROC 滚动与序号回绕、SRTCP replay/index、SAVP SDP、interleaved/UDP/组播 SRTCP 路径、RTCP BYE；SRTP 扩展/填充边界校验。
-- 架构修复：`RtspServer::bind_with` 共享 Gateway registry；server 统一走 `MountRegistry::register_with`，`MountOptions`（queue/cache/timeline/cancel）生效；rtcp-mux 使用配置的 UDP receive buffer。
-- 稳定性：RTSP 写超时、WS 写超时/帧上限、RTMP writer 退出唤醒、HTTP accept 退避、HLS ring 无 panic/样本上限、`InterleavedFrame::encode` 返回 Result、`SdpCrypto` Debug 脱敏。

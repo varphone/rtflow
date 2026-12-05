@@ -14,6 +14,7 @@ default = []
 tls = ["dep:rtflow-security", "rtflow-security/tls", "dep:rustls", "dep:tokio-rustls"]
 srtp = ["dep:rtflow-srtp", "rtflow-rtsp/srtp"]
 multicast = ["rtflow-rtsp/multicast", "rtflow-media/multicast"]
+webrtc = ["dep:webrtc", "dep:rtc", "dep:reqwest", "dep:rustls", "dep:async-trait"]
 
 [dependencies]
 rtflow-core.workspace = true
@@ -27,10 +28,14 @@ rtflow-security = { workspace = true, optional = true }
 rtflow-srtp = { workspace = true, optional = true }
 
 bytes.workspace = true
+async-trait = { workspace = true, optional = true }
 futures.workspace = true
 getrandom.workspace = true
 rustls = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rtc = { workspace = true, optional = true }
 tokio-rustls = { workspace = true, optional = true }
+webrtc = { workspace = true, optional = true }
 tokio-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true

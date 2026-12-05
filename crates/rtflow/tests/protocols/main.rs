@@ -17,4 +17,5 @@ mod srt_send;
 mod webrtc_conformance;
 mod webrtc_e2e;
 mod webrtc_signaling;
+mod whep_client;
 mod ws_flv;

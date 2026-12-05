@@ -41,7 +41,20 @@
 - WHIP 接收：RTP → 共享 depacketizer → mount；帧大小受 `max_frame_bytes` 限制。
 - 语音对讲：answer 回 recvonly 音频 m-line，`on_track` → PCM 出口（`talkback::set_sink`）。
 
-## 4. 已知边界
+## 4. 客户端（WHEP）
+
+`rtflow::client::whep::{WhepClient, WhepClientOptions, WhepClientSession}`（feature `webrtc`）：
+
+- `WhepClient::connect(url, options)`：client-role PeerConnection，recvonly 视频+音频 transceiver，
+  offer 内联 host/STUN 候选后 POST；201 后按 `Location` 记录会话 URL，等待 ICE+DTLS 连接。
+- `WhepClientSession::next()` / `next_timeout()`：每个远端轨由共享 `Depacketizer` 还原为
+  `AccessUnit`（H264/H265/VP8/VP9/AV1/Opus/PCMA/PCMU/AAC）。
+- `close()`：DELETE 会话 URL 并关闭 peer connection。
+- 选项：`request_timeout`、`connect_timeout`、`ice_servers`/`ice_username`/`ice_credential`、
+  `ice_transport_policy`（`all`/`relay`）、`max_queued_units`。
+- 限制：不做 trickle PATCH（offer 内联候选）；无 jitter buffer 与 NACK 重传（依赖 DTLS/SRTP 层的
+  完整性，直播丢包由上层容忍）。
+## 5. 已知边界
 
 | 项 | 现状 |
 |---|---|
@@ -52,7 +65,7 @@
 | WHIP 自动建 mount | 不支持，目标 mount 必须已配置为 Publisher |
 | 浏览器实机 | CI 用 `webrtc` crate 客户端 + GStreamer 替代；浏览器手测见下 |
 
-## 5. 验证入口
+## 6. 验证入口
 
 ```bash
 cargo test -p rtflow --features webrtc --test protocols webrtc_signaling

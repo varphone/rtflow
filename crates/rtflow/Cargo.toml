@@ -62,7 +62,7 @@ srt = ["dep:rtflow-srt"]
 onvif = ["dep:rtflow-onvif"]
 # Low-level RTSP/interleaved framer (exposed for fuzzing and tooling).
 framing = ["dep:rtflow-framing"]
-webrtc = ["http", "dep:rtflow-webrtc"]
+webrtc = ["http", "dep:rtflow-webrtc", "rtflow-rtsp-client/webrtc"]
 srtp = ["dep:rtflow-srtp", "rtflow-rtsp/srtp", "rtflow-rtsp-client/srtp", "rtflow-rtsp-server/srtp"]
 multicast = [
     "rtflow-media/multicast",

@@ -1,5 +1,8 @@
 //! RTSP client control-plane primitives.
 
+#[cfg(feature = "webrtc")]
+pub mod whep;
+
 use rtflow_core::{
     error::{Error, Result, RetryClass},
     identity::SessionId,
