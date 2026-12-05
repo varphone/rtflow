@@ -10,6 +10,7 @@ fn relax_admission_guard_for_tests() {
 mod client_edge;
 mod client_events;
 mod concurrency;
+mod nack_loss;
 mod performance;
 mod publish;
 mod publish_rtcp;

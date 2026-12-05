@@ -166,28 +166,31 @@ use super::queue::FrameSender;
 use interleaved::connect_interleaved;
 use udp::connect_udp;
 
-/// Minimum spacing between NACKs for one track.
-const NACK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+/// Delay before the first retransmission request. Must stay below the jitter
+/// buffer playout delay (40 ms by default) or the packet is already gone.
+const NACK_FIRST_DELAY: std::time::Duration = std::time::Duration::from_millis(15);
+/// Spacing between retries for a still-missing packet.
+const NACK_RETRY: std::time::Duration = std::time::Duration::from_millis(30);
 /// Give up asking for a sequence after this many requests.
 const NACK_MAX_ATTEMPTS: u8 = 3;
 /// A jump larger than this is a stream restart, not packet loss.
 const NACK_MAX_GAP: u16 = 128;
 
 /// Detects RTP sequence gaps and asks for retransmission (RFC 4585 NACK).
+///
+/// Requests are timer driven (not tied to packet arrival) so the first one
+/// leaves before the jitter buffer releases the gap.
 #[derive(Default)]
 pub(super) struct NackTracker {
     highest: Option<u16>,
     missing: std::collections::BTreeMap<u16, u8>,
-    /// When the current gap first appeared (delays the first request so a
-    /// reordered packet is not reported as lost).
-    pending_since: Option<std::time::Instant>,
-    last_sent: Option<std::time::Instant>,
+    first_gap: Option<std::time::Instant>,
+    last_flush: Option<std::time::Instant>,
 }
 
 impl NackTracker {
-    /// Feed a received sequence; returns the missing sequences to request now
-    /// (empty while waiting for the reordering window or when nothing is lost).
-    pub(super) fn on_packet(&mut self, sequence: u16, now: std::time::Instant) -> Vec<u16> {
+    /// Record a received sequence and the gaps it reveals.
+    pub(super) fn on_packet(&mut self, sequence: u16, now: std::time::Instant) {
         if let Some(highest) = self.highest {
             let expected = highest.wrapping_add(1);
             let ahead = sequence.wrapping_sub(expected);
@@ -202,30 +205,45 @@ impl NackTracker {
         }
         self.highest = Some(sequence);
         self.missing.remove(&sequence);
+        if self.missing.is_empty() {
+            self.first_gap = None;
+            self.last_flush = None;
+        } else {
+            self.first_gap.get_or_insert(now);
+        }
+    }
+
+    /// When the next NACK batch is due (`None` while nothing is missing).
+    pub(super) fn next_deadline(&self) -> Option<std::time::Instant> {
+        if self.missing.is_empty() {
+            return None;
+        }
+        let base = self.last_flush.or(self.first_gap)?;
+        let delay = if self.last_flush.is_some() {
+            NACK_RETRY
+        } else {
+            NACK_FIRST_DELAY
+        };
+        Some(base + delay)
+    }
+
+    /// Sequences to request now; entries that exhausted their attempts are
+    /// dropped (the consumer has already moved past them).
+    pub(super) fn flush(&mut self, now: std::time::Instant) -> Vec<u16> {
         self.missing
             .retain(|_, attempts| *attempts < NACK_MAX_ATTEMPTS);
         if self.missing.is_empty() {
-            self.pending_since = None;
+            self.first_gap = None;
+            self.last_flush = None;
             return Vec::new();
         }
-        let since = *self.pending_since.get_or_insert(now);
-        if now.duration_since(since) < NACK_INTERVAL {
-            return Vec::new();
-        }
-        if self
-            .last_sent
-            .is_some_and(|last| now.duration_since(last) < NACK_INTERVAL)
-        {
-            return Vec::new();
-        }
-        self.last_sent = Some(now);
+        self.last_flush = Some(now);
         self.missing
             .values_mut()
             .for_each(|attempts| *attempts += 1);
         self.missing.keys().copied().take(32).collect()
     }
 }
-
 /// Encode one Generic NACK packet for the given sequences (sorted ascending).
 pub(super) fn encode_nack(
     local_ssrc: u32,
@@ -394,33 +412,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nack_tracker_reports_gaps_once_per_interval_and_gives_up() {
+    fn nack_tracker_arms_a_deadline_and_gives_up_after_retries() {
         let mut tracker = NackTracker::default();
         let start = std::time::Instant::now();
-        assert!(tracker.on_packet(1, start).is_empty());
-        assert!(tracker.on_packet(2, start).is_empty());
-        // 3 arrives while 3 was expected: no gap.
-        assert!(tracker.on_packet(3, start).is_empty());
-        // 5 arrives, 4 is missing: requested after the reordering window.
-        assert!(tracker.on_packet(5, start).is_empty());
-        let first = tracker.on_packet(6, start + NACK_INTERVAL);
-        assert_eq!(first, vec![4]);
-        // A second request within the interval is suppressed.
-        assert!(tracker.on_packet(7, start + NACK_INTERVAL).is_empty());
-        // The late packet clears the gap.
-        let late = tracker.on_packet(4, start + NACK_INTERVAL * 2);
-        assert!(late.is_empty());
+        tracker.on_packet(1, start);
+        tracker.on_packet(2, start);
+        assert_eq!(tracker.next_deadline(), None);
+        // 4 arrives while 3 is expected: the gap is armed, not sent yet.
+        tracker.on_packet(4, start);
+        assert_eq!(tracker.next_deadline(), Some(start + NACK_FIRST_DELAY));
+        assert_eq!(tracker.flush(start + NACK_FIRST_DELAY), vec![3]);
+        // Retry spacing, then give up after NACK_MAX_ATTEMPTS.
+        assert_eq!(
+            tracker.next_deadline(),
+            Some(start + NACK_FIRST_DELAY + NACK_RETRY)
+        );
+        assert_eq!(
+            tracker.flush(start + NACK_FIRST_DELAY + NACK_RETRY),
+            vec![3]
+        );
+        assert_eq!(
+            tracker.flush(start + NACK_FIRST_DELAY + NACK_RETRY * 2),
+            vec![3]
+        );
+        assert!(
+            tracker
+                .flush(start + NACK_FIRST_DELAY + NACK_RETRY * 3)
+                .is_empty()
+        );
+        assert_eq!(tracker.next_deadline(), None);
+    }
+
+    #[test]
+    fn nack_tracker_clears_the_gap_when_the_late_packet_arrives() {
+        let mut tracker = NackTracker::default();
+        let start = std::time::Instant::now();
+        tracker.on_packet(1, start);
+        tracker.on_packet(3, start);
+        assert!(tracker.next_deadline().is_some());
+        tracker.on_packet(2, start);
+        assert_eq!(tracker.next_deadline(), None);
     }
 
     #[test]
     fn nack_tracker_treats_a_stream_restart_as_no_loss() {
         let mut tracker = NackTracker::default();
         let start = std::time::Instant::now();
-        assert!(tracker.on_packet(10, start).is_empty());
-        // A jump beyond the gap bound is a restart, not 4000 lost packets.
-        assert!(tracker.on_packet(4000, start + NACK_INTERVAL).is_empty());
+        tracker.on_packet(10, start);
+        tracker.on_packet(4000, start);
+        assert_eq!(tracker.next_deadline(), None);
     }
-
     #[test]
     fn nack_encoder_groups_consecutive_sequences() {
         let bytes = encode_nack(7, 9, &[100, 101, 102, 105]).expect("nack");

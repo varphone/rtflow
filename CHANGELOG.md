@@ -7,7 +7,7 @@
 
 ### Added
 
-- RTSP 客户端：接收侧 RTCP NACK（RFC 4585）——检测序列缺口（100ms 间隔、每序列最多 3 次、流重启不误报），UDP（`rtcp-mux` 与非复用）与 interleaved 三条路径都发送；`NackTracker`/`encode_nack` 带单测。
+- RTSP 客户端：接收侧 RTCP NACK（RFC 4585）——缺口后 **15ms** 定时触发首次请求（早于 40ms jitter buffer 的播放截止）、30ms 重试、每序列最多 3 次、跳变 ≥128 视为流重启；UDP（`rtcp-mux` 与非复用）与 interleaved 三条路径都发送，SRTP 会话走 SRTCP 保护。端到端用例 `tests/client/nack_loss.rs`（脚本化上游丢包 → 断言 NACK 序列号 → 重传后恢复出帧）。
 - RTSP 响应统一补 `Date`（RFC 1123）与 `Server: rtflow/<version>` 头（RFC 2326 §12.18；调用方已设置则不覆盖）。
 
 ### Added
@@ -828,9 +828,3 @@
   客户端 interleaved RTCP 写无超时、服务端 UDP 接收多一次拷贝。
 - RTSP client keep-alive 失败无退避（审计 R23）、控制面与媒体串行
   （RT-7/RT-8）、jitter 轮询（RT-17）。
-- no-default 与单 feature 构建此前无法编译（`hmac` 可选、gateway/mount
-  未按 feature 门控、`dash`/`webrtc` 缺依赖）。
-- fuzz crate 依赖名与包名不一致导致目标无法编译。
-
-- RTSP 客户端补齐 OPTIONS 能力发现、PLAY `Range/Scale/Speed`、PAUSE `Range`、
-  `SET_PARAMETER`/`GET_PARAMETER`、interleaved 控制面 Digest 重试与

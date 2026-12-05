@@ -386,8 +386,35 @@ pub(super) async fn connect_udp(
                 // Event-driven jitter release (audit RT-17): sleep until the
                 // buffered deadline instead of polling every 1-10ms.
                 let deadline = jitter.next_deadline();
+                let nack_deadline = nack.next_deadline();
                 let received = tokio::select! {
                     _ = rtp_cancel.cancelled() => return,
+                    _ = wait_for_deadline(nack_deadline) => {
+                        let missing = nack.flush(std::time::Instant::now());
+                        if !missing.is_empty() {
+                            let ssrc = media_ssrc.load(std::sync::atomic::Ordering::Relaxed);
+                            if ssrc != 0 {
+                                if mux {
+                                    if let Some(bytes) =
+                                        super::encode_nack(local_ssrc, ssrc, &missing)
+                                    {
+                                        #[cfg(feature = "srtp")]
+                                        let bytes = match srtcp.as_mut() {
+                                            Some(context) => match context.protect(&bytes) {
+                                                Ok(bytes) => bytes,
+                                                Err(_) => bytes,
+                                            },
+                                            None => bytes,
+                                        };
+                                        let _ = pair.rtp.send_to(&bytes, mux_rtcp_target).await;
+                                    }
+                                } else {
+                                    let _ = nack_tx.try_send(missing);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     request = keyframe_rx.recv() => {
                         // rtcp-mux carries RTCP on the RTP socket; the
                         // non-multiplexed path signals from the RTCP task.
@@ -499,27 +526,7 @@ pub(super) async fn connect_udp(
                             }
                             _ => {}
                         }
-                        let missing =
-                            nack.on_packet(packet.header.sequence, std::time::Instant::now());
-                        if !missing.is_empty() {
-                            if mux {
-                                if let Some(bytes) =
-                                    super::encode_nack(local_ssrc, packet.header.ssrc, &missing)
-                                {
-                                    #[cfg(feature = "srtp")]
-                                    let bytes = match srtcp.as_mut() {
-                                        Some(context) => match context.protect(&bytes) {
-                                            Ok(bytes) => bytes,
-                                            Err(_) => bytes,
-                                        },
-                                        None => bytes,
-                                    };
-                                    let _ = pair.rtp.send_to(&bytes, mux_rtcp_target).await;
-                                }
-                            } else {
-                                let _ = nack_tx.try_send(missing);
-                            }
-                        }
+                        nack.on_packet(packet.header.sequence, std::time::Instant::now());
                         if let Err(error) = observe_quality(
                             &rtp_quality,
                             track_id,
