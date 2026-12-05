@@ -130,6 +130,40 @@ async fn play_optional(
 }
 
 #[tokio::test]
+async fn unsupported_rtsp_version_gets_505() {
+    let server = server_with(&[Codec::H264]).await;
+    let base = format!("rtsp://{}/conf", server.local_addr());
+    let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+    let response = request(
+        &mut stream,
+        &format!("OPTIONS {base} RTSP/2.0\r\nCSeq: 1\r\n\r\n"),
+    )
+    .await;
+    assert_eq!(
+        response.status, 505,
+        "a non-1.0 RTSP version must be answered with 505"
+    );
+}
+
+#[tokio::test]
+async fn setup_without_unicast_defaults_to_unicast() {
+    let server = server_with(&[Codec::H264]).await;
+    let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+    let (_, tracks) = describe(&mut stream, &server).await;
+    let response = request(
+        &mut stream,
+        &format!(
+            "SETUP {} RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP;client_port=31020-31021\r\n\r\n",
+            tracks[0]
+        ),
+    )
+    .await;
+    assert_eq!(
+        response.status, 200,
+        "an omitted unicast/multicast token means unicast"
+    );
+}
+#[tokio::test]
 async fn describe_rejects_unsupported_accept_with_406() {
     let server = server_with(&[Codec::H264]).await;
     let base = format!("rtsp://{}/conf", server.local_addr());

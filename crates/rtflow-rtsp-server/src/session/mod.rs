@@ -136,6 +136,7 @@ pub(super) async fn serve_connection(
     let mut last_activity = tokio::time::Instant::now();
     let mut partial_since: Option<tokio::time::Instant> = None;
     let publisher_activity = Arc::new(AtomicU64::new(epoch_millis()));
+    let mut version_checked = false;
     loop {
         // 半截请求（有字节但凑不出完整帧）超过 10 秒没有进展就断开：
         // 否则客户端每个字节挤一次就能永久占住会话与 peer 名额。
@@ -206,6 +207,23 @@ pub(super) async fn serve_connection(
         };
         if n == 0 {
             break;
+        }
+        // RTSP/2.0 clients get 505 instead of a parse error and a dropped
+        // connection (RFC 2326 §12.36).
+        if !version_checked && let Some(version) = rtsp::message::peek_version(&scratch[..n]) {
+            version_checked = true;
+            if version != "RTSP/1.0" {
+                writer
+                    .lock()
+                    .await
+                    .write_all(&rtsp::encode_response(&simple_response(
+                        505,
+                        "RTSP Version Not Supported",
+                        String::new(),
+                    )))
+                    .await?;
+                break;
+            }
         }
         last_activity = tokio::time::Instant::now();
         publisher_activity.store(epoch_millis(), Ordering::Relaxed);

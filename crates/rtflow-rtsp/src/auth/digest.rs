@@ -1,6 +1,15 @@
 use super::verify::*;
 use super::*;
 
+/// Outcome of validating a client-supplied Digest nonce.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NonceStatus {
+    Valid,
+    /// Signature is ours, but the nonce is outside its TTL (answer 401 stale=true).
+    Expired,
+    Invalid,
+}
+
 #[derive(Clone)]
 pub struct DigestNonceManager {
     inner: Arc<NonceInner>,
@@ -51,7 +60,13 @@ impl DigestNonceManager {
     }
 
     pub fn validate(&self, nonce: &str) -> bool {
-        self.validate_at(nonce, unix_seconds())
+        self.check(nonce) == NonceStatus::Valid
+    }
+
+    /// Classify a nonce so a server can answer 401 with `stale=true` when the
+    /// credentials were right but the nonce simply expired.
+    pub fn check(&self, nonce: &str) -> NonceStatus {
+        self.check_at(nonce, unix_seconds())
     }
 
     pub(super) fn issue_at(&self, issued_at: u64) -> String {
@@ -66,12 +81,18 @@ impl DigestNonceManager {
         URL_SAFE_NO_PAD.encode(raw)
     }
 
+    /// Kept for tests that assert plain validity at a given time.
+    #[cfg(test)]
     pub(super) fn validate_at(&self, nonce: &str, now: u64) -> bool {
+        self.check_at(nonce, now) == NonceStatus::Valid
+    }
+
+    pub(super) fn check_at(&self, nonce: &str, now: u64) -> NonceStatus {
         let Ok(raw) = URL_SAFE_NO_PAD.decode(nonce) else {
-            return false;
+            return NonceStatus::Invalid;
         };
         if raw.len() != 48 {
-            return false;
+            return NonceStatus::Invalid;
         }
         let mut authenticated = [0u8; 16];
         authenticated.copy_from_slice(&raw[..16]);
@@ -85,13 +106,16 @@ impl DigestNonceManager {
             authenticated[6],
             authenticated[7],
         ]);
+        let expected = hmac_sha256(&self.inner.secret, &authenticated);
+        if !bool::from(expected.ct_eq(&raw[16..])) {
+            return NonceStatus::Invalid;
+        }
         if issued_at > now.saturating_add(5)
             || now.saturating_sub(issued_at) > self.inner.ttl.as_secs().max(1)
         {
-            return false;
+            return NonceStatus::Expired;
         }
-        let expected = hmac_sha256(&self.inner.secret, &authenticated);
-        bool::from(expected.ct_eq(&raw[16..]))
+        NonceStatus::Valid
     }
 
     pub(super) fn record_nonce_count(
@@ -187,6 +211,7 @@ impl Authenticator for ManagedDigestAuthenticator {
                 AuthDecision::Allow
             } else {
                 AuthDecision::DigestChallenge {
+                    stale: false,
                     realm: self.realm.clone(),
                     nonce: self.nonces.issue(),
                 }

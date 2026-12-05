@@ -55,6 +55,7 @@ impl Authenticator for RoleAuthenticator {
                         realm: self.realm.clone(),
                     },
                     AuthMode::Digest => AuthDecision::DigestChallenge {
+                        stale: false,
                         realm: self.realm.clone(),
                         nonce: "example-static-nonce".into(),
                     },

@@ -22,6 +22,7 @@ impl Authenticator for DigestAuthenticator {
                 AuthDecision::Allow
             } else {
                 AuthDecision::DigestChallenge {
+                    stale: false,
                     realm: "upstream".into(),
                     nonce: "integration-nonce".into(),
                 }

@@ -539,6 +539,7 @@ impl AppAuth {
                 AuthMode::Digest => AuthDecision::DigestChallenge {
                     realm: self.config.realm.clone(),
                     nonce: self.nonces.issue(),
+                    stale: false,
                 },
                 _ => AuthDecision::Challenge {
                     realm: self.config.realm.clone(),
@@ -554,27 +555,41 @@ impl AppAuth {
             return AuthDecision::Deny;
         }
         if self.config.mode == AuthMode::Digest {
+            // `verify_digest_managed_status` also validates the nonce (TTL,
+            // signature and nonce-count replay): the nonce we issue must not be
+            // replayable forever.
+            let mut stale = false;
             for (username, password, _) in &self.config.users {
                 let credentials = Credentials {
                     username: username.clone(),
                     password: password.clone(),
                 };
-                if rtflow::auth::verify_digest(
+                match rtflow::auth::verify_digest_managed_status(
                     header,
                     request.method,
                     &credentials,
                     &self.config.realm,
-                )
-                .unwrap_or(false)
-                    && self.user_allowed(username, password, request.role, request.peer_addr.ip())
-                    && self.path_allowed(path, request.role)
-                {
-                    return AuthDecision::Allow;
+                    &self.nonces,
+                ) {
+                    Ok(rtflow::auth::DigestStatus::Valid) => {
+                        if self.user_allowed(
+                            username,
+                            password,
+                            request.role,
+                            request.peer_addr.ip(),
+                        ) && self.path_allowed(path, request.role)
+                        {
+                            return AuthDecision::Allow;
+                        }
+                    }
+                    Ok(rtflow::auth::DigestStatus::StaleNonce) => stale = true,
+                    _ => {}
                 }
             }
             return AuthDecision::DigestChallenge {
                 realm: self.config.realm.clone(),
                 nonce: self.nonces.issue(),
+                stale,
             };
         }
         AuthDecision::Deny

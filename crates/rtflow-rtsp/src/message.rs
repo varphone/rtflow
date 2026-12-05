@@ -93,6 +93,22 @@ pub enum Message {
     Request(Request),
     Response(Response),
 }
+/// Peek the RTSP version token from a complete first line.
+///
+/// The parser only speaks RTSP/1.0; a server uses this to answer 505 (RTSP
+/// Version Not Supported) instead of failing the whole connection when a
+/// newer client shows up.
+pub fn peek_version(input: &[u8]) -> Option<String> {
+    let line_end = input.windows(2).position(|window| window == b"\r\n")?;
+    let line = std::str::from_utf8(&input[..line_end]).ok()?;
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    let version = if parts.first()?.starts_with("RTSP/") {
+        parts.first()?
+    } else {
+        parts.get(2)?
+    };
+    Some((*version).to_string())
+}
 pub fn parse(input: &mut BytesMut, max_header: usize, max_body: usize) -> Result<Option<Message>> {
     let Some(pos) = input.windows(4).position(|w| w == b"\r\n\r\n") else {
         if input.len() > max_header {

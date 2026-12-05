@@ -9,6 +9,20 @@ fn credentials() -> Credentials {
 }
 
 #[test]
+fn nonce_status_distinguishes_expired_from_invalid() {
+    let manager = DigestNonceManager::new(vec![7u8; 32], Duration::from_secs(30), 64).unwrap();
+    let nonce = manager.issue();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    use super::digest::NonceStatus;
+    assert_eq!(manager.check(&nonce), NonceStatus::Valid);
+    assert_eq!(manager.check_at(&nonce, now + 31), NonceStatus::Expired);
+    assert_eq!(manager.check_at("not-a-nonce", now), NonceStatus::Invalid);
+}
+
+#[test]
 fn basic() {
     let credentials = credentials();
     assert_eq!(basic_authorization(&credentials), "Basic dTpw");

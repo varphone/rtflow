@@ -52,6 +52,17 @@
 - **RTP/RTCP**：SR/RR/SDES(CNAME)/BYE/XR、NACK/PLI/FIR/REMB 编解码，服务端 NACK 重传缓存、RTX 拆包、SR 驱动的 A/V 同步。
 - **客户端**：OPTIONS→DESCRIBE→SETUP→PLAY、Digest 重试、461→TCP 回退、REDIRECT 跟随（同源策略）、keep-alive（GET_PARAMETER→OPTIONS 降级、按 `timeout/2` 自适应、失败退避）、jitter buffer、VOD Range/Scale/Speed、发布（ANNOUNCE/RECORD，含 `mode=record` 与 SRTP）。
 
+## 3.1 修复状态（2026-12，按本报告优先级）
+
+| 项 | 状态 |
+|---|---|
+| 客户端 URL userinfo | 已修：`RtspClient::connect/connect_with_description/connect_reconnecting/options` 从 URL 提取凭据并剥离 userinfo（显式凭据优先） |
+| 服务端缺省 unicast | 已修：`Transport` 未写 unicast/multicast 时按 unicast 处理 |
+| Digest `stale=true` | 已修：`NonceStatus`（Valid/Expired/Invalid）+ `verify_digest_managed_status`，挑战按需附 `stale=true` |
+| **Digest nonce 校验缺失**（审核新增发现） | 已修：服务端 Digest 改用 `verify_digest_managed_status`，nonce TTL/签名/重放计数现在生效 |
+| 505 版本响应 | 已修：`message::peek_version` + 会话层对非 `RTSP/1.0` 首行回 505 |
+| 客户端 NACK | 未修（下一步）：`rtflow-rtcp` 已有 NACK 编解码，缺接收侧缺口检测与三条传输的发送路径 |
+| `Date`/`Server` 头、SDP `rtcp-mux` 解析/`source-filter`/`ssrc`、`smpte` Range | 未修（低优先，建议随 NACK 后批量处理） |
 ## 4. 建议优先级
 
 | 项 | 收益 | 工作量 |

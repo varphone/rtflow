@@ -89,11 +89,18 @@ pub(crate) async fn authorize_request(
             );
             Some(response)
         }
-        AuthDecision::DigestChallenge { realm, nonce } => {
+        AuthDecision::DigestChallenge {
+            realm,
+            nonce,
+            stale,
+        } => {
             let mut response = simple_response(401, "Unauthorized", cseq);
+            let stale = if stale { ", stale=true" } else { "" };
             response.headers.insert(
                 "www-authenticate".into(),
-                format!("Digest realm=\"{realm}\", nonce=\"{nonce}\", algorithm=MD5, qop=\"auth\""),
+                format!(
+                    "Digest realm=\"{realm}\", nonce=\"{nonce}\", algorithm=MD5, qop=\"auth\"{stale}"
+                ),
             );
             Some(response)
         }

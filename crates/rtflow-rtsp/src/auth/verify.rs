@@ -109,6 +109,16 @@ pub fn verify_digest(
     ))
 }
 
+/// Digest verification outcome. `StaleNonce` means the credentials were
+/// correct but the nonce expired, which the server should answer with
+/// `401 stale=true` so the client retries instead of giving up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DigestStatus {
+    Valid,
+    StaleNonce,
+    Invalid,
+}
+
 pub fn verify_digest_managed(
     header: &str,
     method: Method,
@@ -116,11 +126,24 @@ pub fn verify_digest_managed(
     realm: &str,
     nonces: &DigestNonceManager,
 ) -> Result<bool> {
+    Ok(
+        verify_digest_managed_status(header, method, credentials, realm, nonces)?
+            == DigestStatus::Valid,
+    )
+}
+
+pub fn verify_digest_managed_status(
+    header: &str,
+    method: Method,
+    credentials: &Credentials,
+    realm: &str,
+    nonces: &DigestNonceManager,
+) -> Result<DigestStatus> {
     if !verify_digest(header, method, credentials, realm)? {
-        return Ok(false);
+        return Ok(DigestStatus::Invalid);
     }
     let Some(value) = header.strip_prefix("Digest ") else {
-        return Ok(false);
+        return Ok(DigestStatus::Invalid);
     };
     let fields = parse_fields(value)?;
     let nonce = required(&fields, "nonce")?;
@@ -128,15 +151,23 @@ pub fn verify_digest_managed(
     let qop = required(&fields, "qop")?;
     let nonce_count = required(&fields, "nc")?;
     let cnonce = required(&fields, "cnonce")?;
-    if qop != "auth" || !nonces.validate(nonce) {
-        return Ok(false);
+    if qop != "auth" {
+        return Ok(DigestStatus::Invalid);
+    }
+    match nonces.check(nonce) {
+        super::digest::NonceStatus::Valid => {}
+        super::digest::NonceStatus::Expired => return Ok(DigestStatus::StaleNonce),
+        super::digest::NonceStatus::Invalid => return Ok(DigestStatus::Invalid),
     }
     let nonce_count = u32::from_str_radix(nonce_count, 16)
         .map_err(|_| Error::Rtsp("invalid Digest nonce count".into()))?;
     if nonce_count == 0 {
-        return Ok(false);
+        return Ok(DigestStatus::Invalid);
     }
-    Ok(nonces.record_nonce_count(nonce, username, cnonce, nonce_count))
+    if !nonces.record_nonce_count(nonce, username, cnonce, nonce_count) {
+        return Ok(DigestStatus::Invalid);
+    }
+    Ok(DigestStatus::Valid)
 }
 
 pub(super) fn required<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> Result<&'a String> {

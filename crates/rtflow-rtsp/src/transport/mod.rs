@@ -204,9 +204,10 @@ impl TransportSpec {
                 secure,
             });
         }
-        if !unicast {
-            return Err(Error::Rtsp("only unicast Transport is supported".into()));
-        }
+        // RFC 2326 lists unicast/multicast as parameters; several real
+        // clients omit the token for unicast, so treat "neither" as unicast
+        // instead of rejecting the SETUP.
+        let _ = unicast;
         if let Some(value) = parameters.get("destination") {
             destination = Some(
                 value

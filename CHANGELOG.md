@@ -7,6 +7,16 @@
 
 ### Added
 
+- RTSP 客户端：`rtsp://user:password@host/...` 的 userinfo 现在会转成认证凭据（并剥离，避免请求 URI 泄露密码）；显式 `ClientOptions::credentials` 优先。
+- RTSP 服务端：非 `RTSP/1.0` 的请求行返回 **505 RTSP Version Not Supported**（此前会按解析错误断开）。
+
+### Fixed
+
+- RTSP Digest：服务端此前只做摘要比对、**不校验 nonce**（TTL/签名/重放计数未生效）；改用 `verify_digest_managed_status`，并在 nonce 过期时返回 `401 stale=true`，客户端可续期而不是当作凭据错误。
+- RTSP `Transport`：省略 `unicast`/`multicast` 时按 unicast 处理（此前直接 461）。
+
+### Added
+
 - RTSP 客户端 `PlaySession::request_keyframe(track_id)` / `keyframe_handle()`：向拉流上游发送 RTCP PLI（UDP、rtcp-mux、interleaved 三条路径）；组播会话返回 false。
 - 代理关键帧转发：`mount.keyframe_requests` → 上游 PLI（300 ms/轨节流），观众加入时不再等一个完整 GOP。
 - `[[proxy.mounts.upstreams]].jitter = { max_delay = "20ms", max_packets = 128, max_reorder_window = 64 }`：per-upstream jitter buffer 配置（默认沿用客户端 40 ms），零值被拒绝。
@@ -825,9 +835,3 @@
   (`ClientOptions::max_output_bytes`，低内存预设 2 MiB)。
 - RTSP 客户端消费 PLAY `RTP-Info`：seq 预置 jitter buffer，rtptime 锚定非零 NPT 范围的 PTS；新增解析/单测。
 - RTSP 客户端支持 `Require`/`Proxy-Require`，并处理 server-initiated `REDIRECT`（回 200、上抛 `Error::Redirect` / `ClientEvent::Redirect`）。
-- RTSP 发布客户端支持 SRTP（UDP/interleaved）；新增接收路径 p50/p99 延迟冒烟测试。
-- RTSP 发布端周期性 RTCP SR（UDP/interleaved，SRTP 时 SRTCP 保护）。
-- 发布端 RTCP SR 增加线级测试（RTP/SR 分别到达协商的 server_port）。
-- RTSP 客户端连接建立阶段自动跟随 server-initiated REDIRECT（同源；跨源需显式开启）。
-- REDIRECT 在 `connect_reconnecting` 中自动切换目标；551 解析为带 token 的 `Error::RtspUnsupported`。
-- RTSP 客户端完成 RTSP 1.0 方法面与连接行为审计（OPTIONS/DESCRIBE/ANNOUNCE/SETUP/PLAY/PAUSE/RECORD/TEARDOWN/GET_PARAMETER/SET_PARAMETER、REDIRECT、Require、RTP-Info、Range/Scale/Speed、认证/TLS/SRTP/组播、并发与低内存基线）。

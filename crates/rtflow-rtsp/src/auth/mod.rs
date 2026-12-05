@@ -56,8 +56,15 @@ pub struct AuthRequest<'a> {
 #[derive(Clone, Debug)]
 pub enum AuthDecision {
     Allow,
-    Challenge { realm: String },
-    DigestChallenge { realm: String, nonce: String },
+    Challenge {
+        realm: String,
+    },
+    DigestChallenge {
+        realm: String,
+        nonce: String,
+        /// The supplied nonce was ours but expired (answer 401 stale=true).
+        stale: bool,
+    },
     Deny,
 }
 
@@ -82,5 +89,6 @@ mod verify;
 pub use basic::basic_authorization;
 pub use digest::{DigestNonceManager, ManagedDigestAuthenticator};
 pub use verify::{
-    authorization_from_challenge, verify_basic, verify_digest, verify_digest_managed,
+    DigestStatus, authorization_from_challenge, verify_basic, verify_digest, verify_digest_managed,
+    verify_digest_managed_status,
 };

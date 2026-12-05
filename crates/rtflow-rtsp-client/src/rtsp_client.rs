@@ -9,6 +9,22 @@ pub trait IntoRtspUrl {
     fn into_rtsp_url(self) -> Result<url::Url>;
 }
 
+/// Move `user:password@` from the URL into [`ClientOptions::credentials`].
+///
+/// The userinfo is stripped from the URL so request URIs never echo the
+/// password; an explicitly configured credential wins.
+fn credentials_from_url(url: &mut url::Url, options: &mut ClientOptions) {
+    let username = url.username().to_string();
+    let password = url.password().unwrap_or_default().to_string();
+    if username.is_empty() && password.is_empty() {
+        return;
+    }
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    if options.credentials.is_none() {
+        options.credentials = Some(Credentials { username, password });
+    }
+}
 impl IntoRtspUrl for url::Url {
     fn into_rtsp_url(self) -> Result<url::Url> {
         Ok(self)
@@ -58,7 +74,9 @@ impl RtspClient {
         url: impl IntoRtspUrl,
         options: ClientOptions,
     ) -> Result<ServerCapabilities> {
-        let url = url.into_rtsp_url()?;
+        let mut options = options;
+        let mut url = url.into_rtsp_url()?;
+        credentials_from_url(&mut url, &mut options);
         validate_options(&options)?;
         let (mut stream, uri) = open_control(&url, &options).await?;
         let require = options.require_headers();
@@ -79,8 +97,10 @@ impl RtspClient {
     }
 
     pub async fn connect(url: impl IntoRtspUrl, options: ClientOptions) -> Result<PlaySession> {
+        let mut options = options;
         validate_options(&options)?;
         let mut current = url.into_rtsp_url()?;
+        credentials_from_url(&mut current, &mut options);
         for _ in 0..5 {
             match Self::connect_once(current.clone(), options.clone()).await {
                 Ok(session) => return Ok(session),
@@ -110,8 +130,10 @@ impl RtspClient {
         description: MediaDescription,
         options: ClientOptions,
     ) -> Result<PlaySession> {
+        let mut options = options;
         validate_options(&options)?;
-        let url = url.into_rtsp_url()?;
+        let mut url = url.into_rtsp_url()?;
+        credentials_from_url(&mut url, &mut options);
         let (mut stream, uri) = open_control(&url, &options).await?;
         let require = options.require_headers();
         let response = request(
@@ -302,7 +324,9 @@ impl RtspClient {
         options: ClientOptions,
         policy: ClientReconnectPolicy,
     ) -> Result<ReconnectingPlaySession> {
-        let url = url.into_rtsp_url()?;
+        let mut options = options;
+        let mut url = url.into_rtsp_url()?;
+        credentials_from_url(&mut url, &mut options);
         policy.validate()?;
         let initial = Self::connect(url.clone(), options.clone()).await?;
         let description = initial.description.clone();
@@ -649,4 +673,37 @@ async fn open_and_describe_once(
         rtcp_mux,
         capabilities,
     ))
+}
+#[cfg(test)]
+mod userinfo_tests {
+    use super::*;
+
+    #[test]
+    fn credentials_from_url_moves_userinfo_and_strips_it() {
+        let mut url = url::Url::parse("rtsp://admin:secret@127.0.0.1:8554/live").unwrap();
+        let mut options = ClientOptions::default();
+        credentials_from_url(&mut url, &mut options);
+        let credentials = options.credentials.expect("credentials");
+        assert_eq!(credentials.username, "admin");
+        assert_eq!(credentials.password, "secret");
+        assert!(!url.as_str().contains("admin"));
+        assert!(!url.as_str().contains("secret"));
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn explicit_credentials_win_over_userinfo() {
+        let mut url = url::Url::parse("rtsp://u:p@127.0.0.1/live").unwrap();
+        let mut options = ClientOptions::builder()
+            .credentials(Credentials {
+                username: "explicit".into(),
+                password: "pw".into(),
+            })
+            .build()
+            .unwrap();
+        credentials_from_url(&mut url, &mut options);
+        let credentials = options.credentials.expect("credentials");
+        assert_eq!(credentials.username, "explicit");
+        assert!(!url.as_str().contains("u:p@"));
+    }
 }
