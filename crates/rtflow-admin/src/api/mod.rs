@@ -4,11 +4,12 @@ mod views;
 
 use super::{
     AdminState,
-    auth::{clear_cookie, constant_time_eq, cookie_header, session_cookie},
+    auth::{clear_cookie, constant_time_eq, session_cookie},
 };
+use login::login_handler;
 use proxies::control_proxies_handler;
 use rtflow_http::{Handler, HttpRequest, HttpServer, Method, ResponseWriter};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
 use views::{Overview, streams, vods};
@@ -16,6 +17,7 @@ use views::{Overview, streams, vods};
 const COOKIE: &str = "rtflow_admin";
 mod assets;
 mod audit;
+mod login;
 
 struct Auth {
     token: String,
@@ -116,12 +118,6 @@ fn session_view(state: &AdminState, auth: Option<&Auth>) -> SessionView {
     }
 }
 
-#[derive(Deserialize)]
-struct LoginRequest {
-    username: String,
-    password: String,
-}
-
 fn html_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -157,52 +153,6 @@ fn index_handler(state: Arc<AdminState>) -> Handler {
             writer.flush().await?;
             Ok(writer)
         })
-    })
-}
-
-async fn login<W: tokio::io::AsyncWrite + Unpin>(
-    state: Arc<AdminState>,
-    req: HttpRequest,
-    writer: ResponseWriter<W>,
-) -> rtflow_core::error::Result<ResponseWriter<W>> {
-    let Ok(body) = serde_json::from_slice::<LoginRequest>(&req.body) else {
-        tracing::warn!("admin login rejected: malformed JSON body");
-        return respond_json(
-            writer,
-            400,
-            &json!({"error":"bad_request","message":"请求格式错误"}),
-            None,
-        )
-        .await;
-    };
-    if !constant_time_eq(&body.username, &state.config.username)
-        || !state.config.password.verify(&body.password)
-    {
-        tracing::warn!(username = %body.username, "admin login rejected: invalid credentials");
-        return respond_json(
-            writer,
-            401,
-            &json!({"error":"invalid_credentials","message":"用户名或密码错误"}),
-            None,
-        )
-        .await;
-    }
-    tracing::info!(username = %body.username, "admin login succeeded");
-    let (token, csrf) = state.sessions.create()?;
-    let cookie = cookie_header(
-        COOKIE,
-        &token,
-        state.config.session_ttl,
-        state.config.secure_cookies,
-        &state.config.base_path,
-    );
-    respond_json(writer, 200, &json!({"ok":true,"csrf":csrf}), Some(cookie)).await
-}
-
-fn login_handler(state: Arc<AdminState>) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move { login(state, req, writer).await })
     })
 }
 
@@ -261,7 +211,7 @@ fn overview_handler(state: Arc<AdminState>) -> Handler {
                 dropped_frames: items.iter().map(|item| item.dropped_frames).sum(),
                 rtp_packets: items.iter().map(|item| item.rtp_packets).sum(),
                 rtp_octets: items.iter().map(|item| item.rtp_octets).sum(),
-                vods: vods(&state).len(),
+                vods: vods(&state).await.len(),
             };
             respond_json(writer, 200, &overview, None).await
         })
@@ -275,7 +225,7 @@ fn vods_handler(state: Arc<AdminState>) -> Handler {
             if auth(&state, &req).is_none() {
                 return unauthorized(writer).await;
             }
-            let items = vods(&state);
+            let items = vods(&state).await;
             respond_json(
                 writer,
                 200,

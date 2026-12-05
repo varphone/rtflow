@@ -72,6 +72,14 @@ impl RtpPacket {
     pub fn encode_into(&self, out: &mut bytes::BytesMut) {
         out.clear();
         out.reserve(12 + self.payload.len());
+        self.append_into(out);
+    }
+
+    /// Append header+payload to an existing buffer without clearing it.
+    ///
+    /// Used by [`crate::WireFrame`] to pack every packet of an access unit
+    /// into one allocation instead of one buffer per packet.
+    pub fn append_into(&self, out: &mut bytes::BytesMut) {
         out.extend_from_slice(&self.encode_header());
         out.extend_from_slice(&self.payload);
     }

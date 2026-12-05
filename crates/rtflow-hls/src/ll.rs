@@ -231,8 +231,10 @@ impl LlHlsLiveManager {
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut produced = false;
                 let parts_ready = segmenter.take_ready_parts();
                 for part in parts_ready {
+                    produced = true;
                     state.parts.insert(
                         (part.segment_seq, part.part_index.into()),
                         Part {
@@ -243,6 +245,7 @@ impl LlHlsLiveManager {
                     );
                 }
                 for segment in segmenter.take_ready_segments() {
+                    produced = true;
                     state.segments.insert(
                         segment.segment_seq,
                         (Bytes::from(segment.bytes), segment.duration.as_secs_f64()),
@@ -252,14 +255,21 @@ impl LlHlsLiveManager {
                     state.segments.retain(|seq, _| *seq >= keep_from);
                 }
                 drop(state);
-                channel.ready.notify_waiters();
+                // Parts close every `part_target_ms`, not on every frame:
+                // waking blocking reloads per frame was 5-10x more wakeups
+                // than there were results to deliver.
+                if produced {
+                    channel.ready.notify_waiters();
+                }
             }
             let mut state = channel
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = segmenter.flush();
+            let mut produced = false;
             for part in segmenter.take_ready_parts() {
+                produced = true;
                 state.parts.insert(
                     (part.segment_seq, part.part_index.into()),
                     Part {
@@ -270,10 +280,15 @@ impl LlHlsLiveManager {
                 );
             }
             for segment in segmenter.take_ready_segments() {
+                produced = true;
                 state.segments.insert(
                     segment.segment_seq,
                     (Bytes::from(segment.bytes), segment.duration.as_secs_f64()),
                 );
+            }
+            drop(state);
+            if produced {
+                channel.ready.notify_waiters();
             }
         });
     }
@@ -416,24 +431,24 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                         if let Some(msn) = want_msn {
                             let deadline = tokio::time::Instant::now()
                                 + std::time::Duration::from_millis(2000);
+                            let is_ready = || {
+                                let state = channel
+                                    .state
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                state.segments.contains_key(&msn)
+                                    || match want_part {
+                                        Some(idx) => state.parts.contains_key(&(msn, idx)),
+                                        None => state.parts.keys().any(|(m, _)| *m == msn),
+                                    }
+                                    || state
+                                        .segments
+                                        .keys()
+                                        .next_back()
+                                        .is_some_and(|last| msn < *last)
+                            };
                             loop {
-                                let ready = {
-                                    let state = channel
-                                        .state
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    state.segments.contains_key(&msn)
-                                        || match want_part {
-                                            Some(idx) => state.parts.contains_key(&(msn, idx)),
-                                            None => state.parts.keys().any(|(m, _)| *m == msn),
-                                        }
-                                        || state
-                                            .segments
-                                            .keys()
-                                            .next_back()
-                                            .is_some_and(|last| msn < *last)
-                                };
-                                if ready {
+                                if is_ready() {
                                     break;
                                 }
                                 let left =
@@ -441,11 +456,17 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                                 if left.is_zero() {
                                     break;
                                 }
-                                let _ = tokio::time::timeout(
-                                    left.min(std::time::Duration::from_millis(100)),
-                                    channel.ready.notified(),
-                                )
-                                .await;
+                                // Enable the waiter before re-checking so a part
+                                // produced between the check and the await cannot
+                                // be missed; wait for the whole remaining budget
+                                // instead of re-polling every 100 ms.
+                                let notified = channel.ready.notified();
+                                tokio::pin!(notified);
+                                let _ = notified.as_mut().enable();
+                                if is_ready() {
+                                    break;
+                                }
+                                let _ = tokio::time::timeout(left, notified).await;
                             }
                         }
                     }

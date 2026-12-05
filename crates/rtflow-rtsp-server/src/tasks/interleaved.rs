@@ -58,6 +58,8 @@ pub(crate) fn spawn_interleaved_sender_from(
         let mut ntp_clock: Option<RtpNtpClock> = None;
         let mut nack_cache = RetransmitCache::new(512);
         let mut rtx_sequence = 0u16;
+        // One wire arena per access unit instead of one buffer per packet.
+        let mut wire_frame = rtflow_rtp::WireFrame::new();
         let mut nack_rx = mount.nack_requests.subscribe();
         let mut report_tick = tokio::time::interval(report_interval);
         report_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -167,7 +169,7 @@ pub(crate) fn spawn_interleaved_sender_from(
                 continue;
             }
             awaiting_key = false;
-            let packets = match packetizer.packetize(&frame) {
+            let mut packets = match packetizer.packetize(&frame) {
                 Ok(packets) => packets,
                 Err(error) => {
                     mount.stats.add_dropped(1);
@@ -176,20 +178,33 @@ pub(crate) fn spawn_interleaved_sender_from(
                 }
             };
             let first_batch = sent_packets == 0;
+            // Pack the plain RTP of the whole access unit into one arena, then
+            // frame it into the single write buffer. The previous code built a
+            // fresh `Bytes` per packet (`encode`) only to copy it into `batch`
+            // a second time.
+            wire_frame.clear();
+            for packet in &mut packets {
+                packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
+                wire_frame.push_packet(packet);
+            }
             let mut batch = BytesMut::with_capacity(1500 * packets.len().max(1));
             let mut batch_packets = 0u64;
             let mut batch_octets = 0u64;
-            for mut packet in packets {
-                packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
+            let crypto_active = crypto.is_active();
+            for (index, plain) in wire_frame.segments().iter().enumerate() {
+                let packet = &packets[index];
                 let payload_len = packet.payload.len() as u32;
-                let plain = packet.encode();
-                let payload = match crypto.protect_rtp(plain.clone()) {
-                    Ok(payload) => payload,
-                    Err(error) => {
-                        mount.stats.add_dropped(1);
-                        tracing::warn!(track = track.id, %error, "SRTP protect failed");
-                        continue;
+                let payload = if crypto_active {
+                    match crypto.protect_rtp(plain.clone()) {
+                        Ok(payload) => payload,
+                        Err(error) => {
+                            mount.stats.add_dropped(1);
+                            tracing::warn!(track = track.id, %error, "SRTP protect failed");
+                            continue;
+                        }
                     }
+                } else {
+                    plain.clone()
                 };
                 let Ok(length) = u16::try_from(payload.len()) else {
                     mount.stats.add_dropped(1);
@@ -201,7 +216,7 @@ pub(crate) fn spawn_interleaved_sender_from(
                 batch.extend_from_slice(&[b'$', rtp_channel]);
                 batch.extend_from_slice(&length.to_be_bytes());
                 batch.extend_from_slice(&payload);
-                nack_cache.insert(packet.header.sequence, payload, Some(plain));
+                nack_cache.insert(packet.header.sequence, payload, Some(packet.clone()));
                 sent_packets = sent_packets.wrapping_add(1);
                 sent_octets = sent_octets.wrapping_add(payload_len);
                 last_rtp_timestamp = packet.header.timestamp;

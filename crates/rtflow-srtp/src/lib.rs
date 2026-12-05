@@ -185,18 +185,21 @@ impl SrtpContext {
         state.highest_index = index;
         state.initialized = true;
 
-        // Build output: header + encrypted extension/payload + ROC + auth tag.
+        // Build output: header + encrypted extension/payload + padding + tag.
+        // Everything is encrypted in place inside `output`, so one allocation
+        // covers the packet (the old path allocated the plain copy, the output,
+        // the 4-byte-ROC auth copy and a packet-sized keystream).
         let mut output = BytesMut::with_capacity(packet.len() + 4 + 10);
 
         // Authenticated header (first `ext_end` bytes) — copied verbatim.
         output.extend_from_slice(&packet[..ext_end]);
 
-        // Encrypt extension + payload.
-        if ext_end < payload_end {
-            let plain = &packet[ext_end..payload_end];
-            let mut encrypted = plain.to_vec();
-            self.send_cipher.apply(ssrc, index, &mut encrypted);
-            output.extend_from_slice(&encrypted);
+        // Encrypt extension + payload in place.
+        let encrypted_start = output.len();
+        output.extend_from_slice(&packet[ext_end..payload_end]);
+        if encrypted_start < output.len() {
+            self.send_cipher
+                .apply(ssrc, index, &mut output[encrypted_start..]);
         }
 
         // Copy padding if present.
@@ -204,13 +207,9 @@ impl SrtpContext {
             output.extend_from_slice(&packet[payload_end..]);
         }
 
-        // Append ROC (rollover counter) for auth computation.
+        // Compute and append auth tag over (header + ciphertext + ROC).
         let roc = (index >> 16) as u32;
-        let mut auth_input = output.to_vec();
-        auth_input.extend_from_slice(&roc.to_be_bytes());
-
-        // Compute and append auth tag.
-        let tag = self.send_auth.tag(&auth_input);
+        let tag = self.send_auth.tag_parts(&[&output, &roc.to_be_bytes()]);
         output.extend_from_slice(&tag);
 
         Ok(output.freeze())
@@ -260,9 +259,12 @@ impl SrtpContext {
         let mut selected = None;
         for candidate in [roc, roc.wrapping_add(1), roc.saturating_sub(1)] {
             let candidate_index = (u64::from(candidate) << 16) | u64::from(seq);
-            let mut auth_input = body.to_vec();
-            auth_input.extend_from_slice(&candidate.to_be_bytes());
-            if receiver.auth.verify(&auth_input, &tag) {
+            // Verify over two slices instead of copying the packet per ROC
+            // candidate (a reordered packet used to copy it up to three times).
+            if receiver
+                .auth
+                .verify_parts(&[body, &candidate.to_be_bytes()], &tag)
+            {
                 selected = Some((candidate, candidate_index));
                 break;
             }
@@ -323,15 +325,16 @@ impl SrtpContext {
             return Err(Error::Media("invalid RTP extension/padding".into()));
         }
 
-        // Decrypt extension + payload.
+        // Decrypt extension + payload in place inside the output buffer.
         let mut output = BytesMut::with_capacity(body.len());
         output.extend_from_slice(&body[..ext_end]);
 
-        if ext_end < payload_end {
-            let encrypted = &body[ext_end..payload_end];
-            let mut decrypted = encrypted.to_vec();
-            receiver.cipher.apply(ssrc, index, &mut decrypted);
-            output.extend_from_slice(&decrypted);
+        let decrypted_start = output.len();
+        output.extend_from_slice(&body[ext_end..payload_end]);
+        if decrypted_start < output.len() {
+            receiver
+                .cipher
+                .apply(ssrc, index, &mut output[decrypted_start..]);
         }
 
         if payload_end < body.len() {

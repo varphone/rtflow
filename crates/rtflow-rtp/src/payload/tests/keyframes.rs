@@ -87,6 +87,45 @@ mod fu_keyframe_tests {
         assert_eq!(units.len(), 1);
         assert!(units[0].is_keyframe, "H265 FU IDR must be a keyframe");
     }
+
+    /// A multi-NAL access unit now carries its Annex-B offsets, so a proxy can
+    /// re-packetize without scanning for start codes. Verify the offsets and
+    /// that packetizing from them reproduces the original NAL payloads.
+    #[test]
+    fn h264_multi_nal_au_exposes_start_code_offsets() {
+        let sps = [0x67, 0x42, 0x00, 0x1f];
+        let pps = [0x68, 0xce, 0x3c, 0x80];
+        let idr = [0x65, 0x88, 0x84];
+        let mut d = Depacketizer::new(Codec::H264, 0, 90_000);
+        let ts = 3000u32;
+        assert!(d.push(packet(30, ts, false, &sps)).unwrap().is_empty());
+        assert!(d.push(packet(31, ts, false, &pps)).unwrap().is_empty());
+        let units = d.push(packet(32, ts, true, &idr)).unwrap();
+        assert_eq!(units.len(), 1);
+        let unit = &units[0];
+        assert_eq!(
+            &unit.data[..],
+            &[
+                0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1f, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1,
+                0x65, 0x88, 0x84,
+            ]
+        );
+        assert_eq!(
+            unit.nal_offsets.as_deref(),
+            Some(&[0u32, 8, 16, unit.data.len() as u32][..])
+        );
+        assert!(unit.is_keyframe);
+
+        // Re-packetizing from the offsets must not need a start-code scan and
+        // must reproduce the same NAL payloads.
+        let mut packetizer = Packetizer::new(Codec::H264, 96, 1, 1200).unwrap();
+        let packets = packetizer.packetize(unit).unwrap();
+        assert_eq!(packets.len(), 3);
+        assert_eq!(&packets[0].payload[..], &sps);
+        assert_eq!(&packets[1].payload[..], &pps);
+        assert_eq!(&packets[2].payload[..], &idr);
+        assert!(!packets[0].payload.starts_with(&[0, 0, 0, 1]));
+    }
 }
 
 mod audit_tests {

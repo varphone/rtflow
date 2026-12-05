@@ -108,14 +108,16 @@ pub(crate) fn spawn_udp_sender_from(
         let mut ntp_clock: Option<RtpNtpClock> = None;
         let mut nack_cache = RetransmitCache::new(512);
         let mut rtx_sequence = 0u16;
+        // Per-frame scratch, reused across frames: one wire arena for the whole
+        // access unit plus the (rare) SRTP-protected copies.
+        let mut wire_frame = rtflow_rtp::WireFrame::new();
+        let mut protected_frame: Vec<Bytes> = Vec::new();
+        let mut meta: Vec<(u16, u32, u32)> = Vec::new();
         // Cache the protected bytes too: retransmitting an SRTP packet with
         // its original index is safe (the original was lost) and avoids
         // reusing the sender's keystream state.
         let retransmit = true;
         let mut rtcp_buffer = BytesMut::zeroed(2048);
-        // Last sender report's NTP timestamp, for periodic receiver reports
-        // (LSR reference).
-        let last_sr_ntp: Option<u64> = None;
         let mut report_tick = tokio::time::interval(report_interval);
         report_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         report_tick.tick().await;
@@ -145,20 +147,12 @@ pub(crate) fn spawn_udp_sender_from(
                             mount.stats.add_sender_reports(1);
                         }
                     }
-                    // Periodic receiver report (RFC 3550 §6.4.2): keep the
-                    // peer's sender statistics alive even when we receive no
-                    // SRs in between.
-                    if let Some(sr_ntp) = last_sr_ntp
-                        && let Ok(wire) = CompoundPacket::new(vec![RtcpPacket::ReceiverReport {
-                            ssrc,
-                        }])
-                        .and_then(|packet| packet.try_encode())
-                        && let Ok(wire) = crypto.protect_rtcp(wire)
-                        && send_udp(&pair.rtcp, &wire, rtcp_target).await.is_ok()
-                    {
-                        mount.stats.add_receiver_reports(1);
-                        let _ = sr_ntp;
-                    }
+                    // This task only *sends* media: RTCP semantics are one SR
+                    // from us and RRs from the receiver. Receiver reports are
+                    // produced by `spawn_udp_receiver` via
+                    // `RtcpSession::poll_report`, so there is nothing to emit
+                    // here (the previous branch was unreachable: its
+                    // `last_sr_ntp` was never assigned).
                 }
                 report = pair.rtcp.recv_from(&mut rtcp_buffer) => {
                     let Ok((size, source)) = report else { return; };
@@ -259,7 +253,7 @@ pub(crate) fn spawn_udp_sender_from(
                     }
                     awaiting_key = false;
                     let mut consecutive_send_failures = 0u32;
-                    let packets = match packetizer.packetize(&frame) {
+                    let mut packets = match packetizer.packetize(&frame) {
                         Ok(packets) => packets,
                         Err(error) => {
                             mount.stats.add_dropped(1);
@@ -268,42 +262,57 @@ pub(crate) fn spawn_udp_sender_from(
                         }
                     };
                     {
-                        let mut wire = BytesMut::with_capacity(1500);
-                        let mut frame_packets = 0u64;
-                        let mut frame_octets = 0u64;
-                        let mut batch = Vec::with_capacity(packets.len());
-                        let mut meta = Vec::with_capacity(packets.len());
-                        for mut packet in packets {
+                        // Pack the whole access unit into one buffer. Building
+                        // a fresh `BytesMut` per packet (then `split().freeze()`)
+                        // reallocates on every packet after the first, because a
+                        // split buffer is shared and cannot reuse its tail.
+                        wire_frame.clear();
+                        meta.clear();
+                        for packet in &mut packets {
                             packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
-                            packet.encode_into(&mut wire);
-                            let plain = wire.split().freeze();
-                            let plain_for_cache = retransmit.then(|| plain.clone());
-                            let protected = match crypto.protect_rtp(plain) {
-                                Ok(wire) => wire,
-                                Err(error) => {
-                                    mount.stats.add_dropped(1);
-                                    tracing::warn!(track = track.id, %error, "SRTP protect failed");
-                                    continue;
-                                }
-                            };
-                            let sequence_number = packet.header.sequence;
-                            let payload_len = packet.payload.len() as u32;
-                            let timestamp = packet.header.timestamp;
-                            let cached = retransmit.then(|| protected.clone());
-                            batch.push(protected);
-                            meta.push((sequence_number, payload_len, timestamp, cached, plain_for_cache));
                         }
+                        for packet in &packets {
+                            meta.push((
+                                packet.header.sequence,
+                                packet.payload.len() as u32,
+                                packet.header.timestamp,
+                            ));
+                            wire_frame.push_packet(packet);
+                        }
+                        let batch: &[Bytes] = if crypto.is_active() {
+                            protected_frame.clear();
+                            let mut failure = None;
+                            for plain in wire_frame.segments() {
+                                match crypto.protect_rtp(plain.clone()) {
+                                    Ok(protected) => protected_frame.push(protected),
+                                    Err(error) => {
+                                        failure = Some(error);
+                                        break;
+                                    }
+                                }
+                            }
+                            if let Some(error) = failure {
+                                mount.stats.add_dropped(1);
+                                tracing::warn!(track = track.id, %error, "SRTP protect failed");
+                                continue;
+                            }
+                            &protected_frame
+                        } else {
+                            wire_frame.segments()
+                        };
                         let batched = rtflow_runtime::udp_batch::send_batch(
                             &pair.rtp,
-                            &batch,
+                            batch,
                             rtp_target,
                         )
                         .await
                         .unwrap_or(0)
                         .min(batch.len());
                         let mut first_report_sent = false;
-                        for (index, (sequence_number, payload_len, timestamp, cached, plain)) in
-                            meta.into_iter().enumerate()
+                        let mut frame_packets = 0u64;
+                        let mut frame_octets = 0u64;
+                        for (index, &(sequence_number, payload_len, timestamp)) in
+                            meta.iter().enumerate()
                         {
                             if index >= batched
                                 && send_udp(&pair.rtp, &batch[index], rtp_target)
@@ -322,8 +331,12 @@ pub(crate) fn spawn_udp_sender_from(
                                 continue;
                             }
                             consecutive_send_failures = 0;
-                            if let Some(cached) = cached {
-                                nack_cache.insert(sequence_number, cached, plain);
+                            if retransmit {
+                                nack_cache.insert(
+                                    sequence_number,
+                                    batch[index].clone(),
+                                    Some(packets[index].clone()),
+                                );
                             }
                             sent_packets = sent_packets.wrapping_add(1);
                             sent_octets = sent_octets.wrapping_add(payload_len);

@@ -8,6 +8,15 @@ use rtflow_core::error::{Error, Result};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tokio::net::UdpSocket;
 
+/// Receive buffer for the group socket, matching the unicast RTP default.
+///
+/// The kernel default (~208 KiB) holds roughly 80 ms at 20 Mbit/s, so an IDR
+/// burst on a busy group overruns it and the losses surface as decoder
+/// artifacts. `SO_RCVBUF` is silently clamped to `net.core.rmem_max`.
+const RECEIVE_BUFFER_SIZE: usize = 4 * 1024 * 1024;
+/// Send buffer for a multicast sender.
+const SEND_BUFFER_SIZE: usize = 1024 * 1024;
+
 /// Multicast group configuration.
 ///
 /// Parsed from SDP `c=IN IP4 <group>/<ttl>` lines or constructed directly
@@ -60,6 +69,10 @@ impl MulticastConfig {
         // group/port (standard multicast deployment).
         raw.set_reuse_address(true).map_err(Error::Io)?;
         raw.set_nonblocking(true).map_err(Error::Io)?;
+        // Best effort: a host with a lower `rmem_max` keeps the smaller
+        // buffer instead of failing the join.
+        let _ = raw.set_recv_buffer_size(RECEIVE_BUFFER_SIZE);
+        let _ = raw.set_send_buffer_size(SEND_BUFFER_SIZE);
         raw.bind(&bind_addr.into()).map_err(Error::Io)?;
         let socket = UdpSocket::from_std(raw.into()).map_err(Error::Io)?;
 

@@ -81,7 +81,12 @@ struct ChunkStreamState {
     msg_length: u32,
     msg_type: u8,
     msg_stream_id: u32,
-    buffer: BytesMut,
+    /// Chunks of the message being reassembled. Each entry owns a slice of
+    /// the input buffer (`split_to`), so reassembly copies nothing per chunk;
+    /// a single-chunk message is therefore delivered with zero copies.
+    chunks: Vec<Bytes>,
+    /// Bytes accumulated in `chunks`.
+    buffered: usize,
     extended_timestamp: bool,
     /// True after a fmt0/1/2 header opened a message and until its payload is
     /// complete. fmt3 with this false starts a *new* message (reusing the
@@ -344,24 +349,45 @@ impl Dechunker {
         let buffered = if new_message {
             0
         } else {
-            state.map(|state| state.buffer.len() as u32).unwrap_or(0)
+            state.map(|state| state.buffered as u32).unwrap_or(0)
         };
         let remaining = msg_length.saturating_sub(buffered);
         let take = remaining.min(self.chunk_size);
         if pos + take as usize > data.len() {
             return Err(ChunkError::NeedMoreData);
         }
-        let payload_chunk = data[pos..pos + take as usize].to_vec();
-        let consumed = pos + take as usize;
+        let payload_start = pos;
+        let take = take as usize;
 
         if !self.streams.contains_key(&csid) && self.streams.len() >= MAX_CHUNK_STREAMS {
             self.overflowed = true;
             return Err(ChunkError::Protocol);
         }
+        // Per-connection reassembly budget. Without it a peer can open many
+        // chunk streams and hold up to `MAX_CHUNK_STREAMS × 16 MB` of
+        // half-written messages (the constant existed but was never used).
+        if self.buffered.saturating_add(take) > MAX_REASSEMBLY_BYTES {
+            warn!(
+                "RTMP: dechunker reassembly budget exceeded ({} bytes buffered), dropping connection",
+                self.buffered
+            );
+            self.pending.clear();
+            self.streams.clear();
+            self.buffered = 0;
+            self.overflowed = true;
+            return Err(ChunkError::Protocol);
+        }
+        // Move the chunk payload out of `pending` instead of copying it twice
+        // (`to_vec` followed by `extend_from_slice`). The parsed header bytes
+        // are dropped in the same step, leaving `pending` at the next chunk.
+        let _ = self.pending.split_to(payload_start);
+        let chunk = self.pending.split_to(take).freeze();
+
         let state = self.streams.entry(csid).or_default();
         if new_message {
-            self.buffered = self.buffered.saturating_sub(state.buffer.len());
-            state.buffer.clear();
+            self.buffered = self.buffered.saturating_sub(state.buffered);
+            state.chunks.clear();
+            state.buffered = 0;
             state.msg_length = msg_length;
             state.msg_type = msg_type;
             state.msg_stream_id = msg_stream_id;
@@ -377,14 +403,26 @@ impl Dechunker {
         } else if extended {
             state.extended_timestamp = true;
         }
-        state.buffer.extend_from_slice(&payload_chunk);
-        self.buffered = self.buffered.saturating_add(take as usize);
-        let _ = self.pending.split_to(consumed);
+        state.chunks.push(chunk);
+        state.buffered = state.buffered.saturating_add(take);
+        self.buffered = self.buffered.saturating_add(take);
 
-        if state.buffer.len() as u32 >= state.msg_length {
-            self.buffered = self.buffered.saturating_sub(state.buffer.len());
+        if state.buffered as u32 >= state.msg_length {
+            self.buffered = self.buffered.saturating_sub(state.buffered);
             state.in_message = false;
-            let payload = state.buffer.split().freeze();
+            // One chunk: hand its slice over untouched. Several: concatenate
+            // once (previously every chunk was copied on arrival *and* again
+            // into a freshly grown `BytesMut`).
+            let payload = if state.chunks.len() == 1 {
+                state.chunks.pop().expect("single chunk")
+            } else {
+                let mut buffer = BytesMut::with_capacity(state.msg_length as usize);
+                for chunk in state.chunks.drain(..) {
+                    buffer.extend_from_slice(&chunk);
+                }
+                buffer.freeze()
+            };
+            state.buffered = 0;
             Ok(Some(RtmpMessage {
                 chunk_stream_id: csid,
                 timestamp: state.timestamp,
@@ -622,6 +660,49 @@ mod tests {
         assert_eq!(messages[0].payload.len(), 300);
     }
 
+    #[test]
+    fn multi_chunk_reassembly_preserves_content_across_split_reads() {
+        // Uneven feeds keep a partially consumed `pending` buffer between
+        // calls, which is the path where the old dechunker copied each chunk
+        // twice (`to_vec` + `extend_from_slice`) and reallocated on growth.
+        let payload: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        let msg = RtmpMessage {
+            chunk_stream_id: 5,
+            timestamp: 7,
+            msg_type: MessageType::Video as u8,
+            msg_stream_id: 1,
+            payload: Bytes::from(payload.clone()),
+        };
+        let encoded = Chunker::new().encode(&msg);
+
+        let mut dechunker = Dechunker::new();
+        let mut messages = Vec::new();
+        for slice in encoded.chunks(37) {
+            dechunker.feed(slice);
+            messages.extend(dechunker.poll_messages());
+        }
+        assert_eq!(messages.len(), 1);
+        assert_eq!(&messages[0].payload[..], &payload[..]);
+        assert_eq!(messages[0].timestamp, 7);
+    }
+
+    #[test]
+    fn single_chunk_message_is_delivered_verbatim() {
+        let payload = Bytes::from(vec![0xABu8; 100]);
+        let msg = RtmpMessage {
+            chunk_stream_id: 6,
+            timestamp: 1,
+            msg_type: MessageType::Audio as u8,
+            msg_stream_id: 1,
+            payload: payload.clone(),
+        };
+        let encoded = Chunker::new().encode(&msg);
+        let mut dechunker = Dechunker::new();
+        dechunker.feed(&encoded);
+        let messages = dechunker.poll_messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(&messages[0].payload[..], &payload[..]);
+    }
     #[test]
     fn fmt3_new_messages_advance_by_delta() {
         let payload = vec![0u8; 20];

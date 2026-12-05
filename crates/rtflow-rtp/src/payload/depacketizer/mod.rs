@@ -4,7 +4,7 @@ mod h265;
 mod vp;
 
 use crate::RtpPacket;
-use bytes::{Bytes, BytesMut};
+use bytes::BytesMut;
 use rtflow_core::error::{Error, Result};
 use rtflow_media::{AccessUnit, Codec, TrackId};
 
@@ -19,22 +19,28 @@ pub struct Depacketizer {
     codec: Codec,
     track_id: TrackId,
     clock_rate: u32,
-    assembling: Option<BytesMut>,
-    /// Keyframe flag of the NAL currently being reassembled from
-    /// fragmentation units (H.264 FU-A / H.265 FU). The FU start packet
-    /// carries the NAL type; continuation packets do not, so the flag is
-    /// latched here until the FU end packet completes the NAL.
-    assembling_is_keyframe: bool,
+    /// Access unit under assembly, already in Annex-B framing (start codes
+    /// included). NAL payloads are copied here once as they arrive and the
+    /// completed frame is frozen in place; the previous design kept a vector
+    /// of NAL slices and copied the whole frame a second time at the marker.
+    au: BytesMut,
+    /// Length of the last emitted AU, so the next frame can pre-allocate.
+    au_capacity: usize,
+    /// Annex-B start offset of every NAL in `au` (length sentinel appended at
+    /// emission). Exposed on `AccessUnit::nal_offsets` so a proxy can
+    /// re-packetize without scanning for start codes.
+    nal_offsets: Vec<u32>,
+    /// True while an H.264 FU-A / H.265 FU NAL is still being appended.
+    fu_in_flight: bool,
+    /// Keyframe flag of the in-flight FU NAL (latched on its start fragment;
+    /// continuation packets do not carry the NAL type).
+    fu_is_keyframe: bool,
     /// VP8/VP9 frame reassembly (RFC 7741 / draft-ietf-payload-vp9): fragments share one timestamp,
     /// the S bit of the payload descriptor starts a new frame.
     vp_assembling: Option<BytesMut>,
     /// Keyframe flag of the VP8/VP9 frame being assembled (VP8 frame header
     /// P bit, only present on the fragment with S=1).
     vp_is_keyframe: bool,
-    access_unit: Vec<Bytes>,
-    /// Bytes accumulated in `access_unit` (avoids O(n) re-scans on every
-    /// packet for the assembly limit check).
-    access_unit_bytes: usize,
     current_timestamp: Option<u32>,
     expected_sequence: Option<u16>,
     damaged_timestamp: Option<u32>,
@@ -57,12 +63,13 @@ impl Depacketizer {
             codec,
             track_id,
             clock_rate,
-            assembling: None,
-            assembling_is_keyframe: false,
+            au: BytesMut::new(),
+            au_capacity: 0,
+            nal_offsets: Vec::new(),
+            fu_in_flight: false,
+            fu_is_keyframe: false,
             vp_assembling: None,
             vp_is_keyframe: false,
-            access_unit: Vec::new(),
-            access_unit_bytes: 0,
             current_timestamp: None,
             expected_sequence: None,
             damaged_timestamp: None,
@@ -87,6 +94,56 @@ impl Depacketizer {
         self.extended_ts = 0;
         self.timestamp_initialized = true;
         self.pts_base = pts_base;
+    }
+
+    /// Drop the partially assembled access unit (and its NAL offsets).
+    fn reset_au(&mut self) {
+        self.au.clear();
+        self.nal_offsets.clear();
+        self.assembled_is_keyframe = false;
+        self.fu_in_flight = false;
+        self.fu_is_keyframe = false;
+    }
+
+    /// Bound the access unit before appending; on overflow drop the partial
+    /// frame so the next one does not inherit half of a damaged AU.
+    fn reserve_au(&mut self, additional: usize) -> Result<()> {
+        if self.au.len().saturating_add(additional) > MAX_ASSEMBLY_BYTES {
+            self.reset_au();
+            return Err(Error::Media(format!(
+                "access unit exceeds {MAX_ASSEMBLY_BYTES} bytes"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Emit the assembled access unit: freeze the buffer in place (no copy)
+    /// and expose the Annex-B NAL offsets for downstream re-packetization.
+    fn take_au(&mut self, timestamp: u32, is_keyframe: bool, with_offsets: bool) -> AccessUnit {
+        self.nal_offsets.push(self.au.len() as u32);
+        let capacity = self.au.len();
+        let data = std::mem::take(&mut self.au).freeze();
+        self.au_capacity = capacity;
+        let nal_offsets = if with_offsets && self.nal_offsets.len() >= 2 {
+            // Copy into the `Arc` but keep the `Vec` for the next frame: taking
+            // it would reallocate on the next AU's first NAL.
+            let offsets = std::sync::Arc::from(self.nal_offsets.as_slice());
+            self.nal_offsets.clear();
+            Some(offsets)
+        } else {
+            self.nal_offsets.clear();
+            None
+        };
+        AccessUnit {
+            nal_offsets,
+            track_id: self.track_id,
+            codec: self.codec,
+            pts: self.pts_from_timestamp(timestamp),
+            dts: None,
+            rtp_timestamp: timestamp,
+            is_keyframe,
+            data,
+        }
     }
 
     fn pts_from_timestamp(&mut self, rtp_ts: u32) -> std::time::Duration {
@@ -134,15 +191,12 @@ impl Depacketizer {
             )
         {
             let d = self.current_timestamp == Some(timestamp);
-            self.assembling = None;
-            self.assembling_is_keyframe = false;
+            self.reset_au();
             // VP8 fragments share one timestamp; a gap must discard the
             // in-flight frame too, otherwise fragments of two different
             // frames get spliced into one corrupted frame.
             self.vp_assembling = None;
             self.vp_is_keyframe = false;
-            self.access_unit.clear();
-            self.assembled_is_keyframe = false;
             self.current_timestamp = None;
             self.damaged_timestamp = d.then_some(timestamp);
         }
@@ -161,14 +215,10 @@ impl Depacketizer {
         }
         if matches!(self.codec, Codec::H264 | Codec::H265) {
             if self.current_timestamp.is_some_and(|v| v != timestamp) {
-                self.access_unit.clear();
-                self.access_unit_bytes = 0;
-                self.assembled_is_keyframe = false;
-                self.assembling = None;
-                self.assembling_is_keyframe = false;
+                self.reset_au();
             }
             self.current_timestamp = Some(timestamp);
-            let nal = match self.codec {
+            let completed = match self.codec {
                 Codec::H264 => self.h264(p.payload)?,
                 Codec::H265 => self.h265(p.payload)?,
                 other => {
@@ -177,65 +227,25 @@ impl Depacketizer {
                     )));
                 }
             };
-            if let Some((nal, keyframe_nal)) = nal {
-                if self.access_unit_bytes.saturating_add(nal.len()) > MAX_ASSEMBLY_BYTES {
-                    self.access_unit.clear();
-                    self.access_unit_bytes = 0;
-                    self.assembled_is_keyframe = false;
-                    self.assembling = None;
-                    self.assembling_is_keyframe = false;
-                    self.damaged_timestamp = Some(timestamp);
-                    return Err(Error::Media(format!(
-                        "access unit exceeds {MAX_ASSEMBLY_BYTES} bytes"
-                    )));
-                }
-                // Keyframe classification happens inside h264/h265 while the
-                // NAL headers are already being parsed — no second scan.
-                self.assembled_is_keyframe |= keyframe_nal;
-                self.access_unit_bytes += nal.len();
-                self.access_unit.push(nal);
-            }
-            if !marker || self.assembling.is_some() || self.access_unit.is_empty() {
+            let Some(keyframe_nal) = completed else {
+                // A fragment of an FU NAL is in flight; the AU is incomplete.
+                return Ok(vec![]);
+            };
+            // Keyframe classification happens inside h264/h265 while the NAL
+            // headers are already being parsed — no second scan.
+            self.assembled_is_keyframe |= keyframe_nal;
+            if !marker || self.fu_in_flight || self.au.is_empty() {
                 return Ok(vec![]);
             }
             if self.damaged_timestamp == Some(timestamp) {
-                self.access_unit.clear();
-                self.access_unit_bytes = 0;
-                self.assembled_is_keyframe = false;
+                self.reset_au();
                 self.current_timestamp = None;
                 self.damaged_timestamp = None;
                 return Ok(vec![]);
             }
-            let data = {
-                // Pre-size the output: NAL lengths are known, so assemble
-                // with a single allocation instead of geometric growth.
-                let total: usize = self
-                    .access_unit
-                    .iter()
-                    .map(|nal| nal.len().saturating_add(4))
-                    .sum();
-                let mut output = BytesMut::with_capacity(total);
-                for nal in self.access_unit.drain(..) {
-                    output.extend_from_slice(&[0, 0, 0, 1]);
-                    output.extend_from_slice(&nal);
-                }
-                self.access_unit_bytes = 0;
-                output.freeze()
-            };
-            let is_keyframe = self.assembled_is_keyframe;
-            self.assembled_is_keyframe = false;
+            let is_keyframe = std::mem::take(&mut self.assembled_is_keyframe);
             self.current_timestamp = None;
-            let pts = self.pts_from_timestamp(timestamp);
-            return Ok(vec![AccessUnit {
-                nal_offsets: None,
-                track_id: self.track_id,
-                codec: self.codec,
-                pts,
-                dts: None,
-                rtp_timestamp: timestamp,
-                is_keyframe,
-                data,
-            }]);
+            return Ok(vec![self.take_au(timestamp, is_keyframe, true)]);
         }
         self.audio(p)
     }
@@ -266,24 +276,26 @@ impl Depacketizer {
             .current_timestamp
             .is_some_and(|value| value != timestamp)
         {
-            self.access_unit.clear();
-            self.access_unit_bytes = 0;
-            self.assembled_is_keyframe = false;
+            self.reset_au();
         }
         self.current_timestamp = Some(timestamp);
         let payload = packet.payload;
-        let (data, keyframe) = match self.codec {
+        match self.codec {
             Codec::Av1 => {
                 if payload.is_empty() {
                     return Err(Error::Media("short AV1 payload".into()));
                 }
-                (payload.slice(1..), payload[0] & 0x40 != 0)
+                self.reserve_au(payload.len() - 1)?;
+                self.au.extend_from_slice(&payload[1..]);
+                self.assembled_is_keyframe |= payload[0] & 0x40 != 0;
             }
             Codec::Jpeg => {
                 if payload.len() < 8 {
                     return Err(Error::Media("short JPEG payload header".into()));
                 }
-                (payload.slice(8..), true)
+                self.reserve_au(payload.len() - 8)?;
+                self.au.extend_from_slice(&payload[8..]);
+                self.assembled_is_keyframe = true;
             }
             Codec::H263 => {
                 if payload.len() < 2 {
@@ -299,59 +311,34 @@ impl Depacketizer {
                 if offset > payload.len() {
                     return Err(Error::Media("short H263 payload header".into()));
                 }
-                let data = payload.slice(offset..);
+                self.reserve_au(payload.len() - offset + 2)?;
                 if startcode {
-                    let mut value = bytes::BytesMut::with_capacity(data.len() + 2);
-                    value.extend_from_slice(&[0, 0]);
-                    value.extend_from_slice(&data);
-                    (value.freeze(), true)
-                } else {
-                    (data, true)
+                    self.au.extend_from_slice(&[0, 0]);
                 }
+                self.au.extend_from_slice(&payload[offset..]);
+                self.assembled_is_keyframe = true;
             }
             Codec::Mpeg4 => {
                 let keyframe =
                     payload.len() >= 5 && payload[..4] == [0, 0, 1, 0xb6] && payload[4] >> 6 == 0;
-                (payload, keyframe)
+                self.reserve_au(payload.len())?;
+                self.au.extend_from_slice(&payload);
+                self.assembled_is_keyframe |= keyframe;
             }
             _ => return Err(Error::Media("not an opaque video codec".into())),
-        };
-        if self.access_unit_bytes.saturating_add(data.len()) > MAX_ASSEMBLY_BYTES {
-            self.access_unit.clear();
-            self.access_unit_bytes = 0;
-            self.assembled_is_keyframe = false;
-            return Err(Error::Media(format!(
-                "access unit exceeds {MAX_ASSEMBLY_BYTES} bytes"
-            )));
         }
-        self.assembled_is_keyframe |= keyframe;
-        self.access_unit_bytes += data.len();
-        self.access_unit.push(data);
         if !packet.header.marker {
             return Ok(Vec::new());
         }
-        let mut output = BytesMut::with_capacity(self.access_unit_bytes);
-        for chunk in self.access_unit.drain(..) {
-            output.extend_from_slice(&chunk);
-        }
         let is_keyframe = if self.codec == Codec::Mpeg4 {
-            mpeg4_is_keyframe(&output)
+            mpeg4_is_keyframe(&self.au)
         } else {
             self.assembled_is_keyframe
         };
-        self.access_unit_bytes = 0;
         self.assembled_is_keyframe = false;
         self.current_timestamp = None;
-        Ok(vec![AccessUnit {
-            nal_offsets: None,
-            track_id: self.track_id,
-            codec: self.codec,
-            pts: self.pts_from_timestamp(timestamp),
-            dts: None,
-            rtp_timestamp: timestamp,
-            is_keyframe,
-            data: output.freeze(),
-        }])
+        let unit = self.take_au(timestamp, is_keyframe, false);
+        Ok(vec![unit])
     }
 }
 

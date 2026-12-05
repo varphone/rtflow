@@ -640,7 +640,14 @@ pub(super) async fn handle_command(
                     let rel_ts = ts.wrapping_sub(base);
 
                     let (msg_type, payload) = if unit.kind() == MediaKind::Video {
-                        (MessageType::Video as u8, flv::build_video_tag(unit, false))
+                        (
+                            MessageType::Video as u8,
+                            flv::build_video_tag_cached(
+                                unit,
+                                false,
+                                &handle.mount().derived_payloads,
+                            ),
+                        )
                     } else {
                         (MessageType::Audio as u8, flv::build_audio_tag(unit, false))
                     };
@@ -685,7 +692,14 @@ pub(super) async fn handle_command(
                                     let rel_ts = ts.wrapping_sub(base);
 
                                     let (msg_type, payload) = if unit.kind() == MediaKind::Video {
-                                        (MessageType::Video as u8, flv::build_video_tag(&unit, false))
+                                        (
+                                            MessageType::Video as u8,
+                                            flv::build_video_tag_cached(
+                                                &unit,
+                                                false,
+                                                &handle.mount().derived_payloads,
+                                            ),
+                                        )
                                     } else {
                                         (MessageType::Audio as u8, flv::build_audio_tag(&unit, false))
                                     };

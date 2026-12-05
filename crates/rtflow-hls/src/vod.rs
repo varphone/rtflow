@@ -33,11 +33,23 @@ pub struct HlsVodConfig {
 /// on-disk VOD caches are regenerated instead of serving stale corrupt data.
 const VOD_CACHE_VERSION: u32 = 4;
 
+/// How long a computed source fingerprint is trusted. Long enough to serve a
+/// playlist plus its segments without rescanning, short enough that a growing
+/// recording is picked up.
+const FINGERPRINT_TTL: Duration = Duration::from_secs(2);
+
 /// Caches generated fMP4 files on disk and serializes generation per id.
 pub struct HlsVodManager {
     entries: RwLock<HashMap<String, HlsVodEntry>>,
     config: HlsVodConfig,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Fingerprint of each source with the time it was computed.
+    ///
+    /// Walking a recording directory costs one `stat` per segment (a day of
+    /// 10 s segments is ~8600), and `ensure` used to do that on every request —
+    /// including every segment fetch. The value only changes while a recording
+    /// is still growing, so a short TTL keeps it fresh.
+    fingerprints: std::sync::Mutex<HashMap<String, (std::time::Instant, Option<String>)>>,
 }
 
 impl HlsVodManager {
@@ -51,6 +63,7 @@ impl HlsVodManager {
             ),
             config,
             locks: Mutex::new(HashMap::new()),
+            fingerprints: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -96,6 +109,10 @@ impl HlsVodManager {
     /// Add or replace an entry. Used by the recording/VOD catalog when new
     /// recordings finish while the server is running.
     pub fn upsert_entry(&self, entry: HlsVodEntry) {
+        self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&entry.id);
         self.entries
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -138,6 +155,10 @@ impl HlsVodManager {
     }
 
     pub fn remove_entry(&self, id: &str) -> bool {
+        self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
         let removed = self
             .entries
             .write()
@@ -159,6 +180,32 @@ impl HlsVodManager {
             .clone()
     }
 
+    /// Fingerprint of a VOD source, cached for [`FINGERPRINT_TTL`] and
+    /// computed on the blocking pool: it stats every segment file in the
+    /// recording directory.
+    async fn cached_fingerprint(&self, id: &str, source: Arc<dyn VodSource>) -> Option<String> {
+        {
+            let cached = self
+                .fingerprints
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((at, value)) = cached.get(id)
+                && at.elapsed() < FINGERPRINT_TTL
+            {
+                return value.clone();
+            }
+        }
+        let value = tokio::task::spawn_blocking(move || source.fingerprint())
+            .await
+            .ok()
+            .flatten();
+        self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), (std::time::Instant::now(), value.clone()));
+        value
+    }
+
     async fn ensure(&self, id: &str) -> rtflow_core::error::Result<PathBuf> {
         let entry = self
             .entry(id)
@@ -172,7 +219,7 @@ impl HlsVodManager {
             ));
         }
         let directory = self.config.cache_dir.join(id);
-        let fingerprint = entry.source.fingerprint();
+        let fingerprint = self.cached_fingerprint(id, entry.source.clone()).await;
         let cache_valid = |directory: &Path| {
             if !directory.join("index.m3u8").is_file() {
                 return false;
@@ -474,7 +521,7 @@ fn _keep_handler_import(_: ResponseWriter<tokio::net::tcp::OwnedWriteHalf>) {}
 
 #[cfg(test)]
 mod tests {
-    use super::byte_range;
+    use super::*;
 
     #[test]
     fn byte_range_supports_suffix_and_open_ended() {
@@ -483,5 +530,56 @@ mod tests {
         assert_eq!(byte_range(Some("bytes=10-19"), 100), Some((10, 19)));
         assert_eq!(byte_range(Some("bytes=-0"), 100), None);
         assert_eq!(byte_range(Some("bytes=200-"), 100), None);
+    }
+
+    /// The source fingerprint (one `stat` per segment) must not be recomputed
+    /// for every playlist/segment request.
+    #[tokio::test]
+    async fn fingerprint_is_cached_between_requests() {
+        use rtflow_media::MediaDescription;
+        use rtflow_media::demux::Demuxer;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingSource {
+            scans: Arc<AtomicUsize>,
+            description: MediaDescription,
+        }
+
+        impl VodSource for CountingSource {
+            fn description(&self) -> &MediaDescription {
+                &self.description
+            }
+
+            fn open(&self) -> rtflow_core::error::Result<Box<dyn Demuxer>> {
+                Err(rtflow_core::error::Error::Unsupported("test".into()))
+            }
+
+            fn fingerprint(&self) -> Option<String> {
+                self.scans.fetch_add(1, Ordering::Relaxed);
+                Some("test-fingerprint".to_owned())
+            }
+        }
+
+        let scans = Arc::new(AtomicUsize::new(0));
+        let source: Arc<dyn VodSource> = Arc::new(CountingSource {
+            scans: scans.clone(),
+            description: MediaDescription::new("test", Vec::new()),
+        });
+        let manager = HlsVodManager::new(
+            Vec::new(),
+            HlsVodConfig {
+                segment_duration: Duration::from_secs(1),
+                cache_dir: std::env::temp_dir(),
+            },
+        );
+        let first = manager.cached_fingerprint("vod", source.clone()).await;
+        let second = manager.cached_fingerprint("vod", source).await;
+        assert_eq!(first, second);
+        assert_eq!(
+            scans.load(Ordering::Relaxed),
+            1,
+            "the second lookup within the TTL must not rescan the source"
+        );
     }
 }

@@ -43,6 +43,34 @@ impl PasswordDigest {
             .verify_password(password.as_bytes(), &parsed)
             .is_ok()
     }
+
+    /// Verify a password without blocking the async runtime.
+    ///
+    /// Argon2id is CPU- and memory-hard (~30 ms per verification on x86, far
+    /// more on a weak ARM core): running it inline lets an unauthenticated
+    /// login attempt occupy a runtime worker and stall the media data plane.
+    pub(crate) async fn verify_blocking(&self, password: &str) -> bool {
+        let digest = self.clone();
+        let password = password.to_owned();
+        tokio::task::spawn_blocking(move || digest.verify(&password))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Verify a login attempt off the runtime and within the per-peer
+    /// expensive-verification budget (each Argon2 check costs ~30 ms of CPU).
+    pub(crate) async fn verify_login(
+        &self,
+        peer: Option<std::net::SocketAddr>,
+        password: &str,
+    ) -> bool {
+        if let Some(peer) = peer
+            && !rtflow_security::guard::global().admit_verification(peer.ip())
+        {
+            return false;
+        }
+        self.verify_blocking(password).await
+    }
 }
 
 pub(crate) fn constant_time_eq(left: &str, right: &str) -> bool {

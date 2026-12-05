@@ -14,34 +14,33 @@ pub async fn send_batch(
     packets: &[Bytes],
     target: SocketAddr,
 ) -> io::Result<usize> {
-    use std::os::fd::AsRawFd;
-
     if packets.is_empty() {
         return Ok(0);
     }
     #[cfg(target_os = "linux")]
     {
-        use nix::sys::socket::{MsgFlags, MultiHeaders, SockaddrStorage, sendmmsg};
-        use std::io::IoSlice;
-
-        let mut headers = MultiHeaders::<SockaddrStorage>::preallocate(packets.len(), None);
-        let slices = packets
-            .iter()
-            .map(|packet| [IoSlice::new(packet)])
-            .collect::<Vec<_>>();
-        let addresses = (0..packets.len())
-            .map(|_| Some(SockaddrStorage::from(target)))
-            .collect::<Vec<_>>();
-        let sent = sendmmsg(
-            socket.as_raw_fd(),
-            &mut headers,
-            slices.iter(),
-            addresses,
-            [],
-            MsgFlags::empty(),
-        )
-        .map_err(|error| io::Error::from_raw_os_error(error as i32))?
-        .count();
+        // A burst (an IDR frame is dozens of datagrams) may exceed the
+        // socket buffer: drive `sendmmsg` through the socket's readiness and
+        // keep re-batching the remainder instead of degrading to one awaited
+        // syscall per packet, which is what the callers used to do.
+        let mut sent = 0usize;
+        while sent < packets.len() {
+            let rest = &packets[sent..];
+            match sendmmsg_once(socket, rest, target) {
+                Ok(count) => {
+                    if count == 0 {
+                        break;
+                    }
+                    sent += count;
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    // `try_io` would surface WouldBlock instead of waiting, so
+                    // park on readiness explicitly and retry the remainder.
+                    socket.writable().await?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
         Ok(sent)
     }
     #[cfg(not(target_os = "linux"))]
@@ -53,6 +52,35 @@ pub async fn send_batch(
         }
         Ok(sent)
     }
+}
+
+/// One `sendmmsg` call; `WouldBlock` is surfaced to `try_io` for readiness.
+#[cfg(target_os = "linux")]
+fn sendmmsg_once(
+    socket: &tokio::net::UdpSocket,
+    packets: &[Bytes],
+    target: SocketAddr,
+) -> io::Result<usize> {
+    use nix::sys::socket::{MsgFlags, MultiHeaders, SockaddrStorage, sendmmsg};
+    use std::io::IoSlice;
+    use std::os::fd::AsRawFd;
+
+    let mut headers = MultiHeaders::<SockaddrStorage>::preallocate(packets.len(), None);
+    let slices = packets
+        .iter()
+        .map(|packet| [IoSlice::new(packet)])
+        .collect::<Vec<_>>();
+    let addresses = vec![Some(SockaddrStorage::from(target)); packets.len()];
+    sendmmsg(
+        socket.as_raw_fd(),
+        &mut headers,
+        slices.iter(),
+        addresses,
+        [],
+        MsgFlags::empty(),
+    )
+    .map_err(|error| io::Error::from_raw_os_error(error as i32))
+    .map(|results| results.count())
 }
 
 #[cfg(test)]

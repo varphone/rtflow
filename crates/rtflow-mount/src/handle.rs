@@ -56,6 +56,9 @@ pub struct Mount {
     /// Read by the RTMP play path (feature-gated).
     #[allow(dead_code)]
     pub rtmp_seq_headers: Mutex<HashMap<u8, Bytes>>,
+    /// Payloads derived once per frame and shared by every subscriber of this
+    /// mount (e.g. Annex-B → AVCC for HTTP-FLV).
+    pub derived_payloads: crate::derived::DerivedPayloadCache,
 }
 
 /// Build the fixed codec lookup table from a media description.

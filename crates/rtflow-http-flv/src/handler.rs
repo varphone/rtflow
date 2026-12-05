@@ -170,7 +170,7 @@ pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
             audio_seq_pending = false;
         }
 
-        let tags = muxer.encode(&unit);
+        let tags = muxer.encode_cached(&unit, &fmtp_source.mount().derived_payloads);
         if starts_h265_cra {
             dropping_h265_cra_leading_pictures = true;
         }

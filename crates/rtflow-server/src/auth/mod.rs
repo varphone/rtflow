@@ -22,7 +22,7 @@ use rtflow::{
     rtmp::session::PublishAuthenticator,
 };
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest as _, Sha256};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -31,6 +31,73 @@ use std::{
 use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// TTL for a positive Argon2 verification.
+const SECRET_TTL_ACCEPTED: Duration = Duration::from_secs(60);
+/// TTL for a negative one: long enough that a wrong password is not re-hashed
+/// on every retry, short enough that a corrected password takes effect.
+const SECRET_TTL_REJECTED: Duration = Duration::from_secs(10);
+/// One entry per distinct credential.
+const SECRET_CACHE_CAPACITY: usize = 1024;
+
+/// Short-lived cache for Argon2 secret verifications.
+///
+/// Argon2id is deliberately expensive (~50-100 ms). The same credentials arrive
+/// on every request of a keep-alive HTTP/HLS viewer, on every RTSP reconnect
+/// and on every stream-key check, so verifying each time both wastes CPU and
+/// lets an unauthenticated peer occupy worker threads. Only the expensive
+/// Argon2 step is cached; the cheap checks (path, role, expiry, enabled) still
+/// run on every request.
+pub(crate) struct VerifiedSecrets {
+    entries: Mutex<HashMap<[u8; 32], (std::time::Instant, bool)>>,
+}
+
+impl VerifiedSecrets {
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(crate) fn get(&self, digest: [u8; 32]) -> Option<bool> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (expires, allowed) = entries.get(&digest)?;
+        (*expires > std::time::Instant::now()).then_some(*allowed)
+    }
+
+    pub(crate) fn insert(&self, digest: [u8; 32], allowed: bool) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        if entries.len() >= SECRET_CACHE_CAPACITY {
+            entries.retain(|_, (expires, _)| *expires > now);
+            if entries.len() >= SECRET_CACHE_CAPACITY {
+                entries.clear();
+            }
+        }
+        let ttl = if allowed {
+            SECRET_TTL_ACCEPTED
+        } else {
+            SECRET_TTL_REJECTED
+        };
+        entries.insert(digest, (now + ttl, allowed));
+    }
+}
+
+/// Digest identifying one (identity, secret) pair, so the cache never stores
+/// a plaintext secret.
+pub(crate) fn secret_digest(parts: &[&[u8]]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(part);
+    }
+    hasher.finalize().into()
+}
 
 #[derive(Clone, Debug)]
 pub struct AppAuthConfig {
@@ -64,6 +131,8 @@ pub struct AppAuth {
     hooks: Option<Arc<HookClient>>,
     audit: Option<Arc<AuditLog>>,
     counters: Option<Arc<crate::metrics::ServerCounters>>,
+    /// Argon2 verifications of configured user passwords, cached briefly.
+    passwords: VerifiedSecrets,
 }
 
 impl AppAuth {
@@ -116,6 +185,7 @@ impl AppAuth {
             hooks: None,
             audit: None,
             counters: None,
+            passwords: VerifiedSecrets::new(),
         })
     }
 
@@ -251,13 +321,51 @@ impl AppAuth {
         true
     }
 
-    fn user_allowed(&self, username: &str, password: &str, role: AccessRole) -> bool {
+    fn user_allowed(
+        &self,
+        username: &str,
+        password: &str,
+        role: AccessRole,
+        peer: std::net::IpAddr,
+    ) -> bool {
         let role_name = role_name(role);
         self.config.users.iter().any(|(name, secret, roles)| {
             name == username
-                && password_matches(password, secret)
+                && self.user_secret_matches(username, password, secret, peer)
                 && (roles.is_empty() || roles.iter().any(|allowed| allowed == role_name))
         })
+    }
+
+    /// Compare one configured user secret, caching the expensive Argon2 result.
+    fn user_secret_matches(
+        &self,
+        username: &str,
+        password: &str,
+        secret: &str,
+        peer: std::net::IpAddr,
+    ) -> bool {
+        if !secret.starts_with("$argon2") {
+            return password_matches(password, secret);
+        }
+        let digest = secret_digest(&[
+            username.as_bytes(),
+            b"\0",
+            password.as_bytes(),
+            b"\0",
+            secret.as_bytes(),
+        ]);
+        if let Some(allowed) = self.passwords.get(digest) {
+            return allowed;
+        }
+        // Only cache misses pay for Argon2, so only they consume the per-IP
+        // budget: a legitimate viewer (cached after the first request) is never
+        // throttled, while a peer cycling credentials runs out of budget.
+        if !rtflow::security::guard::global().admit_verification(peer) {
+            return false;
+        }
+        let allowed = password_matches(password, secret);
+        self.passwords.insert(digest, allowed);
+        allowed
     }
 
     fn key_allowed(
@@ -267,8 +375,12 @@ impl AppAuth {
         role: AccessRole,
         protocol: &str,
         principal: Option<&str>,
+        peer: std::net::IpAddr,
     ) -> bool {
-        let Some(record) = self.keys.verify(token, path, role_name(role), protocol) else {
+        let Some(record) = self
+            .keys
+            .verify(token, path, role_name(role), protocol, peer)
+        else {
             return false;
         };
         if record.max_connections == 0 {
@@ -414,6 +526,7 @@ impl AppAuth {
                     request.role,
                     "rtsp",
                     Some(&request.peer_addr.to_string()),
+                    request.peer_addr.ip(),
                 ))
                 || self.verify_signed_token(token, path, request.role)
             {
@@ -433,7 +546,7 @@ impl AppAuth {
             };
         };
         if let Some((username, password)) = parse_basic(header) {
-            if self.user_allowed(&username, &password, request.role)
+            if self.user_allowed(&username, &password, request.role, request.peer_addr.ip())
                 && self.path_allowed(path, request.role)
             {
                 return AuthDecision::Allow;
@@ -453,7 +566,7 @@ impl AppAuth {
                     &self.config.realm,
                 )
                 .unwrap_or(false)
-                    && self.user_allowed(username, password, request.role)
+                    && self.user_allowed(username, password, request.role, request.peer_addr.ip())
                     && self.path_allowed(path, request.role)
                 {
                     return AuthDecision::Allow;
@@ -517,6 +630,15 @@ impl Authenticator for AppAuth {
             }
         })
     }
+}
+
+/// Peer address as an IP, or the unspecified address when the transport does
+/// not carry one (local tools, tests); those share one verification budget.
+fn peer_ip(peer: Option<std::net::SocketAddr>) -> std::net::IpAddr {
+    peer.map_or(
+        std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+        |peer| peer.ip(),
+    )
 }
 
 fn parse_basic(header: &str) -> Option<(String, String)> {

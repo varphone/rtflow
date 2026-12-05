@@ -44,8 +44,7 @@ impl PublishAuthenticator for AppAuth {
         peer: Option<std::net::SocketAddr>,
     ) -> bool {
         let (stream, token) = split_rtmp_stream(stream_name);
-        let principal = peer.map(|peer| peer.to_string());
-        let allowed = self.authorize_publish_inner(app, stream, token, principal.as_deref());
+        let allowed = self.authorize_publish_inner(app, stream, token, peer);
         self.rtmp_audit(allowed, &format!("{app}/{stream}"), "publish");
         allowed
     }
@@ -57,8 +56,7 @@ impl PublishAuthenticator for AppAuth {
         peer: Option<std::net::SocketAddr>,
     ) -> bool {
         let (stream, token) = split_rtmp_stream(stream_name);
-        let principal = peer.map(|peer| peer.to_string());
-        let allowed = self.authorize_play_inner(app, stream, token, principal.as_deref());
+        let allowed = self.authorize_play_inner(app, stream, token, peer);
         self.rtmp_audit(allowed, &format!("{app}/{stream}"), "read");
         allowed
     }
@@ -70,13 +68,22 @@ impl AppAuth {
         app: &str,
         stream: &str,
         token: Option<&str>,
-        principal: Option<&str>,
+        peer: Option<std::net::SocketAddr>,
     ) -> bool {
         let path = format!("{app}/{stream}");
+        let principal = peer.map(|peer| peer.to_string());
+        let ip = peer_ip(peer);
         if let Some(token) = token {
             if (token.starts_with("rk_")
                 && token.contains('.')
-                && self.key_allowed(token, &path, AccessRole::Publish, "rtmp", principal))
+                && self.key_allowed(
+                    token,
+                    &path,
+                    AccessRole::Publish,
+                    "rtmp",
+                    principal.as_deref(),
+                    ip,
+                ))
                 || self.verify_signed_token(token, &path, AccessRole::Publish)
             {
                 return true;
@@ -88,7 +95,7 @@ impl AppAuth {
         }
         if let Some((username, password, stream)) = parse_rtmp_credentials(stream) {
             let path = format!("{app}/{stream}");
-            return self.user_allowed(&username, &password, AccessRole::Publish)
+            return self.user_allowed(&username, &password, AccessRole::Publish, ip)
                 && self.path_allowed(&path, AccessRole::Publish);
         }
         false
@@ -99,13 +106,22 @@ impl AppAuth {
         app: &str,
         stream: &str,
         token: Option<&str>,
-        principal: Option<&str>,
+        peer: Option<std::net::SocketAddr>,
     ) -> bool {
         let path = format!("{app}/{stream}");
+        let principal = peer.map(|peer| peer.to_string());
+        let ip = peer_ip(peer);
         if let Some(token) = token {
             if (token.starts_with("rk_")
                 && token.contains('.')
-                && self.key_allowed(token, &path, AccessRole::Read, "rtmp", principal))
+                && self.key_allowed(
+                    token,
+                    &path,
+                    AccessRole::Read,
+                    "rtmp",
+                    principal.as_deref(),
+                    ip,
+                ))
                 || self.verify_signed_token(token, &path, AccessRole::Read)
             {
                 return true;
@@ -117,7 +133,7 @@ impl AppAuth {
         }
         if let Some((username, password, stream)) = parse_rtmp_credentials(stream) {
             let path = format!("{app}/{stream}");
-            return self.user_allowed(&username, &password, AccessRole::Read)
+            return self.user_allowed(&username, &password, AccessRole::Read, ip)
                 && self.path_allowed(&path, AccessRole::Read);
         }
         false

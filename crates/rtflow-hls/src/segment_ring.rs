@@ -16,6 +16,9 @@ pub struct SegmentRing {
     /// still fetch a segment that has just left the playlist instead of
     /// retrying a 404 forever.
     max_segments: usize,
+    /// Signalled after an accepted [`SegmentRing::push`], so blocking
+    /// playlist reloads wait for the next segment instead of polling.
+    pushed: tokio::sync::Notify,
 }
 
 impl SegmentRing {
@@ -32,6 +35,7 @@ impl SegmentRing {
             segments: RwLock::new(VecDeque::with_capacity(retained)),
             playlist_segments: playlist,
             max_segments: retained,
+            pushed: tokio::sync::Notify::new(),
         }
     }
 
@@ -54,6 +58,8 @@ impl SegmentRing {
             segments.pop_front();
         }
         segments.push_back(segment);
+        drop(segments);
+        self.pushed.notify_waiters();
     }
 
     /// Get a snapshot of all segments (for playlist generation).
@@ -72,6 +78,23 @@ impl SegmentRing {
         // playlist deterministic even if a future producer changes that.
         snapshot.sort_by_key(|segment| segment.sequence);
         snapshot
+    }
+
+    /// Sequence number of the newest segment.
+    ///
+    /// Blocking playlist reloads only need the edge, not a cloned window:
+    /// `snapshot()` clones every retained segment and sorts it.
+    pub fn latest_sequence(&self) -> Option<u64> {
+        let segments = self
+            .segments
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        segments.back().map(|segment| segment.sequence)
+    }
+
+    /// Future that resolves when a segment is pushed.
+    pub fn notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.pushed.notified()
     }
 
     /// Get the latest init segment data.

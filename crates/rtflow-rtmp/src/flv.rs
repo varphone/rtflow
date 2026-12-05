@@ -401,8 +401,47 @@ fn video_payload_for_flv(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
     }
 }
 
+/// AVCC/HVCC payload of a video access unit, converted at most once per frame
+/// per mount.
+///
+/// Annex-B → AVCC is codec-level and time-independent, so every RTMP player of
+/// one mount would otherwise convert the same frame bytes independently.
+pub fn video_payload_cached(
+    unit: &std::sync::Arc<AccessUnit>,
+    cache: &rtflow_mount::derived::DerivedPayloadCache,
+) -> Option<std::sync::Arc<Bytes>> {
+    if !matches!(unit.codec, Codec::H264 | Codec::H265) {
+        return None;
+    }
+    cache.get_or_insert(unit, |frame| Some(video_payload_for_flv(frame, false)))
+}
+
+/// Build a video tag, reusing the mount's shared AVCC payload when present.
+pub fn build_video_tag_cached(
+    unit: &std::sync::Arc<AccessUnit>,
+    is_sequence_header: bool,
+    cache: &rtflow_mount::derived::DerivedPayloadCache,
+) -> Bytes {
+    if is_sequence_header {
+        return build_video_tag(unit, true);
+    }
+    match video_payload_cached(unit, cache) {
+        Some(payload) => build_video_tag_with_payload(unit, false, &payload),
+        None => build_video_tag(unit, false),
+    }
+}
+
 pub fn build_video_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
-    let mut buf = BytesMut::with_capacity(unit.data.len() + 16);
+    let payload = video_payload_for_flv(unit, is_sequence_header);
+    build_video_tag_with_payload(unit, is_sequence_header, &payload)
+}
+
+fn build_video_tag_with_payload(
+    unit: &AccessUnit,
+    is_sequence_header: bool,
+    payload: &[u8],
+) -> Bytes {
+    let mut buf = BytesMut::with_capacity(payload.len() + 16);
 
     let frame_type = if unit.is_keyframe {
         FLV_KEYFRAME
@@ -422,7 +461,7 @@ pub fn build_video_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
                 &mut buf,
                 rtflow_media::flv::composition_time_ms(unit.pts, unit.dts),
             );
-            buf.put_slice(&video_payload_for_flv(unit, is_sequence_header));
+            buf.put_slice(payload);
         }
         Codec::H265 => {
             buf.put_u8((frame_type << 4) | FLV_VIDEO_H265);
@@ -437,7 +476,7 @@ pub fn build_video_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
                 &mut buf,
                 rtflow_media::flv::composition_time_ms(unit.pts, unit.dts),
             );
-            buf.put_slice(&video_payload_for_flv(unit, is_sequence_header));
+            buf.put_slice(payload);
         }
         _ => {}
     }
@@ -692,5 +731,35 @@ mod enhanced_codec_tests {
             }
             other => panic!("expected AV1 NAL, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn cached_video_payload_is_shared_between_players() {
+        use std::sync::Arc;
+        // Two players of one mount must not each convert the same frame: the
+        // second lookup returns the very same allocation.
+        let cache = rtflow_mount::derived::DerivedPayloadCache::new(2);
+        let unit = Arc::new(AccessUnit {
+            nal_offsets: None,
+            track_id: 0,
+            codec: Codec::H264,
+            pts: std::time::Duration::ZERO,
+            dts: None,
+            rtp_timestamp: 1,
+            is_keyframe: true,
+            data: Bytes::from_static(&[0, 0, 0, 1, 0x65, 1, 2, 3]),
+        });
+        let first = video_payload_cached(&unit, &cache).expect("AVCC payload");
+        let second = video_payload_cached(&unit, &cache).expect("AVCC payload");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "the second player must reuse the first conversion"
+        );
+        assert_eq!(&first[..4], &[0, 0, 0, 4], "length-prefixed NAL");
+        assert_eq!(
+            build_video_tag_cached(&unit, false, &cache),
+            build_video_tag(&unit, false),
+            "the cached path must produce the same tag"
+        );
     }
 }

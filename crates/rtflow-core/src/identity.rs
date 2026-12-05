@@ -39,6 +39,14 @@ impl MountId {
     }
 }
 
+impl std::borrow::Borrow<str> for MountId {
+    /// Allows `HashMap<MountId, _>::get(path)` without allocating an `Arc`
+    /// for every lookup (registries are queried per request and per segment).
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Display for MountId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)

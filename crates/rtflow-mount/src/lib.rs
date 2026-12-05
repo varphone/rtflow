@@ -5,6 +5,7 @@
 //! registry, enabling cross-protocol interop.
 mod config;
 pub mod continuity;
+pub mod derived;
 mod frame_bus;
 pub use frame_bus::{FrameBus, FrameReceiver, FrameRecvError};
 mod handle;

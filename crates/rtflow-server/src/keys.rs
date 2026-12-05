@@ -110,6 +110,9 @@ struct StoreFile {
 pub struct KeyStore {
     store: Arc<Store>,
     keys: RwLock<Vec<KeyRecord>>,
+    /// Argon2 verifications of presented stream-key secrets, cached briefly
+    /// (the same key is presented on every request of a viewer).
+    verified: crate::auth::VerifiedSecrets,
 }
 
 impl KeyStore {
@@ -136,6 +139,7 @@ impl KeyStore {
         Ok(Self {
             store,
             keys: RwLock::new(keys),
+            verified: crate::auth::VerifiedSecrets::new(),
         })
     }
 
@@ -209,7 +213,14 @@ impl KeyStore {
         Ok(())
     }
 
-    pub fn verify(&self, token: &str, path: &str, role: &str, protocol: &str) -> Option<KeyRecord> {
+    pub fn verify(
+        &self,
+        token: &str,
+        path: &str,
+        role: &str,
+        protocol: &str,
+        peer: std::net::IpAddr,
+    ) -> Option<KeyRecord> {
         let (kid, secret) = token.rsplit_once('.')?;
         let keys = self
             .keys
@@ -238,10 +249,29 @@ impl KeyStore {
         {
             return None;
         }
+        let digest = crate::auth::secret_digest(&[
+            kid.as_bytes(),
+            b"\0",
+            key.hash.as_bytes(),
+            b"\0",
+            secret.as_bytes(),
+        ]);
+        if let Some(allowed) = self.verified.get(digest) {
+            return allowed.then(|| key.clone());
+        }
+        // Only cache misses pay for Argon2, so only they consume the per-IP
+        // budget (see `AppAuth`): a viewer replaying one key is never throttled.
+        if !rtflow::security::guard::global().admit_verification(peer) {
+            return None;
+        }
         let parsed = PasswordHash::new(&key.hash).ok()?;
-        Argon2::default()
+        let allowed = Argon2::default()
             .verify_password(secret.as_bytes(), &parsed)
-            .ok()?;
+            .is_ok();
+        self.verified.insert(digest, allowed);
+        if !allowed {
+            return None;
+        }
         Some(key.clone())
     }
 }
@@ -307,14 +337,36 @@ mod tests {
         let token = format!("{}.{}", issued.status.kid, issued.secret);
         assert!(
             store
-                .verify(&token, "live/cam", "publish", "rtmp")
+                .verify(
+                    &token,
+                    "live/cam",
+                    "publish",
+                    "rtmp",
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                )
                 .is_some()
         );
-        assert!(store.verify(&token, "live/cam", "read", "rtmp").is_some());
+        assert!(
+            store
+                .verify(
+                    &token,
+                    "live/cam",
+                    "read",
+                    "rtmp",
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                )
+                .is_some()
+        );
         store.revoke(&issued.status.kid).unwrap();
         assert!(
             store
-                .verify(&token, "live/cam", "publish", "rtmp")
+                .verify(
+                    &token,
+                    "live/cam",
+                    "publish",
+                    "rtmp",
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                )
                 .is_none()
         );
         let _ = fs::remove_dir_all(dir);
@@ -337,16 +389,48 @@ mod tests {
         let token = format!("{}.{}", issued.status.kid, issued.secret);
         assert!(
             store
-                .verify(&token, "live/cam", "publish", "rtmp")
+                .verify(
+                    &token,
+                    "live/cam",
+                    "publish",
+                    "rtmp",
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                )
                 .is_some()
         );
-        assert!(store.verify(&token, "live/cam", "read", "rtmp").is_none());
         assert!(
             store
-                .verify(&token, "private/cam", "publish", "rtmp")
+                .verify(
+                    &token,
+                    "live/cam",
+                    "read",
+                    "rtmp",
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                )
                 .is_none()
         );
-        assert!(store.verify(&token, "live/cam", "publish", "srt").is_none());
+        assert!(
+            store
+                .verify(
+                    &token,
+                    "private/cam",
+                    "publish",
+                    "rtmp",
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                )
+                .is_none()
+        );
+        assert!(
+            store
+                .verify(
+                    &token,
+                    "live/cam",
+                    "publish",
+                    "srt",
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                )
+                .is_none()
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

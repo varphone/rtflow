@@ -1,9 +1,12 @@
 //! Bounded RTP reordering, duplicate suppression and sequence wrap handling.
+//!
+//! Reordering is kept in a fixed-size ring indexed by `sequence & mask`. The
+//! previous implementation used a `BTreeMap`, which allocates and frees a node
+//! per received packet and re-scans the tree whenever the earliest deadline is
+//! released; a ring does neither, which matters because this runs once per RTP
+//! packet per tracked stream.
 use super::RtpPacket;
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct JitterBufferConfig {
@@ -25,23 +28,49 @@ impl Default for JitterBufferConfig {
 }
 
 #[derive(Debug)]
+struct Pending {
+    sequence: u16,
+    arrival: Instant,
+    packet: RtpPacket,
+}
+
+#[derive(Debug)]
 pub struct JitterBuffer {
     config: JitterBufferConfig,
     next: Option<u16>,
-    pending: BTreeMap<u16, (Instant, RtpPacket)>,
+    slots: Box<[Option<Pending>]>,
+    mask: usize,
+    pending: usize,
     /// Cached (arrival + max_delay, sequence) of the earliest deadline.
     earliest: Option<(Instant, u16)>,
     primed: bool,
 }
 impl JitterBuffer {
     pub fn new(config: JitterBufferConfig) -> Self {
+        let capacity = config.max_packets.clamp(2, 1 << 15).next_power_of_two();
         Self {
             config,
             next: None,
-            pending: BTreeMap::new(),
+            slots: (0..capacity).map(|_| None).collect(),
+            mask: capacity - 1,
+            pending: 0,
             earliest: None,
             primed: false,
         }
+    }
+
+    fn index(&self, sequence: u16) -> usize {
+        (sequence as usize) & self.mask
+    }
+
+    fn slot(&self, sequence: u16) -> Option<&Pending> {
+        self.slots[self.index(sequence)]
+            .as_ref()
+            .filter(|pending| pending.sequence == sequence)
+    }
+
+    fn contains(&self, sequence: u16) -> bool {
+        self.slot(sequence).is_some()
     }
 
     /// Hint the expected first sequence from RTSP `RTP-Info` so the first
@@ -66,7 +95,7 @@ impl JitterBuffer {
         }
         let expected = *self.next.get_or_insert(sequence);
         let distance = sequence.wrapping_sub(expected);
-        if distance >= 0x8000 || self.pending.contains_key(&sequence) {
+        if distance >= 0x8000 || self.contains(sequence) {
             return Vec::new();
         }
         let arrival = Instant::now();
@@ -74,10 +103,20 @@ impl JitterBuffer {
         if self.earliest.is_none_or(|(current, _)| deadline < current) {
             self.earliest = Some((deadline, sequence));
         }
-        self.pending.insert(sequence, (arrival, packet));
-        if self.pending.len() > self.config.max_packets
+        let index = self.index(sequence);
+        // The ring is ordered by sequence, so the slot being replaced always
+        // holds the packet one full window older.
+        if self.slots[index].is_none() {
+            self.pending += 1;
+        }
+        self.slots[index] = Some(Pending {
+            sequence,
+            arrival,
+            packet,
+        });
+        if self.pending > self.config.max_packets
             || distance > self.config.max_reorder_window
-            || (!self.pending.contains_key(&expected) && self.is_expired())
+            || (!self.contains(expected) && self.is_expired())
         {
             self.advance_to_nearest();
         }
@@ -90,7 +129,7 @@ impl JitterBuffer {
         let Some(expected) = self.next else {
             return Vec::new();
         };
-        if !self.pending.contains_key(&expected) && self.is_expired() {
+        if !self.contains(expected) && self.is_expired() {
             self.advance_to_nearest();
         }
         self.drain_contiguous()
@@ -98,7 +137,7 @@ impl JitterBuffer {
 
     pub fn next_deadline(&self) -> Option<Instant> {
         let expected = self.next?;
-        if self.pending.contains_key(&expected) {
+        if self.contains(expected) {
             return Some(Instant::now());
         }
         self.earliest.map(|(deadline, _)| deadline)
@@ -106,7 +145,10 @@ impl JitterBuffer {
 
     pub fn reset(&mut self) {
         self.next = None;
-        self.pending.clear();
+        for slot in self.slots.iter_mut() {
+            *slot = None;
+        }
+        self.pending = 0;
         self.earliest = None;
     }
 
@@ -117,28 +159,43 @@ impl JitterBuffer {
 
     fn refresh_earliest(&mut self) {
         self.earliest = self
-            .pending
+            .slots
             .iter()
-            .map(|(sequence, (arrival, _))| (*arrival + self.config.max_delay, *sequence))
+            .flatten()
+            .map(|pending| (pending.arrival + self.config.max_delay, pending.sequence))
             .min_by_key(|(deadline, _)| *deadline);
     }
 
     fn advance_to_nearest(&mut self) {
-        let Some(expected) = self.next else { return };
+        let Some(expected) = self.next else {
+            return;
+        };
         if let Some(candidate) = self
-            .pending
-            .keys()
-            .copied()
+            .slots
+            .iter()
+            .flatten()
+            .map(|pending| pending.sequence)
             .min_by_key(|sequence| sequence.wrapping_sub(expected))
         {
             self.next = Some(candidate);
         }
     }
 
+    fn take(&mut self, sequence: u16) -> Option<RtpPacket> {
+        let index = self.index(sequence);
+        let slot = self.slots[index].as_ref()?;
+        if slot.sequence != sequence {
+            return None;
+        }
+        let pending = self.slots[index].take()?;
+        self.pending = self.pending.saturating_sub(1);
+        Some(pending.packet)
+    }
+
     fn drain_contiguous(&mut self) -> Vec<RtpPacket> {
         let mut ready = Vec::new();
         while let Some(next) = self.next {
-            let Some((_, packet)) = self.pending.remove(&next) else {
+            let Some(packet) = self.take(next) else {
                 break;
             };
             if self.earliest.is_some_and(|(_, sequence)| sequence == next) {

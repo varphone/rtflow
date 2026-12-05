@@ -1,4 +1,4 @@
-use super::avcc::{annex_b_avcc_size, write_annex_b_avcc};
+use super::avcc::{classify, converted_len, write_converted};
 use super::tag::{FLV_TAG_HEADER_SIZE, write_composition_time, write_flv_tag_header};
 use bytes::{BufMut, Bytes, BytesMut};
 use rtflow_media::AccessUnit;
@@ -29,7 +29,10 @@ pub(super) fn write_h264_video_tag(
 /// audio frames) would otherwise be mistaken for a 3-byte Annex-B start
 /// code and corrupted by conversion.
 pub(super) fn write_h264_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit, data: &Bytes) {
-    let converted_size = annex_b_avcc_size(data).unwrap_or(data.len());
+    // Classify once: re-detecting the framing in the size and conversion
+    // passes tripled the per-frame scan cost.
+    let layout = classify(data);
+    let converted_size = converted_len(data, layout);
     write_flv_tag_header(buf, unit, converted_size + 5);
 
     let frame_type = if unit.is_keyframe { 1u8 } else { 2u8 };
@@ -38,7 +41,7 @@ pub(super) fn write_h264_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit
 
     write_composition_time(buf, unit);
 
-    write_annex_b_avcc(buf, data);
+    write_converted(buf, data, layout);
 
     let tag_total_size = FLV_TAG_HEADER_SIZE + converted_size + 5;
     buf.put_u32(tag_total_size as u32);

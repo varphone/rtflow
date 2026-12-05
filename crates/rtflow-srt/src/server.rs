@@ -1,14 +1,47 @@
 use super::*;
 
+/// Send buffer for the SRT socket. The receive side uses
+/// `SrtConfig::recv_buffer_size`, which had no reader before: the kernel
+/// default (~208 KiB) is under 100 ms at 20 Mbit/s and bursts were dropped.
+const SEND_BUFFER_SIZE: usize = 4 * 1024 * 1024;
+
+/// Bind a non-blocking UDP socket with explicit kernel buffer sizes.
+fn bind_socket(addr: SocketAddr, recv: usize) -> std::io::Result<UdpSocket> {
+    let domain = if addr.is_ipv4() {
+        socket2::Domain::IPV4
+    } else {
+        socket2::Domain::IPV6
+    };
+    let raw = socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+    // Best effort: values above `net.core.rmem_max`/`wmem_max` are clamped by
+    // the kernel; a clamp must not break startup.
+    let _ = raw.set_recv_buffer_size(recv);
+    let _ = raw.set_send_buffer_size(SEND_BUFFER_SIZE);
+    raw.set_nonblocking(true)?;
+    raw.bind(&addr.into())?;
+    UdpSocket::from_std(raw.into())
+}
+
+/// Receive buffer requested when the caller uses the plain [`SrtServer::bind`].
+const DEFAULT_RECEIVE_BUFFER_SIZE: usize = 4 * 1024 * 1024;
+
+async fn bind_with_defaults(addr: impl tokio::net::ToSocketAddrs) -> Result<UdpSocket> {
+    let addr = tokio::net::lookup_host(addr)
+        .await
+        .map_err(|e| Error::Srt(format!("resolve: {e}")))?
+        .next()
+        .ok_or_else(|| Error::Srt("bind: no address".into()))?;
+    bind_socket(addr, DEFAULT_RECEIVE_BUFFER_SIZE)
+        .map_err(|e| Error::Srt(format!("bind {addr}: {e}")))
+}
+
 impl SrtServer {
     /// Bind an SRT server to the given address.
     pub async fn bind(
         addr: impl tokio::net::ToSocketAddrs,
         mounts: Arc<MountRegistry>,
     ) -> Result<Self> {
-        let socket = UdpSocket::bind(&addr)
-            .await
-            .map_err(|e| Error::Srt(format!("bind: {e}")))?;
+        let socket = bind_with_defaults(&addr).await?;
 
         let local_addr = socket.local_addr().ok();
         info!("SRT server listening on {:?}", local_addr);
@@ -25,8 +58,7 @@ impl SrtServer {
 
     /// Create an SRT server with full configuration.
     pub async fn with_config(config: SrtConfig, mounts: Arc<MountRegistry>) -> Result<Self> {
-        let socket = UdpSocket::bind(config.bind_addr)
-            .await
+        let socket = bind_socket(config.bind_addr, config.recv_buffer_size)
             .map_err(|e| Error::Srt(format!("bind {}: {e}", config.bind_addr)))?;
 
         info!("SRT server listening on {}", config.bind_addr);

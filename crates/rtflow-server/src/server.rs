@@ -833,35 +833,11 @@ impl ServerApp {
             None
         };
 
-        {
-            let recording = recording.clone();
-            let vod = vod.clone();
-            let retention = config.recording.retention;
-            let enabled = config.recording.enabled;
-            tasks.push(tokio::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_millis(500));
-                let mut refresh = tokio::time::interval(Duration::from_secs(2));
-                let mut prune = tokio::time::interval(Duration::from_secs(3600));
-                loop {
-                    tokio::select! {
-                        _ = tick.tick() => {
-                            recording.tick().await;
-                        }
-                        _ = refresh.tick() => {
-                            vod.refresh();
-                        }
-                        _ = prune.tick() => {
-                            if enabled {
-                                let removed = vod.prune(retention);
-                                if removed > 0 {
-                                    tracing::info!(removed, "pruned expired recordings");
-                                }
-                            }
-                        }
-                    }
-                }
-            }));
-        }
+        tasks.push(recording.spawn_maintenance(
+            vod.clone(),
+            config.recording.retention,
+            config.recording.enabled,
+        ));
 
         crate::proxy_control::register_configured(
             &config.proxy,

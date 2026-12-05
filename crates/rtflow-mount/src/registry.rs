@@ -153,7 +153,7 @@ impl MountRegistry {
         self.mounts
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&MountId::new(path))
+            .remove(path)
     }
 
     /// Shared mount state for `path` (control-plane access).
@@ -162,7 +162,7 @@ impl MountRegistry {
         self.mounts
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&MountId::new(path))
+            .get(path)
             .cloned()
     }
 
@@ -309,6 +309,9 @@ impl MountRegistry {
             max_queued_bytes_per_session: max_bytes,
             announce_fmtp: Mutex::new(HashMap::new()),
             rtmp_seq_headers: Mutex::new(HashMap::new()),
+            // Two frames: enough for the frame currently being fanned out
+            // plus one in flight, without pinning a visible amount of memory.
+            derived_payloads: crate::derived::DerivedPayloadCache::new(2),
         });
         self.insert(path.clone(), mount.clone())?;
         Ok(MountHandle {

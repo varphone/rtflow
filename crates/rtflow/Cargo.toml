@@ -156,6 +156,22 @@ harness = false
 name = "throughput"
 harness = false
 required-features = ["srtp"]
+[[bench]]
+name = "rtp_send"
+harness = false
+[[bench]]
+name = "mount_fanout"
+harness = false
+[[bench]]
+name = "flv_mux"
+harness = false
+[[bench]]
+name = "depacketize"
+harness = false
+[[bench]]
+name = "rtmp_play"
+harness = false
+required-features = ["rtmp"]
 
 [dependencies]
 rtflow-admin = { workspace = true, optional = true }

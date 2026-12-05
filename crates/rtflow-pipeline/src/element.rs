@@ -55,14 +55,45 @@ pub enum ElementOutput {
     Many(Vec<AccessUnit>),
 }
 impl ElementOutput {
-    pub(super) fn into_units(self) -> Vec<AccessUnit> {
+    /// Iterate the output without allocating for the common `One` case (the
+    /// previous `into_units` built a one-element `Vec` per frame per element).
+    pub(super) fn into_units(self) -> Units {
         match self {
-            Self::Drop => Vec::new(),
-            Self::One(unit) => vec![unit],
-            Self::Many(units) => units,
+            Self::Drop => Units::Empty,
+            Self::One(unit) => Units::One(Some(unit)),
+            Self::Many(units) => Units::Many(units.into_iter()),
         }
     }
 }
+
+pub(super) enum Units {
+    Empty,
+    One(Option<AccessUnit>),
+    Many(std::vec::IntoIter<AccessUnit>),
+}
+
+impl Iterator for Units {
+    type Item = AccessUnit;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Empty => None,
+            Self::One(unit) => unit.take(),
+            Self::Many(units) => units.next(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = match self {
+            Self::Empty => 0,
+            Self::One(unit) => usize::from(unit.is_some()),
+            Self::Many(units) => units.len(),
+        };
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for Units {}
 
 /// A pipeline node. Implementations must keep `process` non-blocking; hardware,
 /// disk, or CPU-heavy work should be delegated to a dedicated worker.

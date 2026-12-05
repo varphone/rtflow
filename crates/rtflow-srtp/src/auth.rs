@@ -28,8 +28,17 @@ impl HmacSha1_80 {
     /// For SRTP, `data` should be: RTP header + encrypted payload + ROC (4 bytes).
     /// For SRTCP, `data` should be: RTCP header + payload + E flag + SRTCP index.
     pub fn tag(&self, data: &[u8]) -> [u8; 10] {
+        self.tag_parts(&[data])
+    }
+
+    /// Compute the tag over several slices, so a caller that has the RTP bytes
+    /// and the ROC in separate buffers does not have to concatenate them first
+    /// (the old code copied the whole packet just to append 4 bytes).
+    pub fn tag_parts(&self, parts: &[&[u8]]) -> [u8; 10] {
         let mut mac = self.mac.clone();
-        mac.update(data);
+        for part in parts {
+            mac.update(part);
+        }
         let result = mac.finalize().into_bytes();
         let mut tag = [0u8; 10];
         tag.copy_from_slice(&result[..10]);
@@ -41,8 +50,15 @@ impl HmacSha1_80 {
     /// Returns `true` if the tag is valid, `false` otherwise.
     /// Uses constant-time comparison internally.
     pub fn verify(&self, data: &[u8], tag: &[u8; 10]) -> bool {
+        self.verify_parts(&[data], tag)
+    }
+
+    /// Verify a tag computed over several slices (see [`Self::tag_parts`]).
+    pub fn verify_parts(&self, parts: &[&[u8]], tag: &[u8; 10]) -> bool {
         let mut mac = self.mac.clone();
-        mac.update(data);
+        for part in parts {
+            mac.update(part);
+        }
         let result = mac.finalize().into_bytes();
         // Constant-time comparison via subtle.
         use subtle::ConstantTimeEq;

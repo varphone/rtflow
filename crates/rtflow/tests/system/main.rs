@@ -8,6 +8,7 @@ fn relax_admission_guard_for_tests() {
     rtflow_testkit::relax_guard_for_tests();
 }
 mod admin;
+mod fanout_threads;
 mod memory_bounds;
 mod observability;
 mod pipeline_integration;

@@ -155,6 +155,34 @@ impl FlvMuxer {
     /// Encode an AccessUnit into FLV tags.
     /// Returns one or more FLV tags (may include sequence headers).
     pub fn encode(&mut self, unit: &AccessUnit) -> Bytes {
+        self.encode_inner(unit, None)
+    }
+
+    /// Encode an access unit for one subscriber while reusing the AVCC payload
+    /// derived once per frame for the whole mount.
+    ///
+    /// Annex-B → AVCC conversion is codec-level and time-independent, so N
+    /// viewers of one mount must not each run it: the only per-subscriber work
+    /// left is the 16-byte tag header plus one copy.
+    pub fn encode_cached(
+        &mut self,
+        unit: &std::sync::Arc<AccessUnit>,
+        cache: &rtflow_mount::derived::DerivedPayloadCache,
+    ) -> Bytes {
+        let converted = match unit.codec {
+            Codec::H264 | Codec::H265 => {
+                cache.get_or_insert(unit, |frame| Some(avcc::convert(&frame.data)))
+            }
+            _ => None,
+        };
+        self.encode_inner(unit, converted)
+    }
+
+    fn encode_inner(
+        &mut self,
+        unit: &AccessUnit,
+        converted: Option<std::sync::Arc<Bytes>>,
+    ) -> Bytes {
         self.tag_buffer.clear();
 
         // Normalize the shared FLV timeline to start at 0.  Audio and video
@@ -190,7 +218,16 @@ impl FlvMuxer {
                     write_h264_video_tag(&mut self.tag_buffer, &normalized, seq, true);
                     self.video_sequence_header_sent = true;
                 }
-                write_h264_video_tag_inplace(&mut self.tag_buffer, &normalized, &normalized.data);
+                match &converted {
+                    Some(payload) => {
+                        write_h264_video_tag(&mut self.tag_buffer, &normalized, payload, false);
+                    }
+                    None => write_h264_video_tag_inplace(
+                        &mut self.tag_buffer,
+                        &normalized,
+                        &normalized.data,
+                    ),
+                }
             }
             Codec::H265 => {
                 if !self.video_sequence_header_sent
@@ -199,7 +236,16 @@ impl FlvMuxer {
                     write_h265_video_tag(&mut self.tag_buffer, &normalized, seq, true);
                     self.video_sequence_header_sent = true;
                 }
-                write_h265_video_tag_inplace(&mut self.tag_buffer, &normalized, &normalized.data);
+                match &converted {
+                    Some(payload) => {
+                        write_h265_video_tag(&mut self.tag_buffer, &normalized, payload, false);
+                    }
+                    None => write_h265_video_tag_inplace(
+                        &mut self.tag_buffer,
+                        &normalized,
+                        &normalized.data,
+                    ),
+                }
             }
             Codec::Aac => {
                 if !self.audio_sequence_header_sent

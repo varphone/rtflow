@@ -6,7 +6,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncWrite, WriteHalf},
-    time::{Sleep, sleep},
+    time::{Instant, Sleep, sleep_until},
 };
 
 use rtflow_runtime::io::ControlConnection;
@@ -15,19 +15,54 @@ use rtflow_runtime::io::ControlConnection;
 /// pin the session, its peer slot and the shutdown grace indefinitely.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A disarmed deadline is pushed this far out so the single `Sleep` stays
+/// allocated without ever waking the task.
+const IDLE_WINDOW: Duration = Duration::from_secs(3600);
+
+/// Flush accumulated egress bytes at this size: the admission guard's counter
+/// is process-wide, so one atomic per write is pure cross-core contention.
+const EGRESS_FLUSH_BYTES: u64 = 64 * 1024;
+
 pub(crate) struct TimedWriter {
     inner: WriteHalf<ControlConnection>,
-    timer: Option<Pin<Box<Sleep>>>,
+    /// One timer per connection, reset per write. Building a `sleep` future
+    /// per write allocated a `Box` and inserted a timer-wheel entry each time.
+    timer: Pin<Box<Sleep>>,
+    /// Bytes written since the last `note_egress` (see `EGRESS_FLUSH_BYTES`).
+    egress: u64,
 }
 
 impl TimedWriter {
     pub(crate) fn new(inner: WriteHalf<ControlConnection>) -> Self {
-        Self { inner, timer: None }
+        Self {
+            inner,
+            timer: Box::pin(sleep_until(Instant::now() + IDLE_WINDOW)),
+            egress: 0,
+        }
     }
 
-    fn timer(&mut self) -> &mut Pin<Box<Sleep>> {
-        self.timer
-            .get_or_insert_with(|| Box::pin(sleep(WRITE_TIMEOUT)))
+    fn arm(&mut self) {
+        self.timer.as_mut().reset(Instant::now() + WRITE_TIMEOUT);
+    }
+
+    fn disarm(&mut self) {
+        self.timer.as_mut().reset(Instant::now() + IDLE_WINDOW);
+    }
+
+    fn record_egress(&mut self, bytes: usize) {
+        self.egress = self
+            .egress
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        if self.egress >= EGRESS_FLUSH_BYTES {
+            self.flush_egress();
+        }
+    }
+
+    fn flush_egress(&mut self) {
+        if self.egress > 0 {
+            rtflow_security::guard::global().note_egress(self.egress);
+            self.egress = 0;
+        }
     }
 }
 
@@ -38,7 +73,8 @@ impl AsyncWrite for TimedWriter {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
-        if this.timer().as_mut().poll(cx).is_ready() {
+        this.arm();
+        if std::future::Future::poll(this.timer.as_mut(), cx).is_ready() {
             return Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "RTSP write timeout",
@@ -46,9 +82,8 @@ impl AsyncWrite for TimedWriter {
         }
         match Pin::new(&mut this.inner).poll_write(cx, buf) {
             Poll::Ready(Ok(written)) => {
-                this.timer = None;
-                // 出口码率统计（RTSP interleaved / UDP 之外的 TCP 写出都走这里）。
-                rtflow_security::guard::global().note_egress(written as u64);
+                this.disarm();
+                this.record_egress(written);
                 Poll::Ready(Ok(written))
             }
             other => other,
@@ -57,7 +92,8 @@ impl AsyncWrite for TimedWriter {
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        if this.timer().as_mut().poll(cx).is_ready() {
+        this.arm();
+        if std::future::Future::poll(this.timer.as_mut(), cx).is_ready() {
             return Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "RTSP flush timeout",
@@ -65,7 +101,8 @@ impl AsyncWrite for TimedWriter {
         }
         match Pin::new(&mut this.inner).poll_flush(cx) {
             Poll::Ready(Ok(())) => {
-                this.timer = None;
+                this.disarm();
+                this.flush_egress();
                 Poll::Ready(Ok(()))
             }
             other => other,
@@ -73,6 +110,14 @@ impl AsyncWrite for TimedWriter {
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+        let this = self.get_mut();
+        this.flush_egress();
+        Pin::new(&mut this.inner).poll_shutdown(cx)
+    }
+}
+
+impl Drop for TimedWriter {
+    fn drop(&mut self) {
+        self.flush_egress();
     }
 }

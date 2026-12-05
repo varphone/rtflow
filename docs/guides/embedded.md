@@ -151,7 +151,7 @@ cargo build --release --target aarch64-unknown-linux-gnu \
 | 参数 | 作用 | IPC 建议 |
 |---|---|---|
 | `ServerConfig::consumer_queue_capacity` | 每会话广播队列容量（帧） | **按码率预算**（见下方公式）：1080p@4Mbps 主码流 128（≈2MB），子码流 64 |
-| `STARTUP_WINDOW`（`src/mount.rs`） | 新客户端起播回放窗口 | 500ms 默认；GOP 大于窗口时等下一个 IDR |
+| `STARTUP_WINDOW`（`crates/rtflow-mount/src/handle.rs`） | 新客户端起播回放窗口 | 500ms 默认；GOP 大于窗口时等下一个 IDR |
 | `ServerConfig::session_timeout` | RTSP 会话超时 | 设备侧建议 86400s（IPC 长连接） |
 | GOP / 关键帧间隔 | 起播延迟上限 | 建议 1s（如 30fps 下 `-g 30`）；越大起播越慢 |
 | B 帧 | 解码缓冲延迟 | 建议关闭（VENC 开 low-delay / zerolatency） |
@@ -171,6 +171,15 @@ cargo build --release --target aarch64-unknown-linux-gnu \
   不同容量，可起两个 `RtspServer`（不同端口）分别配置。
 - 队列满时丢最旧帧（`PushResult::Dropped` / 客户端 lagged），
   不会无限增长——网络抖动与内存预算之间按产品取舍。
+
+### 网络缓冲与构建参数
+
+| 项 | 默认 | 说明 |
+|---|---|---|
+| UDP 收包缓冲 | 4 MiB（服务端、客户端、组播） | 内核按 `net.core.rmem_max` 截断；要让 4 MiB 生效需 `sysctl -w net.core.rmem_max=4194304`。内核默认约 208 KiB，20 Mbit/s 下不足 80 ms，IDR 突发即丢包 |
+| SRT 收包缓冲 | `SrtConfig::recv_buffer_size`（8192 × 188 ≈ 1.5 MB） | 该字段此前没有任何读者；现用于 `SO_RCVBUF`（发送侧 4 MiB），超出 `rmem_max` 会被静默截断 |
+| 热路径 `opt-level` | `rtflow-rtp` / `rtflow-srtp` / `rtflow-rtcp` = 3，其余 `s` | AES-CM/HMAC/打包循环受益最大；release 二进制体积 +0.21%（见 `docs/audits/2026-12-performance.md` §3） |
+| mount 派生负载缓存 | 每 mount 2 帧 | HTTP-FLV 与 RTMP 播放共享同一份 AVCC 转换结果；1080p 4 Mbps 约 33 KB/mount |
 
 ## 7. 部署检查清单
 

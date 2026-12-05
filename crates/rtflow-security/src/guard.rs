@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -116,10 +116,36 @@ struct IpState {
     bucket: Bucket,
     /// WHEP 独立令牌桶（额度更宽）。
     whep_bucket: Bucket,
+    /// 昂贵凭证校验（Argon2，单次约 30 ms）的令牌桶。
+    verify_bucket: Bucket,
     ban_until: Option<Instant>,
     strikes: u32,
     /// strikes 统计窗口起点。
     strikes_at: Option<Instant>,
+}
+
+impl IpState {
+    fn new(now: Instant, config: &GuardConfig, auth_rate: f64) -> Self {
+        Self {
+            conns: 0,
+            per_kind: [0; KINDS],
+            bucket: Bucket {
+                tokens: config.accept_rate_per_ip * 2.0,
+                updated_at: now,
+            },
+            whep_bucket: Bucket {
+                tokens: config.whep_rate_per_ip * 2.0,
+                updated_at: now,
+            },
+            verify_bucket: Bucket {
+                tokens: auth_rate * 2.0,
+                updated_at: now,
+            },
+            ban_until: None,
+            strikes: 0,
+            strikes_at: None,
+        }
+    }
 }
 
 struct Window {
@@ -128,12 +154,20 @@ struct Window {
     bps: u64,
 }
 
+/// Cache-line aligned counter: the egress total is updated from every media
+/// writer on the box, so it must not share a line with the rest of `Guard`.
+#[repr(align(64))]
+struct PaddedAtomicU64(AtomicU64);
+
 /// 出口码率 + 媒体准入控制器。线程安全；整个进程共用一个（见 [`global`]）。
 pub struct Guard {
     // **可在运行期替换**：测试进程里几十个连接并发时，默认「单 IP 8 并发 / 10 次每秒」
     // 会把正常连接当成攻击（503）。应用热更新策略时也用得上，不必重启。
     config: std::sync::RwLock<GuardConfig>,
-    egress_total: AtomicU64,
+    /// Fast-path mirror of `config.disabled`: the hot path must not take the
+    /// config lock once per media write.
+    disabled: AtomicBool,
+    egress_total: PaddedAtomicU64,
     media_conns: Mutex<[u32; KINDS]>,
     window: Mutex<Window>,
     ttl_tokens: Mutex<Bucket>,
@@ -142,6 +176,8 @@ pub struct Guard {
     rejected_rate: AtomicU64,
     rejected_per_ip: AtomicU64,
     banned_hits: AtomicU64,
+    /// 每 IP 每秒允许的昂贵凭证校验次数（0 = 不限）。
+    auth_rate: f64,
 }
 
 impl Guard {
@@ -149,7 +185,8 @@ impl Guard {
         let now = Instant::now();
         Self {
             config: std::sync::RwLock::new(config),
-            egress_total: AtomicU64::new(0),
+            disabled: AtomicBool::new(config.disabled),
+            egress_total: PaddedAtomicU64(AtomicU64::new(0)),
             media_conns: Mutex::new([0; KINDS]),
             window: Mutex::new(Window {
                 started_at: now,
@@ -165,6 +202,7 @@ impl Guard {
             rejected_rate: AtomicU64::new(0),
             rejected_per_ip: AtomicU64::new(0),
             banned_hits: AtomicU64::new(0),
+            auth_rate: auth_rate_from_env(),
         }
     }
 
@@ -181,18 +219,21 @@ impl Guard {
             .config
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
+        self.disabled.store(config.disabled, Ordering::Release);
     }
 
     /// 累计出口字节（单调递增）。
     pub fn note_egress(&self, bytes: u64) {
-        if bytes == 0 || self.config().disabled {
+        // Hot path: one relaxed load plus one atomic add, no lock. Callers
+        // batch bytes per connection so this is not even per write.
+        if bytes == 0 || self.disabled.load(Ordering::Relaxed) {
             return;
         }
-        self.egress_total.fetch_add(bytes, Ordering::Relaxed);
+        self.egress_total.0.fetch_add(bytes, Ordering::Relaxed);
     }
 
     pub fn egress_total(&self) -> u64 {
-        self.egress_total.load(Ordering::Relaxed)
+        self.egress_total.0.load(Ordering::Relaxed)
     }
 
     /// 当前出口码率（字节/秒）；窗口 1 秒，取最近若干次测量与当前值的最大值。
@@ -207,7 +248,7 @@ impl Guard {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let elapsed = now.saturating_duration_since(window.started_at);
         if elapsed >= Duration::from_secs(1) {
-            let total = self.egress_total.load(Ordering::Relaxed);
+            let total = self.egress_total.0.load(Ordering::Relaxed);
             let delta = total.saturating_sub(window.bytes);
             window.bps = (delta as f64 / elapsed.as_secs_f64()) as u64;
             window.bytes = total;
@@ -276,21 +317,10 @@ impl Guard {
             .peers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let state = peers.entry(peer).or_insert_with(|| IpState {
-            conns: 0,
-            per_kind: [0; KINDS],
-            bucket: Bucket {
-                tokens: self.config().accept_rate_per_ip * 2.0,
-                updated_at: now,
-            },
-            whep_bucket: Bucket {
-                tokens: self.config().whep_rate_per_ip * 2.0,
-                updated_at: now,
-            },
-            ban_until: None,
-            strikes: 0,
-            strikes_at: None,
-        });
+        let auth_rate = self.auth_rate;
+        let state = peers
+            .entry(peer)
+            .or_insert_with(|| IpState::new(now, &self.config(), auth_rate));
 
         if state.ban_until.is_some_and(|until| until > now) {
             self.banned_hits.fetch_add(1, Ordering::Relaxed);
@@ -360,6 +390,45 @@ impl Guard {
             conns[kind.index()] = conns[kind.index()].saturating_add(1);
         }
         Ok(())
+    }
+
+    /// 昂贵凭证校验（Argon2）的每 IP 准入。
+    ///
+    /// 只应在**缓存未命中、即将做一次昂贵校验**时调用：正常客户端每连接/
+    /// 每分钟只付一次（结果被缓存命中），因此不会被限流；不断更换凭证的
+    /// 来源会持续消耗额度，从而无法用 CPU 耗尽运行时。
+    pub fn admit_verification(&self, peer: IpAddr) -> bool {
+        self.admit_verification_at(peer, Instant::now())
+    }
+
+    fn admit_verification_at(&self, peer: IpAddr, now: Instant) -> bool {
+        let config = self.config();
+        if config.disabled || self.auth_rate <= 0.0 {
+            return true;
+        }
+        let rate = self.auth_rate;
+        let mut peers = self
+            .peers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = peers
+            .entry(peer)
+            .or_insert_with(|| IpState::new(now, &config, rate));
+        // 已被媒体准入封禁的来源同样不能消耗校验额度。
+        if state.ban_until.is_some_and(|until| until > now) {
+            return false;
+        }
+        let elapsed = now
+            .saturating_duration_since(state.verify_bucket.updated_at)
+            .as_secs_f64();
+        let cap = rate * 2.0;
+        state.verify_bucket.tokens = (state.verify_bucket.tokens + elapsed * rate).min(cap);
+        state.verify_bucket.updated_at = now;
+        if state.verify_bucket.tokens < 1.0 {
+            return false;
+        }
+        state.verify_bucket.tokens -= 1.0;
+        true
     }
 
     /// 释放一个媒体名额（与 `admit_media` 配对）。
@@ -452,6 +521,19 @@ impl GuardConfig {
     }
 }
 
+/// 每 IP 的昂贵凭证校验速率（次/秒），可用 `RTFLOW_AUTH_RATE_PER_IP` 调整。
+///
+/// Argon2 单次约 30 ms：正常客户端每连接/每分钟只付一次（结果被缓存），
+/// 而不断更换凭证的来源会持续触发；配额只对**缓存未命中**计费。
+const DEFAULT_AUTH_RATE_PER_IP: f64 = 10.0;
+
+fn auth_rate_from_env() -> f64 {
+    std::env::var("RTFLOW_AUTH_RATE_PER_IP")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .unwrap_or(DEFAULT_AUTH_RATE_PER_IP)
+}
+
 fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.trim().parse().ok()
 }
@@ -474,7 +556,7 @@ mod tests {
     fn egress_gate_rejects_at_threshold_and_recovers() {
         let guard = Guard::new(GuardConfig::default());
         let start = Instant::now();
-        guard.egress_total.store(0, Ordering::Relaxed);
+        guard.egress_total.0.store(0, Ordering::Relaxed);
         assert!(guard.check_egress().is_ok());
 
         // 灌 80 Mbps：让窗口跨过 1 秒但时间戳可控——直接设窗口起点。
@@ -548,7 +630,7 @@ mod tests {
             disabled: true,
             ..Default::default()
         });
-        guard.egress_total.store(u64::MAX / 2, Ordering::Relaxed);
+        guard.egress_total.0.store(u64::MAX / 2, Ordering::Relaxed);
         assert!(guard.check_egress().is_ok());
         assert!(guard.admit_media(peer(), MediaKind::Rtsp).is_ok());
         assert_eq!(guard.snapshot().limit_bps, 0);
@@ -556,6 +638,34 @@ mod tests {
 
     /// WHEP 有自己更宽的额度：RTSP 压到 2/s 时 WHEP 仍能开 10 个（两三个浏览器标签页）。
     /// 这是现场「两块浏览器同时看就被封禁」的回归护栏。
+    #[test]
+    fn verification_budget_limits_expensive_checks_per_ip() {
+        if std::env::var("RTFLOW_AUTH_RATE_PER_IP").is_ok() {
+            // The environment may retune the budget; skip the exact assertion.
+            return;
+        }
+        let guard = Guard::new(GuardConfig::default());
+        let peer: IpAddr = "10.0.0.9".parse().unwrap();
+        let other: IpAddr = "10.0.0.10".parse().unwrap();
+        let now = Instant::now();
+        let mut admitted = 0;
+        for _ in 0..1_000 {
+            if guard.admit_verification_at(peer, now) {
+                admitted += 1;
+            }
+        }
+        assert_eq!(admitted, 20, "default burst is 2x the per-IP rate");
+        assert!(!guard.admit_verification_at(peer, now), "budget exhausted");
+        assert!(
+            guard.admit_verification_at(other, now),
+            "the budget is per IP, so another peer is unaffected"
+        );
+        assert!(
+            guard.admit_verification_at(peer, now + Duration::from_secs(5)),
+            "the bucket refills over time"
+        );
+    }
+
     #[test]
     fn whep_gets_wider_budget_than_rtsp() {
         let cfg = GuardConfig {

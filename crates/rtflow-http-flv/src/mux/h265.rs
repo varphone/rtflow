@@ -1,4 +1,4 @@
-use super::avcc::{annex_b_avcc_size, write_annex_b_avcc};
+use super::avcc::{classify, converted_len, write_converted};
 use super::tag::{FLV_TAG_HEADER_SIZE, write_flv_tag_header};
 use bytes::{BufMut, Bytes, BytesMut};
 use rtflow_media::AccessUnit;
@@ -37,7 +37,8 @@ pub(super) fn write_h265_video_tag(
 /// H.265 video tag with Annex-B → length-prefixed conversion performed
 /// directly into `buf` (see [`write_h264_video_tag_inplace`]).
 pub(super) fn write_h265_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit, data: &Bytes) {
-    let converted_size = annex_b_avcc_size(data).unwrap_or(data.len());
+    let layout = classify(data);
+    let converted_size = converted_len(data, layout);
     let body_size = 1 + 4 + converted_size;
 
     write_flv_tag_header(buf, unit, body_size);
@@ -48,7 +49,7 @@ pub(super) fn write_h265_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit
 
     buf.put_slice(b"hvc1");
 
-    write_annex_b_avcc(buf, data);
+    write_converted(buf, data, layout);
 
     let tag_total_size = FLV_TAG_HEADER_SIZE + body_size;
     buf.put_u32(tag_total_size as u32);

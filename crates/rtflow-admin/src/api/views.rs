@@ -167,27 +167,29 @@ pub(super) struct VodView {
     cache_bytes: u64,
 }
 
-pub(super) fn vods(state: &AdminState) -> Vec<VodView> {
-    {
-        if let Some(vod) = state.config.vod.as_ref() {
-            let entries = vod.entries();
-            return entries
-                .into_iter()
-                .map(|entry| {
-                    let cache_bytes = vod.cache_size(&entry.id).unwrap_or(0);
-                    VodView {
-                        id: entry.id.clone(),
-                        title: entry.title.clone(),
-                        duration_ms: entry.duration.map_or(0, |duration| duration.as_millis()),
-                        playlist: format!("/vod/{}/index.m3u8", entry.id),
-                        dash: format!("/dash-vod/{}/manifest.mpd", entry.id),
-                        cached: cache_bytes > 0,
-                        cache_bytes,
-                    }
-                })
-                .collect();
-        }
-    }
-    let _ = state;
-    Vec::new()
+pub(super) async fn vods(state: &AdminState) -> Vec<VodView> {
+    let Some(vod) = state.config.vod.clone() else {
+        return Vec::new();
+    };
+    // `cache_size` walks the generated cache directory (one `stat` per
+    // segment), so it must not run on a runtime worker.
+    tokio::task::spawn_blocking(move || {
+        vod.entries()
+            .into_iter()
+            .map(|entry| {
+                let cache_bytes = vod.cache_size(&entry.id).unwrap_or(0);
+                VodView {
+                    id: entry.id.clone(),
+                    title: entry.title.clone(),
+                    duration_ms: entry.duration.map_or(0, |duration| duration.as_millis()),
+                    playlist: format!("/vod/{}/index.m3u8", entry.id),
+                    dash: format!("/dash-vod/{}/manifest.mpd", entry.id),
+                    cached: cache_bytes > 0,
+                    cache_bytes,
+                }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }

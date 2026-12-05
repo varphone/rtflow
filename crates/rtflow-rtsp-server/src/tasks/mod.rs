@@ -15,63 +15,77 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, sync::Mutex, task::JoinHandle};
 
-/// Upper bound for a single interleaved (RTSP/TCP) write. A stalled peer
-/// must not hold the per-session write lock indefinitely — that would
-/// freeze every track's sender and the RTCP path.
-const INTERLEAVED_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
 /// Bounded RTP retransmission cache shared by UDP and interleaved senders.
 struct CachedRtp {
+    sequence: u16,
     wire: Bytes,
     rtp: Option<RtpPacket>,
 }
 
+/// Retransmission window indexed by `sequence & mask`.
+///
+/// A NACK asks for specific sequences, so a linear scan over the window made
+/// every requested packet O(window); the previous implementation scanned up to
+/// 512 entries per sequence. Ring indexing makes lookup O(1) and overwrites
+/// exactly the packet one full window older.
 pub(super) struct RetransmitCache {
-    max: usize,
+    slots: Vec<Option<CachedRtp>>,
+    mask: usize,
     max_bytes: usize,
     bytes: usize,
-    entries: VecDeque<(u16, CachedRtp)>,
 }
 
 impl RetransmitCache {
     pub(super) fn new(max: usize) -> Self {
+        let capacity = max.max(1).next_power_of_two();
         Self {
-            max: max.max(1),
+            slots: (0..capacity).map(|_| None).collect(),
+            mask: capacity - 1,
             max_bytes: 2 * 1024 * 1024,
             bytes: 0,
-            entries: VecDeque::new(),
         }
     }
 
-    pub(super) fn insert(&mut self, sequence: u16, wire: Bytes, plain: Option<Bytes>) {
+    pub(super) fn insert(&mut self, sequence: u16, wire: Bytes, rtp: Option<RtpPacket>) {
         if wire.len() > self.max_bytes {
             return;
         }
-        while self.entries.len() >= self.max
-            || self.bytes.saturating_add(wire.len()) > self.max_bytes
-        {
-            let Some((_, removed)) = self.entries.pop_front() else {
-                break;
-            };
-            self.bytes = self.bytes.saturating_sub(removed.wire.len());
+        let index = (sequence as usize) & self.mask;
+        if let Some(previous) = self.slots[index].take() {
+            self.bytes = self.bytes.saturating_sub(previous.wire.len());
         }
         self.bytes = self.bytes.saturating_add(wire.len());
-        let rtp = plain.and_then(|plain| RtpPacket::parse(plain).ok());
-        self.entries.push_back((sequence, CachedRtp { wire, rtp }));
+        self.slots[index] = Some(CachedRtp {
+            sequence,
+            wire,
+            rtp,
+        });
+        self.trim_oldest(sequence);
+    }
+
+    /// Evict from the oldest slot onwards while the byte budget is exceeded.
+    fn trim_oldest(&mut self, newest: u16) {
+        let newest_index = (newest as usize) & self.mask;
+        let mut cursor = (newest_index + 1) & self.mask;
+        while self.bytes > self.max_bytes && cursor != newest_index {
+            if let Some(entry) = self.slots[cursor].take() {
+                self.bytes = self.bytes.saturating_sub(entry.wire.len());
+            }
+            cursor = (cursor + 1) & self.mask;
+        }
+    }
+
+    fn entry(&self, sequence: u16) -> Option<&CachedRtp> {
+        let slot = self.slots[(sequence as usize) & self.mask].as_ref()?;
+        (slot.sequence == sequence).then_some(slot)
     }
 
     pub(super) fn get(&self, sequence: u16) -> Option<Bytes> {
-        self.entries
-            .iter()
-            .find(|(current, _)| *current == sequence)
-            .map(|(_, packet)| packet.wire.clone())
+        self.entry(sequence).map(|packet| packet.wire.clone())
     }
 
     pub(super) fn get_rtp(&self, sequence: u16) -> Option<RtpPacket> {
-        self.entries
-            .iter()
-            .find(|(current, _)| *current == sequence)
-            .and_then(|(_, packet)| packet.rtp.clone())
+        self.entry(sequence).and_then(|packet| packet.rtp.clone())
     }
 }
 
@@ -111,16 +125,12 @@ async fn send_udp(
 /// Write to the shared interleaved writer with a hard timeout.
 /// Returns `false` on timeout/error (caller should tear down the session).
 async fn write_interleaved(writer: &Arc<Mutex<TimedWriter>>, wire: &[u8]) -> bool {
-    match tokio::time::timeout(INTERLEAVED_WRITE_TIMEOUT, async {
-        let mut guard = writer.lock().await;
-        guard.write_all(wire).await
-    })
-    .await
-    {
-        Ok(Ok(())) => true,
-        Ok(Err(_)) => false,
-        Err(_) => false,
-    }
+    // `TimedWriter` already enforces the write deadline with one reusable
+    // timer per connection; wrapping it in a second `timeout` registered a
+    // second timer for every write. Waiting for the lock is bounded by the
+    // holder's own deadline (it must finish or fail within WRITE_TIMEOUT).
+    let mut guard = writer.lock().await;
+    guard.write_all(wire).await.is_ok()
 }
 
 #[derive(Clone)]
@@ -181,7 +191,11 @@ fn initial_ssrc(track_id: u8) -> u32 {
 /// SDES CNAME: RFC 3550 wants a globally unique per-session identifier;
 /// `user@host` is the canonical form (statistics tools aggregate by it).
 fn sdes_cname(ssrc: u32) -> Bytes {
-    let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".into());
+    // The host part never changes; `env::var` takes a lock and allocates, so
+    // read it once per process instead of once per sender report.
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let host =
+        HOST.get_or_init(|| std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".into()));
     Bytes::from(format!("rtflow@{host}-{ssrc:08x}"))
 }
 
@@ -203,6 +217,20 @@ pub(super) struct MediaCrypto {
 }
 
 impl MediaCrypto {
+    /// Whether packets for this track are actually encrypted. When false the
+    /// senders can hand the kernel plain wire slices straight from the
+    /// per-frame arena instead of building one buffer per packet.
+    pub(super) fn is_active(&self) -> bool {
+        #[cfg(feature = "srtp")]
+        {
+            self.srtp.is_some()
+        }
+        #[cfg(not(feature = "srtp"))]
+        {
+            false
+        }
+    }
+
     pub(super) fn from_track(
         track: &rtflow_media::TrackDescription,
     ) -> rtflow_core::error::Result<Self> {

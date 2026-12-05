@@ -61,45 +61,43 @@ impl Aes128Cm {
         iv
     }
 
-    /// Generate keystream bytes by encrypting successive counter blocks.
-    ///
-    /// Returns a `Vec<u8>` of `len` keystream bytes.
-    pub fn keystream(&self, ssrc: u32, index: u64, len: usize) -> Vec<u8> {
-        let iv = self.build_iv(ssrc, index);
-        let mut output = Vec::with_capacity(len);
-        let mut counter_block = iv;
-        let mut block = Array::from(counter_block);
-
-        while output.len() < len {
-            self.cipher.encrypt_block(&mut block);
-            let take = len - output.len();
-            if take >= 16 {
-                output.extend_from_slice(&block);
-            } else {
-                output.extend_from_slice(&block[..take]);
-            }
-            // Increment counter in the last 4 bytes (big-endian).
-            increment_counter(&mut counter_block);
-            block = Array::from(counter_block);
-        }
-        output
-    }
-
     /// Encrypt or decrypt data in-place by XORing with the keystream.
     ///
-    /// AES-CM is symmetric: encrypt and decrypt are the same operation.
+    /// AES-CM is symmetric: encrypt and decrypt are the same operation. The
+    /// keystream is produced one 16-byte block at a time on the stack, so the
+    /// per-packet hot path allocates nothing (the previous implementation
+    /// built a packet-sized keystream `Vec` per packet).
     pub fn apply(&self, ssrc: u32, index: u64, data: &mut [u8]) {
-        let keystream = self.keystream(ssrc, index, data.len());
-        for (d, k) in data.iter_mut().zip(keystream.iter()) {
-            *d ^= k;
+        let mut counter_block = self.build_iv(ssrc, index);
+        let mut offset = 0usize;
+        while offset < data.len() {
+            let mut block = Array::from(counter_block);
+            self.cipher.encrypt_block(&mut block);
+            let take = (data.len() - offset).min(16);
+            for (byte, key) in data[offset..offset + take].iter_mut().zip(block.iter()) {
+                *byte ^= *key;
+            }
+            increment_counter(&mut counter_block);
+            offset += take;
         }
     }
 
-    /// Encrypt or decrypt data and return a new `Vec<u8>`.
-    pub fn apply_to_vec(&self, ssrc: u32, index: u64, data: &[u8]) -> Vec<u8> {
-        let mut out = data.to_vec();
-        self.apply(ssrc, index, &mut out);
-        out
+    /// Keystream bytes for a packet index; the tests use it as the reference
+    /// that `apply` (in-place XOR) is checked against.
+    #[cfg(test)]
+    pub fn keystream(&self, ssrc: u32, index: u64, len: usize) -> Vec<u8> {
+        let mut data = vec![0u8; len];
+        let mut counter_block = self.build_iv(ssrc, index);
+        let mut offset = 0usize;
+        while offset < data.len() {
+            let mut block = Array::from(counter_block);
+            self.cipher.encrypt_block(&mut block);
+            let take = (data.len() - offset).min(16);
+            data[offset..offset + take].copy_from_slice(&block[..take]);
+            increment_counter(&mut counter_block);
+            offset += take;
+        }
+        data
     }
 }
 

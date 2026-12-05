@@ -20,6 +20,7 @@ impl AppAuth {
                 AccessRole::Publish,
                 "srt",
                 Some(&peer.to_string()),
+                peer.ip(),
             ),
             Some(token) => {
                 self.verify_signed_token(token, path, AccessRole::Publish)
@@ -78,26 +79,33 @@ impl AppAuth {
                     .map(String::as_str)
             });
         if let Some(token) = token {
-            return self.verify_http(path, token, role, protocol);
+            return self.verify_http(path, token, role, protocol, request.peer);
         }
         if self.config.mode == AuthMode::None {
             return self.path_allowed(path, role);
         }
         if let Some(header) = request.header("authorization")
             && let Some((username, password)) = parse_basic(header)
-            && self.user_allowed(&username, &password, role)
+            && self.user_allowed(&username, &password, role, peer_ip(request.peer))
         {
             return self.path_allowed(path, role);
         }
         false
     }
 
-    pub fn verify_http(&self, path: &str, token: &str, role: AccessRole, protocol: &str) -> bool {
+    pub fn verify_http(
+        &self,
+        path: &str,
+        token: &str,
+        role: AccessRole,
+        protocol: &str,
+        peer: Option<std::net::SocketAddr>,
+    ) -> bool {
         if self.config.mode == AuthMode::None {
             return self.path_allowed(path, role);
         }
         if token.starts_with("rk_") && token.contains('.') {
-            return self.key_allowed(token, path, role, protocol, None);
+            return self.key_allowed(token, path, role, protocol, None, peer_ip(peer));
         }
         self.verify_signed_token(token, path, role)
     }

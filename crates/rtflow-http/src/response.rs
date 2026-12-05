@@ -9,7 +9,14 @@ pub struct ResponseWriter<W: AsyncWrite + Unpin> {
     /// Per-write deadline; `None` disables the guard (R22: a frozen peer
     /// must not pin a connection slot forever).
     write_timeout: Option<Duration>,
+    /// Bytes written since the last egress flush. The admission guard's
+    /// counter is process-wide, so reporting one atomic per write makes every
+    /// streaming connection contend on the same cache line.
+    egress: u64,
 }
+
+/// Flush accumulated egress bytes at this size.
+const EGRESS_FLUSH_BYTES: u64 = 64 * 1024;
 
 impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
     pub fn new(writer: W) -> Self {
@@ -18,6 +25,7 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
             headers_written: false,
             connection_close: false,
             write_timeout: None,
+            egress: 0,
         }
     }
 
@@ -44,8 +52,24 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
         }
         // 出口码率统计：HLS 分片、HTTP-FLV、网页/API 响应都从这里出去，
         // 统一在这里记账（与 C 版的 guard_note_egress 对齐）。
-        rtflow_security::guard::global().note_egress(buf.len() as u64);
+        self.record_egress(buf.len());
         Ok(())
+    }
+
+    fn record_egress(&mut self, bytes: usize) {
+        self.egress = self
+            .egress
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        if self.egress >= EGRESS_FLUSH_BYTES {
+            self.flush_egress();
+        }
+    }
+
+    fn flush_egress(&mut self) {
+        if self.egress > 0 {
+            rtflow_security::guard::global().note_egress(self.egress);
+            self.egress = 0;
+        }
     }
 
     /// Whether the response indicated the connection should be closed.
@@ -137,10 +161,12 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
     }
 
     pub async fn flush(&mut self) -> Result<()> {
+        self.flush_egress();
         self.inner.flush().await.map_err(Error::from)
     }
 
-    pub fn into_inner(self) -> W {
+    pub fn into_inner(mut self) -> W {
+        self.flush_egress();
         self.inner
     }
 }

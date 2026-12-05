@@ -61,14 +61,18 @@ impl SrtcpContext {
         // E flag (encryption) = 1, combined with 31-bit index.
         let srtcp_index = 0x8000_0000 | (index & 0x7FFF_FFFF);
 
-        // Build output: header + encrypted payload + SRTCP index.
+        // Build output: header + encrypted payload + SRTCP index. The payload
+        // is encrypted in place inside `output` (one allocation per packet,
+        // previously one for the plaintext copy too).
         let mut output = BytesMut::with_capacity(packet.len() + 4 + 10);
         output.extend_from_slice(&packet[..header_len]);
 
-        // Encrypt payload portion (everything after the first 8 bytes).
-        let payload = &packet[header_len..];
-        let encrypted = self.cipher.apply_to_vec(ssrc, index as u64, payload);
-        output.extend_from_slice(&encrypted);
+        let encrypted_start = output.len();
+        output.extend_from_slice(&packet[header_len..]);
+        if encrypted_start < output.len() {
+            self.cipher
+                .apply(ssrc, index as u64, &mut output[encrypted_start..]);
+        }
 
         // Append SRTCP index.
         output.put_u32(srtcp_index);
@@ -130,12 +134,11 @@ impl SrtcpContext {
         let mut output = BytesMut::with_capacity(payload_with_index.len());
         output.extend_from_slice(&payload_with_index[..header_len]);
 
-        if encrypted {
-            let payload = &payload_with_index[header_len..];
-            let decrypted = self.cipher.apply_to_vec(ssrc, index as u64, payload);
-            output.extend_from_slice(&decrypted);
-        } else {
-            output.extend_from_slice(&payload_with_index[header_len..]);
+        let payload_start = output.len();
+        output.extend_from_slice(&payload_with_index[header_len..]);
+        if encrypted && payload_start < output.len() {
+            self.cipher
+                .apply(ssrc, index as u64, &mut output[payload_start..]);
         }
 
         Ok(output.freeze())

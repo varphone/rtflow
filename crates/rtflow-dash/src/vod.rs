@@ -20,6 +20,10 @@ use tokio::sync::Mutex;
 
 const VOD_CACHE_VERSION: u32 = 6;
 
+/// How long a computed source fingerprint is trusted (it stats every segment
+/// file in the recording directory, and `ensure` runs per request).
+const FINGERPRINT_TTL: Duration = Duration::from_secs(2);
+
 #[derive(Clone)]
 pub struct DashVodEntry {
     pub id: String,
@@ -38,6 +42,8 @@ pub struct DashVodManager {
     entries: RwLock<HashMap<String, DashVodEntry>>,
     config: DashVodConfig,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Fingerprint of each source with the time it was computed.
+    fingerprints: std::sync::Mutex<HashMap<String, (std::time::Instant, Option<String>)>>,
 }
 
 impl DashVodManager {
@@ -51,6 +57,7 @@ impl DashVodManager {
             ),
             config,
             locks: Mutex::new(HashMap::new()),
+            fingerprints: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -75,6 +82,10 @@ impl DashVodManager {
     }
 
     pub fn upsert_entry(&self, entry: DashVodEntry) {
+        self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&entry.id);
         self.entries
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -82,6 +93,10 @@ impl DashVodManager {
     }
 
     pub fn remove_entry(&self, id: &str) -> bool {
+        self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
         let removed = self
             .entries
             .write()
@@ -103,6 +118,31 @@ impl DashVodManager {
             .clone()
     }
 
+    /// Fingerprint of a VOD source, cached for [`FINGERPRINT_TTL`] and
+    /// computed on the blocking pool (it stats every segment file).
+    async fn cached_fingerprint(&self, id: &str, source: Arc<dyn VodSource>) -> Option<String> {
+        {
+            let cached = self
+                .fingerprints
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((at, value)) = cached.get(id)
+                && at.elapsed() < FINGERPRINT_TTL
+            {
+                return value.clone();
+            }
+        }
+        let value = tokio::task::spawn_blocking(move || source.fingerprint())
+            .await
+            .ok()
+            .flatten();
+        self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), (std::time::Instant::now(), value.clone()));
+        value
+    }
+
     async fn ensure(&self, id: &str) -> rtflow_core::error::Result<PathBuf> {
         let entry = self
             .entry(id)
@@ -116,7 +156,7 @@ impl DashVodManager {
             ));
         }
         let directory = self.config.cache_dir.join(id);
-        let fingerprint = entry.source.fingerprint();
+        let fingerprint = self.cached_fingerprint(id, entry.source.clone()).await;
         let cache_valid = |directory: &Path| {
             if !directory.join("manifest.mpd").is_file() {
                 return false;

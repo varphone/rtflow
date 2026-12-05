@@ -218,6 +218,12 @@ async fn handle_connection(
     let mut dropping_h265_cra_leading_pictures = false;
 
     let mut send_close = false;
+    // Reap a vanished client: poll `done` on a hoisted interval instead of
+    // constructing a `sleep` future on every frame (one timer registration
+    // per 200ms instead of one per frame per viewer).
+    let mut done_tick = tokio::time::interval(Duration::from_millis(200));
+    done_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    done_tick.tick().await;
     loop {
         // Snapshot frames bypass the dedup check (see handler.rs).
         let in_startup = !startup.is_empty();
@@ -229,7 +235,7 @@ async fn handle_connection(
             }
             match tokio::select! {
                 biased;
-                _ = tokio::time::sleep(Duration::from_millis(200)) => continue,
+                _ = done_tick.tick() => continue,
                 unit = rx.recv() => unit,
             } {
                 Ok(unit) => unit,
@@ -300,7 +306,7 @@ async fn handle_connection(
             audio_seq_pending = false;
         }
 
-        let tags = muxer.encode(&unit);
+        let tags = muxer.encode_cached(&unit, &fmtp_source.mount().derived_payloads);
         if starts_h265_cra {
             dropping_h265_cra_leading_pictures = true;
         }
@@ -445,15 +451,43 @@ async fn write_ws_frame<W: AsyncWrite + Unpin>(
         hdr[2..10].copy_from_slice(&(len as u64).to_be_bytes());
         10
     };
-    let bufs = [
-        std::io::IoSlice::new(&hdr[..hdr_len]),
-        std::io::IoSlice::new(payload),
-    ];
-    // tokio's write_vectored already loops until every byte is written
-    // (unlike std), so the returned amount is always the full length.
-    tokio::time::timeout(WS_WRITE_TIMEOUT, w.write_vectored(&bufs))
+    tokio::time::timeout(WS_WRITE_TIMEOUT, write_frame(w, &hdr[..hdr_len], payload))
         .await
         .map_err(|_| rtflow_core::error::Error::Http("ws-flv: write timeout".into()))??;
+    Ok(())
+}
+
+/// Write the header and payload as one frame, advancing over partial writes.
+///
+/// `AsyncWriteExt::write_vectored` performs a single `poll_write_vectored`
+/// and may accept only a prefix (tokio has no `write_all_vectored`). A
+/// WebSocket frame cannot be split across two calls without corrupting the
+/// stream, so keep advancing until both segments are written.
+async fn write_frame<W: AsyncWrite + Unpin>(
+    w: &mut W,
+    header: &[u8],
+    payload: &[u8],
+) -> Result<()> {
+    let total = header.len() + payload.len();
+    let mut written = 0usize;
+    while written < total {
+        let (header_offset, payload_offset) = if written < header.len() {
+            (written, 0)
+        } else {
+            (header.len(), written - header.len())
+        };
+        let bufs = [
+            std::io::IoSlice::new(&header[header_offset..]),
+            std::io::IoSlice::new(&payload[payload_offset..]),
+        ];
+        let accepted = w.write_vectored(&bufs).await?;
+        if accepted == 0 {
+            return Err(rtflow_core::error::Error::Http(
+                "ws-flv: write made no progress".into(),
+            ));
+        }
+        written = written.saturating_add(accepted).min(total);
+    }
     Ok(())
 }
 
@@ -563,6 +597,53 @@ pub(crate) use super::handler::configure_sequence_headers;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writer that accepts a single byte per call, modelling a full socket
+    /// buffer. A WebSocket frame may not be truncated when a write is partial.
+    struct TrickleWriter {
+        out: Vec<u8>,
+    }
+
+    impl AsyncWrite for TrickleWriter {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _context: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            if buf.is_empty() {
+                return std::task::Poll::Ready(Ok(0));
+            }
+            self.get_mut().out.push(buf[0]);
+            std::task::Poll::Ready(Ok(1))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _context: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _context: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_writes_never_truncate_a_frame() {
+        let payload = vec![0xAB_u8; 300];
+        let mut writer = TrickleWriter { out: Vec::new() };
+        write_ws_frame(&mut writer, 0x2, &payload).await.unwrap();
+        // 4-byte extended-length header + payload: nothing may be lost when
+        // every poll_write accepts a single byte.
+        assert_eq!(writer.out.len(), 4 + payload.len());
+        assert_eq!(writer.out[0], 0x82);
+        assert_eq!(writer.out[1], 126);
+        assert_eq!(&writer.out[4..], &payload[..]);
+    }
 
     #[test]
     fn accept_key_matches_rfc6455_example() {

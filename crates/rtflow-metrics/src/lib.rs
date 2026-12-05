@@ -362,9 +362,12 @@ fn health_response(registry: &MetricsRegistry) -> String {
 }
 
 fn write_counter(out: &mut String, name: &str, help: &str, value: u64) {
-    out.push_str(&format!("# HELP {name} {help}\n"));
-    out.push_str(&format!("# TYPE {name} counter\n"));
-    out.push_str(&format!("{name} {value}\n"));
+    // `write!` appends in place; `format!` allocated a temporary String per
+    // line (three per metric, ~120 per scrape).
+    use std::fmt::Write as _;
+    let _ = writeln!(out, "# HELP {name} {help}");
+    let _ = writeln!(out, "# TYPE {name} counter");
+    let _ = writeln!(out, "{name} {value}");
 }
 
 // ---------------------------------------------------------------------------
@@ -540,22 +543,23 @@ fn build_stats_json(registry: &MetricsRegistry, mounts: &rtflow_mount::MountRegi
 }
 
 fn write_gauge(out: &mut String, name: &str, help: &str, value: i64) {
-    out.push_str(&format!("# HELP {name} {help}\n"));
-    out.push_str(&format!("# TYPE {name} gauge\n"));
-    out.push_str(&format!("{name} {value}\n"));
+    use std::fmt::Write as _;
+    let _ = writeln!(out, "# HELP {name} {help}");
+    let _ = writeln!(out, "# TYPE {name} gauge");
+    let _ = writeln!(out, "{name} {value}");
 }
 
 fn write_histogram(out: &mut String, name: &str, help: &str, histogram: &Histogram) {
-    out.push_str(&format!("# HELP {name} {help}\n"));
-    out.push_str(&format!("# TYPE {name} histogram\n"));
+    use std::fmt::Write as _;
+    let _ = writeln!(out, "# HELP {name} {help}");
+    let _ = writeln!(out, "# TYPE {name} histogram");
     for (boundary, count) in histogram.cumulative_counts() {
-        let le = if boundary.is_infinite() {
-            "+Inf".to_string()
+        if boundary.is_infinite() {
+            let _ = writeln!(out, "{name}_bucket{{le=\"+Inf\"}} {count}");
         } else {
-            format!("{boundary}")
-        };
-        out.push_str(&format!("{name}_bucket{{le=\"{le}\"}} {count}\n"));
+            let _ = writeln!(out, "{name}_bucket{{le=\"{boundary}\"}} {count}");
+        }
     }
-    out.push_str(&format!("{name}_sum {}\n", histogram.sum()));
-    out.push_str(&format!("{name}_count {}\n", histogram.count()));
+    let _ = writeln!(out, "{name}_sum {}", histogram.sum());
+    let _ = writeln!(out, "{name}_count {}", histogram.count());
 }

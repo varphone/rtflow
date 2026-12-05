@@ -44,6 +44,10 @@ struct State {
 }
 
 pub struct FrameBus {
+    // A `RwLock` was measured as a regression here: with one frame in flight
+    // the receivers take the lock after the publisher released it, so there is
+    // no contention to share and the read-lock bookkeeping only adds cost
+    // (see docs/audits/2026-12-performance.md §5).
     state: Mutex<State>,
     notify: Notify,
     receivers: AtomicUsize,
@@ -140,8 +144,15 @@ impl FrameReceiver {
     pub async fn recv(&mut self) -> Result<Arc<AccessUnit>, FrameRecvError> {
         loop {
             // Register before inspecting state so a send between lock release
-            // and await cannot be lost.
+            // and await cannot be lost. Registration alone is not enough:
+            // `Notify::notified()` only joins the waiter list on its first
+            // poll and `send` uses `notify_waiters` (which stores no permit),
+            // so a send landing between the state check and the await would be
+            // dropped and the frame would wait for the *next* send. Enabling
+            // the waiter up front closes that window.
             let notified = self.bus.notify.notified();
+            tokio::pin!(notified);
+            let _ = notified.as_mut().enable();
             {
                 let state = self.bus.lock();
                 if self.cursor < state.front_sequence {
@@ -255,6 +266,28 @@ mod tests {
                 .unwrap(),
             Err(FrameRecvError::Closed)
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn recv_does_not_lose_a_send_that_races_the_state_check() {
+        // A send that lands between the receiver's state check and its await
+        // must still wake it. Before the waiter was enabled up front, such a
+        // frame slept until the next send (one frame period of extra latency,
+        // or a stall when the publisher paused).
+        for _ in 0..5_000 {
+            let bus = FrameBus::new(4, 1024);
+            let mut receiver = bus.subscribe();
+            let sender = bus.clone();
+            let producer = tokio::spawn(async move {
+                sender.send(Arc::new(frame(1, 1))).unwrap();
+            });
+            let delivered = tokio::time::timeout(Duration::from_millis(250), receiver.recv())
+                .await
+                .expect("lost wakeup: recv slept through a send")
+                .expect("frame delivered");
+            assert_eq!(delivered.rtp_timestamp, 1);
+            producer.await.unwrap();
+        }
     }
 
     #[tokio::test]

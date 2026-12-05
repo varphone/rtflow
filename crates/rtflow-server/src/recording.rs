@@ -56,6 +56,50 @@ pub struct RecordingSupervisor {
 }
 
 impl RecordingSupervisor {
+    /// Background maintenance: drive the recorder, rescan the recording
+    /// catalog and expire old recordings.
+    ///
+    /// The catalog scan and the prune walk the filesystem, so they run on the
+    /// blocking pool: a large recording tree must not stall a runtime worker
+    /// (and with it the data plane).
+    pub(crate) fn spawn_maintenance(
+        self: &Arc<Self>,
+        vod: Arc<crate::vod::VodCatalog>,
+        retention: Duration,
+        prune_enabled: bool,
+    ) -> tokio::task::JoinHandle<()> {
+        let recording = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(500));
+            let mut refresh = tokio::time::interval(Duration::from_secs(2));
+            let mut prune = tokio::time::interval(Duration::from_secs(3600));
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {
+                        recording.tick().await;
+                    }
+                    _ = refresh.tick() => {
+                        let vod = vod.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let count = vod.refresh();
+                            tracing::debug!(count, "refreshed recording catalog");
+                        });
+                    }
+                    _ = prune.tick() => {
+                        if prune_enabled {
+                            let vod = vod.clone();
+                            tokio::task::spawn_blocking(move || {
+                                let removed = vod.prune(retention);
+                                if removed > 0 {
+                                    tracing::info!(removed, "pruned expired recordings");
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        })
+    }
     pub fn new(
         config: Arc<Config>,
         paths: Arc<PathStore>,

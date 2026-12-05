@@ -96,14 +96,19 @@ fn bench_srtp_protect(c: &mut Criterion) {
     rtp.extend_from_slice(&0x12345678u32.to_be_bytes());
     rtp.extend_from_slice(&[0x65; 200]);
 
+    // SRTP rejects a reordered/replayed index, so every iteration needs a
+    // fresh sequence number; reusing one packet made this bench panic.
+    let mut sequence = 0u16;
     c.bench_function("srtp_protect", |b| {
         b.iter(|| {
+            rtp[2..4].copy_from_slice(&sequence.to_be_bytes());
+            sequence = sequence.wrapping_add(1);
             black_box(ctx.protect_rtp(black_box(&rtp)).unwrap());
         })
     });
 }
 
-fn bench_srtp_unprotect(c: &mut Criterion) {
+fn bench_srtp_round_trip(c: &mut Criterion) {
     let master_key = [0xABu8; 16];
     let master_salt = [0xCDu8; 14];
     let mut sender = SrtpContext::new(
@@ -124,13 +129,15 @@ fn bench_srtp_unprotect(c: &mut Criterion) {
     rtp.extend_from_slice(&0x12345678u32.to_be_bytes());
     rtp.extend_from_slice(&[0x65; 200]);
 
-    let protected = sender.protect_rtp(&rtp).unwrap();
-
-    c.bench_function("srtp_unprotect", |b| {
+    // The replay window rejects the same packet twice, so measure the whole
+    // protect + unprotect round trip with a fresh index each iteration.
+    let mut sequence = 0u16;
+    c.bench_function("srtp_protect_unprotect", |b| {
         b.iter(|| {
-            // Need to clone since unprotect mutates the replay window.
-            let p = protected.clone();
-            black_box(receiver.unprotect_rtp(black_box(&p)).unwrap());
+            rtp[2..4].copy_from_slice(&sequence.to_be_bytes());
+            sequence = sequence.wrapping_add(1);
+            let protected = sender.protect_rtp(black_box(&rtp)).unwrap();
+            black_box(receiver.unprotect_rtp(black_box(&protected)).unwrap());
         })
     });
 }
@@ -152,7 +159,7 @@ criterion_group!(
     bench_rtp_parse,
     bench_rtsp_parse,
     bench_srtp_protect,
-    bench_srtp_unprotect,
+    bench_srtp_round_trip,
     bench_sdp_parse,
 );
 criterion_main!(benches);

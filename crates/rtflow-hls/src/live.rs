@@ -279,17 +279,34 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
                         let deadline =
                             tokio::time::Instant::now() + std::time::Duration::from_secs(3);
                         loop {
-                            let latest = channel
+                            if channel
                                 .ring
-                                .snapshot()
-                                .last()
-                                .map(|segment| segment.sequence);
-                            if latest.is_some_and(|latest| latest >= msn)
-                                || tokio::time::Instant::now() >= deadline
+                                .latest_sequence()
+                                .is_some_and(|latest| latest >= msn)
                             {
                                 break;
                             }
-                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                            let left =
+                                deadline.saturating_duration_since(tokio::time::Instant::now());
+                            if left.is_zero() {
+                                break;
+                            }
+                            // Register before re-checking so a segment pushed
+                            // between the check and the await is not missed;
+                            // the wait consumes the whole remaining budget
+                            // instead of re-polling every 50 ms (which cloned
+                            // and sorted the whole ring each time).
+                            let notified = channel.ring.notified();
+                            tokio::pin!(notified);
+                            let _ = notified.as_mut().enable();
+                            if channel
+                                .ring
+                                .latest_sequence()
+                                .is_some_and(|latest| latest >= msn)
+                            {
+                                break;
+                            }
+                            let _ = tokio::time::timeout(left, notified).await;
                         }
                         req.query.remove("_HLS_msn");
                         req.query.remove("_HLS_part");
