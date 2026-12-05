@@ -44,6 +44,9 @@ pub struct DashVodManager {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Fingerprint of each source with the time it was computed.
     fingerprints: std::sync::Mutex<HashMap<String, (std::time::Instant, Option<String>)>>,
+    /// Ids whose cache directory was verified (or generated) recently; see
+    /// `HlsVodManager::validated` for why per-request stats are avoided.
+    validated: std::sync::Mutex<HashMap<String, std::time::Instant>>,
 }
 
 impl DashVodManager {
@@ -58,6 +61,7 @@ impl DashVodManager {
             config,
             locks: Mutex::new(HashMap::new()),
             fingerprints: std::sync::Mutex::new(HashMap::new()),
+            validated: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -86,6 +90,10 @@ impl DashVodManager {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&entry.id);
+        self.validated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&entry.id);
         self.entries
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -94,6 +102,10 @@ impl DashVodManager {
 
     pub fn remove_entry(&self, id: &str) -> bool {
         self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
+        self.validated
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
@@ -143,6 +155,22 @@ impl DashVodManager {
         value
     }
 
+    /// True when this id's cache directory was verified within the TTL.
+    fn is_validated(&self, id: &str) -> bool {
+        self.validated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|at| at.elapsed() < FINGERPRINT_TTL)
+    }
+
+    fn mark_validated(&self, id: &str) {
+        self.validated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), std::time::Instant::now());
+    }
+
     async fn ensure(&self, id: &str) -> rtflow_core::error::Result<PathBuf> {
         let entry = self
             .entry(id)
@@ -156,6 +184,9 @@ impl DashVodManager {
             ));
         }
         let directory = self.config.cache_dir.join(id);
+        if self.is_validated(id) {
+            return Ok(directory);
+        }
         let fingerprint = self.cached_fingerprint(id, entry.source.clone()).await;
         let cache_valid = |directory: &Path| {
             if !directory.join("manifest.mpd").is_file() {
@@ -168,16 +199,25 @@ impl DashVodManager {
             }
         };
         if cache_valid(&directory) {
+            self.mark_validated(id);
             return Ok(directory);
         }
         let lock = self.lock_for(id).await;
         let _guard = lock.lock().await;
         if cache_valid(&directory) {
+            self.mark_validated(id);
             return Ok(directory);
         }
-        if directory.exists() {
-            std::fs::remove_dir_all(&directory)?;
-        }
+        let cleanup = directory.clone();
+        tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&cleanup) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        })
+        .await
+        .map_err(|error| {
+            rtflow_core::error::Error::Media(format!("DASH VOD cleanup worker failed: {error}"))
+        })??;
         let temporary = self.config.cache_dir.join(format!(".tmp-{id}"));
         let target = directory.clone();
         let temporary_for_cleanup = temporary.clone();
@@ -208,6 +248,7 @@ impl DashVodManager {
         .map_err(|error| {
             rtflow_core::error::Error::Media(format!("DASH VOD worker failed: {error}"))
         })??;
+        self.mark_validated(id);
         Ok(directory)
     }
 

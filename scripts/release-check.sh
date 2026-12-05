@@ -37,6 +37,9 @@ cargo test --workspace --all-targets --no-fail-fast
 cargo test --workspace --all-features --no-fail-fast
 cargo test -p rtflow --no-default-features --lib
 cargo check -p rtflow --no-default-features --lib
+# Doctests are not part of `--all-targets`: a doc example that stops compiling
+# must fail the release, not just `cargo doc`.
+cargo test --workspace --doc
 
 # ---- Dependency policy ---------------------------------------------------
 # advisories carries reviewed, documented ignores (see deny.toml).

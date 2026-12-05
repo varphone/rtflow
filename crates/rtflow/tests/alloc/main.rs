@@ -345,3 +345,37 @@ fn depacketizer_allocations_are_bounded_per_access_unit() {
         "depacketizing one access unit allocates {per_frame:.2} times"
     );
 }
+
+/// RTSP request parsing is per control message (a handful per session plus a
+/// keep-alive), not per frame: keep it from regressing but do not chase zero.
+#[test]
+fn rtsp_request_parse_allocations_are_bounded() {
+    let _serial = serialized();
+    const REQUEST: &[u8] = b"DESCRIBE rtsp://127.0.0.1:8554/live/cam RTSP/1.0\r\n\
+CSeq: 2\r\n\
+User-Agent: rtflow-test/0.1\r\n\
+Accept: application/sdp\r\n\
+Authorization: Digest username=\"u\", realm=\"rtflow\", nonce=\"abc\", uri=\"rtsp://127.0.0.1:8554/live/cam\", response=\"0123456789abcdef0123456789abcdef\"\r\n\
+\r\n";
+    let mut buffers = (0..20)
+        .map(|_| bytes::BytesMut::from(REQUEST))
+        .collect::<Vec<_>>();
+    let before = allocations();
+    let mut parsed = 0usize;
+    for buffer in &mut buffers {
+        let message = rtflow::rtsp::message::parse(buffer, 64 * 1024, 1024 * 1024)
+            .expect("parse")
+            .expect("complete message");
+        std::hint::black_box(&message);
+        parsed += 1;
+    }
+    let allocations = allocations() - before;
+    let per_request = allocations as f64 / parsed as f64;
+    eprintln!(
+        "rtsp request parse: {allocations} allocations / {parsed} requests = {per_request:.2}/request"
+    );
+    assert!(
+        per_request <= 40.0,
+        "RTSP request parsing allocates {per_request:.2} per request"
+    );
+}

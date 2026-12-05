@@ -50,6 +50,13 @@ pub struct HlsVodManager {
     /// including every segment fetch. The value only changes while a recording
     /// is still growing, so a short TTL keeps it fresh.
     fingerprints: std::sync::Mutex<HashMap<String, (std::time::Instant, Option<String>)>>,
+    /// Ids whose cache directory was verified (or generated) recently.
+    ///
+    /// The verification itself stats `index.m3u8` and reads `.fingerprint`
+    /// per request; with a playlist plus N segment fetches that is 2 syscalls
+    /// per segment. Entries live for the same TTL as the fingerprint and are
+    /// dropped whenever the catalog changes.
+    validated: std::sync::Mutex<HashMap<String, std::time::Instant>>,
 }
 
 impl HlsVodManager {
@@ -64,6 +71,7 @@ impl HlsVodManager {
             config,
             locks: Mutex::new(HashMap::new()),
             fingerprints: std::sync::Mutex::new(HashMap::new()),
+            validated: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -78,6 +86,10 @@ impl HlsVodManager {
         {
             return Ok(false);
         }
+        self.validated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
         let directory = self.config.cache_dir.join(id);
         if directory.is_dir() {
             std::fs::remove_dir_all(directory)?;
@@ -110,6 +122,10 @@ impl HlsVodManager {
     /// recordings finish while the server is running.
     pub fn upsert_entry(&self, entry: HlsVodEntry) {
         self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&entry.id);
+        self.validated
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&entry.id);
@@ -156,6 +172,10 @@ impl HlsVodManager {
 
     pub fn remove_entry(&self, id: &str) -> bool {
         self.fingerprints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
+        self.validated
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
@@ -206,6 +226,22 @@ impl HlsVodManager {
         value
     }
 
+    /// True when this id's cache directory was verified within the TTL.
+    fn is_validated(&self, id: &str) -> bool {
+        self.validated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|at| at.elapsed() < FINGERPRINT_TTL)
+    }
+
+    fn mark_validated(&self, id: &str) {
+        self.validated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), std::time::Instant::now());
+    }
+
     async fn ensure(&self, id: &str) -> rtflow_core::error::Result<PathBuf> {
         let entry = self
             .entry(id)
@@ -219,6 +255,9 @@ impl HlsVodManager {
             ));
         }
         let directory = self.config.cache_dir.join(id);
+        if self.is_validated(id) {
+            return Ok(directory);
+        }
         let fingerprint = self.cached_fingerprint(id, entry.source.clone()).await;
         let cache_valid = |directory: &Path| {
             if !directory.join("index.m3u8").is_file() {
@@ -231,16 +270,25 @@ impl HlsVodManager {
             }
         };
         if cache_valid(&directory) {
+            self.mark_validated(id);
             return Ok(directory);
         }
         let lock = self.lock_for(id).await;
         let _guard = lock.lock().await;
         if cache_valid(&directory) {
+            self.mark_validated(id);
             return Ok(directory);
         }
-        if directory.exists() {
-            std::fs::remove_dir_all(&directory)?;
-        }
+        let cleanup = directory.clone();
+        tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&cleanup) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        })
+        .await
+        .map_err(|error| {
+            rtflow_core::error::Error::Media(format!("VOD cleanup worker failed: {error}"))
+        })??;
         let temporary = self.config.cache_dir.join(format!(".tmp-{id}"));
         let source = entry.source.clone();
         let config = self.config.clone();
@@ -269,6 +317,7 @@ impl HlsVodManager {
         .map_err(|error| {
             rtflow_core::error::Error::Media(format!("VOD worker failed: {error}"))
         })??;
+        self.mark_validated(id);
         Ok(directory)
     }
 

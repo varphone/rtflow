@@ -22,7 +22,7 @@
 //!         create_dash_handlers(DashConfig::default(), mount);
 //!     let _ = (mpd_handler, segment_handler, init_handler);
 //!     let _ = MountConfig::Local {
-//!         description: mount.description(),
+//!         description: (*mount.description()).clone(),
 //!     };
 //! }
 //! ```
