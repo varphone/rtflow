@@ -282,6 +282,7 @@ pub(super) async fn connect_interleaved(
         let mut dropped = 0u64;
         let mut keyframe_rx = reader_keyframe_tx.subscribe();
         let mut nacks: HashMap<u8, super::NackTracker> = HashMap::new();
+        let mut fir_sequence = 0u8;
         let mut adopted_ssrc: std::collections::HashSet<u8> = std::collections::HashSet::new();
         let started = std::time::Instant::now();
         // Media SSRC per RTP channel, learned from the first packet; PLI needs it.
@@ -353,8 +354,12 @@ pub(super) async fn connect_interleaved(
                             .get(&rtp_channel)
                             .map(|entry| entry.4)
                             .unwrap_or(0);
-                        tracing::debug!(track = track_id, ssrc, "client: RTCP PLI (interleaved)");
-                        if let Ok(bytes) = RtcpPacket::pli(local_ssrc, ssrc).try_encode() {
+                        tracing::debug!(track = track_id, ssrc, "client: RTCP keyframe request (interleaved)");
+                        for bytes in super::encode_keyframe_request(
+                            local_ssrc,
+                            ssrc,
+                            &mut fir_sequence,
+                        ) {
                             #[cfg(feature = "srtp")]
                             let bytes = match interleaved_crypto.get_mut(&rtp_channel) {
                                 Some((_, srtcp)) => match srtcp.protect(&bytes) {

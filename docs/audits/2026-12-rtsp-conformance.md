@@ -64,6 +64,12 @@
 | 客户端 NACK | 已修：`NackTracker` 定时驱动（缺口后 15ms 首发、30ms 重试、3 次上限、流重启不误报）+ `encode_nack`，接入 UDP（mux/非 mux）与 interleaved；端到端丢包用例验证 NACK 序列号与重传恢复 |
 | `Date`/`Server` 响应头 | 已修：`encode_response` 统一补 RFC 1123 `Date` 与 `Server: rtflow/<version>`（调用方已设置时不覆盖） |
 | SDP `rtcp-mux`/`source-filter`/`ssrc`/`setup` | 已修：`sdp::parse_with_extras` 解析这四类属性（`SdpExtras`，含 `rtcp_mux_for`/`ssrc_for` 辅助），畸形条目跳过而不拒绝整条流；客户端改用解析结果判断 `rtcp-mux`（不再文本嗅探），并用 `a=ssrc` 预锚定发送端 SSRC（首个包前即可拒绝杂包；SDP 与实际不符时 2 秒宽限后自适应并告警）。`Range: smpte` 仍未做（编辑场景） |
+## 3.2 实测记录：关键帧请求（2026-12）
+
+- 链路验证：WHEP 观众加入 → `mount.request_keyframe` → 代理转发 → 客户端发出 RTCP PLI（日志确认，`ssrc` 为相机实际媒体 SSRC）。
+- 本轮把客户端改为**同时发 PLI 与 FIR**（RFC 4585 / RFC 5104，FIR 序号递增）。
+- 被测设备（192.168.5.136，1080p H.264，GOP=1s）**不响应 PLI/FIR**：首关键帧仍为 1.2–1.5 s，约等于「建连 0.5 s + 一个 GOP 1 s」，与未加转发时一致。
+- 结论：转发逻辑正确且对支持按需 IDR 的编码器有效（本地 `rtflow-source` 已消费该请求），但本设备无法体现收益；要进一步降低首帧只能缩短相机 GOP 或换支持 FIR 的设备。
 ## 4. 建议优先级
 
 | 项 | 收益 | 工作量 |

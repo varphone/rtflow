@@ -818,7 +818,3 @@
 - `scripts/{check-layering.py,check-tree.py,check-docs-paths.sh}` 布局护栏与
   CI `layout` job；CI 增加 cargo-hack 全 feature 矩阵、cargo-deny、
   cargo-semver-checks、release workflow 与 dependabot。
-- `LICENSE-MIT`、`LICENSE-APACHE`（此前只有 SPDX 声明）、CHANGELOG、
-  CONTRIBUTING、SECURITY、`deny.toml`。
-
-### Fixed

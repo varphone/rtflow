@@ -364,6 +364,7 @@ pub(super) async fn connect_udp(
         let mut keyframe_rx = keyframe_tx.subscribe();
         let mut rtcp_keyframe_rx = keyframe_tx.subscribe();
         let (nack_tx, mut nack_rx) = mpsc::channel::<Vec<u16>>(8);
+        let mut rtcp_fir_sequence = 0u8;
         let ssrc_hint = expected_ssrc.get(&track_id).copied();
         let media_ssrc = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let rtcp_media_ssrc = media_ssrc.clone();
@@ -377,6 +378,7 @@ pub(super) async fn connect_udp(
             // period (quirky encoders) instead of never playing.
             let mut expected_ssrc: Option<u32> = ssrc_hint;
             let mut adopted = expected_ssrc.is_none();
+            let mut fir_sequence = 0u8;
             let started = std::time::Instant::now();
             let mut nack = super::NackTracker::default();
             let mut depacketizer = Depacketizer::new(track.codec, track.id, track.clock_rate);
@@ -429,18 +431,22 @@ pub(super) async fn connect_udp(
                         if mux && matches!(request, Ok(track) if track == track_id) {
                             let ssrc = media_ssrc.load(std::sync::atomic::Ordering::Relaxed);
                             tracing::debug!(track = track_id, ssrc, "client: RTCP PLI (udp-mux)");
-                            if ssrc != 0
-                                && let Ok(bytes) = RtcpPacket::pli(local_ssrc, ssrc).try_encode()
-                            {
-                                #[cfg(feature = "srtp")]
-                                let bytes = match srtcp.as_mut() {
-                                    Some(context) => match context.protect(&bytes) {
-                                        Ok(bytes) => bytes,
-                                        Err(_) => continue,
-                                    },
-                                    None => bytes,
-                                };
-                                let _ = pair.rtp.send_to(&bytes, mux_rtcp_target).await;
+                            if ssrc != 0 {
+                                for bytes in super::encode_keyframe_request(
+                                    local_ssrc,
+                                    ssrc,
+                                    &mut fir_sequence,
+                                ) {
+                                    #[cfg(feature = "srtp")]
+                                    let bytes = match srtcp.as_mut() {
+                                        Some(context) => match context.protect(&bytes) {
+                                            Ok(bytes) => bytes,
+                                            Err(_) => continue,
+                                        },
+                                        None => bytes,
+                                    };
+                                    let _ = pair.rtp.send_to(&bytes, mux_rtcp_target).await;
+                                }
                             }
                         }
                         continue;
@@ -613,18 +619,22 @@ pub(super) async fn connect_udp(
                                 let ssrc = rtcp_media_ssrc
                                     .load(std::sync::atomic::Ordering::Relaxed);
                                 tracing::debug!(track = track_id, ssrc, "client: RTCP PLI (udp)");
-                                if ssrc != 0
-                                    && let Ok(bytes) = RtcpPacket::pli(local_ssrc, ssrc).try_encode()
-                                {
-                                    #[cfg(feature = "srtp")]
-                                    let bytes = match srtcp_rr.as_mut() {
-                                        Some(context) => match context.protect(&bytes) {
-                                            Ok(bytes) => bytes,
-                                            Err(_) => continue,
-                                        },
-                                        None => bytes,
-                                    };
-                                    let _ = rtcp_pair.rtcp.send_to(&bytes, rtcp_target).await;
+                                if ssrc != 0 {
+                                    for bytes in super::encode_keyframe_request(
+                                        local_ssrc,
+                                        ssrc,
+                                        &mut rtcp_fir_sequence,
+                                    ) {
+                                        #[cfg(feature = "srtp")]
+                                        let bytes = match srtcp_rr.as_mut() {
+                                            Some(context) => match context.protect(&bytes) {
+                                                Ok(bytes) => bytes,
+                                                Err(_) => continue,
+                                            },
+                                            None => bytes,
+                                        };
+                                        let _ = rtcp_pair.rtcp.send_to(&bytes, rtcp_target).await;
+                                    }
                                 }
                             }
                             continue;

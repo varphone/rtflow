@@ -248,6 +248,28 @@ impl NackTracker {
         self.missing.keys().copied().take(32).collect()
     }
 }
+/// Build the feedback packets a receiver sends when it needs a keyframe.
+///
+/// Both a PLI (RFC 4585) and a FIR (RFC 5104) are sent: many IP cameras honor
+/// only one of them, and the pair is harmless when both are understood.
+/// `fir_sequence` must increment for every FIR sent for the same media SSRC.
+pub(super) fn encode_keyframe_request(
+    local_ssrc: u32,
+    media_ssrc: u32,
+    fir_sequence: &mut u8,
+) -> Vec<bytes::Bytes> {
+    let mut packets = Vec::with_capacity(2);
+    if let Ok(bytes) = rtflow_rtcp::Packet::pli(local_ssrc, media_ssrc).try_encode() {
+        packets.push(bytes);
+    }
+    *fir_sequence = fir_sequence.wrapping_add(1);
+    if let Ok(bytes) =
+        rtflow_rtcp::Packet::fir(local_ssrc, media_ssrc, media_ssrc, *fir_sequence).try_encode()
+    {
+        packets.push(bytes);
+    }
+    packets
+}
 /// Encode one Generic NACK packet for the given sequences (sorted ascending).
 pub(super) fn encode_nack(
     local_ssrc: u32,
@@ -465,6 +487,32 @@ mod tests {
         tracker.on_packet(10, start);
         tracker.on_packet(4000, start);
         assert_eq!(tracker.next_deadline(), None);
+    }
+    #[test]
+    fn keyframe_request_carries_a_pli_and_an_incrementing_fir() {
+        let mut sequence = 0u8;
+        let packets = encode_keyframe_request(7, 9, &mut sequence);
+        assert_eq!(packets.len(), 2, "PLI and FIR are both sent");
+        for (index, bytes) in packets.iter().enumerate() {
+            let parsed = rtflow_rtcp::Packet::parse(bytes.clone()).expect("parse");
+            let packet = parsed.into_iter().next().expect("packet");
+            match packet {
+                rtflow_rtcp::Packet::PayloadFeedback {
+                    fmt,
+                    sender_ssrc,
+                    media_ssrc,
+                    ..
+                } => {
+                    assert_eq!(sender_ssrc, 7);
+                    assert_eq!(media_ssrc, 9);
+                    assert_eq!(fmt, if index == 0 { 1 } else { 4 });
+                }
+                other => panic!("unexpected packet: {other:?}"),
+            }
+        }
+        // The FIR sequence must advance for every request.
+        let _ = encode_keyframe_request(7, 9, &mut sequence);
+        assert_eq!(sequence, 2);
     }
     #[test]
     fn nack_encoder_groups_consecutive_sequences() {
