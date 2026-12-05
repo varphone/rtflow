@@ -5,12 +5,19 @@
 
 ## [Unreleased]
 
-### Changed (0.6.0, breaking)
+## [0.6.0] — 2026-12（描述 Arc 化、Metrics 填充、pipeline 去 relay、认证身份限流）
+
+### Changed (breaking)
 
 - `MountHandle::description()` 与 `Mount::description_snapshot()` 返回 `Arc<MediaDescription>`（原为按值克隆），`MountHandle::description` 字段同步改为 `Arc<MediaDescription>`，`Mount::description` 内部改为 `RwLock<Arc<MediaDescription>>`；控制面每请求/每分片不再深拷贝轨道描述。需要拥有值时用 `(*handle.description()).clone()`。
 - `MetricsRegistry` 的原子计数字段改为 `CachePadded<AtomicU64>` / `CachePadded<AtomicI64>`（cache line 填充，避免多 worker 写同一行）。`Deref` 让 `.load()` / `.fetch_add()` 调用点保持不变；显式类型标注或 `AtomicU64::new(..)` 构造需改为 `CachePadded::new(AtomicU64::new(..))`。
 - pipeline：去掉每条 link 的独立通道与中继任务，上游元素直接把帧投递到目标元素 ingress（每帧少一次任务唤醒与一次通道跳）。`PipelineBuilder::link` 的 `queue.capacity` 现在只**抬高**目标 ingress 容量（不会低于目标自身 input 容量），`overflow` 与 `block_timeout` 仍在上游投递时生效。
 - 认证限流从 per-IP 扩展到 per-IP + per-identity：`Guard::admit_verification(peer, identity: Option<&str>)`（用户名或密钥 id；默认 5 次/秒、突发 2×，`RTFLOW_AUTH_RATE_IDENTITY` 可调），挡住「大量来源轮换同一账号/密钥」；`AppAuth` 传用户名、`KeyStore::verify` 传密钥 id、管理台登录传配置的用户名。
+
+### Performance
+
+- HLS/DASH VOD 的 `ensure()` 增加内存级「已验证」标记（与指纹同 TTL，目录变更即失效）：播放列表 + N 个分片请求不再每个请求做 `is_file` + `.fingerprint` 读取；缓存重建时的 `remove_dir_all` 移到 `spawn_blocking`。
+- 分配预算用例新增 RTSP 请求解析（实测 12 次/请求），用于守住控制面解析的回归。
 
 ## [0.5.0] — 2026-12（运行时性能与实时性）
 
@@ -31,7 +38,6 @@
 - 认证：`$argon2id$…` 凭证的校验结果缓存 60 s（拒绝 10 s），并新增 per-IP 校验配额（默认 10 次/秒、突发 2×）。
 - `[profile.release.package.rtflow-{rtp,srtp,rtcp}] opt-level = 3`，其余保持 `s`（`rtflow-server` release 体积 +0.21%）。
 - `rtflow-admin` 的登录处理器拆分到 `api/login.rs`（`api/mod.rs` 894 → 846 行）。
-- HLS/DASH VOD 的 `ensure()` 增加内存级「已验证」标记（与指纹同 TTL，目录变更即失效）：播放列表 + N 个分片请求不再每个请求做 `is_file` + `.fingerprint` 读取；缓存重建时的 `remove_dir_all` 移到 `spawn_blocking`。
 
 ### Fixed
 
@@ -810,4 +816,3 @@
 - 架构修复：`RtspServer::bind_with` 共享 Gateway registry；server 统一走 `MountRegistry::register_with`，`MountOptions`（queue/cache/timeline/cancel）生效；rtcp-mux 使用配置的 UDP receive buffer。
 - 稳定性：RTSP 写超时、WS 写超时/帧上限、RTMP writer 退出唤醒、HTTP accept 退避、HLS ring 无 panic/样本上限、`InterleavedFrame::encode` 返回 Result、`SdpCrypto` Debug 脱敏。
 - 低延迟/内存：客户端媒体队列改为字节+条目双上限、满时丢最旧帧（覆盖重连会话）；SSRC/CNAME 按会话随机/唯一；静默失败（packetize/SRTP/录制/发布 keepalive）改为计数与日志；重复 SETUP 拒绝、PLAY 播放中允许重新 PLAY、组播轨计入上限、代理 SDP 去除上游 a=rtcp。
-- 性能：UDP 收包改为精确长度拷贝（避免 64 KiB 残留缓冲）、UDP SNDBUF 1 MiB、interleaved 按帧批量写、RTP 统计按帧汇总；RTMP 重组总预算 32 MiB、HLS 段样本硬上限。
