@@ -361,6 +361,7 @@ pub(super) async fn connect_udp(
         let local_ssrc = client_ssrc(id, track_id);
         let mut keyframe_rx = keyframe_tx.subscribe();
         let mut rtcp_keyframe_rx = keyframe_tx.subscribe();
+        let (nack_tx, mut nack_rx) = mpsc::channel::<Vec<u16>>(8);
         let media_ssrc = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let rtcp_media_ssrc = media_ssrc.clone();
         tasks.push(tokio::spawn(async move {
@@ -369,6 +370,7 @@ pub(super) async fn connect_udp(
             // packet and reject any later SSRC change (RFC 3550 conflict
             // handling — a restarted server reconnects instead of mixing).
             let mut expected_ssrc: Option<u32> = None;
+            let mut nack = super::NackTracker::default();
             let mut depacketizer = Depacketizer::new(track.codec, track.id, track.clock_rate);
             if let Some(sequence) = rtp_info.sequence {
                 jitter.prime(sequence);
@@ -497,6 +499,27 @@ pub(super) async fn connect_udp(
                             }
                             _ => {}
                         }
+                        let missing =
+                            nack.on_packet(packet.header.sequence, std::time::Instant::now());
+                        if !missing.is_empty() {
+                            if mux {
+                                if let Some(bytes) =
+                                    super::encode_nack(local_ssrc, packet.header.ssrc, &missing)
+                                {
+                                    #[cfg(feature = "srtp")]
+                                    let bytes = match srtcp.as_mut() {
+                                        Some(context) => match context.protect(&bytes) {
+                                            Ok(bytes) => bytes,
+                                            Err(_) => bytes,
+                                        },
+                                        None => bytes,
+                                    };
+                                    let _ = pair.rtp.send_to(&bytes, mux_rtcp_target).await;
+                                }
+                            } else {
+                                let _ = nack_tx.try_send(missing);
+                            }
+                        }
                         if let Err(error) = observe_quality(
                             &rtp_quality,
                             track_id,
@@ -531,6 +554,27 @@ pub(super) async fn connect_udp(
                 loop {
                     let received = tokio::select! {
                         _ = rtcp_cancel.cancelled() => return,
+                        missing = nack_rx.recv() => {
+                            if let Some(missing) = missing {
+                                let ssrc =
+                                    rtcp_media_ssrc.load(std::sync::atomic::Ordering::Relaxed);
+                                if ssrc != 0
+                                    && let Some(bytes) =
+                                        super::encode_nack(local_ssrc, ssrc, &missing)
+                                {
+                                    #[cfg(feature = "srtp")]
+                                    let bytes = match srtcp_rr.as_mut() {
+                                        Some(context) => match context.protect(&bytes) {
+                                            Ok(bytes) => bytes,
+                                            Err(_) => bytes,
+                                        },
+                                        None => bytes,
+                                    };
+                                    let _ = rtcp_pair.rtcp.send_to(&bytes, rtcp_target).await;
+                                }
+                            }
+                            continue;
+                        }
                         request = rtcp_keyframe_rx.recv() => {
                             if matches!(request, Ok(track) if track == track_id) {
                                 let ssrc = rtcp_media_ssrc

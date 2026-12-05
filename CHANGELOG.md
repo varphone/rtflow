@@ -7,6 +7,11 @@
 
 ### Added
 
+- RTSP 客户端：接收侧 RTCP NACK（RFC 4585）——检测序列缺口（100ms 间隔、每序列最多 3 次、流重启不误报），UDP（`rtcp-mux` 与非复用）与 interleaved 三条路径都发送；`NackTracker`/`encode_nack` 带单测。
+- RTSP 响应统一补 `Date`（RFC 1123）与 `Server: rtflow/<version>` 头（RFC 2326 §12.18；调用方已设置则不覆盖）。
+
+### Added
+
 - RTSP 客户端：`rtsp://user:password@host/...` 的 userinfo 现在会转成认证凭据（并剥离，避免请求 URI 泄露密码）；显式 `ClientOptions::credentials` 优先。
 - RTSP 服务端：非 `RTSP/1.0` 的请求行返回 **505 RTSP Version Not Supported**（此前会按解析错误断开）。
 
@@ -829,9 +834,3 @@
 
 - RTSP 客户端补齐 OPTIONS 能力发现、PLAY `Range/Scale/Speed`、PAUSE `Range`、
   `SET_PARAMETER`/`GET_PARAMETER`、interleaved 控制面 Digest 重试与
-  `ClientOptions::low_memory()` 预设；新增 32 路并发客户端测试。
-- RTSP 客户端发布：`RtspClient::publish` / `PublisherSession::push`（ANNOUNCE/SETUP/RECORD、UDP、多轨、保活、TEARDOWN）。
-- RTSP 客户端发布支持 TCP interleaved；输出队列增加字节上限
-  (`ClientOptions::max_output_bytes`，低内存预设 2 MiB)。
-- RTSP 客户端消费 PLAY `RTP-Info`：seq 预置 jitter buffer，rtptime 锚定非零 NPT 范围的 PTS；新增解析/单测。
-- RTSP 客户端支持 `Require`/`Proxy-Require`，并处理 server-initiated `REDIRECT`（回 200、上抛 `Error::Redirect` / `ClientEvent::Redirect`）。

@@ -130,6 +130,21 @@ async fn play_optional(
 }
 
 #[tokio::test]
+async fn responses_carry_date_and_server_headers() {
+    let server = server_with(&[Codec::H264]).await;
+    let base = format!("rtsp://{}/conf", server.local_addr());
+    let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+    let response = request(
+        &mut stream,
+        &format!("OPTIONS {base} RTSP/1.0\r\nCSeq: 1\r\n\r\n"),
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let date = response.headers.get("date").expect("Date header");
+    assert!(date.ends_with(" GMT"), "RFC 1123 date, got {date}");
+    assert!(response.headers.contains_key("server"), "Server header");
+}
+#[tokio::test]
 async fn unsupported_rtsp_version_gets_505() {
     let server = server_with(&[Codec::H264]).await;
     let base = format!("rtsp://{}/conf", server.local_addr());

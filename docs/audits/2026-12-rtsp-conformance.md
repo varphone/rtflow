@@ -61,8 +61,9 @@
 | Digest `stale=true` | 已修：`NonceStatus`（Valid/Expired/Invalid）+ `verify_digest_managed_status`，挑战按需附 `stale=true` |
 | **Digest nonce 校验缺失**（审核新增发现） | 已修：服务端 Digest 改用 `verify_digest_managed_status`，nonce TTL/签名/重放计数现在生效 |
 | 505 版本响应 | 已修：`message::peek_version` + 会话层对非 `RTSP/1.0` 首行回 505 |
-| 客户端 NACK | 未修（下一步）：`rtflow-rtcp` 已有 NACK 编解码，缺接收侧缺口检测与三条传输的发送路径 |
-| `Date`/`Server` 头、SDP `rtcp-mux` 解析/`source-filter`/`ssrc`、`smpte` Range | 未修（低优先，建议随 NACK 后批量处理） |
+| 客户端 NACK | 已修：`NackTracker`（100ms 间隔、3 次上限、流重启不误报）+ `encode_nack`，接入 UDP（mux/非 mux）与 interleaved；单测覆盖缺口/去重/重启 |
+| `Date`/`Server` 响应头 | 已修：`encode_response` 统一补 RFC 1123 `Date` 与 `Server: rtflow/<version>`（调用方已设置时不覆盖） |
+| SDP `rtcp-mux` 解析、`source-filter`/`ssrc`、`smpte` Range | 未做：`rtcp-mux` 的文档已改为与实现一致（`None` = 不请求 mux）；`source-filter`/`ssrc`/`smpte` 属编辑/SSM 场景，暂不实现 |
 ## 4. 建议优先级
 
 | 项 | 收益 | 工作量 |

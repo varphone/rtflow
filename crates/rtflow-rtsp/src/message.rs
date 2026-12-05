@@ -184,9 +184,58 @@ pub fn parse(input: &mut BytesMut, max_header: usize, max_body: usize) -> Result
         })))
     }
 }
+/// Current time as an RFC 1123 date (e.g. `Sun, 06 Nov 1994 08:49:37 GMT`).
+fn http_date() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    http_date_at(secs)
+}
+
+fn http_date_at(secs: u64) -> String {
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
+    let rem = secs % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    // 1970-01-01 was a Thursday.
+    const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let weekday = WEEKDAYS[usize::try_from(days.rem_euclid(7)).unwrap_or(0)];
+    let month = MONTHS[usize::try_from(month - 1).unwrap_or(0)];
+    format!(
+        "{weekday}, {day:02} {month} {year:04} {:02}:{:02}:{:02} GMT",
+        rem / 3_600,
+        (rem % 3_600) / 60,
+        rem % 60
+    )
+}
+
+/// Proleptic Gregorian date from days since 1970-01-01 (Howard Hinnant).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
 pub fn encode_response(r: &Response) -> Vec<u8> {
     let mut out = format!("RTSP/1.0 {} {}\r\n", r.status, r.reason);
-    for (k, v) in &r.headers {
+    // RFC 2326 §12.18: a server that knows the date SHOULD include it; the
+    // Server header identifies the implementation (informational, and never
+    // overriding a value the caller already set).
+    let mut headers = r.headers.clone();
+    headers.entry("date".into()).or_insert_with(http_date);
+    headers
+        .entry("server".into())
+        .or_insert_with(|| format!("rtflow/{}", env!("CARGO_PKG_VERSION")));
+    for (k, v) in &headers {
         out.push_str(k);
         out.push_str(": ");
         out.push_str(v);
@@ -203,6 +252,14 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn http_date_matches_rfc1123() {
+        assert_eq!(
+            super::http_date_at(1_796_472_000),
+            "Sat, 05 Dec 2026 12:00:00 GMT"
+        );
+    }
+
     #[test]
     fn enforces_header_and_body_limits() {
         let mut header = BytesMut::from(&b"OPTIONS rtsp://x/a RTSP/1.0\r\nLong: 123456789\r\n"[..]);

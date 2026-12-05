@@ -275,6 +275,7 @@ pub(super) async fn connect_interleaved(
         let mut scratch = [0u8; 4096];
         let mut dropped = 0u64;
         let mut keyframe_rx = reader_keyframe_tx.subscribe();
+        let mut nack = super::NackTracker::default();
         // Media SSRC per RTP channel, learned from the first packet; PLI needs it.
         let mut server_ssrc: HashMap<u8, u32> = HashMap::new();
         #[cfg(feature = "srtp")]
@@ -487,6 +488,39 @@ pub(super) async fn connect_interleaved(
                                         }
                                     };
                                     server_ssrc.insert(frame.channel, packet.header.ssrc);
+                                    let missing = nack.on_packet(
+                                        packet.header.sequence,
+                                        std::time::Instant::now(),
+                                    );
+                                    if !missing.is_empty()
+                                        && let Some(rtcp_channel) = rtcp_channels
+                                            .iter()
+                                            .find(|(_, rtp)| **rtp == frame.channel)
+                                            .map(|(rtcp, _)| *rtcp)
+                                        && let Some(bytes) = super::encode_nack(
+                                            *local_ssrc,
+                                            packet.header.ssrc,
+                                            &missing,
+                                        )
+                                    {
+                                        #[cfg(feature = "srtp")]
+                                        let bytes = match interleaved_crypto.get_mut(&frame.channel)
+                                        {
+                                            Some((_, srtcp)) => match srtcp.protect(&bytes) {
+                                                Ok(bytes) => bytes,
+                                                Err(_) => bytes,
+                                            },
+                                            None => bytes,
+                                        };
+                                        if let Ok(wire) = (InterleavedFrame {
+                                            channel: rtcp_channel,
+                                            payload: bytes,
+                                        })
+                                        .try_encode()
+                                        {
+                                            let _ = rtcp_writer.lock().await.write_all(&wire).await;
+                                        }
+                                    }
                                     if let Err(error) = observe_quality(
                                         &reader_quality,
                                         *track_id,
