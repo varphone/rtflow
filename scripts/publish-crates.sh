@@ -36,9 +36,12 @@ published() {
     curl -sf --max-time 15 "$api/$1/$version" >/dev/null 2>&1
 }
 
+# Publish in dependency order (Kahn): cargo publish fails when a crate its
+# dependency is not uploaded yet, so the loop below only needs retries for
+# transient errors (rate limits), not for ordering.
 mapfile -t crates < <(
     cargo metadata --no-deps --format-version 1 \
-        | python3 -c 'import json, sys; [print(p["name"]) for p in json.load(sys.stdin)["packages"] if p.get("publish") != []]'
+        | python3 "$repo_dir/scripts/publish-order.py"
 )
 echo "publish-crates: $version, ${#crates[@]} crates, registry $registry"
 
