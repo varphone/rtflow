@@ -38,7 +38,7 @@ pub struct SourceFilter {
     pub sources: Vec<IpAddr>,
 }
 
-/// One a=ssrc:<id> <name>[:<value>] attribute (RFC 5576).
+/// One `a=ssrc:<id> <name>[:<value>]` attribute (RFC 5576).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SsrcAttribute {
     pub ssrc: u32,
@@ -391,7 +391,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
     ))
 }
 
-/// Parse the remainder of an a=ssrc line: <id> <name>[:<value>].
+/// Parse the remainder of an `a=ssrc` line: `<id> <name>[:<value>]`.
 fn parse_ssrc(rest: &str) -> Option<SsrcAttribute> {
     let (ssrc, rest) = rest.split_once(char::is_whitespace)?;
     let ssrc = ssrc.trim().parse::<u32>().ok()?;
