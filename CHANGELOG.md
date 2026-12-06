@@ -5,49 +5,39 @@
 
 ## [Unreleased]
 
-### Added
-
-- SDP：新增 `rtflow_rtsp::sdp::parse_with_extras` 与 `SdpExtras`，解析此前被忽略的属性——`a=rtcp-mux`（RFC 5761）、`a=source-filter`（RFC 4570）、`a=ssrc`（RFC 5576）、`a=setup`（RFC 4145），并提供 `rtcp_mux_for`/`ssrc_for` 查询；畸形条目跳过，不影响整条流。客户端改用解析结果判断 `rtcp-mux`（原先扫描原始文本），并用 `a=ssrc` 预锚定发送端 SSRC：首包前即可丢弃杂包；若 SDP 广告的 SSRC 与实际不符，2 秒宽限后自适应并告警。UDP 与 interleaved 两条路径都生效。
+## [0.7.0] — 2026-12（RTSP/WebRTC 一致性、弱网恢复、SDP 扩展、Windows 发布）
 
 ### Added
 
-- RTSP 客户端：接收侧 RTCP NACK（RFC 4585）——缺口后 **15ms** 定时触发首次请求（早于 40ms jitter buffer 的播放截止）、30ms 重试、每序列最多 3 次、跳变 ≥128 视为流重启；UDP（`rtcp-mux` 与非复用）与 interleaved 三条路径都发送，SRTP 会话走 SRTCP 保护。端到端用例 `tests/client/nack_loss.rs`（脚本化上游丢包 → 断言 NACK 序列号 → 重传后恢复出帧）。
-- RTSP 响应统一补 `Date`（RFC 1123）与 `Server: rtflow/<version>` 头（RFC 2326 §12.18；调用方已设置则不覆盖）。
+- RTSP 客户端：接收侧 RTCP NACK（RFC 4585）——缺口后 15 ms 定时触发首次请求（早于 40 ms jitter buffer 的播放截止）、30 ms 重试、每序列最多 3 次、跳变 ≥128 视为流重启；UDP（`rtcp-mux` 与非复用）与 interleaved 三条路径都发送，SRTP 会话走 SRTCP 保护。端到端用例 `tests/client/nack_loss.rs`（脚本化上游丢包 → 断言 NACK 序列号 → 重传后恢复出帧）。
+- RTSP 关键帧请求：`PlaySession::request_keyframe(track_id)` / `keyframe_handle()`，同时发送 PLI（RFC 4585）与 FIR（RFC 5104，序号递增）；代理新增 `mount.keyframe_requests` → 上游请求（300 ms/轨节流），观众加入不再等一个完整 GOP。
+- RTSP `Range: clock=`（绝对时间）：`rtflow_rtsp::ClockRange`（ISO 8601 basic UTC，含反向区间校验），在 `ServerUptime`/`Unix`/`Absolute` 时间轴映射到 NPT，`Relative` 直播与 VOD 仍按 457 拒绝。
+- SDP：`parse_with_extras` 与 `SdpExtras`，解析 `a=rtcp-mux`（RFC 5761）、`a=source-filter`（RFC 4570）、`a=ssrc`（RFC 5576）、`a=setup`（RFC 4145）；畸形条目跳过而不拒绝整条流。客户端据此跟随 `rtcp-mux`，并用 `a=ssrc` 预锚定发送端 SSRC（首个媒体包前即可丢弃杂包；SDP 与实际不符时 2 秒宽限后自适应并告警）。
+- RTSP 响应统一补 `Date`（RFC 1123）与 `Server: rtflow/<version>`（RFC 2326 §12.18；调用方已设置则不覆盖）。
+- WHEP 客户端（roadmap M5.3）：`rtflow::client::whep::WhepClient`（feature `webrtc`），真实 ICE/DTLS/SRTP 收流并按 `AccessUnit` 出帧；`close()` 会 DELETE 会话 URL。`rtflow-rtsp-client` 新增 `webrtc` feature。
+- 一致性矩阵：`tests/rtsp/conformance.rs`（Range/Accept/Transport/Session/RTP-Info/505/Date）、`tests/protocols/webrtc_conformance.rs`（Location/ETag/trickle ICE/ICE restart/TURN Link/404）、`docs/architecture/webrtc-matrix.md`。
+- `[[proxy.mounts.upstreams]].jitter = { max_delay, max_packets, max_reorder_window }`：per-upstream jitter buffer 配置（默认沿用客户端 40 ms），零值被拒绝。
+- 发布：GitHub Release 附带 `rtflow-server` 的 Linux（x86_64-unknown-linux-gnu）与 Windows（x86_64-pc-windows-msvc）二进制及 sha256；CI 新增 Windows 构建与单测任务。
 
-### Added
+### Changed (breaking)
 
-- RTSP 客户端：`rtsp://user:password@host/...` 的 userinfo 现在会转成认证凭据（并剥离，避免请求 URI 泄露密码）；显式 `ClientOptions::credentials` 优先。
-- RTSP 服务端：非 `RTSP/1.0` 的请求行返回 **505 RTSP Version Not Supported**（此前会按解析错误断开）。
+- `AuthDecision::DigestChallenge` 新增 `stale: bool`（自定义 `Authenticator` 需填 `false` 或按 nonce 状态填写）；同时导出 `DigestStatus` 与 `NonceStatus`，供自定义实现回答 `401 stale=true`。
+- 服务端 Digest 认证改用托管校验：nonce 的 TTL/签名/重放计数现在生效（此前只比对摘要）；nonce 过期返回 `401 stale=true`。不发送 `qop`/`nc`/`cnonce` 的旧客户端会被拒绝（挑战一直宣告 `qop="auth"`）。
+- RTSP `Transport` 省略 `unicast`/`multicast` 时按 unicast 处理（此前返回 461）。
+- 非 `RTSP/1.0` 的请求行返回 **505 RTSP Version Not Supported**（此前按解析错误断开）。
+- `ClientOptions::rtcp_mux` 为 `None` 时现在真正跟随服务端 SDP 的 `a=rtcp-mux`（由 SDP 解析结果决定，不再扫描原始文本）。
 
 ### Fixed
 
-- RTSP Digest：服务端此前只做摘要比对、**不校验 nonce**（TTL/签名/重放计数未生效）；改用 `verify_digest_managed_status`，并在 nonce 过期时返回 `401 stale=true`，客户端可续期而不是当作凭据错误。
-- RTSP `Transport`：省略 `unicast`/`multicast` 时按 unicast 处理（此前直接 461）。
+- RTSP 客户端：`rtsp://user:password@host/...` 的 userinfo 转为认证凭据并剥离（请求 URI 不再泄露密码；显式 `ClientOptions::credentials` 优先）。
+- WHEP 播放任务通过 `mount.publisher()` 请求关键帧，而 proxy/VOD mount 的 `publisher()` 返回错误，导致这类挂载点的观众从不触发 IDR 请求；改用 `MountHandle::request_keyframe`。
+- RTSP `DESCRIBE`：客户端 `Accept` 不含 SDP 时返回 406（RFC 2326 §10.2）。
+- WebRTC 201/OPTIONS 的 `Link: rel="ice-server"` 携带 TURN `username`/`credential`/`credential-type`（RFC 9725 §4.3），WHIP 同样输出；WHIP `DELETE` 未知会话返回 404。
 
-### Added
+### Security
 
-- RTSP 客户端 `PlaySession::request_keyframe(track_id)` / `keyframe_handle()`：向拉流上游发送 RTCP PLI（UDP、rtcp-mux、interleaved 三条路径）；组播会话返回 false。
-- 代理关键帧转发：`mount.keyframe_requests` → 上游 PLI（300 ms/轨节流），观众加入时不再等一个完整 GOP。
-- `[[proxy.mounts.upstreams]].jitter = { max_delay = "20ms", max_packets = 128, max_reorder_window = 64 }`：per-upstream jitter buffer 配置（默认沿用客户端 40 ms），零值被拒绝。
-
-### Fixed
-
-- WHEP 播放任务此前通过 `mount.publisher()` 请求关键帧，而 proxy/VOD mount 的 `publisher()` 直接返回错误，导致这类挂载点的观众从不触发 IDR 请求；改用 `MountHandle::request_keyframe`。
-
-### Added
-
-- RTSP `Range: clock=`（绝对时间）解析：`rtflow_rtsp::ClockRange`（ISO 8601 basic UTC，含日期换算与反向区间校验）；在 `ServerUptime`/`Unix`/`Absolute` 时间轴上映射到 NPT，`Relative` 直播与 VOD 仍按 457 拒绝。
-- RTSP 一致性矩阵（`tests/rtsp/conformance.rs`）：Range 单位、`Accept`、Transport 参数、Session 超时、RTP-Info 完整性。
-- WebRTC 一致性矩阵（`tests/protocols/webrtc_conformance.rs`）：`Location`/`ETag`/`If-Match`、trickle ICE `sdpfrag`、重协商、ICE restart、TURN `Link`、未知会话 DELETE。
-- `docs/architecture/webrtc-matrix.md`：WHIP/WHEP 端点、编解码、媒体面与已知边界。
-- WHEP 客户端（roadmap M5.3）：`rtflow::client::whep::WhepClient`（feature `webrtc`），真实 ICE/DTLS/SRTP 收流并按 `AccessUnit` 出帧；`close()` 会 DELETE 会话 URL。`rtflow-rtsp-client` 新增 `webrtc` feature（reqwest + ring）。
-
-### Changed
-
-- RTSP `DESCRIBE` 校验 `Accept`：客户端只接受非 SDP 格式时返回 406（RFC 2326 §10.2）。
-- WebRTC 201/OPTIONS 的 `Link: rel="ice-server"` 现在携带 TURN `username`/`credential`/`credential-type`（RFC 9725 §4.3），WHIP 同样输出该头。
-- WHIP `DELETE` 未知会话返回 404（与 WHEP 一致），不再对不存在的会话报成功。
-
+- HTTP：按路径前缀覆盖请求体上限（`route_body_limits`），未认证请求在读完头后即以 413 拒绝，不再先把大包读进内存。
+- 鉴权与日志：Digest 托管校验统一；请求日志对敏感字段脱敏；补充安全响应头。
 ## [0.6.0] — 2026-12（描述 Arc 化、Metrics 填充、pipeline 去 relay、认证身份限流）
 
 ### Changed (breaking)
@@ -745,76 +735,3 @@
   启动唯一的 `?v=` 令牌，避免浏览器磁盘缓存复用旧 init。
 
 - HLS segmenter 在首个视频 IDR 前丢弃音频，segment 不再从音频 PTS
-  开始；60 fps 短分段起播不再等待/卡顿。示例 live 窗口增至 30 段，
-  hls.js 使用 3 个目标时长同步和 30 秒缓冲，给多标签页/后台节流留出
-  足够回看窗口。
-
-- HLS live 每 mount 严格单 segmenter 所有权；worker 退出只清自己的
-  ring，避免两个 sequence 计数器交叉写入产生 114/115/116/115。
-
-- HLS ring 保留 3× playlist 窗口（默认 30 段 playlist / 90 段历史），
-  多标签页或后台节流导致晚到的 segment 请求仍能命中，不再反复 404
-  重试同一序号。
-
-- 管理台 hls.js 升级到 1.6.15；Firefox 在 MSE 首帧到达前 play() 失败
-  时于 MANIFEST_PARSED/LEVEL_LOADED/BUFFER_APPENDED 重试，并 seek 到
-  首个 buffered 区间，避免长时间停在 0 秒。
-
-- 回退“发布后主动启动 segmenter”的实验：它会在长推流时只产出一个
-  segment 并让播放器缓冲停在首段。HLS live 改为首个 playlist 请求时
-  启动，确保分段持续增长。
-
-- segment sequence 跨 segmenter 重启保持单调；SegmentRing 拒绝
-  非递增序列，playlist 不会再回退。
-
-- HLS live playlist 使用相对 URI，并在首个 segment 就绪前最多等待
-  3 秒；harness/hls.js 不再因空 playlist 判为 fatal。
-
-- 管理台播放器在 Chromium/Edge 上优先使用 hls.js，而不是信任
-  `canPlayType("application/vnd.apple.mpegurl")` 的原生 HLS 分支；
-  Firefox 正常而 Edge 黑屏的问题由此修复。
-
-## [0.3.0] — 2026-11（布局与可靠性基线）
-
-### Changed
-
-- 模块布局：`src/` 目录与模块路径一一对应，移除全部 `#[path]`；`protocols/`
-  收纳协议适配器，`rtsp/` 成为真实模块，`pipeline/` 提升为顶层。
-- 依赖分层：模块依赖图无环（SCC=0），`scripts/check-layering.py` 强制；
-  低层不再反向依赖 `server`/`metrics`/`proxy`。
-- 公共路径规范化并保留弃用门面：`protocol`→`rtsp`、`proxy`→
-  `mount::{upstream,continuity}`、`protocol_trait`→`gateway::protocol`、
-  `media_pipeline`→`pipeline`+`rtp`、`server::{Mount*}`→`mount`。
-- `MetricsRegistry`/`Demuxer`/`VodSource`/SDP 值类型下沉到更底层模块，
-  旧路径经再导出保持可用。
-- feature 语义修正：`dash` 依赖 `hls`、`webrtc` 依赖 `http`、`hmac`
-  改为非可选依赖；19 个 feature 均可独立构建。
-- 大文件拆分：`mount`、`metrics`、`client`、`rtp::payload`、`hls::segmenter`、
-  `http_flv::mux`、`rtmp::session`、`server::{session,mod,tasks}`、`pipeline`、
-  `srt`、`rtsp::auth`、`file::{mpeg_ts,raw}`、`storage::recording` 均拆为子模块；
-  所有 `src/*.rs` 均 ≤600 行（最大 587），SETUP/PLAY/ANNOUNCE 已从连接循环抽取。
-- 测试与示例分组：`tests/<area>/main.rs`（8 个测试二进制）、
-  `examples/{server,client,protocols,gateway,embedded}/` + 显式 `[[example]]`；
-  共享线束迁移到不发布的 `support/rtflow-testkit`。
-- 文档重组为 `docs/{architecture,guides,audits,roadmap,archive}`，新增 ADR
-  0001–0004 与 0.2→0.3 迁移指南；`tools/` 合并进 `scripts/`。
-
-### Added
-
-- RTSP：`rtcp-mux`（UDP 单端口/TCP 单 channel）、SDP 多 PT/`a=framerate`/
-  IPv6 `c=`、绝对 `Content-Base`、`Proxy-Require` 551、随机 128-bit 会话 ID、
-  `SET_PARAMETER`、PLAY `Scale/Speed` 551、客户端 3xx REDIRECT 跟随。
-- 码流：VP8/VP9 SDP 往返、MP3（MPA）与 G.726 16/24/32/40 的 RTP/SDP 支持。
-- RTSP 组播（`multicast`）与 SRTP（`srtp`，RTP/SAVP + a=crypto，UDP/TCP/
-  组播）；两者不再属于默认 `full`，需显式启用。
-- Transport `destination`/`source`/`mode` 解析与回显；SDP `a=sendonly/recvonly`、
-  `a=ptime`、`a=rtcp:`、`b=AS`；AV1/JPEG/H.263/MPEG-4 Part 2 RTP/SDP。
-- `test-source` feature 与 `rtflow::source::SyntheticSource`（库内实时测试源，
-  覆盖全部 codec）。
-- `ServerConfig::{udp_recv_buffer, embedded}` 与
-  `StartupCacheConfig.max_bytes_total`（嵌入式 256 KiB UDP 缓冲、512 KiB
-  启动缓存预设）；`RtpPacket::encode_into` 复用发送缓冲。
-- `rtflow::prelude`。
-- `scripts/{check-layering.py,check-tree.py,check-docs-paths.sh}` 布局护栏与
-  CI `layout` job；CI 增加 cargo-hack 全 feature 矩阵、cargo-deny、
-  cargo-semver-checks、release workflow 与 dependabot。

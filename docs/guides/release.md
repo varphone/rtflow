@@ -1,6 +1,6 @@
 # 发布流程（crates.io + GitHub Release）
 
-面向 0.6.0 起的 workspace 发布。所有命令在仓库根目录执行，发布前必须全绿。
+面向 0.7.0 起的 workspace 发布。所有命令在仓库根目录执行，发布前必须全绿。
 
 ## 0. 前置条件
 
@@ -8,7 +8,8 @@
 - 本机具备 `ffmpeg`（含 libaom/libdav1d）与 GStreamer 开发包，供
   `cargo package` 与互操作测试使用：`libgstreamer1.0-dev`、
   `libgstreamer-plugins-base1.0-dev`、`pkg-config`。
-- `CRATES_IO_TOKEN` 已在 GitHub Secrets 中配置（仅发布 job 使用）。
+- `CRATES_IO_TOKEN` 已在 GitHub Secrets 中配置（仅发布 job 使用）。缺 token 时
+  publish job 会显式失败，但 GitHub Release 的二进制仍会照常构建上传。
 - 磁盘余量 ≥ 20 GB（`cargo package --workspace` 会构建 30 个 crate）。
 
 ## 1. 冻结与版本
@@ -60,13 +61,20 @@ cargo publish --workspace --dry-run --allow-dirty  # 拓扑顺序 + registry 校
 ## 4. 打 tag 与发布
 
 ```bash
-git tag -a v0.6.0 -m "rtflow 0.6.0"
-git push origin v0.6.0
+git tag -a v0.7.0 -m "rtflow 0.7.0"
+git push origin v0.7.0
 ```
 
 `.github/workflows/release.yml` 在 `v*` tag 上执行：
-`release-check.sh` → `cargo publish --workspace --dry-run` → 正式
-`cargo publish --workspace`（cargo 按依赖拓扑排序，先 core、后门面）。
+
+1. `verify`：`release-check.sh`（fmt/clippy/tests/doc/layout/deny/package）；
+2. `publish`：`cargo publish --workspace --dry-run` → 正式
+   `cargo publish --workspace`（cargo 按依赖拓扑排序，先 core、后门面）；
+   未配置 `CRATES_IO_TOKEN` 时该 job 显式失败；
+3. `release-notes` + `binaries`：创建 GitHub Release，并上传
+   `rtflow-server-<tag>-x86_64-unknown-linux-gnu.tar.gz` 与
+   `rtflow-server-<tag>-x86_64-pc-windows-msvc.zip`（含 sha256）。
+   这两个 job 只依赖 `verify`，因此 crates.io 发布失败时二进制仍可下载。
 
 首次发布注意：
 
@@ -78,16 +86,16 @@ git push origin v0.6.0
 
 ## 5. 发布后验证
 
-1. docs.rs：`https://docs.rs/rtflow/0.6.0` 及子 crate 构建状态。
-2. 全新目录验证：`cargo new demo && cd demo && cargo add rtflow@0.6.0`，
+1. docs.rs：`https://docs.rs/rtflow/0.7.0` 及子 crate 构建状态。
+2. 全新目录验证：`cargo new demo && cd demo && cargo add rtflow@0.7.0`，
    跑一个最小示例。
-3. 二进制：从 GitHub Release 下载 `rtflow-server`，执行 `--init-config` 与
-   `--version`。
+3. 二进制：从 GitHub Release 下载对应平台的 `rtflow-server`（Linux tar.gz / Windows zip），
+   执行 `--init-config` 与 `--version`。
 4. 监控 24 小时：crash/issue、下载量、RustSec 新告警。
 
 ## 6. 回滚
 
-- 有安全/崩溃问题：`cargo yank --version 0.6.0 <crate>`（保留可下载性但阻止新
+- 有安全/崩溃问题：`cargo yank --version 0.7.0 <crate>`（保留可下载性但阻止新
   解析），随后发布 0.4.1 修复。
 - 不要删除 tag；在 CHANGELOG 中记录撤回原因。
 
@@ -97,4 +105,4 @@ git push origin v0.6.0
 |---|---|---|
 | `rtflow-gst` docs.rs | 预期失败 | 依赖系统 GStreamer；后续可把 gstreamer 依赖改为可选 |
 | advisories | 书面接受 | chrono/humantime/rustls-pemfile 为最新版且 unmaintained，见 `deny.toml` |
-| semver-checks | advisory | 首个 0.6.0 发布后，CI 的 semver job 应以 0.6.0 为基线改为阻断 |
+| semver-checks | advisory | 首个 0.7.0 发布后，CI 的 semver job 应以 0.7.0 为基线改为阻断 |

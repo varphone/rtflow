@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  # Gates run once; `publish` and the GitHub Release both depend on them, so a
+  # broken tree can neither be published nor shipped as binaries.
+  verify:
     runs-on: ubuntu-latest
-    env:
-      CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -37,6 +37,21 @@ jobs:
       - uses: taiki-e/install-action@cargo-deny
       - name: Verify gates
         run: ./scripts/release-check.sh
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install GStreamer development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - name: Publish dry-run (workspace, topological order)
         run: cargo publish --workspace --dry-run --allow-dirty --registry crates-io
       - name: Publish
@@ -51,11 +66,12 @@ jobs:
           fi
           cargo publish --workspace --allow-dirty --registry crates-io
 
-  # The crates.io publish gates the release: binaries are only attached to a
-  # tag whose crates were accepted.
+  # The GitHub Release does not wait for crates.io: the archives are useful on
+  # their own, and the publish job above still fails loudly when the token is
+  # missing. Both jobs depend on the gates, never on each other.
   release-notes:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: publish
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,7 +119,6 @@ jobs:
           bin: rtflow-server
           package: rtflow-server
           target: ${{ matrix.target }}
-          locked: true
           archive: rtflow-server-$tag-$target
           include: README.md,LICENSE-MIT,LICENSE-APACHE
           checksum: sha256
