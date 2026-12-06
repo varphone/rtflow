@@ -69,9 +69,19 @@ git push origin v0.7.0
 `.github/workflows/release.yml` 在 `v*` tag 上执行：
 
 1. `verify`：`release-check.sh`（fmt/clippy/tests/doc/layout/deny/package）；
-2. `publish`：`cargo publish --workspace --dry-run` → 正式
-   `cargo publish --workspace`（cargo 按依赖拓扑排序，先 core、后门面）；
+2. `publish`：`cargo publish --workspace --dry-run` → `./scripts/publish-crates.sh`；
    未配置 `CARGO_REGISTRY_TOKEN` 时该 job 显式失败；
+
+### crates.io 新 crate 限流
+
+首次发布时 30 个 crate 都是「新 crate」，crates.io 会限速（429 `You have
+published too many new crates`）。`scripts/publish-crates.sh` 因此按 60 s 间隔
+逐个上传、遇到 429 退避 120 s、跳过已发布版本，可重复执行；中断后用
+`workflow_dispatch` 手动触发 `Publish` workflow 续传，不必重跑门禁：
+
+```bash
+gh workflow run publish.yml -f version=0.7.0
+```
 3. `release-notes` + `binaries`：创建 GitHub Release，并上传
    `rtflow-server-<tag>-x86_64-unknown-linux-gnu.tar.gz` 与
    `rtflow-server-<tag>-x86_64-pc-windows-msvc.zip`（含 sha256）。
