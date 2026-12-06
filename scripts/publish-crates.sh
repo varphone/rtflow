@@ -49,7 +49,10 @@ for round in $(seq 1 "$max_rounds"); do
             continue
         fi
         log=$(mktemp)
-        if cargo publish -p "$crate" --allow-dirty --registry "$registry" 2>&1 | tee "$log"; then
+        # --no-verify: release-check.sh already ran `cargo package --workspace`
+        # (which builds every package); re-verifying here recompiles the graph
+        # once per crate and dominates the runtime.
+        if cargo publish -p "$crate" --no-verify --allow-dirty --registry "$registry" 2>&1 | tee "$log"; then
             echo "publish-crates: published $crate $version"
             rm -f "$log"
             sleep "$interval"
