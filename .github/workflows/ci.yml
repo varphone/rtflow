@@ -58,6 +58,25 @@ jobs:
       - name: Documentation paths
         run: ./scripts/check-docs-paths.sh
 
+  # Windows is expected to be portable: the Linux `sendmmsg` path has a
+  # portable fallback and every Unix-only code path is `cfg`-gated. The
+  # GStreamer crate needs its development files, which the Windows runner does
+  # not ship, so it is excluded here (it is covered by the Linux jobs).
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Workspace check
+        run: cargo check --workspace --exclude rtflow-gst --all-targets
+      - name: Unit tests
+        run: cargo test --workspace --exclude rtflow-gst --lib --no-fail-fast
+      - name: Release build
+        run: cargo build --release -p rtflow-server
+      - name: Smoke test the binary
+        run: ./target/release/rtflow-server.exe --version
+
   quality:
     runs-on: ubuntu-latest
     steps:

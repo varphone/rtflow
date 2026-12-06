@@ -50,3 +50,61 @@ jobs:
             exit 1
           fi
           cargo publish --workspace --allow-dirty --registry crates-io
+
+  # The crates.io publish gates the release: binaries are only attached to a
+  # tag whose crates were accepted.
+  release-notes:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+
+  # Release binaries. The workspace excludes rtflow-gst: it needs the
+  # GStreamer development files, which are not part of the release binary.
+  binaries:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release-notes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Upload the rtflow-server archive
+        uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          bin: rtflow-server
+          package: rtflow-server
+          target: ${{ matrix.target }}
+          locked: true
+          archive: rtflow-server-$tag-$target
+          include: README.md,LICENSE-MIT,LICENSE-APACHE
+          checksum: sha256
+          token: ${{ secrets.GITHUB_TOKEN }}
