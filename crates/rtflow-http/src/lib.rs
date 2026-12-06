@@ -6,7 +6,7 @@ mod router;
 
 pub use request::{HttpRequest, Method};
 #[doc(hidden)]
-pub use request::{ParseError, parse_request};
+pub use request::{ParseError, parse_request, parse_request_with_limits, resolve_body_limit};
 pub use response::ResponseWriter;
 pub use router::ConnWriter;
 pub use router::{Handler, Router};
@@ -38,6 +38,11 @@ pub struct HttpConfig {
     pub shutdown_timeout: Duration,
     pub max_header_bytes: usize,
     pub max_body_bytes: usize,
+    /// 按路径前缀覆盖 `max_body_bytes`（第一个匹配生效，未匹配用全局值）。
+    ///
+    /// 固件/配置导入这类本来就要上传大包的接口才需要大额度；其余接口保持
+    /// 小额度，未认证的请求在读完头之后就被挡掉，不会先把整个包读进内存。
+    pub route_body_limits: Vec<(String, usize)>,
     /// Per-write deadline for response bodies. A peer that stops reading
     /// (slow/frozen client) is disconnected after this, instead of
     /// pinning a connection slot forever (R22).
@@ -65,6 +70,7 @@ impl HttpConfig {
             shutdown_timeout: Duration::from_secs(5),
             max_header_bytes: 8 * 1024,
             max_body_bytes: 256 * 1024,
+            route_body_limits: Vec::new(),
             response_timeout: Duration::from_secs(60),
             security: SecurityConfig::default(),
             metrics: None,
@@ -96,6 +102,13 @@ impl HttpConfig {
         }
         if self.max_header_bytes == 0 || self.max_body_bytes == 0 {
             return Err(Error::Limit("HTTP message size"));
+        }
+        if self
+            .route_body_limits
+            .iter()
+            .any(|(prefix, limit)| prefix.is_empty() || *limit == 0)
+        {
+            return Err(Error::Limit("HTTP route body limit"));
         }
         Ok(())
     }
@@ -232,6 +245,7 @@ impl HttpServer {
         let shutdown_timeout = self.config.shutdown_timeout;
         let max_header_bytes = self.config.max_header_bytes;
         let max_body_bytes = self.config.max_body_bytes;
+        let route_body_limits = Arc::new(self.config.route_body_limits.clone());
         let response_timeout = self.config.response_timeout;
         #[cfg(feature = "tls")]
         let tls = self.config.tls.clone();
@@ -301,6 +315,7 @@ impl HttpServer {
                         let router = router.clone();
                         let security = security.clone();
                         let metrics = metrics.clone();
+                        let route_body_limits = route_body_limits.clone();
                         #[cfg(feature = "tls")]
                         let tls = tls.clone();
                         tasks.spawn(async move {
@@ -336,6 +351,7 @@ impl HttpServer {
                                                     body_timeout,
                                                     max_header_bytes,
                                                     max_body_bytes,
+                                                    &route_body_limits,
                                                     response_timeout,
                                                 )
                                                 .await
@@ -356,6 +372,7 @@ impl HttpServer {
                                             body_timeout,
                                             max_header_bytes,
                                             max_body_bytes,
+                                            &route_body_limits,
                                             response_timeout,
                                         )
                                         .await
@@ -373,9 +390,10 @@ impl HttpServer {
                                         read_timeout,
                                         header_timeout,
                                         body_timeout,
-                                        max_header_bytes,
-                                        max_body_bytes,
-                                        response_timeout,
+                                    max_header_bytes,
+                                    max_body_bytes,
+                                    &route_body_limits,
+                                    response_timeout,
                                     )
                                     .await
                                 }
@@ -432,6 +450,7 @@ async fn handle_connection<R>(
     body_timeout: Duration,
     max_header_bytes: usize,
     max_body_bytes: usize,
+    route_body_limits: &[(String, usize)],
     response_timeout: Duration,
 ) -> Result<()>
 where
@@ -485,7 +504,12 @@ where
         buf.extend_from_slice(&temp[..n]);
 
         // Try to parse request
-        let req = match request::parse_request(&buf, max_header_bytes, max_body_bytes) {
+        let req = match request::parse_request_with_limits(
+            &buf,
+            max_header_bytes,
+            max_body_bytes,
+            route_body_limits,
+        ) {
             Ok(Some((req, consumed))) => {
                 buf.drain(..consumed);
                 request_started = None;
@@ -501,7 +525,13 @@ where
             }
             Err(request::ParseError::Incomplete) => continue,
             Err(request::ParseError::TooLarge) => {
-                return Err(Error::Limit("request headers too large"));
+                // 用 413 明确告诉客户端是「包太大」，而不是让它以为连接坏了。
+                if let Some(writer) = writer.as_mut() {
+                    let _ = writer
+                        .write_body(413, "text/plain", b"Payload Too Large")
+                        .await;
+                }
+                return Err(Error::Limit("request too large"));
             }
             Err(request::ParseError::Invalid) => {
                 // Reply 400 instead of dropping the connection so the

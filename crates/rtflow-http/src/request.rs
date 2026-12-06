@@ -64,6 +64,31 @@ pub fn parse_request(
     max_header_bytes: usize,
     max_body_bytes: usize,
 ) -> Result<Option<(HttpRequest, usize)>, ParseError> {
+    parse_request_with_limits(buf, max_header_bytes, max_body_bytes, &[])
+}
+
+/// 按路径取请求体上限：第一个前缀匹配的限额生效，没匹配上就用全局上限。
+///
+/// 固件上传这类大包走单独额度，其余接口保持小额度 —— 未认证的请求
+/// 在读完头之后就被 413 挡掉，不会先把几十 MB 读进内存。
+pub fn resolve_body_limit(
+    path: &str,
+    global: usize,
+    route_body_limits: &[(String, usize)],
+) -> usize {
+    route_body_limits
+        .iter()
+        .find(|(prefix, _)| path.starts_with(prefix.as_str()))
+        .map(|(_, limit)| *limit)
+        .unwrap_or(global)
+}
+
+pub fn parse_request_with_limits(
+    buf: &[u8],
+    max_header_bytes: usize,
+    max_body_bytes: usize,
+    route_body_limits: &[(String, usize)],
+) -> Result<Option<(HttpRequest, usize)>, ParseError> {
     // Find end of headers
     let header_end = find_header_end(buf).ok_or({
         if buf.len() > max_header_bytes {
@@ -123,7 +148,8 @@ pub fn parse_request(
         return Err(ParseError::Invalid);
     }
     let content_length = content_lengths.first().copied().unwrap_or(0);
-    if content_length > max_body_bytes {
+    let body_limit = resolve_body_limit(&path, max_body_bytes, route_body_limits);
+    if content_length > body_limit {
         return Err(ParseError::TooLarge);
     }
     if headers.iter().any(|(key, value)| {
@@ -250,5 +276,58 @@ mod tests {
     #[test]
     fn parser_enforces_body_limit() {
         assert!(parse(b"POST / HTTP/1.1\r\nContent-Length: 257\r\n\r\n").is_err());
+    }
+
+    #[test]
+    fn route_limit_raises_only_the_matching_prefix() {
+        let limits = vec![("/api/firmware".to_string(), 4096usize)];
+        let parse_with = |wire: &[u8]| parse_request_with_limits(wire, 8 * 1024, 256, &limits);
+        // 未匹配前缀：仍按全局 256 字节拒绝
+        assert!(matches!(
+            parse_with(b"POST /api/config HTTP/1.1\r\nContent-Length: 257\r\n\r\n"),
+            Err(ParseError::TooLarge)
+        ));
+        // 匹配前缀：按 4096 字节放行（正文没到齐 → Incomplete，不再 TooLarge）
+        assert!(matches!(
+            parse_with(b"POST /api/firmware HTTP/1.1\r\nContent-Length: 2048\r\n\r\n"),
+            Err(ParseError::Incomplete)
+        ));
+        // 超过该路径上限仍然拒绝
+        assert!(matches!(
+            parse_with(b"POST /api/firmware HTTP/1.1\r\nContent-Length: 4097\r\n\r\n"),
+            Err(ParseError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn route_limit_uses_first_match_and_wins_over_global() {
+        assert_eq!(
+            resolve_body_limit("/api/firmware", 64, &[("/api/firmware".into(), 1024)]),
+            1024
+        );
+        assert_eq!(
+            resolve_body_limit(
+                "/api/firmware/x",
+                64,
+                &[("/api/firmware".into(), 1024), ("/api".into(), 32)]
+            ),
+            1024,
+            "前缀按声明顺序取第一个匹配"
+        );
+        assert_eq!(resolve_body_limit("/api/status", 64, &[]), 64);
+    }
+
+    #[test]
+    fn route_limit_applies_after_query_string_split() {
+        let limits = vec![("/api/firmware".to_string(), 1024usize)];
+        assert!(matches!(
+            parse_request_with_limits(
+                b"POST /api/firmware?action=apply HTTP/1.1\r\nContent-Length: 512\r\n\r\n",
+                8 * 1024,
+                64,
+                &limits
+            ),
+            Err(ParseError::Incomplete)
+        ));
     }
 }

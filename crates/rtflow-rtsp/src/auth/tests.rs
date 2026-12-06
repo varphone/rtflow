@@ -108,3 +108,127 @@ fn credentials_debug_redacts_password() {
     assert!(rendered.contains("[REDACTED]"));
     assert!(!rendered.contains("password: \"p\""));
 }
+
+fn ha1(credentials: &Credentials, realm: &str) -> String {
+    md5_hex(&format!(
+        "{}:{realm}:{}",
+        credentials.username, credentials.password
+    ))
+}
+
+/// 生成一个 qop=auth 的 Authorization 头（凭据侧只用 HA1，模拟设备账号表）。
+fn header_with_ha1(
+    ha1: &str,
+    realm: &str,
+    nonce: &str,
+    uri: &str,
+    method: &str,
+    nc: u32,
+) -> String {
+    let qop = "auth";
+    let cnonce = "c0ffee";
+    let nc = format!("{nc:08x}");
+    let ha2 = md5_hex(&format!("{method}:{uri}"));
+    let response = md5_hex(&format!("{ha1}:{nonce}:{nc}:{cnonce}:{qop}:{ha2}"));
+    format!(
+        r#"Digest username="u", realm="{realm}", nonce="{nonce}", uri="{uri}", response="{response}", algorithm=MD5, qop={qop}, nc={nc}, cnonce="{cnonce}""#
+    )
+}
+
+fn test_manager() -> DigestNonceManager {
+    DigestNonceManager::new(
+        b"0123456789abcdef0123456789abcdef".to_vec(),
+        Duration::from_secs(30),
+        8,
+    )
+    .unwrap()
+}
+
+#[test]
+fn managed_ha1_digest_accepts_the_right_response() {
+    let credentials = credentials();
+    let manager = test_manager();
+    let nonce = manager.issue();
+    let header = header_with_ha1(&ha1(&credentials, "r"), "r", &nonce, "/ISAPI/x", "GET", 1);
+    assert_eq!(
+        verify_digest_managed_ha1(
+            &header,
+            "GET",
+            &ha1(&credentials, "r"),
+            "r",
+            "/ISAPI/x",
+            &manager
+        )
+        .unwrap(),
+        DigestStatus::Valid
+    );
+    // 换一个 nonce-count 更小的请求（重放/回退）必须拒绝
+    let replay = header_with_ha1(&ha1(&credentials, "r"), "r", &nonce, "/ISAPI/x", "GET", 1);
+    assert_eq!(
+        verify_digest_managed_ha1(
+            &replay,
+            "GET",
+            &ha1(&credentials, "r"),
+            "r",
+            "/ISAPI/x",
+            &manager
+        )
+        .unwrap(),
+        DigestStatus::Invalid,
+        "同一 nonce/cnonce 的 nc 不能回退"
+    );
+}
+
+#[test]
+fn managed_ha1_digest_binds_uri_and_realm() {
+    let credentials = credentials();
+    let manager = test_manager();
+    let nonce = manager.issue();
+    let header = header_with_ha1(&ha1(&credentials, "r"), "r", &nonce, "/ISAPI/a", "GET", 1);
+    // 同一个头挪到别的路径：HA2 不匹配
+    assert_eq!(
+        verify_digest_managed_ha1(
+            &header,
+            "GET",
+            &ha1(&credentials, "r"),
+            "r",
+            "/ISAPI/b",
+            &manager
+        )
+        .unwrap(),
+        DigestStatus::Invalid
+    );
+    // realm 不对
+    assert_eq!(
+        verify_digest_managed_ha1(
+            &header,
+            "GET",
+            &ha1(&credentials, "r"),
+            "other",
+            "/ISAPI/a",
+            &manager
+        )
+        .unwrap(),
+        DigestStatus::Invalid
+    );
+}
+
+#[test]
+fn managed_ha1_digest_reports_stale_nonce() {
+    let credentials = credentials();
+    let manager = test_manager();
+    let nonce = manager.issue_at(super::verify::unix_seconds().saturating_sub(60));
+    let header = header_with_ha1(&ha1(&credentials, "r"), "r", &nonce, "/ISAPI/x", "GET", 1);
+    assert_eq!(
+        verify_digest_managed_ha1(
+            &header,
+            "GET",
+            &ha1(&credentials, "r"),
+            "r",
+            "/ISAPI/x",
+            &manager
+        )
+        .unwrap(),
+        DigestStatus::StaleNonce
+    );
+}

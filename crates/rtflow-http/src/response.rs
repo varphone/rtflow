@@ -18,6 +18,17 @@ pub struct ResponseWriter<W: AsyncWrite + Unpin> {
 /// Flush accumulated egress bytes at this size.
 const EGRESS_FLUSH_BYTES: u64 = 64 * 1024;
 
+/// 每个响应都带的浏览器安全头（handler 自己写了同名头就以它为准）。
+///
+/// * nosniff：禁止浏览器把 JSON/文本当脚本或样式执行；
+/// * DENY：设备网页不允许被别的站点用 iframe 嵌入（防点击劫持）；
+/// * no-referrer：跳转到外部链接时不泄露设备地址与查询串里的 token。
+const SECURITY_HEADERS: &[(&str, &str)] = &[
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+];
+
 impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
     pub fn new(writer: W) -> Self {
         Self {
@@ -86,6 +97,18 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
         for (key, value) in headers {
             if key.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close") {
                 self.connection_close = true;
+            }
+            buf.push_str(key);
+            buf.push_str(": ");
+            buf.push_str(value);
+            buf.push_str("\r\n");
+        }
+        for (key, value) in SECURITY_HEADERS {
+            if headers
+                .iter()
+                .any(|(existing, _)| existing.eq_ignore_ascii_case(key))
+            {
+                continue;
             }
             buf.push_str(key);
             buf.push_str(": ");
@@ -193,5 +216,38 @@ fn status_reason(status: u16) -> &'static str {
         502 => "Bad Gateway",
         503 => "Service Unavailable",
         _ => "Unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn render(headers: &[(&str, &str)]) -> String {
+        let mut writer = ResponseWriter::new(Vec::new());
+        writer.write_headers(200, headers).await.expect("headers");
+        String::from_utf8_lossy(&writer.into_inner()).into_owned()
+    }
+
+    #[tokio::test]
+    async fn every_response_carries_security_headers() {
+        let text = render(&[]).await;
+        assert!(
+            text.contains("X-Content-Type-Options: nosniff\r\n"),
+            "{text}"
+        );
+        assert!(text.contains("X-Frame-Options: DENY\r\n"), "{text}");
+        assert!(text.contains("Referrer-Policy: no-referrer\r\n"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn handler_supplied_header_wins_and_is_not_duplicated() {
+        let text = render(&[("X-Frame-Options", "SAMEORIGIN")]).await;
+        assert_eq!(text.matches("X-Frame-Options").count(), 1, "{text}");
+        assert!(text.contains("X-Frame-Options: SAMEORIGIN\r\n"), "{text}");
+        assert!(
+            text.contains("X-Content-Type-Options: nosniff\r\n"),
+            "{text}"
+        );
     }
 }

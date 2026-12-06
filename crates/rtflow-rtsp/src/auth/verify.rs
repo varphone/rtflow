@@ -170,6 +170,82 @@ pub fn verify_digest_managed_status(
     Ok(DigestStatus::Valid)
 }
 
+/// 与 `verify_digest_managed_status` 同语义，但凭据侧只给 **HA1**。
+///
+/// 设备上的账号表只存 `MD5(user:realm:password)`（明文口令不落盘），HTTP/ISAPI
+/// 的 Digest 校验因此拿不到明文；这里直接用 HA1 算响应，其余校验（realm、
+/// 请求 URI、nonce 有效期、nonce-count 不回退）与 RTSP 侧完全一致。
+///
+/// `request_uri` 是服务端实际的请求路径（不含 scheme/host）。客户端头里的
+/// `uri` 去掉 query 后必须与它一致，否则 `Invalid` —— 否则同一个响应值可以被
+/// 挪到别的接口上重放。
+pub fn verify_digest_managed_ha1(
+    header: &str,
+    method: &str,
+    ha1: &str,
+    realm: &str,
+    request_uri: &str,
+    nonces: &DigestNonceManager,
+) -> Result<DigestStatus> {
+    let Some(value) = header.strip_prefix("Digest ") else {
+        return Ok(DigestStatus::Invalid);
+    };
+    let fields = parse_fields(value)?;
+    let realm_got = required(&fields, "realm")?;
+    let nonce = required(&fields, "nonce")?;
+    let uri = required(&fields, "uri")?;
+    let response = required(&fields, "response")?;
+    required(&fields, "username")?;
+    if !constant_time_eq(realm_got.as_bytes(), realm.as_bytes()) {
+        return Ok(DigestStatus::Invalid);
+    }
+    let uri_path = uri.split('?').next().unwrap_or(uri);
+    let request_path = request_uri.split('?').next().unwrap_or(request_uri);
+    if !constant_time_eq(uri_path.as_bytes(), request_path.as_bytes()) {
+        return Ok(DigestStatus::Invalid);
+    }
+    // HA1 = MD5(user:realm:password)；算法只支持 MD5（账号表就是 MD5 摘要）。
+    let algorithm = fields.get("algorithm").map(String::as_str).unwrap_or("MD5");
+    if !algorithm.eq_ignore_ascii_case("MD5") {
+        return Ok(DigestStatus::Invalid);
+    }
+    let ha2 = md5_hex(&format!("{method}:{uri}"));
+    let qop = fields.get("qop").map(String::as_str).unwrap_or_default();
+    let expected = if qop.is_empty() {
+        md5_hex(&format!("{ha1}:{nonce}:{ha2}"))
+    } else {
+        if !qop.eq_ignore_ascii_case("auth") {
+            return Ok(DigestStatus::Invalid);
+        }
+        let nonce_count = required(&fields, "nc")?;
+        let cnonce = required(&fields, "cnonce")?;
+        md5_hex(&format!("{ha1}:{nonce}:{nonce_count}:{cnonce}:{qop}:{ha2}"))
+    };
+    if !constant_time_eq(
+        expected.as_bytes(),
+        response.to_ascii_lowercase().as_bytes(),
+    ) {
+        return Ok(DigestStatus::Invalid);
+    }
+    match nonces.check(nonce) {
+        super::digest::NonceStatus::Valid => {}
+        super::digest::NonceStatus::Expired => return Ok(DigestStatus::StaleNonce),
+        super::digest::NonceStatus::Invalid => return Ok(DigestStatus::Invalid),
+    }
+    if !qop.is_empty() {
+        let username = required(&fields, "username")?;
+        let nonce_count = required(&fields, "nc")?;
+        let cnonce = required(&fields, "cnonce")?;
+        let Ok(nonce_count) = u32::from_str_radix(nonce_count, 16) else {
+            return Ok(DigestStatus::Invalid);
+        };
+        if nonce_count == 0 || !nonces.record_nonce_count(nonce, username, cnonce, nonce_count) {
+            return Ok(DigestStatus::Invalid);
+        }
+    }
+    Ok(DigestStatus::Valid)
+}
+
 pub(super) fn required<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> Result<&'a String> {
     fields
         .get(key)

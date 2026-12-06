@@ -1,6 +1,18 @@
 use super::*;
 use rtflow_rtsp::auth::{AccessRole, AuthDecision, AuthRequest};
 
+/// 日志里只留路径、去掉 query（`?token=<很长>`），并截断到 64 字符。
+///
+/// 认证失败的日志会进 `/api/logs` 和诊断包：把完整 token 打进去等于自己泄露凭据。
+fn loggable_path(path: &str) -> String {
+    let path = path.split('?').next().unwrap_or(path);
+    let mut out: String = path.chars().take(64).collect();
+    if out.chars().count() < path.chars().count() {
+        out.push('…');
+    }
+    out
+}
+
 pub(crate) async fn authorize_request(
     req: &rtflow_rtsp::Request,
     peer: SocketAddr,
@@ -58,7 +70,7 @@ pub(crate) async fn authorize_request(
     if !matches!(decision, AuthDecision::Allow) {
         tracing::warn!(
             method = ?req.method,
-            path = %auth_path,
+            path = %loggable_path(&auth_path),
             role = ?role,
             "RTSP authorization denied"
         );
@@ -105,5 +117,23 @@ pub(crate) async fn authorize_request(
             Some(response)
         }
         AuthDecision::Deny => Some(simple_response(403, "Forbidden", cseq)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loggable_path;
+
+    #[test]
+    fn log_path_drops_query_and_truncates() {
+        assert_eq!(
+            loggable_path("/Streaming/Channels/101?token=abcdef0123456789"),
+            "/Streaming/Channels/101"
+        );
+        let long = format!("/livestream/{}", "x".repeat(200));
+        let logged = loggable_path(&long);
+        assert!(logged.chars().count() <= 65, "{logged}");
+        assert!(logged.ends_with('…'));
+        assert_eq!(logged.chars().count(), 65, "64 字符 + 省略号");
     }
 }
