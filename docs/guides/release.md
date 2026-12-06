@@ -8,8 +8,9 @@
 - 本机具备 `ffmpeg`（含 libaom/libdav1d）与 GStreamer 开发包，供
   `cargo package` 与互操作测试使用：`libgstreamer1.0-dev`、
   `libgstreamer-plugins-base1.0-dev`、`pkg-config`。
-- `CRATES_IO_TOKEN` 已在 GitHub Secrets 中配置（仅发布 job 使用）。缺 token 时
-  publish job 会显式失败，但 GitHub Release 的二进制仍会照常构建上传。
+- `CARGO_REGISTRY_TOKEN`（旧名 `CRATES_IO_TOKEN` 仍兼容）已在 GitHub Secrets 中配置
+  （仅发布 job 使用）。缺 token 时 publish job 会显式失败，但 GitHub Release 的二进制
+  仍会照常构建上传。
 - 磁盘余量 ≥ 20 GB（`cargo package --workspace` 会构建 30 个 crate）。
 
 ## 1. 冻结与版本
@@ -70,7 +71,7 @@ git push origin v0.7.0
 1. `verify`：`release-check.sh`（fmt/clippy/tests/doc/layout/deny/package）；
 2. `publish`：`cargo publish --workspace --dry-run` → 正式
    `cargo publish --workspace`（cargo 按依赖拓扑排序，先 core、后门面）；
-   未配置 `CRATES_IO_TOKEN` 时该 job 显式失败；
+   未配置 `CARGO_REGISTRY_TOKEN` 时该 job 显式失败；
 3. `release-notes` + `binaries`：创建 GitHub Release，并上传
    `rtflow-server-<tag>-x86_64-unknown-linux-gnu.tar.gz` 与
    `rtflow-server-<tag>-x86_64-pc-windows-msvc.zip`（含 sha256）。
