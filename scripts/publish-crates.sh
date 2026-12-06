@@ -45,12 +45,13 @@ mapfile -t crates < <(
 )
 echo "publish-crates: $version, ${#crates[@]} crates, registry $registry"
 
-for round in $(seq 1 "$max_rounds"); do
-    pending=0
-    for crate in "${crates[@]}"; do
-        if published "$crate"; then
-            continue
-        fi
+# The list is in dependency order, so the first unpublished crate is always
+# publishable; a non-429 failure there is real and stops the run.
+for crate in "${crates[@]}"; do
+    if published "$crate"; then
+        continue
+    fi
+    while true; do
         log=$(mktemp)
         # --no-verify: release-check.sh already ran `cargo package --workspace`
         # (which builds every package); re-verifying here recompiles the graph
@@ -59,28 +60,24 @@ for round in $(seq 1 "$max_rounds"); do
             echo "publish-crates: published $crate $version"
             rm -f "$log"
             sleep "$interval"
-        elif grep -qiE "already (uploaded|exists)|is already uploaded" "$log"; then
+            break
+        fi
+        if grep -qiE "already (uploaded|exists)|is already uploaded" "$log"; then
             echo "publish-crates: skip $crate (already published)"
             rm -f "$log"
-        elif grep -qiE "429|too many new crates|rate limit" "$log"; then
+            break
+        fi
+        if grep -qiE "429|too many new crates|rate limit" "$log"; then
             echo "publish-crates: rate limited on $crate; waiting ${rate_wait}s"
             rm -f "$log"
-            pending=$((pending + 1))
             sleep "$rate_wait"
-        else
-            echo "publish-crates: $crate not uploadable yet (dependency order); retrying next round"
-            tail -3 "$log"
-            rm -f "$log"
-            pending=$((pending + 1))
+            continue
         fi
+        echo "publish-crates: $crate failed:" >&2
+        tail -5 "$log" >&2
+        rm -f "$log"
+        exit 1
     done
-    if [[ $pending -eq 0 ]]; then
-        echo "publish-crates: OK ($version)"
-        exit 0
-    fi
-    echo "publish-crates: round $round: $pending crate(s) pending"
-    sleep "$rate_wait"
 done
 
-echo "publish-crates: gave up after $max_rounds rounds; re-run to resume" >&2
-exit 1
+echo "publish-crates: OK ($version)"
