@@ -97,7 +97,7 @@ WebRTC [webrtc-matrix.md](webrtc-matrix.md)。
 ## 决策记录与兼容门面
 
 - 架构决策见 [`docs/architecture/decisions/`](decisions/README.md)：
-  单 crate（0001）、文件=模块（0002）、分层规则（0003）、兼容与弃用（0004）。
+  多 crate 发布（0005，取代 0001）、文件=模块（0002）、分层规则（0003）、兼容与弃用（0004）。
 - 0.3 的弃用门面：`protocol`（→ `rtsp`）、`proxy`（→ `mount::{upstream,continuity}`）、
   `protocol_trait`（→ `gateway::protocol`）、`media_pipeline`（→ `pipeline`+`rtp`）、
   `server::{MountConfig,MountHandle,…}`（→ `mount`）。迁移表见
