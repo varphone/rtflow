@@ -20,6 +20,11 @@ if hits=$(grep -rnE '\brtspflow\b|(^|[^:a-zA-Z_])rtsp::(Result|media|rtp|rtcp|re
   fi
 fi
 
+# Relative links must resolve (renames and new docs update the index).
+if ! python3 "$repo_dir/scripts/check-docs-links.py"; then
+  status=1
+fi
+
 if [ "$status" -eq 0 ]; then
   echo "docs-paths: ok"
 fi

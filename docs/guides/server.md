@@ -6,7 +6,7 @@
 ## 配置分层
 
 | 类型 | 位置 | 修改方式 |
-| --- | --- | --- |
+|---|---|---|
 | 服务配置 | `rtflow.toml` | 编辑后 SIGHUP 或重启 |
 | 业务数据 | `state/rtflow.db` | 管理 API/控制台 |
 | 录制文件/VOD | `recording.root` 等 | 文件系统/录制 API |

@@ -9,15 +9,16 @@
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --no-fail-fast
-cargo test --features experimental-protocols   # RTMP/SRT/WebRTC/DASH 集成测试
-cargo test --features test-source            # 内置 SyntheticSource 端到端测试
-cargo check --no-default-features --lib   # dev harness enables srtp/multicast (see below)
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets --no-fail-fast
+cargo test -p rtflow --features experimental-protocols --test protocols   # DASH/RTMP/SRT/WebRTC
+cargo test -p rtflow --features test-source --test rtsp                  # 内置 SyntheticSource
+cargo check -p rtflow --no-default-features --lib   # dev harness enables srtp/multicast (见下)
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 python3 scripts/check-layering.py
 python3 scripts/check-tree.py
 ./scripts/check-docs-paths.sh
+python3 scripts/check-docs-links.py
 ```
 
 快速一键：`./scripts/release-check.sh`。
@@ -42,6 +43,9 @@ fn relax_admission_guard_for_tests() {
 依赖宿主机工具（ffmpeg、GStreamer）的用例必须做到「夹具不可用则跳过」，用
 `rtflow_testkit::fixture_available(..)` / `rtflow_testkit::skip(..)`，不要用 `assert!`
 断言工具存在。详见 [docs/guides/testing.md](docs/guides/testing.md)。
+
+文档改动遵循 [docs/README.md](docs/README.md) 的「文档规范」：新增/重命名文档必须同步
+索引，名称用小写 kebab-case，能力矩阵用 `<协议>-<角色>-matrix.md`。
 
 ## 模块布局规则
 

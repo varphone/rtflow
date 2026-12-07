@@ -26,7 +26,7 @@ WebRTC 系列（CP-3/CP-28/CP-29 等 7 条）：按用户决策降级处理—�
 
 ---
 
-# 一、实时性问题
+## 一、实时性问题
 
 ## 高
 
@@ -87,7 +87,7 @@ WebRTC 系列（CP-3/CP-28/CP-29 等 7 条）：按用户决策降级处理—�
 
 ---
 
-# 二、兼容性问题
+## 二、兼容性问题
 
 ## 高
 
@@ -170,7 +170,7 @@ WebRTC 系列（CP-3/CP-28/CP-29 等 7 条）：按用户决策降级处理—�
 
 ---
 
-# 三、时间戳/时钟边界（跨类别）
+## 三、时间戳/时钟边界（跨类别）
 
 - **TB-1【高】RtpNtpClock i32 差值 6.6h 后翻转，SR NTP 倒退**：`src/server/tasks.rs:40-44`——`as i32` 截断 2³¹ ticks（90kHz ≈ 6.63h）；超限后 SR 的 NTP↔RTP 映射失效，ffplay/VLC 的 A/V 同步错位。修复：64 位扩展时间戳或发送 SR 前重锚定。
 - **TB-2【高】pts_from_timestamp 无回绕扩展，13.1h 后 pts 归零**：`src/rtp/payload.rs:227-232`——32 位 RTP 时间戳线性映射 Duration，回绕瞬间跳回 0；RTMP/HLS/proxy 下游时间线重置（HLS 靠强制切段兜底，等于每 13.1h 断流一次）。修复：记录回绕计数叠加周期。
@@ -185,7 +185,7 @@ WebRTC 系列（CP-3/CP-28/CP-29 等 7 条）：按用户决策降级处理—�
 
 ---
 
-# 四、测试覆盖盲区
+## 四、测试覆盖盲区
 
 - 外部互操作测试仅覆盖：RTSP 播放（GStreamer rtspsrc）、RTSP 发布（ffmpeg）、五编码 RTP depay、代理四传输组合。
 - **无覆盖**：RTMP 推/拉与 ffmpeg/OBS 互操作（CP-1/CP-2 直接由外部工具验证）、SRT 与 ffmpeg/OBS（CP-6/CP-24/CP-25）、WebRTC 浏览器端（CP-3）、HLS 与 hls.js/VLC/ExoPlayer（CP-11/12/13/14/15/16）、HTTP-FLV 与 ffplay/OBS（CP-26）、VOD Range 真实播放器 seek、Digest 鉴权互操作。
@@ -193,7 +193,7 @@ WebRTC 系列（CP-3/CP-28/CP-29 等 7 条）：按用户决策降级处理—�
 
 ---
 
-# 五、修复优先级建议（Top 10）
+## 五、修复优先级建议（Top 10）
 
 1. **CP-1 + CP-2**：RTMP play 的 sequence header 缺失与 30s idle 断连——RTMP 拉流完全不可用/必断，实验协议中最高优先。
 2. **CP-3**：WebRTC 无媒体管线——若对外承诺 WHIP/WHEP 则整条不可用；否则按 README 明确降级为占位。
@@ -208,7 +208,7 @@ WebRTC 系列（CP-3/CP-28/CP-29 等 7 条）：按用户决策降级处理—�
 
 ---
 
-# 六、与既有修复的关联
+## 六、与既有修复的关联
 
 - 上一轮《docs/audits/code.md》修复的 segmenter 时间回绕强制切段（R10）在本轮被评估为 TB-2/TB-6 的"兜底但有害"方案：它把 13.1h 回绕变成每周期一次断流，且跨轨基准差会误触发——建议按 TB-2/TB-6 的根因方案替换。
 - 上一轮新增的 proxy 媒体空闲超时（10s）与 RT-8 的 keepalive 抢占叠加时，可能把慢控制面误判为流失败——建议先修 RT-7/RT-8 再评估超时阈值。

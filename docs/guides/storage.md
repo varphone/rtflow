@@ -24,7 +24,7 @@ require_master_key = false
 ## 数据
 
 | 表 | 内容 |
-| --- | --- |
+|---|---|
 | `paths` | API/动态路径记录；TOML `[paths]` 仍作为 glob 策略层 |
 | `stream_keys` | 推流密钥（哈希、角色、路径/协议范围、过期） |
 | `proxy_mounts` | RTSP 代理配置（上游 JSON 加密） |

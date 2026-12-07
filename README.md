@@ -1,6 +1,6 @@
 # rtflow
 
-面向嵌入式实时音视频网关的异步 RTSP/RTP 框架（Cargo workspace，门面 crate `rtflow`）。核心数据面只传递编码后的 `bytes::Bytes`，不做解码或转码，便于直接连接硬件编码器、DMA 输出缓冲区和自定义媒体管线。
+面向嵌入式实时音视频网关的异步 RTSP/RTP 框架（Cargo workspace，门面 crate `rtflow`）。核心数据面只传递编码后的 `bytes::Bytes`，不做解码或转码，便于直接连接硬件编码器、DMA 输出缓冲区和自定义媒体管线。完整文档见 [docs/README.md](docs/README.md)。
 
 ## 已实现能力
 
@@ -8,6 +8,7 @@
 - RTSP 服务端：本地源、外部发布源、自动 SDP 探测的按需拉流代理（配置/管理 API/控制台/SRTP/RTSPS）；会话状态和超时、连接数上限、鉴权、UDP 端口范围。`ServerConfig::dynamic_publishers` 显式开启后，ANNOUNCE 可为未预注册路径自动创建 Publisher mount。
 - 传输：RTP/RTCP over UDP、TCP interleaved、`rtcp-mux`（单端口/单 channel）、
   组播与 `RTP/SAVP`（SRTP/SRTCP）；Transport 的 destination/source/mode 会解析并回显；客户端默认仅在传输能力/网络失败时从 UDP 回退 TCP interleaved；服务端发布端按 Peer IP 锁定来源、校验 Payload Type/SSRC，UDP/TCP 发布方向均调度 compound RTCP RR/SDES；发布端 SR 计入统计。
+- 弱网与协商（0.7）：接收侧 RTCP NACK（缺口重传请求）、关键帧请求同时发 PLI + FIR、SDP `a=ssrc` 预锚定发送端 SSRC、`a=rtcp-mux`/`a=source-filter` 解析（`sdp::parse_with_extras`）。
 - 客户端重连：`RtspClient::connect_reconnecting` 配合 `ClientReconnectPolicy` 提供显式启用的断线退避重连；普通 `connect` 保持一次性连接和直接报错语义。
 - 编码载荷：H.264 RFC 6184、H.265 RFC 7798、AAC MPEG4-GENERIC、G.711 PCMA/PCMU、Opus、VP8/VP9、MP3（MPA）、G.726 16/24/32/40，以及 AV1、JPEG、H.263、MPEG-4 Part 2 的基础 RTP 支持。
 - 组播（`multicast` feature，需显式启用）：RTSP `RTP/AVP;multicast` 发布/接收；SDP `c=`/`m=` 组地址与端口。
@@ -19,6 +20,8 @@
 - 安全：RTSPS/Rustls、IPv4/IPv6 ACL、有界连接限流、Basic/Digest、签名 nonce 和防重放。
 - 录制/VOD：崩溃安全分段、容量保留和恢复索引；每客户端独立 `Range: npt=`、PAUSE/续播及 UDP/TCP 输出。
 - HTTP 分发：HTTP-FLV（H.264/H.265 + AAC，含 onMetaData）、WS-FLV（RFC 6455 WebSocket 传输，mpegts.js/flv.js 浏览器低延迟播放）和 HLS live 使用 MPEG-TS（PAT/PMT、跨段 continuity counter、关键帧切段），另有 `/llhls/` CMAF parts 低延迟端点（管理台直播列表 “LL” 按钮）；HLS VOD 使用 fMP4；VOD 可从录制目录或 MP4/MKV/TS 文件生成磁盘持久化段；HLS 分段在随机访问点切换；HTTP 连接、请求头和请求体均有界，lag 后等待关键帧/生成 discontinuity。注意：HTTP-FLV 的 H.265 使用 enhanced-RTMP 封装（codec id 12），需要 FFmpeg ≥ 6.1 或支持 enhanced-RTMP 的播放器；老版本播放器无法解码。
+- WHEP 客户端（0.7）：`rtflow::client::whep::WhepClient`（feature `webrtc`），真实 ICE/DTLS/SRTP 收流并按 `AccessUnit` 出帧。
+- 发布产物：GitHub Release 附带 `rtflow-server` 的 Linux（x86_64-unknown-linux-gnu）与 Windows（x86_64-pc-windows-msvc）二进制及 sha256。
 - 管理控制台：独立可选 `admin` 特性（`full` 不含，需显式启用），`rtflow::admin::{Admin, AdminConfig}` 提供登录、HttpOnly 会话、CSRF、仪表盘、直播/点播管理与播放；`create_web_player_handler` 提供自包含播放页面（mpegts.js + hls.js，CDN 加载），一个页面同时覆盖 WS-FLV / HTTP-FLV / HLS 三种浏览器直播协议，断流自动指数退避重连——`cargo run --example ipc_camera -- --web` 一键演示 IPC 摄像头网页实时预览。
 - 商业级特性：FLV 打包零中间拷贝（Annex-B→AVCC 原地转换，单拷贝单分配，适合弱核 IPC）；WS-FLV 服务器主动心跳（30 s 间隔，~60 s 回收僵尸连接，防 fd 泄漏）；HLS live playlist ETag/304 缓存协商（hls.js 轮询期省带宽与生成开销）与 keep-alive 连接复用；HTTP/WS accept socket 显式 TCP_NODELAY；`MountSnapshot::broadcast_receivers` 让发布端功率门控覆盖网页订阅者（RTSP 会话 + HTTP-FLV/WS-FLV/HLS 任一订阅即推流）。
 - 低延迟配置基线：HLS 默认 1 s 段（`HlsConfig::default`），配合编码器 GOP ≤1 s 时帧到段延迟下限约 GOP/2 = 0.5 s；IPC 示例 `ipc_camera` 默认 GOP=30（1 s @30 fps）与之一致。Lagged 恢复只等视频关键帧、音频立即恢复，断流重连不再中断声音。
@@ -182,9 +185,9 @@ HLS 三种模式播放（`--no-web` 可只留 RTSP）。
 
 ## 验证
 
-```text
-cargo test --all-targets
-cargo clippy --all-targets -- -D warnings
+```bash
+cargo test --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo build --examples
 ./scripts/release-check.sh
 ```

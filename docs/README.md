@@ -1,35 +1,114 @@
 # rtflow 文档索引
 
-| 目录 | 内容 |
+> 适用版本：0.7.x。文档与代码同仓维护，所有命令默认在仓库根目录执行。
+
+## 阅读路径
+
+| 你是 | 从这里开始 |
 |---|---|
-| [architecture/](architecture/overview.md) | 分层图、模块职责、数据面与所有权约定 |
-| [architecture/rtsp-matrix.md](architecture/rtsp-matrix.md) | RTSP 方法/传输/码流/feature/内存矩阵 |
-| [architecture/webrtc-matrix.md](architecture/webrtc-matrix.md) | WebRTC（WHIP/WHEP）端点/编解码/媒体面/边界矩阵 |
-| [architecture/decisions/](architecture/decisions/README.md) | ADR：单 crate、文件=模块、分层规则、兼容策略 |
-| [guides/embedded.md](guides/embedded.md) | 嵌入式交叉编译、调参与部署 |
-| [guides/examples.md](guides/examples.md) | 示例导航（本地源、文件、客户端、代理、发布、鉴权、Pipeline） |
-| [guides/file-streaming.md](guides/file-streaming.md) | 容器/格式矩阵、VOD 与循环播放边界 |
-| [guides/migration/0.1-to-0.2.md](guides/migration/0.1-to-0.2.md) | 0.1 → 0.2 迁移 |
-| [guides/migration/0.2-to-0.3.md](guides/migration/0.2-to-0.3.md) | 0.2 → 0.3 迁移（布局重构、弃用路径、feature 语义） |
-| [guides/migration/0.3-to-0.4.md](guides/migration/0.3-to-0.4.md) | 0.3 → 0.4 迁移（MSRV 1.95、依赖升级、TLS provider、feature 门控） |
-| [guides/migration/0.4-to-0.5.md](guides/migration/0.4-to-0.5.md) | 0.4 → 0.5 迁移（性能与实时性、认证缓存/限流、VOD 指纹缓存、0.6 计划） |
-| [guides/migration/0.5-to-0.6.md](guides/migration/0.5-to-0.6.md) | 0.5 → 0.6 迁移（Arc 化描述、MetricsRegistry 填充、pipeline 去 relay） |
-| [guides/migration/0.6-to-0.7.md](guides/migration/0.6-to-0.7.md) | 0.6 → 0.7 迁移（Digest stale、托管 nonce 校验、505/Date 头、NACK 与 PLI/FIR） |
-| [guides/release.md](guides/release.md) | 发布流程：门禁、打包、crates.io 拓扑发布、回滚 |
-| [guides/testing.md](guides/testing.md) | 测试约定：目标布局、进程级接入防护初始化、夹具缺失跳过 |
-| [audits/](audits/README.md) | 代码/功能/可用性/嵌入式资源/实时兼容审计与状态 |
-| [roadmap/client.md](roadmap/client.md) | client 模块 M0–M5 路线图 |
-| [archive/](archive/) | 已完成阶段的历史计划（phase-2/3） |
+| 第一次接触 rtflow | 根 [README](../README.md) → [guides/examples.md](guides/examples.md) → [architecture/overview.md](architecture/overview.md) |
+| 部署 `rtflow-server` | [guides/server.md](guides/server.md) → [guides/admin.md](guides/admin.md) → [guides/logging.md](guides/logging.md) |
+| 接入摄像头 / 做拉流代理 | [guides/proxy.md](guides/proxy.md) → [guides/embedded.md](guides/embedded.md) |
+| 改协议 / 加模块 | [architecture/overview.md](architecture/overview.md) → [architecture/decisions/0003-layering-rules.md](architecture/decisions/0003-layering-rules.md) → [guides/testing.md](guides/testing.md) |
+| 升级版本 | 对应版本的 [guides/migration/](guides/migration/0.6-to-0.7.md) |
+| 发版 | [guides/release.md](guides/release.md) |
 
-## 阅读顺序
+## 架构与能力矩阵
 
-1. 新用户：根 [README](../README.md) → 本文档索引 → `guides/examples.md`。
-2. 扩展协议/模块：`architecture/overview.md` → `architecture/decisions/0003-layering-rules.md`。
-3. 升级：对应版本的 `guides/migration/*`。
-4. 贡献：根 [CONTRIBUTING.md](../CONTRIBUTING.md) 的验证命令与 feature 矩阵。
+| 文档 | 内容 |
+|---|---|
+| [architecture/overview.md](architecture/overview.md) | 分层、模块职责、数据面与所有权约定 |
+| [architecture/crates.md](architecture/crates.md) | workspace 内各 crate 的职责与依赖方向 |
+| [architecture/rtsp-server-matrix.md](architecture/rtsp-server-matrix.md) | RTSP 服务端：方法/状态码/传输/SDP/资源上限 |
+| [architecture/rtsp-client-matrix.md](architecture/rtsp-client-matrix.md) | RTSP 客户端：方法、传输回退、保活、弱网反馈、发布 |
+| [architecture/rtcp-matrix.md](architecture/rtcp-matrix.md) | RTCP：报文类型、复合包校验、反馈与统计 |
+| [architecture/webrtc-matrix.md](architecture/webrtc-matrix.md) | WebRTC（WHIP/WHEP）：端点/状态码/编解码/媒体面 |
+| [architecture/decisions/](architecture/decisions/README.md) | ADR：单发布 crate、文件=模块、分层规则、兼容策略 |
+
+## 使用指南
+
+| 文档 | 内容 |
+|---|---|
+| [guides/server.md](guides/server.md) | `rtflow-server` 配置、路径注册、部署 |
+| [guides/admin.md](guides/admin.md) | 管理控制台：登录、直播/点播管理、Web 播放器 |
+| [guides/proxy.md](guides/proxy.md) | RTSP 拉流代理：按需拉流、故障转移、jitter、关键帧转发 |
+| [guides/webrtc.md](guides/webrtc.md) | WebRTC 接入：WHEP 播放、WHIP 推流、STUN/TURN |
+| [guides/dash.md](guides/dash.md) | DASH 直播输出 |
+| [guides/file-streaming.md](guides/file-streaming.md) | 文件源与 VOD：容器/格式矩阵、循环与定位 |
+| [guides/absolute-timeline.md](guides/absolute-timeline.md) | 绝对时间进度（NPT/clock）模式 |
+| [guides/storage.md](guides/storage.md) | 业务数据、SQLite 与录制索引 |
+| [guides/logging.md](guides/logging.md) | 日志级别、字段与排查方法 |
+| [guides/embedded.md](guides/embedded.md) | 嵌入式交叉编译、`embedded-gateway` profile、资源预算 |
+| [guides/test-source.md](guides/test-source.md) | 内置编码源：codec 覆盖与用法 |
+| [guides/examples.md](guides/examples.md) | 示例导航与联调命令 |
+| [guides/testing.md](guides/testing.md) | 测试布局、进程级约定、常见「单跑通过整套失败」 |
+
+## 发布与维护
+
+| 文档 | 内容 |
+|---|---|
+| [guides/release.md](guides/release.md) | 发版流程：门禁、打包、crates.io 限速发布、GitHub Release、回滚 |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | 开发环境、提交前检查、模块规则、提交信息 |
+| [SECURITY.md](../SECURITY.md) | 支持版本、漏洞报告、安全设计基线 |
+| [CHANGELOG.md](../CHANGELOG.md) | 版本变更记录 |
+
+## 迁移指南
+
+| 文档 | 内容 |
+|---|---|
+| [0.1 → 0.2](guides/migration/0.1-to-0.2.md) · [0.2 → 0.3](guides/migration/0.2-to-0.3.md) | 布局重构、弃用路径、feature 语义 |
+| [0.3 → 0.4](guides/migration/0.3-to-0.4.md) · [0.4 → 0.5](guides/migration/0.4-to-0.5.md) | MSRV 与依赖基线、TLS provider、性能与实时性 |
+| [0.5 → 0.6](guides/migration/0.5-to-0.6.md) | Arc 化描述、`MetricsRegistry` 填充、pipeline 去 relay |
+| [0.6 → 0.7](guides/migration/0.6-to-0.7.md) | Digest `stale`/托管 nonce 校验、505/Date 头、NACK 与 PLI/FIR |
+
+## 路线图
+
+| 文档 | 内容 |
+|---|---|
+| [roadmap/README.md](roadmap/README.md) | 路线图总览与状态约定 |
+| [roadmap/client.md](roadmap/client.md) | 客户端 M0–M7 能力清单 |
+| [roadmap/proxy.md](roadmap/proxy.md) | 拉流代理完善项 |
+
+## 审计与历史
+
+审计文档是**当时**的审查记录，结论有效期以文内标注为准；不要把旧文里的「未修」当成现状。
+
+| 文档 | 内容 |
+|---|---|
+| [audits/README.md](audits/README.md) | 审计索引、状态与布局重构后的处置 |
+| 2026-12 | [RTSP 一致性](audits/2026-12-rtsp-conformance.md) · [运行时性能](audits/2026-12-performance.md) |
+| 2026-11 | [SRS/MediaMTX 对照](audits/2026-11-live-vod-srs-mediamtx.md) · [重构状态](audits/2026-11-refactor.md) · [发布前审查](audits/2026-11-release-readiness.md) · [SRT/ffmpeg 验证](audits/2026-11-srt-ffmpeg-verification.md) |
+| 早期 | [代码](audits/code.md) · [功能](audits/functionality.md) · [可用性](audits/usability.md) · [实时兼容](audits/realtime-compat.md) · [嵌入式资源](audits/embedded-resource.md) · [一期验收](audits/completion.md) |
+| [archive/](archive/) | 已完成阶段的计划快照（phase-2、phase-3） |
+
+## 术语约定
+
+文档与代码注释统一使用下表的叫法，避免同一概念多种写法：
+
+| 术语 | 含义 | 不要写成 |
+|---|---|---|
+| Mount / 挂载点 | 一个可被播放或发布的媒体路径（`/live/cam`） | 频道、通道、stream |
+| Publisher / 发布端 | 向 Mount 写入帧的一方（RTSP RECORD、WHIP、RTMP、文件源） | 推流器、输入 |
+| Subscriber / 订阅端 | 从 Mount 读取帧的一方（RTSP PLAY、WHEP、HTTP-FLV、HLS） | 拉流器、输出 |
+| 拉流代理 | `proxy` 挂载点：由本进程从上游拉流再分发给本地订阅端 | 转发、中继 |
+| 关键帧请求 | 通过 RTCP PLI/FIR 请求上游立即出 IDR | PLI 请求、强制关键帧 |
+| 接入防护 | `rtflow_security::guard` 的连接/认证限流 | 限流器、防火墙 |
+| 绝对时间进度 | `Range: clock=` / NPT 的绝对时间轴模式 | 时间戳模式 |
+
+## 文档规范
+
+- **文件命名**：全部小写 kebab-case；能力矩阵用 `<协议>-<角色>-matrix.md`，审计用 `<YYYY-MM>-<主题>.md`。
+- **标题**：每篇一个 `#` 标题，中文为主、英文技术名词保留原文；不再用 `RTSP 1.0 client support matrix` 这类全英文标题。
+- **首段**：一句话说明范围与适用版本（如「本文是 RTSP 客户端 0.7 的能力口径清单」）。
+- **代码块**：命令标 `bash`，配置标 `toml`，协议报文标 `text`，Rust 标 `rust`。
+- **链接**：使用相对路径，链接文字用目标文档标题；重命名或新增文档必须同步更新本索引。
+- **表格**：首行表头，分隔行固定 `|---|`；状态列用 ✅/❌/— 或「已修/未修/不适用」。
+- **版本**：正文不写死历史版本路径；客户端/服务端能力以 `architecture/*-matrix.md` 为准。
 
 ## 维护约定
 
-- 新增文档放在上表对应目录；跨文档引用使用相对链接。
-- 审计条目修复后更新 `audits/README.md` 的状态表。
-- 阶段计划完成后移入 `archive/`，不要删除历史。
+- 新增文档先在本索引登记，再提交；跨文档引用使用相对链接。
+- 审计条目修复后更新 [audits/README.md](audits/README.md) 的状态表，不改写历史结论。
+- 阶段计划完成后移入 [archive/](archive/)，不删除历史。
+- CI 的 `layout` job 会运行 `scripts/check-docs-paths.sh`（旧 crate/模块名）与
+  `scripts/check-docs-links.py`（相对链接与锚点），提交前本地也可直接执行。

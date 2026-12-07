@@ -1,10 +1,9 @@
-# Built-in live source
+# 内置测试源（`test-source`）
 
-`SyntheticSource` (feature `test-source`) feeds a local mount with a real,
-decoder-ready stream — useful for RTSP demos, player smoke tests and CI
-without an external encoder.
+`rtflow::source::SyntheticSource`（feature `test-source`）向本地 mount 注入**真实可解码**
+的编码流，用于 RTSP 演示、播放器冒烟和 CI，无需外部编码器。
 
-```rust
+```rust,ignore
 let mount = server
     .register_mount("/camera".into(), MountConfig::Local { description })
     .await?;
@@ -15,50 +14,33 @@ SyntheticSource::spawn(
 )?;
 ```
 
-## What it sends
+## 发送内容
 
-| Track | Payload |
+| 轨道 | 载荷 |
 |---|---|
-| H.264 / H.265 | 1-second GOP (10 frames) of a 176x144 test pattern |
-| VP8 / VP9 / AV1 | 10-frame GOP, IVF frame boundaries |
-| MPEG-4 Part 2 / H.263 | 10-frame GOP in the codec's elementary stream format |
-| JPEG | 10 complete MJPEG frames (packetizer strips the JPEG header for RFC 2435) |
-| AAC / Opus / MP3 / G.726 | One second of 440 Hz tone, real encoded packets |
-| PCMA / PCMU | Generated 20 ms G.711 tone packets |
+| H.264 / H.265 | 176×144 测试图案，1 秒 GOP（10 帧） |
+| VP8 / VP9 / AV1 | 10 帧 GOP，IVF 帧边界 |
+| MPEG-4 Part 2 / H.263 | 10 帧 GOP，对应码流的 elementary stream |
+| JPEG | 10 个完整 MJPEG 帧（打包时按 RFC 2435 去头） |
+| AAC / Opus / MP3 / G.726（16/24/32/40） | 1 秒 440 Hz 音调，真实编码包 |
+| PCMA / PCMU | 运行时生成的 20 ms G.711 音调包 |
 
-Video timestamps advance at `clock_rate / fps`; audio timestamps advance by the
-codec's real packet duration (20 ms G.711/G.726, 1024 samples AAC, 960 samples
-Opus, 1152 samples MP3). The keyframe interval controls the GOP loop and is
-independent for each track.
+视频时间戳按 `clock_rate / fps` 推进；音频按各编码真实包时长推进（G.711/G.726 20 ms、
+AAC 1024 样本、Opus 960 样本、MP3 1152 样本）。关键帧间隔控制 GOP 循环，各轨独立。
+共 17 种 codec（15 个内嵌样本 + 运行时生成的 G.711 两种）。
 
-The samples are embedded in the crate, so the source works offline and with no
-FFmpeg/GStreamer dependency at runtime. They are only compiled with
-`test-source`, which is not part of `full`.
+## 样本与再生
 
-## Regenerating the samples
+- 样本以 `RTS1` 格式内嵌在 `crates/rtflow-source/src/assets/*.bin`（`include_bytes!`），
+  离线可用，运行时不依赖 FFmpeg/GStreamer。
+- 仅在 `test-source` feature 下编译，不在 `full` 中。
+- 重新生成：`python3 scripts/gen-test-source-samples.py`（需要宿主机 FFmpeg）。
 
-```bash
-FFMPEG=/path/to/ffmpeg python3 scripts/gen-test-source-samples.py
-```
-
-The script writes `src/source/assets/{codec}.bin` in the `RTS1` format:
-
-```
-magic "RTS1" | u16 unit count | per unit: u8 flags | u32 length | payload
-```
-
-The generator requires FFmpeg with `libx264`, `libx265`, `libvpx`,
-`libvpx-vp9`, `libsvtav1`, `mjpeg`, `mpeg4`, `h263`, `aac`, `libopus`,
-`libmp3lame` and `g726`. Regenerate and commit the assets when changing the
-pattern or codec settings.
-
-## Tests
+## 测试
 
 ```bash
-cargo test --features test-source --test rtsp builtin_source
-cargo test --features test-source --test rtsp builtin_source_plays_with_ffmpeg
+cargo test -p rtflow --features test-source --test rtsp
 ```
 
-The second test starts the source for every codec and asks FFmpeg to decode
-one second over RTSP; AV1 is enabled only when the FFmpeg in use has AV1 RTP
-support (FFmpeg master/8.x).
+第二个用例让 FFmpeg 解码每个 codec；宿主机没有 FFmpeg 时按约定跳过而不是失败
+（见 [testing.md](testing.md)）。

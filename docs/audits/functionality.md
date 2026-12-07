@@ -16,7 +16,7 @@
 
 ---
 
-# 一、高严重性
+## 一、高严重性
 
 **F1. GStreamer 源配置 H.265 时静默构建 H.264 编码链，SDP 却宣称 H.265（媒体与声明不符，下游无法解码）**
 - `src/gst/pipeline.rs:96-110`：编码器分支全部为 `vpuenc_h264`/`v4l2h264enc`/`nvh264enc`/`vaapih264enc`/`x264enc`，从不检查 `enc.codec`；`src/gst/mod.rs:99-106` 的 `TrackDescription.codec = enc.codec`（用户配置 H.265 时 SDP 写 H265，实际流出 H.264 流）。修复：编码器按 `enc.codec` 选择（H.265 → x265enc/v4l2h265enc 等），或在构建时校验并报错。
@@ -51,7 +51,7 @@
 
 ---
 
-# 二、中严重性
+## 二、中严重性
 
 **S1. GET_PARAMETER 两处空洞**（`src/server/session.rs:219-236`、1175-1186）
 - 无 `Session:` 头的服务器级 GET_PARAMETER 返回 454（RFC 2326 允许无会话调用）；有会话时恒回 200 空 body，无任何参数查询能力（不返回服务器信息/会话状态）。OPTIONS 的 `Public` 头（1108-1113）声明了 GET_PARAMETER，功能空洞。
@@ -109,7 +109,7 @@
 
 ---
 
-# 三、低严重性
+## 三、低严重性
 
 - **L1** `examples/protocols/webrtc_server.rs` 用独立 MountRegistry（见 F9 佐证）。
 - **L2** `examples/server/authenticated_server.rs:47` Digest nonce 硬编码 `"example-static-nonce"`（用 `verify_digest` 而非 `ManagedDigestAuthenticator`），README 声称的签名 nonce/防重放未在示例演示。
@@ -129,7 +129,7 @@
 
 ---
 
-# 四、文档/承诺偏差汇总
+## 四、文档/承诺偏差汇总
 
 | README/docs 表述 | 实际 | 严重性 |
 |---|---|---|
@@ -141,7 +141,7 @@
 
 ---
 
-# 五、Top 修复建议（优先级）
+## 五、Top 修复建议（优先级）
 
 1. **metrics 死指标接线**（F2）——最低成本、最高观测收益：RTP/RTCP 计数挂在 `mount.stats` 现有写入点，协议计数器挂在各 session 建立/销毁处。
 2. **GStreamer H.265 错标**（F1）——构建时按 `enc.codec` 校验并报错，或补 H.265 编码器分支。

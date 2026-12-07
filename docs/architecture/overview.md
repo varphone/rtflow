@@ -2,7 +2,7 @@
 
 ## 分层
 
-workspace 拆分为 29 个 crate，依赖只允许从上往下（`scripts/check-layering.py`
+workspace 拆分为 32 个 crate（30 个发布，`rtflow-server` 与 `rtflow-testkit` 不发布），依赖只允许从上往下（`scripts/check-layering.py`
 按各 `Cargo.toml` 的依赖图校验，当前 0 违规、0 环）：
 
 ```text
@@ -41,12 +41,14 @@ core
   `rtflow-storage`、`rtflow-metrics`（Prometheus 导出）。
 - `rtflow-rtsp-client`、`rtflow-rtsp-server`、`rtflow-source`（合成测试源）。
 - 协议适配器：`rtflow-hls`、`rtflow-dash`、`rtflow-http-flv`、`rtflow-rtmp`、
-  `rtflow-srt`、`rtflow-webrtc`、`rtflow-gst`。
+  `rtflow-srt`、`rtflow-onvif`、`rtflow-webrtc`、`rtflow-gst`。
 - `rtflow-admin`（可选控制台）、`rtflow-gateway`（多协议编排）。
 - `rtflow`：唯一对外稳定入口，所有路径保持 `rtflow::*`；`rtflow-testkit` 为
   dev-only 线束。
 
-RTSP 方法/传输/码流/feature 的完整矩阵见 [rtsp-matrix.md](rtsp-matrix.md)。
+能力矩阵：服务端 [rtsp-server-matrix.md](rtsp-server-matrix.md)、客户端
+[rtsp-client-matrix.md](rtsp-client-matrix.md)、RTCP [rtcp-matrix.md](rtcp-matrix.md)、
+WebRTC [webrtc-matrix.md](webrtc-matrix.md)。
 
 ## 仓库结构
 
@@ -61,10 +63,15 @@ RTSP 方法/传输/码流/feature 的完整矩阵见 [rtsp-matrix.md](rtsp-matri
 | `docs/` | `architecture`（含 ADR）、`guides`、`audits`、`roadmap`、`archive` |
 | `benches/`、`fuzz/` | 性能基线与模糊测试（fuzz 为独立 workspace） |
 
-布局规则由 `scripts/check-layering.py`、`check-tree.py`、`check-docs-paths.sh`
-在 CI 中强制；单文件硬上限 800 行，软目标 600 行（当前最大 600 行）。
+布局规则由 `scripts/check-layering.py`、`check-tree.py`、`check-docs-paths.sh` 与
+`check-docs-links.py` 在 CI 中强制；单文件硬上限 800 行（软目标 600 行），超限文件
+登记在 `scripts/tree-baseline.json` 且只允许减少。
 
 ## 数据面与所有权
+
+0.7 起，接收侧新增 RTCP NACK（缺口重传请求）与 PLI/FIR（关键帧请求）；SDP 的
+`a=ssrc` 在首包前预锚定发送端 SSRC，`a=rtcp-mux` 决定是否复用 RTCP 端口。这些都在
+客户端接收任务内完成，不改变 `Bytes` 所有权模型。
 
 `AccessUnit.data`、`RtpPacket.payload` 和 `InterleavedFrame.payload` 使用 `Bytes`。RTP 解析和 interleaved 解帧通过 slice/split 转移所有权，不复制 payload；分片重组、RTP 头拼接和 socket syscall 边界仍会分配。所有队列都有显式容量，慢消费者通过 broadcast lag 隔离，不反压实时采集线程。
 

@@ -42,7 +42,7 @@
 
 ---
 
-# 一、性能问题
+## 一、性能问题
 
 ## 高
 
@@ -104,7 +104,7 @@
 
 ---
 
-# 二、可靠性问题
+## 二、可靠性问题
 
 ## 高
 
@@ -202,7 +202,7 @@
 
 ---
 
-# 三、测试与模糊覆盖盲区
+## 三、测试与模糊覆盖盲区
 
 - **fuzz 目标仅 2 个**（`fuzz/fuzz_targets/control_framing.rs`、`rtp_rtcp.rs`），CI 每个仅 60 秒 smoke（`.github/workflows/ci.yml:97-107`）。覆盖 RTSP framing 与 RTP/RTCP 解析。
 - **无 fuzz 覆盖的高风险解析面**：RTMP chunk/AMF/FLV（R4 pending 无上限、`parse_annex_b_nals` 误切分）、SRT packet/握手（R1 cookie）、SDP（R20 fmtp 来源）、HLS/DASH playlist/MPD、文件容器 mp4/mkv/ts/wav（R9 WAV 死循环）、HTTP 头。
@@ -211,7 +211,7 @@
 
 ---
 
-# 四、修复优先级建议（Top 10）
+## 四、修复优先级建议（Top 10）
 
 1. **R1 + R2 + R3 + R4**：实验协议（SRT/WebRTC/RTMP）的远程资源耗尽与未授权接入面——任何对外暴露这些协议的部署都应先修（cookie 校验、连接上限、握手超时、pending 上限）。
 2. **R5**：Publisher claim 生命周期——PAUSE 恢复推流与 replace=false 永久锁死，属核心 RTSP 路径。
@@ -226,7 +226,7 @@
 
 ---
 
-# 附录：静态分析基线
+## 附录：静态分析基线
 
 - `cargo check --all-features`：通过（7 个 dead-code 警告）。
 - `cargo clippy --all-targets --all-features`：61 行警告，全部为风格类（17× collapsible_if、14× deprecated `criterion::black_box`、4× `cloned_ref_to_slice_refs`、其余 new_without_default/identity_op/manual_contains 等），无性能/可靠性 lint 触发。

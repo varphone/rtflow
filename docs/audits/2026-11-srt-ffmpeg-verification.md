@@ -6,7 +6,7 @@
 ## 场景与结果
 
 | 场景 | 配置 | 结果 |
-| --- | --- | --- |
+|---|---|---|
 | 明文推流 → HLS | SRT :19100，HLS 开 | 连接建立、mount 注册；HLS 200，`ffmpeg -i` 解码 3s 成功；15s/3129 包/3.84MB |
 | 推流 → 录制/VOD | 路径 `record = true` | 6 段录制 3.66MB 完成；VOD playlist 可播放，ffprobe 时长 14.96s |
 | AES-128/192/256 | `passphrase=secretpass12345`，pbkeylen 16/24/32 | 三种均连接成功、HLS 200、`encrypted=true`、`undecryptable=0` |
@@ -83,7 +83,7 @@ ffmpeg -i http://127.0.0.1:18100/hls/live/plain/index.m3u8 -t 3 -f null -
 ### 修复后的回归
 
 | 场景 | 结果 |
-| --- | --- |
+|---|---|
 | SRT 直播 HLS（48kHz 单声道） | 解码 0 条 non-monotonic；ffprobe 48000Hz/1ch |
 | SRT 录制 → VOD | duration 10.44s（12s 推流、从关键帧起录）；VOD 解码退出 0，avcC 45 字节 |
 | RTMP 录制 → VOD | VOD 解码退出 0，无 start code/invalid data |

@@ -6,7 +6,7 @@
 ## 测试目标布局
 
 | 位置 | 说明 |
-| --- | --- |
+|---|---|
 | `crates/<crate>/src/**` 的 `#[cfg(test)] mod tests` | 单元测试，随 crate 编译 |
 | `crates/rtflow/tests/<域>/main.rs` + 同目录 `.rs` | 每个目录是**一个**测试二进制（`main.rs` 里 `mod` 声明各用例文件） |
 | `crates/rtflow-server/tests/<名字>.rs` | 每个文件就是一个测试二进制 |

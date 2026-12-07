@@ -15,8 +15,9 @@
 ## 决策
 
 1. **禁止 `#[path]`**（`scripts/check-tree.py` 强制）。
-2. 目录结构即模块结构：`src/rtsp/mod.rs` 声明 `message/sdp/range/auth/...`，
-   `src/protocols/` 收纳全部协议适配器，`src/mount/`、`src/client/` 等同理。
+2. 目录结构即模块结构：`crates/rtflow-rtsp/src/lib.rs` 声明 `message/sdp/range/auth/...`，
+   协议适配器各自成 crate（`rtflow-hls`、`rtflow-rtmp`、`rtflow-srt` 等），
+   `crates/rtflow-mount/src/`、`crates/rtflow-rtsp-client/src/` 同理。
 3. 公共路径通过**再导出**保持兼容，而不是反向的 `#[path]`：
    `lib.rs` 中 `pub use rtsp::{auth, transport, token_auth}` 等。
 

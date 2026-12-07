@@ -58,7 +58,7 @@ jitter = { max_delay = "40ms", max_packets = 128, max_reorder_window = 64 }
 `outputs` 是拉流源对下游输出的声明：
 
 | 字段 | 默认 | 说明 |
-| --- | --- | --- |
+|---|---|---|
 | `read` | `true` | 允许 RTSP/读取访问 |
 | `hls` | `true` | HLS 直播 |
 | `flv` | `true` | HTTP-FLV / WS-FLV 直播 |
@@ -192,7 +192,7 @@ rtflow_proxy_failovers_total
 ## 故障排查
 
 | 状态 | 排查 |
-| --- | --- |
+|---|---|
 | `describing` 卡住 | 上游 DNS/端口/防火墙；查看 `last_error` |
 | `backoff` | 401/403 凭据、404 path、网关不可达；`probe` 验证 SDP |
 | `idle` 但无画面 | 下游未建立订阅；`on-demand` 需要 PLAY/HLS 请求 |

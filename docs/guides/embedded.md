@@ -281,7 +281,7 @@ allocator / `Bytes::from_owner`）留到 CPU 余量 < 20% 时再优化。
 - `tokio-uring`（io_uring）对本框架的收益：RTSP 小包多发场景 syscall
   减少有限；**弱核 + 大客户端数（>16）时再评估**，当前 TCP socket 路径
   已用 tokio 批量写。
-- RTP 打包（`src/rtp/payload.rs`）每帧新建 `BytesMut`（H.264 分片
+- RTP 打包（`crates/rtflow-rtp/src/payload/`）每帧新建 `BytesMut`（H.264 分片
   2–5 次小分配/帧，30fps ≈ 150 次小分配/秒，CPU 占比 <0.1%）——
   核查结论：**不值得引入池化**（复杂度/内存碎片风险大于收益）；
   如弱核上仍见分配热点，先 `perf` 确认热路径再优化。

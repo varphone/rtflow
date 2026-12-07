@@ -90,4 +90,4 @@ cargo test -p rtflow --test interop -- --ignored   # ffmpeg/GStreamer 互操作
 cargo test -p rtflow --test client        # 客户端回退/重连/鉴权用例
 ```
 
-已有的 `docs/architecture/rtsp-matrix.md` 是能力口径清单；本报告只记录与 RFC/事实标准的**偏差**，不重复矩阵。
+已有的 `docs/architecture/rtsp-server-matrix.md` 是能力口径清单；本报告只记录与 RFC/事实标准的**偏差**，不重复矩阵。

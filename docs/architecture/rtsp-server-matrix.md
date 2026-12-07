@@ -1,16 +1,17 @@
-# RTSP 能力与兼容矩阵
+# RTSP 服务端能力与兼容矩阵
 
-本文是 RTSP 子系统的实现口径清单：方法/状态码、传输、码流、feature 组合与
-资源上限。基线版本：0.3.0（`src/rtsp` + `src/server` + `src/client`）。
+本文是 RTSP 服务端（`crates/rtflow-rtsp-server`，经 `rtflow::server` 暴露）在 0.7 的
+能力口径清单：方法/状态码、传输、SDP、码流、feature 组合与资源上限。客户端见
+[rtsp-client-matrix.md](rtsp-client-matrix.md)。
 
 ## 1. 方法与状态码
 
 | 方法 | 成功 | 主要错误 | 说明 |
 |---|---|---|---|
 | OPTIONS | 200 | 400/401 | 任意 URI（含 `*`）；返回 `Public` |
-| DESCRIBE | 200 + SDP | 404/406/503 | 绝对 `Content-Base`；支持 IPv4/IPv6 `c=` 与 multicast；`Accept` 不含 SDP 时 406 |
+| DESCRIBE | 200 + SDP | 404/406/503 | 绝对 `Content-Base`；IPv4/IPv6 `c=` 与 multicast；`Accept` 不含 SDP 时 406 |
 | ANNOUNCE | 200 | 400/405/409/453/455 | 校验 SDP 与 mount 描述一致；`dynamic_publishers` 开启时可为未知路径创建 Publisher mount；支持 `a=crypto` |
-| SETUP | 200 + Session/Transport | 404/453/454/455/459/461 | UDP、TCP interleaved、`rtcp-mux`、multicast、`RTP/SAVP` |
+| SETUP | 200 + Session/Transport | 404/453/454/455/459/461 | UDP、TCP interleaved、`rtcp-mux`、multicast、`RTP/SAVP`；`mode=play/record` 与 mount 类型不匹配 → 461 |
 | PLAY | 200 + RTP-Info | 454/455/457/551 | `Range: npt=`；`Range: clock=`（ISO 8601，需 `ServerUptime`/`Unix`/`Absolute` 时间轴，`Relative` 直播 457）；Scale/Speed 仅 1.0，其他 551 |
 | PAUSE | 200 | 454/455 | 保留 NPT 游标 |
 | RECORD | 200 | 409/454/455 | 必须先 ANNOUNCE；发布者认领与接收任务 |
@@ -22,6 +23,13 @@
 
 通用错误：非法 CSeq/消息 400、鉴权失败 401/403、会话不匹配 454、状态不允许 455、
 不支持的传输 461、非法 Range 457、聚合操作 459、带宽/轨道上限 453。
+
+版本与响应头：
+
+- 请求行不是 `RTSP/1.0` 时返回 **505 RTSP Version Not Supported**（RFC 2326 §12.36）。
+- 所有响应统一带 `Date`（RFC 1123）与 `Server: rtflow/<version>`（RFC 2326 §12.18）；
+  调用方已设置时不覆盖。
+- `Session` 响应头带 `timeout=`；`RTP-Info` 含 `url`/`seq`/`rtptime`。
 
 ## 2. 传输与安全
 
@@ -37,7 +45,20 @@
 | 组播 + `RTP/SAVP` | 支持 | 组播 SRTP，客户端解密 |
 | RTSPS | 支持 | TLS（`tls` feature） |
 
-## 3. 码流矩阵
+省略 `unicast`/`multicast` 的 Transport 按 unicast 处理（兼容部分客户端）；
+单端口但不带 `rtcp-mux` → 461；interleaved 通道冲突 → 461。
+
+## 3. SDP
+
+服务端生成的 SDP 覆盖：`v/o/s/t/m`、`c=`（IPv4/IPv6/组播 TTL）、`a=control`
+（会话级与媒体级）、`a=rtpmap`、`a=fmtp`（含 RTX `apt`）、`a=crypto`（RFC 4568）、
+`a=rtcp`（RFC 3605）、`a=framerate`、`b=AS`、方向属性（`a=recvonly` 等）。
+
+解析侧（客户端/代理入口）额外接受 `a=rtcp-mux`（RFC 5761）、`a=source-filter`
+（RFC 4570）、`a=ssrc`（RFC 5576）、`a=setup`（RFC 4145），见
+`rtflow_rtsp::sdp::parse_with_extras`。
+
+## 4. 码流矩阵
 
 | Codec | RTP 打包 | SDP 名称 | 容器/输出 |
 |---|---|---|---|
@@ -56,22 +77,22 @@
 | MPEG-4 Part 2 | RFC 3016 | `MP4V-ES/90000` | RTSP |
 
 明确不支持：MPEG-2 Audio（MP3 除外）、RTSP 2.0（RFC 7826）。
-AV1/JPEG/H.263/MPEG-4 Part 2 目前提供基础打包/解包与 SDP 映射，未做
-profile/level 级 fmtp 校验与浏览器/ffmpeg 互操作矩阵。
+AV1/JPEG/H.263/MPEG-4 Part 2 提供基础打包/解包与 SDP 映射，未做 profile/level
+级 fmtp 校验与浏览器/ffmpeg 互操作矩阵。
 
-## 4. Feature 组合
+## 5. Feature 组合
 
 | Feature | 内容 | 是否在 `full` |
 |---|---|---|
-| `full` | TLS、MP4/MKV、client/server、file-storage、metrics、HTTP/HLS/WS-FLV | 是（默认） |
+| `full` | TLS、MP4/MKV、client/server、file-storage、metrics、HTTP/HTTP-FLV/HLS/WS-FLV、logging | 是（默认） |
 | `srtp` | RTSP `RTP/SAVP` + a=crypto | 否，显式启用 |
 | `multicast` | RTSP 组播发布/接收 | 否，显式启用 |
 | `test-source` | `rtflow::source::SyntheticSource` | 否，显式启用 |
 | `admin` | 独立管理控制台（登录/直播/点播/状态，`rtflow::admin`） | 否，显式启用 |
-| `experimental-protocols` | DASH/RTMP/SRT/WebRTC | 否 |
-| `embedded-gateway` | RTSP + TLS + metrics + HTTP-FLV/HLS | 否（profile） |
+| `dash` / `rtmp` / `srt` / `webrtc` | 对应协议；`experimental-protocols` 一次启用四者 | 否 |
+| `embedded-gateway` | RTSP + TLS + metrics + HTTP-FLV/HLS/WS-FLV（嵌入式 profile） | 否（profile） |
 
-## 5. 资源上限与实测
+## 6. 资源上限与实测
 
 默认 `ServerConfig`：header 16 KiB、body 256 KiB、256 会话、16 track/会话、
 interleaved 64 KiB、消费者队列 256 帧、启动缓存 4 MiB/track（mount 总计 16 MiB）、
@@ -90,7 +111,10 @@ UDP 接收缓冲 4 MiB/socket（rtcp-mux 与普通路径一致）。
 均低于 24 MiB 目标（不含内核 socket 缓冲）。包化路径实测 **0.29 次分配/RTP 包**
 （20 KB H.264 分片：整帧单缓冲切片 + 复用 `encode_into` 缓冲），预算 ≤1。
 
-## 6. 真实工具互操作（2026-11 实测）
+0.7 追加（2026-12，1080p30 H.264 相机，LAN，release 服务端）：拉流代理 + WHEP
+分发时，4 路观众 4.65% 单核、30.5 MB RSS，服务端零丢包；单路约 1.65% / 24.2 MB。
+
+## 7. 真实工具互操作（2026-11 实测）
 
 | codec | ffmpeg 推流 → rtflow → ffmpeg 拉流 | GStreamer 拉流 | 备注 |
 |---|---|---|---|
@@ -100,41 +124,29 @@ UDP 接收缓冲 4 MiB/socket（rtcp-mux 与普通路径一致）。
 | AV1 | **通过**（FFmpeg master/8.x，`-strict -2`） | 不可测：GStreamer 1.24 无 `rtpav1pay/depay` | AV1 RTP v1.0 聚合/OBU 重组已实现 |
 | H.264/AAC | 既有测试通过 | 既有测试通过 | — |
 
-VLC 3.0（snap）可以连接并订阅 rtflow 的 RTSP mount，但在 `-I dummy`
-+ 无显示环境下 H.264 解码出现 `buffer deadlock prevented`，未作为自动化断言。
+VLC 3.0（snap）可以连接并订阅 rtflow 的 RTSP mount，但在 `-I dummy` 无显示环境下
+H.264 解码出现 `buffer deadlock prevented`，未作为自动化断言。AV1 互操作使用
+FFmpeg master（2026-11）验证：`FFMPEG=~/.local/opt/ffmpeg/ffmpeg cargo test --test
+interop ffmpeg_round_trips_av1`；系统 FFmpeg 6.1 无该能力时自动跳过。
 
-AV1 真实互操作使用用户目录的 FFmpeg master（2026-11）验证：
-`FFMPEG=~/.local/opt/ffmpeg/ffmpeg cargo test --test interop ffmpeg_round_trips_av1`。
-测试会检测 FFmpeg 是否支持 AV1 RTP；系统 FFmpeg 6.1 无该能力时自动跳过。
-
-## 7. 已确认的验证结果（2026-11）
-
-- `cargo test --no-fail-fast`：374 passed / 0 failed。
-- `cargo test --features experimental-protocols`：441 passed / 0 failed。
-- fuzz（libFuzzer，600 s/目标，无崩溃）：
-  - `sdp`：13,931,778 次执行
-  - `transport`：53,815,772 次执行
-  - `rtsp_message`：22,706,631 次执行
-- 30 分钟会话翻腾浸泡（8 客户端/轮，UDP+TCP 交替）：通过，无 panic/forced task。
-- 包化分配：0.29 次/RTP 包；嵌入式内存：4 会话 × 2 track 稳态 ≈8 MiB。
-
-## 8. 已知未实现（明确边界）
+## 8. 已知边界（2026-12）
 
 | 项 | 现状 |
 |---|---|
-| RTSP 2.0（RFC 7826） | 不支持 |
+| RTSP 2.0（RFC 7826） | 不支持；非 1.0 请求行回 505 |
+| `Range: smpte`/`smpte-30-drop`/`smpte-25` | 不支持（编辑场景；只支持 npt/clock） |
+| `SET_PARAMETER` 未知参数 | 返回 200 并忽略（RFC 建议 451；为 keep-alive 兼容保留） |
 | AV1/JPEG/H.263/MPEG-4 的 fmtp/profile 校验 | fmtp 透传，未做 profile/level 校验 |
+| 服务端发起 REDIRECT | 不发；客户端可跟随 3xx |
 | 组播 SRTP 的 SRTCP 报告 | 客户端发送 SRTCP RR（组 RTCP 端口） |
 
 ## 9. 验证入口
 
 ```bash
-cargo test --no-fail-fast
-cargo test --features experimental-protocols
-cargo test --features test-source
-cargo test --test alloc
-cargo test --test system soak -- --ignored   # RTSP_SOAK_SECONDS=120
-cargo +nightly fuzz run sdp -- -max_total_time=10
-cargo +nightly fuzz run transport -- -max_total_time=10
+cargo test --workspace --all-targets          # 全量（含 conformance 套件）
+cargo test -p rtflow --test rtsp               # 协议/会话/传输/鉴权用例
+cargo test -p rtflow --features test-source --test rtsp
+cargo test -p rtflow --test alloc              # 分配预算
+cargo test -p rtflow --test system soak -- --ignored   # RTSP_SOAK_SECONDS=120
 cargo +nightly fuzz run rtsp_message -- -max_total_time=10
 ```

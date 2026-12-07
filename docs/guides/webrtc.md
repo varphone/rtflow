@@ -121,6 +121,28 @@ Live 源含软件 x264 编码；120 帧分位）：
 - 不要同时启用不用的 codec/平台；H.265/AAC 默认关闭；
 - 具体 RSS 以目标板实测为准；本机不提供嵌入式内存承诺。
 
+## Rust WHEP 客户端
+
+除浏览器外，`rtflow::client::whep::WhepClient`（`rtflow-rtsp-client` 的 `webrtc`
+feature，随 `rtflow/webrtc` 开启）可以直接收流：
+
+```rust,ignore
+let mut session = WhepClient::connect(
+    "http://127.0.0.1:8090/whep/live/cam",
+    WhepClientOptions::default(),
+)
+.await?;
+while let Some(unit) = session.next().await? {
+    // unit: AccessUnit（H.264/H.265/VP8/VP9/AV1，或 Opus/G.711/AAC）
+}
+session.close().await?; // DELETE 会话 URL
+```
+
+`next_timeout()` 提供带超时的取帧；`WhepClientOptions` 可配置 ICE servers、TURN
+transport policy、连接/请求超时与 `max_queued_units`。实测（1080p30，LAN）首帧
+0.5 s 左右、首关键帧受编码器 GOP 限制；总线路径见
+[2026-12-performance.md](../audits/2026-12-performance.md)。
+
 ## 浏览器要求
 
 - `getUserMedia`（WHIP 发布）要求 HTTPS 或 `localhost`；
