@@ -22,5 +22,11 @@ while ready:
         deps[other].discard(name)
         if not deps[other]:
             ready.append(other)
-order += [name for name in pkgs if name not in order]
+leftover = [name for name in pkgs if name not in order]
+if leftover:
+    print(
+        "publish-order: dependency cycle among: " + ", ".join(sorted(leftover)),
+        file=sys.stderr,
+    )
+    sys.exit(1)
 print('\n'.join(order))
