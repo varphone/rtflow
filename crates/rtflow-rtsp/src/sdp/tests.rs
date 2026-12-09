@@ -358,3 +358,73 @@ a=control:trackID=0\r\n";
         (Some(1920), Some(1080))
     );
 }
+
+/// RFC 5576: the SDP names the SSRC the server will send, so a receiver can
+/// bind the stream before SETUP. Encoding and parsing must round-trip the
+/// attribute for every media section (video *and* audio).
+#[test]
+fn ssrc_attributes_are_encoded_per_track_and_round_trip() {
+    use rtflow_media::{MediaDescription, MediaKind, TrackDescription};
+    let description = MediaDescription::new(
+        "ssrc",
+        vec![
+            TrackDescription::h264_video(0, &[], &[], 640, 360, 30),
+            TrackDescription {
+                id: 1,
+                kind: MediaKind::Audio,
+                codec: Codec::Pcma,
+                clock_rate: 8_000,
+                channels: Some(1),
+                payload_type: 8,
+                fmtp: None,
+                control: Arc::from("trackID=1"),
+                width: None,
+                height: None,
+                frame_rate: None,
+                crypto: None,
+                direction: None,
+                ptime: None,
+                rtcp: None,
+                bandwidth_as: None,
+                rtx: None,
+            },
+        ],
+    );
+    let mut ssrc = HashMap::new();
+    ssrc.insert(
+        0,
+        vec![SsrcAttribute {
+            ssrc: 0x6869_2d01,
+            name: "cname".into(),
+            value: Some("rtflow@cam-68692d01".into()),
+        }],
+    );
+    ssrc.insert(
+        1,
+        vec![SsrcAttribute {
+            ssrc: 0x6869_2d02,
+            name: "cname".into(),
+            value: Some("rtflow@cam-68692d02".into()),
+        }],
+    );
+    let encoded = encode_with_ssrc(&description, None, true, false, &ssrc);
+    for (ssrc, cname) in [
+        (0x6869_2d01u32, "rtflow@cam-68692d01"),
+        (0x6869_2d02u32, "rtflow@cam-68692d02"),
+    ] {
+        let line = format!("a=ssrc:{ssrc} cname:{cname}\r\n");
+        assert!(encoded.contains(&line), "missing {line}: {encoded}");
+    }
+    // One per media section, not two on the first one.
+    assert_eq!(encoded.matches("a=ssrc:").count(), 2, "{encoded}");
+    let (parsed, extras) = parse_with_extras(encoded.as_bytes(), SdpLimits::default()).unwrap();
+    assert_eq!(extras.ssrc_for(0), Some(0x6869_2d01));
+    assert_eq!(extras.ssrc_for(1), Some(0x6869_2d02));
+    let cname = extras
+        .ssrc_attributes
+        .get(&0)
+        .and_then(|attributes| attributes.first())
+        .and_then(|attribute| attribute.value.clone());
+    assert_eq!(cname.as_deref(), Some("rtflow@cam-68692d01"));
+    assert_eq!(parsed.tracks.len(), 2);
+}

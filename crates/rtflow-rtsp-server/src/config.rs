@@ -40,6 +40,13 @@ pub struct ServerConfig {
     /// and RTCP sender reports must be UTC. Every generated timestamp has
     /// this offset subtracted. 0 keeps the system clock as UTC, which is
     /// what a host build does.
+    ///
+    /// This is only the **initial** value: [`RtspServer::bind`] publishes it
+    /// through [`rtflow_rtsp::set_utc_offset_secs`], and runtime timestamps
+    /// (Date, sender-report anchors, `TimelineMode::Unix`) read that
+    /// process-wide value when they are produced. An application that lets
+    /// the user change the timezone at runtime calls
+    /// [`rtflow_rtsp::set_utc_offset_secs`] again — no rebind needed.
     pub utc_offset_secs: i64,
 }
 impl std::fmt::Debug for ServerConfig {
@@ -332,8 +339,9 @@ impl ServerConfigBuilder {
         self
     }
 
-    /// Set the local-to-UTC correction applied to RTSP `Date` headers and
-    /// RTCP sender reports (seconds east of UTC).
+    /// Initial local-to-UTC correction for RTSP `Date` headers and RTCP
+    /// sender reports (seconds east of UTC). Change it at runtime with
+    /// [`rtflow_rtsp::set_utc_offset_secs`] instead of rebinding.
     pub fn utc_offset_secs(mut self, value: i64) -> Self {
         self.config.utc_offset_secs = value;
         self

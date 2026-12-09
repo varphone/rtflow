@@ -371,11 +371,12 @@ pub(super) async fn handle_setup(
             rtcp_mux,
             "RTSP SETUP interleaved"
         );
-        // The SSRC is allocated once per track and session: the response
-        // advertises exactly the value the sender will put on the wire.
+        // One SSRC per (mount, track), allocated with the mount: the same
+        // value is in the DESCRIBE SDP (a=ssrc), this response (`ssrc=`) and
+        // the sender's RTP headers.
         let ssrc = rtp_tracks
             .entry(track.id)
-            .or_insert_with(|| TrackRuntime::new(track.id))
+            .or_insert_with(|| TrackRuntime::new(mount.ssrc_for(track.id)))
             .ssrc;
         let proxy_mount = mount.clone();
         interleaved.push((mount, rtp_channel, rtcp_channel, track));
@@ -503,11 +504,10 @@ pub(super) async fn handle_setup(
             .await?;
         return Ok(());
     }
-    // Allocated once per track and session; the same value is advertised here
-    // and used by the sender (see the interleaved branch above).
+    // Same mount-stable value as the interleaved branch (and as DESCRIBE).
     let ssrc = rtp_tracks
         .entry(track.id)
-        .or_insert_with(|| TrackRuntime::new(track.id))
+        .or_insert_with(|| TrackRuntime::new(mount.ssrc_for(track.id)))
         .ssrc;
     let mut response = simple_response(200, "OK", cseq);
     response.headers.insert(

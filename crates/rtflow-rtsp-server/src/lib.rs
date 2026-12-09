@@ -175,6 +175,11 @@ impl RtspServer {
         // no server context, so the device-clock correction is published
         // process-wide (the C server uses one global `util_tz_offset()` the
         // same way). A device serves one clock, so this is not per-server.
+        // Bind only publishes the starting value: the RTSP Date header, the
+        // RTCP sender-report anchor and the HTTP Date header read the
+        // process-wide offset when they are produced, so a runtime timezone
+        // change (`rtflow_rtsp::set_utc_offset_secs`) takes effect without a
+        // restart — for new *and* existing sessions.
         rtflow_rtsp::set_utc_offset_secs(config.utc_offset_secs);
         let listener = TcpListener::bind(config.listen).await?;
         let local_addr = listener.local_addr()?;
@@ -526,7 +531,9 @@ impl RtspServer {
                 connection.port.unwrap_or(5004),
                 connection.ttl.unwrap_or(1),
                 self.state.config.udp_recv_buffer,
-                self.state.config.utc_offset_secs,
+                // Read at spawn time, so a timezone change made after the
+                // server bound applies to the next sender (SR anchors).
+                rtflow_rtsp::utc_offset_secs(),
                 self.state.config.rtcp_report_interval,
                 self.state.config.rtx,
             )
@@ -646,7 +653,7 @@ async fn spawn_multicast_senders(
                 // sequence is random once rather than per session (RFC 3550
                 // §5.1 still wants an unpredictable start).
                 sequence: Arc::new(AtomicU16::new(tasks::random_sequence())),
-                ssrc: tasks::initial_ssrc(track.id),
+                ssrc: mount.ssrc_for(track.id),
                 crypto: MediaCrypto::from_track(track).unwrap_or_default(),
             },
             pair,

@@ -204,8 +204,15 @@ pub fn utc_offset_secs() -> i64 {
     UTC_OFFSET_SECS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Current time as an RFC 1123 date (e.g. `Sun, 06 Nov 1994 08:49:37 GMT`).
-fn http_date() -> String {
+/// Current time as an IMF-fixdate (RFC 7231 §7.1.1.2), e.g.
+/// `Sun, 06 Nov 1994 08:49:37 GMT`.
+///
+/// Shared by the RTSP `Date` header (RFC 2326 §12.18) and the HTTP `Date`
+/// header so both always answer with the same UTC instant: the device clock
+/// stores local time, so the process-wide correction (see
+/// [`set_utc_offset_secs`]) is subtracted every time this is called — a
+/// runtime timezone change is visible immediately, for existing sessions too.
+pub fn http_date() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

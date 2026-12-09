@@ -33,6 +33,12 @@ pub struct Mount {
     /// Per-track bootstrap frame: fixed slots indexed by track_id (avoids
     /// hashing + allocating on every pushed frame).
     pub bootstrap: Mutex<[Option<AccessUnit>; 256]>,
+    /// Random SSRC base for this mount (RFC 3550 §5.1). Mixed with the track
+    /// id by `Mount::ssrc_for` so the identity is stable for the mount's
+    /// lifetime: the SDP a=ssrc advertisement (RFC 5576) at DESCRIBE, the
+    /// `ssrc=` echo at SETUP and every RTP header the sender writes all name
+    /// the same stream, even when DESCRIBE arrives before SETUP.
+    pub(crate) ssrc_seed: u32,
     /// Expected codec per track id, for O(1) push validation without
     /// cloning the whole MediaDescription on every frame.
     pub codec_by_track: std::sync::RwLock<[Option<Codec>; 256]>,
@@ -158,6 +164,16 @@ impl Mount {
             tracing::debug!("mount: frames.send dropped (no receivers)");
         }
         result
+    }
+
+    /// SSRC this mount's sender uses for `track_id` (RFC 3550 §5.1).
+    ///
+    /// Stable for the mount's lifetime and distinct per track, so the value
+    /// advertised in SDP (`a=ssrc`, RFC 5576), echoed by the SETUP response
+    /// (`ssrc=`) and carried in the RTP header is always the same one — a
+    /// DESCRIBE that arrives before SETUP still names the real stream.
+    pub fn ssrc_for(&self, track_id: u8) -> u32 {
+        self.ssrc_seed ^ u32::from(track_id).rotate_left(24) ^ 0x5254_5350
     }
 
     /// Current media description snapshot.

@@ -94,6 +94,18 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
         }
         let reason = status_reason(status);
         let mut buf = format!("HTTP/1.1 {} {}\r\n", status, reason);
+        // RFC 7231 §7.1.1.2: a server SHOULD send Date. Use the same
+        // IMF-fixdate helper (and therefore the same UTC instant) as the RTSP
+        // Date header: the device clock stores local time, so a handler cannot
+        // just format the system clock. A handler that sets its own Date wins.
+        let has_date = headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("date"));
+        if !has_date {
+            buf.push_str("Date: ");
+            buf.push_str(&rtflow_rtsp::http_date());
+            buf.push_str("\r\n");
+        }
         for (key, value) in headers {
             if key.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close") {
                 self.connection_close = true;
@@ -238,6 +250,71 @@ mod tests {
         );
         assert!(text.contains("X-Frame-Options: DENY\r\n"), "{text}");
         assert!(text.contains("Referrer-Policy: no-referrer\r\n"), "{text}");
+    }
+
+    /// RFC 7231 §7.1.1.2: every response carries Date, formatted from the
+    /// runtime UTC correction (the device clock stores local time). One test
+    /// covers both offsets: the correction is process-wide, so two tests would
+    /// race with each other.
+    #[tokio::test]
+    async fn every_response_carries_a_utc_date_header() {
+        fn unix_now() -> i64 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64
+        }
+        /// Unix seconds from an IMF-fixdate (`Sat, 05 Dec 2026 12:00:00 GMT`).
+        fn parse(value: &str) -> i64 {
+            const MONTHS: [&str; 12] = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            let mut parts = value.split_whitespace();
+            parts.next().expect("weekday");
+            let day: i64 = parts.next().expect("day").parse().expect("day number");
+            let month_name = parts.next().expect("month").to_string();
+            let month = MONTHS
+                .iter()
+                .position(|name| *name == month_name)
+                .expect("month name") as i64
+                + 1;
+            let year: i64 = parts.next().expect("year").parse().expect("year number");
+            let clock: Vec<i64> = parts
+                .next()
+                .expect("time")
+                .split(':')
+                .map(|field| field.parse().expect("hms"))
+                .collect();
+            assert_eq!(parts.next(), Some("GMT"), "Date must say GMT: {value}");
+            // Howard Hinnant's days_from_civil.
+            let year = if month <= 2 { year - 1 } else { year };
+            let era = if year >= 0 { year } else { year - 399 } / 400;
+            let yoe = year - era * 400;
+            let mp = if month > 2 { month - 3 } else { month + 9 };
+            let doy = (153 * mp + 2) / 5 + day - 1;
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            (era * 146_097 + doe - 719_468) * 86_400 + clock[0] * 3_600 + clock[1] * 60 + clock[2]
+        }
+
+        let date_of = |text: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("Date: "))
+                .expect("Date header")
+                .to_string()
+        };
+
+        rtflow_rtsp::set_utc_offset_secs(0);
+        let text = render(&[]).await;
+        let drift = (parse(&date_of(&text)) - unix_now()).abs();
+        assert!(drift <= 2, "offset 0: Date is {drift}s off UTC: {text}");
+
+        // Device clock = UTC+8: the header must still be UTC, so it is 8h
+        // behind the system clock.
+        rtflow_rtsp::set_utc_offset_secs(8 * 3_600);
+        let text = render(&[]).await;
+        let drift = (parse(&date_of(&text)) - (unix_now() - 8 * 3_600)).abs();
+        assert!(drift <= 2, "offset +8h: Date is {drift}s off UTC: {text}");
+        rtflow_rtsp::set_utc_offset_secs(0);
     }
 
     #[tokio::test]

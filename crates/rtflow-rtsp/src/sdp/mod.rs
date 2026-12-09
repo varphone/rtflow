@@ -530,7 +530,7 @@ pub fn encode_with(
     local_ip: Option<std::net::IpAddr>,
     rtcp_mux: bool,
 ) -> String {
-    encode_with_options(description, local_ip, rtcp_mux, false)
+    encode_with_options(description, local_ip, rtcp_mux, false, &HashMap::new())
 }
 
 /// Encode SDP with optional RTX (RFC 4588) advertisement.
@@ -540,7 +540,25 @@ pub fn encode_with_rtx(
     rtcp_mux: bool,
     rtx: bool,
 ) -> String {
-    encode_with_options(description, local_ip, rtcp_mux, rtx)
+    encode_with_options(description, local_ip, rtcp_mux, rtx, &HashMap::new())
+}
+
+/// Encode SDP with per-track `a=ssrc` advertisements (RFC 5576).
+///
+/// A DESCRIBE can arrive before SETUP, and RFC 5576 exists so a gateway can
+/// bind the RTP stream before the first packet arrives: the server passes
+/// the exact SSRC its SETUP response will echo and its sender will write
+/// into the RTP header, so the SDP never promises a different stream.
+/// (`a=ssrc:<id> cname:<cname>`; RFC 3550 §6.5.1 wants the SDP CNAME to be
+/// the same identity the RTCP SDES chunk carries.)
+pub fn encode_with_ssrc(
+    description: &MediaDescription,
+    local_ip: Option<std::net::IpAddr>,
+    rtcp_mux: bool,
+    rtx: bool,
+    ssrc: &HashMap<u8, Vec<SsrcAttribute>>,
+) -> String {
+    encode_with_options(description, local_ip, rtcp_mux, rtx, ssrc)
 }
 
 fn encode_with_options(
@@ -548,6 +566,7 @@ fn encode_with_options(
     local_ip: Option<std::net::IpAddr>,
     rtcp_mux: bool,
     rtx: bool,
+    ssrc: &HashMap<u8, Vec<SsrcAttribute>>,
 ) -> String {
     let rtx_configs = if rtx {
         rtflow_media::rtx_configs(description)
@@ -704,6 +723,20 @@ fn encode_with_options(
             output.push_str("\r\n");
         }
         output.push_str(&format!("a=control:{}\r\n", track.control));
+        // RFC 5576 pre-anchoring: name the stream this server will send, so a
+        // receiver can bind it before SETUP/the first RTP packet. Emitted
+        // last (after a=control) to keep the media section readable.
+        for attribute in ssrc.get(&track.id).into_iter().flatten() {
+            match &attribute.value {
+                Some(value) => output.push_str(&format!(
+                    "a=ssrc:{} {}:{}\r\n",
+                    attribute.ssrc, attribute.name, value
+                )),
+                None => {
+                    output.push_str(&format!("a=ssrc:{} {}\r\n", attribute.ssrc, attribute.name))
+                }
+            }
+        }
     }
     output
 }

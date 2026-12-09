@@ -173,22 +173,6 @@ impl RtpNtpClock {
     }
 }
 
-/// Per-process random SSRC seed: RFC 3550 wants a random initial SSRC so
-/// two servers on the same network do not collide (and a receiver must not
-/// merge sessions from different sources).
-pub(crate) fn initial_ssrc(track_id: u8) -> u32 {
-    let mut bytes = [0u8; 4];
-    let seed = if getrandom::fill(&mut bytes).is_ok() {
-        u32::from_le_bytes(bytes)
-    } else {
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u32
-    };
-    seed ^ (track_id as u32).rotate_left(24) ^ 0x5254_5350
-}
-
 /// Random initial RTP sequence number for a fresh sender (RFC 3550 §5.1).
 ///
 /// RTP-Info reports the value the sender is about to use, so the counter
@@ -211,13 +195,18 @@ pub(crate) fn random_sequence() -> u16 {
 
 /// SDES CNAME: RFC 3550 wants a globally unique per-session identifier;
 /// `user@host` is the canonical form (statistics tools aggregate by it).
-fn sdes_cname(ssrc: u32) -> Bytes {
+///
+/// The SDP `a=ssrc ... cname:`
+/// (RFC 5576) advertisement must carry this same identity (RFC 3550
+/// §6.5.1), so both the RTCP SDES chunk and the DESCRIBE body use this one
+/// function.
+pub(crate) fn sdes_cname(ssrc: u32) -> String {
     // The host part never changes; `env::var` takes a lock and allocates, so
     // read it once per process instead of once per sender report.
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let host =
         HOST.get_or_init(|| std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".into()));
-    Bytes::from(format!("rtflow@{host}-{ssrc:08x}"))
+    format!("rtflow@{host}-{ssrc:08x}")
 }
 
 pub(super) struct SenderInput {
@@ -324,7 +313,7 @@ fn encode_sender_report(
                 ssrc,
                 items: vec![SdesItem {
                     kind: 1,
-                    value: sdes_cname(ssrc),
+                    value: Bytes::from(sdes_cname(ssrc)),
                 }],
             }],
         },
@@ -379,7 +368,7 @@ fn bye_compound(ssrc: u32) -> rtflow_core::error::Result<Bytes> {
                 ssrc,
                 items: vec![SdesItem {
                     kind: 1,
-                    value: sdes_cname(ssrc),
+                    value: Bytes::from(sdes_cname(ssrc)),
                 }],
             }],
         },

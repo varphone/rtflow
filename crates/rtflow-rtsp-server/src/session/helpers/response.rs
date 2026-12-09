@@ -228,12 +228,39 @@ pub(crate) async fn handle_request(
                 "content-base".into(),
                 content_base(&req, local_addr, scheme),
             );
+            // RFC 5576 pre-anchoring: name the SSRC our sender will use for
+            // each track, so a gateway can bind the media stream without
+            // waiting for SETUP or the first RTP packet. The value comes from
+            // the mount, so it is exactly the one SETUP echoes (`ssrc=`) and
+            // every RTP header carries; the CNAME matches the RTCP SDES
+            // chunk (RFC 3550 §6.5.1).
+            let ssrc_attributes: HashMap<u8, Vec<sdp::SsrcAttribute>> = d
+                .tracks
+                .iter()
+                .map(|track| {
+                    let ssrc = mount.ssrc_for(track.id);
+                    (
+                        track.id,
+                        vec![sdp::SsrcAttribute {
+                            ssrc,
+                            name: "cname".into(),
+                            value: Some(crate::tasks::sdes_cname(ssrc)),
+                        }],
+                    )
+                })
+                .collect();
             Response {
                 status: 200,
                 reason: "OK".into(),
                 headers,
-                body: sdp::encode_with_rtx(&d, Some(local_addr.ip()), true, state.config.rtx)
-                    .into_bytes(),
+                body: sdp::encode_with_ssrc(
+                    &d,
+                    Some(local_addr.ip()),
+                    true,
+                    state.config.rtx,
+                    &ssrc_attributes,
+                )
+                .into_bytes(),
             }
         }
         // SET_PARAMETER is accepted and ignored: RTSP 1.0 leaves the

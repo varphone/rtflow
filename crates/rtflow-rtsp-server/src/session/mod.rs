@@ -85,13 +85,14 @@ fn new_session_token() -> String {
     out
 }
 
-/// Per-track sender identity, allocated on the first SETUP for that track.
+/// Per-track sender identity, created on the first SETUP for that track.
 ///
 /// Both values appear in the control plane before any media flows: the SETUP
 /// response advertises the SSRC (`ssrc=`) and RTP-Info reports the sequence
-/// the sender is about to use. Allocating them here — instead of inside the
+/// the sender is about to use. Creating them here — instead of inside the
 /// sender task at PLAY — keeps the advertised values identical to the wire.
-/// RFC 3550 §5.1 asks for a random initial sequence and SSRC.
+/// The SSRC itself comes from the mount (already advertised by DESCRIBE);
+/// only the sequence is freshly random per session (RFC 3550 §5.1).
 #[derive(Clone)]
 struct TrackRuntime {
     sequence: Arc<AtomicU16>,
@@ -99,10 +100,14 @@ struct TrackRuntime {
 }
 
 impl TrackRuntime {
-    fn new(track_id: u8) -> Self {
+    /// `ssrc` comes from the mount (`Mount::ssrc_for`), not from a fresh
+    /// random draw: the DESCRIBE SDP advertised it (`a=ssrc`, RFC 5576), the
+    /// SETUP response echoes it and the sender writes it into every RTP
+    /// header, so it must not change between those steps.
+    fn new(ssrc: u32) -> Self {
         Self {
             sequence: Arc::new(AtomicU16::new(crate::tasks::random_sequence())),
-            ssrc: crate::tasks::initial_ssrc(track_id),
+            ssrc,
         }
     }
 }

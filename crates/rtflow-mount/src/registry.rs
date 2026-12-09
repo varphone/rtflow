@@ -22,6 +22,21 @@ pub const DEFAULT_MAX_QUEUED_BYTES_PER_SESSION: usize = 4 * 1024 * 1024;
 /// must not allocate an unbounded queue.
 pub const MAX_CONSUMER_QUEUE_CAPACITY: usize = 4096;
 
+/// Random per-mount SSRC base (RFC 3550 §5.1): two mounts (and two servers on
+/// one network) must not mint the same stream identity. Falls back to the
+/// clock only when the OS RNG is unavailable; a predictable start is still
+/// better than panicking a live mount.
+fn random_ssrc_seed() -> u32 {
+    let mut bytes = [0u8; 4];
+    if getrandom::fill(&mut bytes).is_ok() {
+        return u32::from_le_bytes(bytes);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    (now.as_nanos() as u32) ^ (std::process::id() << 16)
+}
+
 /// Per-mount tuning knobs for [`MountRegistry::register_with`].
 ///
 /// All fields are optional; `None` falls back to the defaults that
@@ -297,6 +312,7 @@ impl MountRegistry {
             startup_cache: Mutex::new(startup_cache),
             startup_cache_config: options.startup_cache_config.unwrap_or_default(),
             bootstrap: Mutex::new(std::array::from_fn(|_| None)),
+            ssrc_seed: random_ssrc_seed(),
             codec_by_track: std::sync::RwLock::new(codec_lookup_table(&description)),
             event_sink: options
                 .event_sink
