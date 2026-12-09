@@ -43,6 +43,7 @@ pub(super) async fn handle_setup(
     selected_mount: &mut Option<String>,
     multicast_tracks: &mut Vec<(Arc<Mount>, TrackDescription)>,
     interleaved_crypto: &mut std::collections::HashMap<u8, MediaCrypto>,
+    rtp_tracks: &mut std::collections::HashMap<u8, TrackRuntime>,
     phase: &mut ConnectionPhase,
 ) -> Result<()> {
     #[cfg(not(feature = "multicast"))]
@@ -192,6 +193,13 @@ pub(super) async fn handle_setup(
             .await?;
         return Ok(());
     }
+    // The mode actually granted. Only a Publisher mount accepts RECORD, so a
+    // requested RECORD is the publishing direction; every other SETUP (mode
+    // omitted included) plays, which is also what the response must say.
+    let granted_mode = requested_mode.unwrap_or(rtflow_rtsp::transport::TransportMode::Play);
+    // The SSRC is only ours to advertise when we send the media.
+    let play_ssrc =
+        |ssrc: u32| (granted_mode == rtflow_rtsp::transport::TransportMode::Play).then_some(ssrc);
     #[allow(unused_variables)]
     if let TransportSpec::Multicast {
         source,
@@ -273,7 +281,7 @@ pub(super) async fn handle_setup(
                     mode: *mode,
                     secure: *secure,
                 }
-                .render(),
+                .render_setup_response(None, Some(granted_mode)),
             );
             multicast_tracks.push((mount.clone(), track));
             selected_mount.get_or_insert(path.clone());
@@ -363,6 +371,12 @@ pub(super) async fn handle_setup(
             rtcp_mux,
             "RTSP SETUP interleaved"
         );
+        // The SSRC is allocated once per track and session: the response
+        // advertises exactly the value the sender will put on the wire.
+        let ssrc = rtp_tracks
+            .entry(track.id)
+            .or_insert_with(|| TrackRuntime::new(track.id))
+            .ssrc;
         let proxy_mount = mount.clone();
         interleaved.push((mount, rtp_channel, rtcp_channel, track));
         selected_mount.get_or_insert(path.clone());
@@ -381,7 +395,7 @@ pub(super) async fn handle_setup(
                 secure,
                 mode,
             }
-            .render(),
+            .render_setup_response(play_ssrc(ssrc), Some(granted_mode)),
         );
         writer
             .lock()
@@ -489,6 +503,12 @@ pub(super) async fn handle_setup(
             .await?;
         return Ok(());
     }
+    // Allocated once per track and session; the same value is advertised here
+    // and used by the sender (see the interleaved branch above).
+    let ssrc = rtp_tracks
+        .entry(track.id)
+        .or_insert_with(|| TrackRuntime::new(track.id))
+        .ssrc;
     let mut response = simple_response(200, "OK", cseq);
     response.headers.insert(
         "session".into(),
@@ -507,7 +527,7 @@ pub(super) async fn handle_setup(
             source,
             mode,
         }
-        .render(),
+        .render_setup_response(play_ssrc(ssrc), Some(granted_mode)),
     );
     tracing::debug!(
         session = %session_id,

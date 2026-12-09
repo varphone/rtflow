@@ -11,7 +11,7 @@
 | OPTIONS | 200 | 400/401 | 任意 URI（含 `*`）；返回 `Public` |
 | DESCRIBE | 200 + SDP | 404/406/503 | 绝对 `Content-Base`；IPv4/IPv6 `c=` 与 multicast；`Accept` 不含 SDP 时 406 |
 | ANNOUNCE | 200 | 400/405/409/453/455 | 校验 SDP 与 mount 描述一致；`dynamic_publishers` 开启时可为未知路径创建 Publisher mount；支持 `a=crypto` |
-| SETUP | 200 + Session/Transport | 404/453/454/455/459/461 | UDP、TCP interleaved、`rtcp-mux`、multicast、`RTP/SAVP`；`mode=play/record` 与 mount 类型不匹配 → 461 |
+| SETUP | 200 + Session/Transport | 404/453/454/455/459/461 | UDP、TCP interleaved、`rtcp-mux`、multicast、`RTP/SAVP`；`mode=play/record` 与 mount 类型不匹配 → 461；响应回显连续的 `server_port=RTP-RTCP`（RTCP=RTP+1）、播放方向的 `ssrc=<8 位十六进制>` 与带引号的 `mode="play"`（与 C 版/海康一致） |
 | PLAY | 200 + RTP-Info | 454/455/457/551 | `Range: npt=`；`Range: clock=`（ISO 8601，需 `ServerUptime`/`Unix`/`Absolute` 时间轴，`Relative` 直播 457）；Scale/Speed 仅 1.0，其他 551 |
 | PAUSE | 200 | 454/455 | 保留 NPT 游标 |
 | RECORD | 200 | 409/454/455 | 必须先 ANNOUNCE；发布者认领与接收任务 |
@@ -21,13 +21,13 @@
 | 未知方法 | 501 | — | `Method::Unsupported` |
 | `Require`/`Proxy-Require` | — | 551 + `Unsupported` | RFC 2326 §12.32 |
 
-通用错误：非法 CSeq/消息 400、鉴权失败 401/403、会话不匹配 454、状态不允许 455、
+通用错误：非法 CSeq/消息 400（畸形请求行同样回 400 后关闭连接，不再静默断连）、鉴权失败 401/403、会话不匹配 454、状态不允许 455、
 不支持的传输 461、非法 Range 457、聚合操作 459、带宽/轨道上限 453。
 
 版本与响应头：
 
 - 请求行不是 `RTSP/1.0` 时返回 **505 RTSP Version Not Supported**（RFC 2326 §12.36）。
-- 所有响应统一带 `Date`（RFC 1123）与 `Server: rtflow/<version>`（RFC 2326 §12.18）；
+- 所有响应统一带 `Date`（RFC 1123，**UTC**：板上系统时钟是本地时间，见 `ServerConfig::utc_offset_secs`）与 `Server: rtflow/<version>`（RFC 2326 §12.18）；
   调用方已设置时不覆盖。
 - `Session` 响应头带 `timeout=`；`RTP-Info` 含 `url`/`seq`/`rtptime`。
 
@@ -52,9 +52,10 @@
 
 服务端生成的 SDP 覆盖：`v/o/s/t/m`、`c=`（IPv4/IPv6/组播 TTL）、`a=control`
 （会话级与媒体级）、`a=rtpmap`、`a=fmtp`（含 RTX `apt`）、`a=crypto`（RFC 4568）、
-`a=rtcp`（RFC 3605）、`a=framerate`、`b=AS`、方向属性（`a=recvonly` 等）。
+`a=rtcp`（RFC 3605）、`a=framerate`、`a=x-dimensions`（`<w>,<h>`：海康 NVR 与 C 版读它；
+JPEG/H.263 另带 `a=framesize`）、`b=AS`、方向属性（`a=recvonly` 等）。
 
-解析侧（客户端/代理入口）额外接受 `a=rtcp-mux`（RFC 5761）、`a=source-filter`
+解析侧（客户端/代理入口）额外接受 `a=rtcp-mux`（RFC 5761）、`a=x-dimensions`、`a=source-filter`
 （RFC 4570）、`a=ssrc`（RFC 5576）、`a=setup`（RFC 4145），见
 `rtflow_rtsp::sdp::parse_with_extras`。
 

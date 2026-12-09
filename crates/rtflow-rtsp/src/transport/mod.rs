@@ -19,6 +19,14 @@ pub enum TransportMode {
 
 impl TransportMode {
     fn parse(value: &str) -> Result<Self> {
+        // RFC 2326 §12.39 spells `mode` as a parameter value, but servers in
+        // the wild (Hikvision, and the C implementation) send it as a quoted
+        // string, so accept both spellings.
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or(value);
         if value.eq_ignore_ascii_case("play") {
             Ok(Self::Play)
         } else if value.eq_ignore_ascii_case("record") {
@@ -365,6 +373,39 @@ impl TransportSpec {
                 rendered
             }
         }
+    }
+
+    /// Render the `Transport` header of a SETUP **response**.
+    ///
+    /// A server has to name the SSRC it puts in the RTP header (`ssrc=`), and
+    /// clients that follow Hikvision (and the C implementation) require the
+    /// granted `mode` as a quoted string (`mode="play"`). A `mode` already
+    /// present in the parsed request is dropped: the response advertises the
+    /// mode actually granted, never the requested one.
+    pub fn render_setup_response(&self, ssrc: Option<u32>, mode: Option<TransportMode>) -> String {
+        let rendered = self.render();
+        let mut out = String::with_capacity(rendered.len() + 32);
+        let mut first = true;
+        for part in rendered.split(';') {
+            if part
+                .split_once('=')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("mode"))
+            {
+                continue;
+            }
+            if !first {
+                out.push(';');
+            }
+            out.push_str(part);
+            first = false;
+        }
+        if let Some(ssrc) = ssrc {
+            out.push_str(&format!(";ssrc={ssrc:08x}"));
+        }
+        if let Some(mode) = mode {
+            out.push_str(&format!(";mode=\"{}\"", mode.as_str()));
+        }
+        out
     }
 }
 fn port_or_pair(s: &str, allow_single: bool) -> Result<(u16, u16)> {

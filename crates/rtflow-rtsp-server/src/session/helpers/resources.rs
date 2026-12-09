@@ -127,12 +127,14 @@ pub(crate) fn live_sender_input(
     mount: &Arc<Mount>,
     track_id: u8,
     sequence: Arc<AtomicU16>,
+    ssrc: u32,
 ) -> SenderInput {
     let (receiver, startup) = mount.subscribe_with_startup(track_id);
     SenderInput {
         receiver,
         startup,
         sequence,
+        ssrc,
         crypto: crate::tasks::MediaCrypto::default(),
     }
 }

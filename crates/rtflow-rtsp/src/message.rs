@@ -184,12 +184,44 @@ pub fn parse(input: &mut BytesMut, max_header: usize, max_body: usize) -> Result
         })))
     }
 }
+/// Process-wide correction from the device clock to UTC, in seconds.
+///
+/// Embedded boards keep *local* time in the system clock: there is no tzdata
+/// and `settimeofday` is called with `utc + offset`. The RFC 2326 `Date`
+/// header must be UTC, so the offset has to be subtracted here. One process
+/// serves one clock, so the correction is process-global — the same shape as
+/// the C server's `util_tz_offset()`; the RTSP server fills it from
+/// `ServerConfig::utc_offset_secs` when it binds.
+static UTC_OFFSET_SECS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Set the process-wide local-to-UTC correction (seconds east of UTC).
+pub fn set_utc_offset_secs(offset: i64) {
+    UTC_OFFSET_SECS.store(offset, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Current process-wide local-to-UTC correction (seconds east of UTC).
+pub fn utc_offset_secs() -> i64 {
+    UTC_OFFSET_SECS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Current time as an RFC 1123 date (e.g. `Sun, 06 Nov 1994 08:49:37 GMT`).
 fn http_date() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    http_date_utc(secs, utc_offset_secs())
+}
+
+/// RFC 1123 date for a device-clock timestamp, shifted by `offset` to UTC.
+fn http_date_utc(secs: u64, offset: i64) -> String {
+    // The device clock runs at `utc + offset`; a negative offset (west of
+    // UTC) means UTC is *ahead* of the device clock.
+    let secs = if offset >= 0 {
+        secs.saturating_sub(offset.unsigned_abs())
+    } else {
+        secs.saturating_add(offset.unsigned_abs())
+    };
     http_date_at(secs)
 }
 
@@ -257,6 +289,24 @@ mod tests {
         assert_eq!(
             super::http_date_at(1_796_472_000),
             "Sat, 05 Dec 2026 12:00:00 GMT"
+        );
+    }
+
+    #[test]
+    fn http_date_applies_utc_offset() {
+        // The device clock stores local time (UTC+8): 20:00 local is 12:00 UTC.
+        assert_eq!(
+            super::http_date_utc(1_796_472_000 + 28_800, 28_800),
+            "Sat, 05 Dec 2026 12:00:00 GMT"
+        );
+        assert_eq!(
+            super::http_date_utc(1_796_472_000, 0),
+            "Sat, 05 Dec 2026 12:00:00 GMT"
+        );
+        // West of UTC: local 09:00 is 12:00 UTC.
+        assert_eq!(
+            super::http_date_utc(1_796_472_000, -10_800),
+            "Sat, 05 Dec 2026 15:00:00 GMT"
         );
     }
 

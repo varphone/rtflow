@@ -129,3 +129,54 @@ fn interleaved_roundtrip() {
         b"x"[..]
     )
 }
+
+#[test]
+fn quoted_mode_is_accepted() {
+    let udp = TransportSpec::parse("RTP/AVP;unicast;client_port=5000-5001;mode=\"play\"").unwrap();
+    assert!(matches!(
+        udp,
+        TransportSpec::Udp {
+            mode: Some(TransportMode::Play),
+            ..
+        }
+    ));
+    let tcp = TransportSpec::parse("RTP/AVP/TCP;unicast;interleaved=0-1;mode=\"record\"").unwrap();
+    assert!(matches!(
+        tcp,
+        TransportSpec::TcpInterleaved {
+            mode: Some(TransportMode::Record),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn setup_response_echoes_ssrc_and_quoted_mode() {
+    let udp = TransportSpec::parse("RTP/AVP;unicast;client_port=5000-5001").unwrap();
+    let rendered = udp.render_setup_response(Some(0x1a2b_3c4d), Some(TransportMode::Play));
+    assert_eq!(
+        rendered,
+        "RTP/AVP;unicast;client_port=5000-5001;ssrc=1a2b3c4d;mode=\"play\""
+    );
+    // A response must still parse: proxies relay it downstream unchanged.
+    assert!(matches!(
+        TransportSpec::parse(&rendered).unwrap(),
+        TransportSpec::Udp {
+            client_rtp: 5000,
+            ..
+        }
+    ));
+
+    // A `mode` already present in the request is replaced, never duplicated.
+    let tcp = TransportSpec::parse("RTP/AVP/TCP;unicast;interleaved=0-1;mode=play").unwrap();
+    assert_eq!(
+        tcp.render_setup_response(Some(7), Some(TransportMode::Play)),
+        "RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=00000007;mode=\"play\""
+    );
+    // Without an SSRC (multicast, where the group is the identity) the
+    // header still carries the granted mode.
+    assert_eq!(
+        tcp.render_setup_response(None, Some(TransportMode::Play)),
+        "RTP/AVP/TCP;unicast;interleaved=0-1;mode=\"play\""
+    );
+}

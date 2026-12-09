@@ -318,3 +318,43 @@ a=source-filter:sideways IN IP4 not-an-ip 1.2.3.4\r\n";
     assert!(extras.setup_roles.is_empty());
     assert!(extras.source_filters.is_empty());
 }
+
+#[test]
+fn x_dimensions_are_parsed_and_encoded_next_to_framesize() {
+    // H.264 has no `a=framesize` in RFC 2326; Hikvision (and the C
+    // implementation) advertise the resolution with `a=x-dimensions`.
+    let input = b"v=0\r\ns=dims\r\nm=video 0 RTP/AVP 96\r\n\
+a=rtpmap:96 H264/90000\r\n\
+a=x-dimensions:1920,1080\r\n\
+a=control:trackID=0\r\n";
+    let parsed = parse(input).unwrap();
+    assert_eq!(
+        (parsed.tracks[0].width, parsed.tracks[0].height),
+        (Some(1920), Some(1080))
+    );
+    let encoded = encode(&parsed);
+    assert!(encoded.contains("a=x-dimensions:1920,1080"), "{encoded}");
+    assert!(
+        !encoded.contains("a=framesize"),
+        "H.264 keeps only x-dimensions: {encoded}"
+    );
+
+    // JPEG keeps `a=framesize` (the RFC 2326 spelling for it) and now also
+    // carries x-dimensions, so both audiences are served.
+    let mut jpeg = parsed.tracks[0].clone();
+    jpeg.codec = Codec::Jpeg;
+    jpeg.payload_type = 26;
+    let description = MediaDescription {
+        session_name: Arc::from("jpeg"),
+        tracks: vec![jpeg],
+        connection: None,
+    };
+    let encoded = encode(&description);
+    assert!(encoded.contains("a=framesize:26 1920-1080"), "{encoded}");
+    assert!(encoded.contains("a=x-dimensions:1920,1080"), "{encoded}");
+    let reparsed = parse(encoded.as_bytes()).unwrap();
+    assert_eq!(
+        (reparsed.tracks[0].width, reparsed.tracks[0].height),
+        (Some(1920), Some(1080))
+    );
+}

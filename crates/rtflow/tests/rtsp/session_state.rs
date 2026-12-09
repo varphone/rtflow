@@ -121,11 +121,18 @@ async fn rejects_invalid_session_and_state_transitions() {
         response.headers.get("range").map(String::as_str),
         Some("npt=now-")
     );
+    // RTP-Info reports the sequence the first packet will use, so it is a
+    // random per-session value (RFC 3550 §5.1); only the RTP timestamp anchor
+    // is deterministic here.
+    let rtp_info = response.headers.get("rtp-info").cloned().expect("RTP-Info");
+    assert!(rtp_info.contains("rtptime=90000"), "{rtp_info}");
+    let seq = rtp_info
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("seq="))
+        .expect("seq parameter");
     assert!(
-        response
-            .headers
-            .get("rtp-info")
-            .is_some_and(|value| value.contains("seq=0;rtptime=90000"))
+        seq.parse::<u16>().is_ok_and(|seq| seq != 0),
+        "initial sequence must be random: {rtp_info}"
     );
 
     tokio::time::sleep(Duration::from_millis(5)).await;

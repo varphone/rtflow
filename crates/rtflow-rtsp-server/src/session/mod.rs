@@ -85,6 +85,28 @@ fn new_session_token() -> String {
     out
 }
 
+/// Per-track sender identity, allocated on the first SETUP for that track.
+///
+/// Both values appear in the control plane before any media flows: the SETUP
+/// response advertises the SSRC (`ssrc=`) and RTP-Info reports the sequence
+/// the sender is about to use. Allocating them here — instead of inside the
+/// sender task at PLAY — keeps the advertised values identical to the wire.
+/// RFC 3550 §5.1 asks for a random initial sequence and SSRC.
+#[derive(Clone)]
+struct TrackRuntime {
+    sequence: Arc<AtomicU16>,
+    ssrc: u32,
+}
+
+impl TrackRuntime {
+    fn new(track_id: u8) -> Self {
+        Self {
+            sequence: Arc::new(AtomicU16::new(crate::tasks::random_sequence())),
+            ssrc: crate::tasks::initial_ssrc(track_id),
+        }
+    }
+}
+
 pub(super) async fn serve_connection(
     stream: ControlConnection,
     peer: SocketAddr,
@@ -129,7 +151,7 @@ pub(super) async fn serve_connection(
     let mut interleaved_rtcp_sessions: HashMap<u8, RtcpSession> = HashMap::new();
     let mut vod_cursor = std::time::Duration::ZERO;
     let vod_end = Arc::new(Notify::new());
-    let mut rtp_sequences: HashMap<u8, Arc<AtomicU16>> = HashMap::new();
+    let mut rtp_tracks: HashMap<u8, TrackRuntime> = HashMap::new();
     let mut rtcp_tick = tokio::time::interval(state.config.rtcp_report_interval);
     rtcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     rtcp_tick.tick().await;
@@ -228,7 +250,35 @@ pub(super) async fn serve_connection(
         last_activity = tokio::time::Instant::now();
         publisher_activity.store(epoch_millis(), Ordering::Relaxed);
         framer.push(&scratch[..n]);
-        while let Some(frame) = framer.next_frame()? {
+        loop {
+            let frame = match framer.next_frame() {
+                Ok(Some(frame)) => frame,
+                Ok(None) => break,
+                Err(error) => {
+                    // A malformed request line (`GARBAGE\r\n\r\n`) used to
+                    // close the connection without a word. RFC 2326 clients
+                    // expect a status line, and the C implementation answers
+                    // 501 for the same input; reply 400 and close, because
+                    // after a framing failure the byte stream cannot be
+                    // trusted any more.
+                    tracing::debug!(
+                        session = %session_id,
+                        %error,
+                        "RTSP request parse error"
+                    );
+                    let _ = writer
+                        .lock()
+                        .await
+                        .write_all(&rtsp::encode_response(&simple_response(
+                            400,
+                            "Bad Request",
+                            String::new(),
+                        )))
+                        .await;
+                    cleanup_session(&state, peer, &mut resources).await;
+                    return Ok(());
+                }
+            };
             let msg = match frame {
                 InboundFrame::Rtsp(message) => message,
                 InboundFrame::Interleaved(frame) => {
@@ -312,6 +362,7 @@ pub(super) async fn serve_connection(
                     &mut selected_mount,
                     &mut multicast_tracks,
                     &mut interleaved_crypto,
+                    &mut rtp_tracks,
                     &mut phase,
                 )
                 .await?;
@@ -326,7 +377,7 @@ pub(super) async fn serve_connection(
                     &interleaved,
                     &multicast_tracks,
                     &mut resources,
-                    &mut rtp_sequences,
+                    &mut rtp_tracks,
                     &mut vod_cursor,
                     &mut phase,
                     &vod_end,

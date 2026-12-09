@@ -44,3 +44,34 @@ fn unix_epoch_maps_to_ntp_epoch_offset() {
         Some((NTP_UNIX_EPOCH_OFFSET_SECS << 32) | (1 << 31))
     );
 }
+
+#[test]
+fn initial_sequence_is_random_and_never_zero() {
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..64 {
+        let value = random_sequence();
+        assert_ne!(value, 0, "RTP-Info seq=0 reads as \"no packet yet\"");
+        seen.insert(value);
+    }
+    assert!(seen.len() > 1, "initial sequences repeated: {seen:?}");
+}
+
+#[test]
+fn sender_report_ntp_is_utc_not_local() {
+    // Embedded boards keep local time in the system clock, so an SR built
+    // from it would be 8h ahead of UTC on a UTC+8 device.
+    const OFFSET: i64 = 8 * 3_600;
+    let seconds = |ntp: u64| ntp >> 32;
+    let sr = ntp_now(OFFSET);
+    let utc = system_time_to_ntp(
+        std::time::SystemTime::now() - Duration::from_secs(OFFSET.unsigned_abs()),
+    )
+    .unwrap();
+    let drift = seconds(sr).abs_diff(seconds(utc));
+    assert!(drift <= 1, "sender report is {drift}s away from UTC");
+    let local = system_time_to_ntp(std::time::SystemTime::now()).unwrap();
+    assert!(
+        seconds(local).abs_diff(seconds(sr)) >= OFFSET.unsigned_abs() - 1,
+        "the offset was not applied at all"
+    );
+}

@@ -10,6 +10,7 @@ pub(crate) fn spawn_interleaved_sender_from(
     track: TrackDescription,
     writer: Arc<Mutex<TimedWriter>>,
     anchor_ntp: Option<u64>,
+    utc_offset_secs: i64,
     report_interval: std::time::Duration,
     rtx: Option<rtflow_media::RtxConfig>,
 ) -> JoinHandle<()> {
@@ -18,6 +19,7 @@ pub(crate) fn spawn_interleaved_sender_from(
             mut receiver,
             startup,
             sequence,
+            ssrc,
             mut crypto,
         } = input;
         // Frames the startup snapshot already delivered; the broadcast ring
@@ -29,7 +31,6 @@ pub(crate) fn spawn_interleaved_sender_from(
         // startup window (STARTUP_WINDOW) keeps this short.
         let mut startup_clock: Option<tokio::time::Instant> = None;
         let mut startup_base_pts = std::time::Duration::ZERO;
-        let ssrc = initial_ssrc(track.id);
         let _bye = InterleavedByeGuard {
             writer: writer.clone(),
             channel: rtcp_channel,
@@ -225,6 +226,7 @@ pub(crate) fn spawn_interleaved_sender_from(
                         last_rtp_timestamp,
                         track.clock_rate,
                         anchor_ntp,
+                        utc_offset_secs,
                     );
                 }
                 batch_packets = batch_packets.saturating_add(1);

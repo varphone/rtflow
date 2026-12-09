@@ -11,6 +11,7 @@ mod authentication;
 mod authorization_roles;
 mod builtin_source;
 mod builtin_source_decode;
+mod c_parity;
 mod codec_matrix;
 mod conformance;
 mod fragmentation_integration;

@@ -533,6 +533,9 @@ async fn setup_echoes_destination_source_and_mode() {
     let transport = setup.headers.get("transport").unwrap();
     assert!(transport.contains("destination=203.0.113.5"), "{transport}");
     assert!(transport.contains("source=192.0.2.10"), "{transport}");
-    assert!(transport.contains("mode=play"), "{transport}");
+    // The response echoes the granted mode as a quoted string and names the
+    // SSRC the sender will use (Hikvision clients bind RTP by both).
+    assert!(transport.contains("mode=\"play\""), "{transport}");
+    assert!(transport.contains(";ssrc="), "{transport}");
     server.shutdown().await.unwrap();
 }

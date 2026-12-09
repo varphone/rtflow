@@ -148,9 +148,10 @@ impl RtpNtpClock {
         anchor_rtp_timestamp: u32,
         clock_rate: u32,
         anchor_ntp: Option<u64>,
+        utc_offset_secs: i64,
     ) -> Option<Self> {
         (clock_rate != 0).then(|| Self {
-            anchor_ntp: anchor_ntp.unwrap_or_else(ntp_now),
+            anchor_ntp: anchor_ntp.unwrap_or_else(|| ntp_now(utc_offset_secs)),
             clock_rate,
             last_rtp: anchor_rtp_timestamp,
             extended_delta: 0,
@@ -175,7 +176,7 @@ impl RtpNtpClock {
 /// Per-process random SSRC seed: RFC 3550 wants a random initial SSRC so
 /// two servers on the same network do not collide (and a receiver must not
 /// merge sessions from different sources).
-fn initial_ssrc(track_id: u8) -> u32 {
+pub(crate) fn initial_ssrc(track_id: u8) -> u32 {
     let mut bytes = [0u8; 4];
     let seed = if getrandom::fill(&mut bytes).is_ok() {
         u32::from_le_bytes(bytes)
@@ -186,6 +187,26 @@ fn initial_ssrc(track_id: u8) -> u32 {
             .as_nanos() as u32
     };
     seed ^ (track_id as u32).rotate_left(24) ^ 0x5254_5350
+}
+
+/// Random initial RTP sequence number for a fresh sender (RFC 3550 §5.1).
+///
+/// RTP-Info reports the value the sender is about to use, so the counter
+/// starts here (at SETUP) instead of at 0: a predictable start let two
+/// sessions — or a restarted server — emit identical sequences, which
+/// receivers use to detect duplicates and reordering. 0 is skipped because
+/// clients (and our own diagnostics) read `seq=0` as "no packet yet".
+pub(crate) fn random_sequence() -> u16 {
+    let mut bytes = [0u8; 2];
+    let value = if getrandom::fill(&mut bytes).is_ok() {
+        u16::from_be_bytes(bytes)
+    } else {
+        std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos() as u16
+    };
+    if value == 0 { 1 } else { value }
 }
 
 /// SDES CNAME: RFC 3550 wants a globally unique per-session identifier;
@@ -203,6 +224,10 @@ pub(super) struct SenderInput {
     pub receiver: rtflow_mount::FrameReceiver,
     pub startup: Vec<Arc<rtflow_media::AccessUnit>>,
     pub sequence: Arc<AtomicU16>,
+    /// SSRC this sender will put in every RTP/RTCP packet. It is allocated
+    /// at SETUP, because the SETUP response advertises it (`ssrc=`) and it
+    /// must match the wire.
+    pub ssrc: u32,
     pub crypto: MediaCrypto,
 }
 
@@ -309,8 +334,24 @@ fn encode_sender_report(
 
 const NTP_UNIX_EPOCH_OFFSET_SECS: u64 = 2_208_988_800;
 
-fn ntp_now() -> u64 {
-    system_time_to_ntp(std::time::SystemTime::now()).unwrap_or(0)
+/// Current UTC time as an NTP timestamp.
+///
+/// The device clock runs at `utc + utc_offset_secs` (embedded boards store
+/// local time), while an RTCP sender report must carry UTC (RFC 3550 §4).
+fn ntp_now(utc_offset_secs: i64) -> u64 {
+    let now = std::time::SystemTime::now();
+    let now = if utc_offset_secs >= 0 {
+        now.checked_sub(std::time::Duration::from_secs(
+            utc_offset_secs.unsigned_abs(),
+        ))
+        .unwrap_or(now)
+    } else {
+        now.checked_add(std::time::Duration::from_secs(
+            utc_offset_secs.unsigned_abs(),
+        ))
+        .unwrap_or(now)
+    };
+    system_time_to_ntp(now).unwrap_or(0)
 }
 
 fn system_time_to_ntp(time: std::time::SystemTime) -> Option<u64> {

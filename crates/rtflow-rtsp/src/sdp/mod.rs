@@ -289,6 +289,14 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                         track.width = width.parse().ok();
                         track.height = height.parse().ok();
                     }
+                } else if let Some(dimensions) = value.strip_prefix("x-dimensions:") {
+                    // Hikvision (and the C implementation) advertise the video
+                    // resolution this way, also for H.264 where `a=framesize`
+                    // is not defined.
+                    if let Some((width, height)) = dimensions.trim().split_once(',') {
+                        track.width = width.trim().parse().ok().or(track.width);
+                        track.height = height.trim().parse().ok().or(track.height);
+                    }
                 } else if let Some(fmtp) = value.strip_prefix("fmtp:") {
                     let (payload_type, fmtp) = fmtp
                         .split_once(' ')
@@ -635,6 +643,12 @@ fn encode_with_options(
                 "a=framesize:{} {width}-{height}\r\n",
                 track.payload_type
             ));
+        }
+        if let (Some(width), Some(height)) = (track.width, track.height) {
+            // Hikvision NVRs and the C implementation read the resolution from
+            // `a=x-dimensions:<w>,<h>`; keep `a=framesize` above for the codecs
+            // RFC 2326 defines it for.
+            output.push_str(&format!("a=x-dimensions:{width},{height}\r\n"));
         }
         if let Some(direction) = track.direction {
             output.push_str(&format!("a={}\r\n", direction.as_str()));

@@ -171,6 +171,11 @@ impl RtspServer {
         proxies: Option<Arc<ProxyService>>,
     ) -> Result<Self> {
         config.validate()?;
+        // RTSP `Date` headers are generated inside the codec crate, which has
+        // no server context, so the device-clock correction is published
+        // process-wide (the C server uses one global `util_tz_offset()` the
+        // same way). A device serves one clock, so this is not per-server.
+        rtflow_rtsp::set_utc_offset_secs(config.utc_offset_secs);
         let listener = TcpListener::bind(config.listen).await?;
         let local_addr = listener.local_addr()?;
         tracing::info!(
@@ -521,6 +526,7 @@ impl RtspServer {
                 connection.port.unwrap_or(5004),
                 connection.ttl.unwrap_or(1),
                 self.state.config.udp_recv_buffer,
+                self.state.config.utc_offset_secs,
                 self.state.config.rtcp_report_interval,
                 self.state.config.rtx,
             )
@@ -600,6 +606,7 @@ async fn spawn_multicast_senders(
     port: u16,
     ttl: u8,
     recv_buffer: usize,
+    utc_offset_secs: i64,
     report_interval: std::time::Duration,
     rtx_enabled: bool,
 ) {
@@ -635,7 +642,11 @@ async fn spawn_multicast_senders(
             SenderInput {
                 receiver,
                 startup,
-                sequence: Arc::new(AtomicU16::new(0)),
+                // Multicast senders live as long as the mount, so their
+                // sequence is random once rather than per session (RFC 3550
+                // §5.1 still wants an unpredictable start).
+                sequence: Arc::new(AtomicU16::new(tasks::random_sequence())),
+                ssrc: tasks::initial_ssrc(track.id),
                 crypto: MediaCrypto::from_track(track).unwrap_or_default(),
             },
             pair,
@@ -643,6 +654,7 @@ async fn spawn_multicast_senders(
             SocketAddr::new(group, port.saturating_add(1)),
             track.clone(),
             None,
+            utc_offset_secs,
             report_interval,
             rtx_configs.get(&track.id).copied(),
         );

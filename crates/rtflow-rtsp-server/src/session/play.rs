@@ -16,6 +16,33 @@ fn timeline_ntp_anchor(state: &State, timeline: TimelineMode) -> Option<u64> {
     Some((secs << 32) | frac)
 }
 
+/// Wall clock as UTC.
+///
+/// The device clock stores local time (`settimeofday(utc + offset)`), while
+/// RTSP `clock=` ranges are UTC, so the configured offset is subtracted.
+fn utc_now(utc_offset_secs: i64) -> std::time::Duration {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let shift = std::time::Duration::from_secs(utc_offset_secs.unsigned_abs());
+    if utc_offset_secs >= 0 {
+        now.saturating_sub(shift)
+    } else {
+        now.saturating_add(shift)
+    }
+}
+
+/// The sender identity for a track, created on demand.
+///
+/// SETUP normally allocates it so the response can advertise the SSRC; this
+/// fallback keeps PLAY working for a connection whose SETUP raced an error.
+fn track_runtime(tracks: &mut HashMap<u8, TrackRuntime>, track_id: u8) -> TrackRuntime {
+    tracks
+        .entry(track_id)
+        .or_insert_with(|| TrackRuntime::new(track_id))
+        .clone()
+}
+
 /// PLAY: start senders for the negotiated tracks (live or VOD).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_play(
@@ -34,7 +61,7 @@ pub(super) async fn handle_play(
     interleaved: &[(Arc<Mount>, u8, u8, TrackDescription)],
     multicast_tracks: &[(Arc<Mount>, TrackDescription)],
     resources: &mut ConnectionResources,
-    rtp_sequences: &mut HashMap<u8, Arc<AtomicU16>>,
+    rtp_tracks: &mut HashMap<u8, TrackRuntime>,
     vod_cursor: &mut std::time::Duration,
     phase: &mut ConnectionPhase,
     vod_end: &Arc<tokio::sync::Notify>,
@@ -144,11 +171,8 @@ pub(super) async fn handle_play(
     let timeline_position = match timeline_mode {
         TimelineMode::Relative => None,
         TimelineMode::ServerUptime => Some(NptPosition::Time(state.timeline_epoch.elapsed())),
-        TimelineMode::Unix => Some(NptPosition::Time(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default(),
-        )),
+        // Wall-clock ranges are UTC, not the board's local time.
+        TimelineMode::Unix => Some(NptPosition::Time(utc_now(state.config.utc_offset_secs))),
         TimelineMode::Absolute { offset } => {
             Some(NptPosition::Time(offset + state.timeline_epoch.elapsed()))
         }
@@ -175,10 +199,7 @@ pub(super) async fn handle_play(
                 return Ok(());
             }
         };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = utc_now(state.config.utc_offset_secs).as_secs();
         if clock.start.is_none_or(|start| start > now) {
             writer
                 .lock()
@@ -212,22 +233,16 @@ pub(super) async fn handle_play(
     let mut rtp_info = Vec::new();
     if vod_output.is_none() {
         for (mount, _, _, track) in interleaved {
-            let sequence = rtp_sequences
-                .entry(track.id)
-                .or_insert_with(|| Arc::new(AtomicU16::new(0)))
-                .clone();
-            let input = live_sender_input(mount, track.id, sequence);
+            let runtime = track_runtime(rtp_tracks, track.id);
+            let input = live_sender_input(mount, track.id, runtime.sequence, runtime.ssrc);
             if let Some(entry) = rtp_info_entry(mount, &req.uri, track, &input) {
                 rtp_info.push(entry);
             }
             live_interleaved_inputs.push(input);
         }
         for (mount, _, _, _, track) in setups {
-            let sequence = rtp_sequences
-                .entry(track.id)
-                .or_insert_with(|| Arc::new(AtomicU16::new(0)))
-                .clone();
-            let input = live_sender_input(mount, track.id, sequence);
+            let runtime = track_runtime(rtp_tracks, track.id);
+            let input = live_sender_input(mount, track.id, runtime.sequence, runtime.ssrc);
             if let Some(entry) = rtp_info_entry(mount, &req.uri, track, &input) {
                 rtp_info.push(entry);
             }
@@ -324,10 +339,7 @@ pub(super) async fn handle_play(
             .write_all(&rtsp::encode_response(&response))
             .await?;
         for (mount, rtp_channel, rtcp_channel, track) in interleaved.iter().cloned() {
-            let sequence = rtp_sequences
-                .entry(track.id)
-                .or_insert_with(|| Arc::new(AtomicU16::new(0)))
-                .clone();
+            let runtime = track_runtime(rtp_tracks, track.id);
             let rtx = state
                 .config
                 .rtx
@@ -344,7 +356,8 @@ pub(super) async fn handle_play(
                     SenderInput {
                         receiver: output.subscribe(),
                         startup: Vec::new(),
-                        sequence,
+                        sequence: runtime.sequence,
+                        ssrc: runtime.ssrc,
                         crypto: MediaCrypto::from_track(&track)?,
                     },
                     rtp_channel,
@@ -352,6 +365,7 @@ pub(super) async fn handle_play(
                     track,
                     writer.clone(),
                     timeline_ntp_anchor,
+                    state.config.utc_offset_secs,
                     state.config.rtcp_report_interval,
                     rtx,
                 )
@@ -366,6 +380,7 @@ pub(super) async fn handle_play(
                     track,
                     writer.clone(),
                     timeline_ntp_anchor,
+                    state.config.utc_offset_secs,
                     state.config.rtcp_report_interval,
                     rtx,
                 )
@@ -379,10 +394,7 @@ pub(super) async fn handle_play(
             );
         }
         for (mount, socket, rtp_target, rtcp_target, track) in setups.iter().cloned() {
-            let sequence = rtp_sequences
-                .entry(track.id)
-                .or_insert_with(|| Arc::new(AtomicU16::new(0)))
-                .clone();
+            let runtime = track_runtime(rtp_tracks, track.id);
             let rtx = state
                 .config
                 .rtx
@@ -399,7 +411,8 @@ pub(super) async fn handle_play(
                     SenderInput {
                         receiver: output.subscribe(),
                         startup: Vec::new(),
-                        sequence,
+                        sequence: runtime.sequence,
+                        ssrc: runtime.ssrc,
                         crypto: MediaCrypto::default(),
                     },
                     socket,
@@ -407,6 +420,7 @@ pub(super) async fn handle_play(
                     rtcp_target,
                     track,
                     None,
+                    state.config.utc_offset_secs,
                     state.config.rtcp_report_interval,
                     rtx,
                 )
@@ -421,6 +435,7 @@ pub(super) async fn handle_play(
                     rtcp_target,
                     track,
                     timeline_ntp_anchor,
+                    state.config.utc_offset_secs,
                     state.config.rtcp_report_interval,
                     rtx,
                 )

@@ -33,6 +33,14 @@ pub struct ServerConfig {
     pub security: SecurityConfig,
     #[cfg(feature = "tls")]
     pub tls: Option<TlsServerConfig>,
+    /// Correction from the device clock to UTC, in seconds east of UTC.
+    ///
+    /// Embedded boards have no tzdata and keep *local* time in the system
+    /// clock (`settimeofday(utc + offset)`), while RFC 2326 `Date` headers
+    /// and RTCP sender reports must be UTC. Every generated timestamp has
+    /// this offset subtracted. 0 keeps the system clock as UTC, which is
+    /// what a host build does.
+    pub utc_offset_secs: i64,
 }
 impl std::fmt::Debug for ServerConfig {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -57,6 +65,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("resource_limits", &self.resource_limits)
             .field("event_sink", &"<sink>")
             .field("security", &self.security);
+        debug.field("utc_offset_secs", &self.utc_offset_secs);
         #[cfg(feature = "tls")]
         debug.field("tls", &self.tls.is_some());
         debug.finish()
@@ -87,6 +96,7 @@ impl ServerConfig {
             resource_limits: ResourceLimits::default(),
             event_sink: Arc::new(NoopEventSink),
             security: SecurityConfig::default(),
+            utc_offset_secs: 0,
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -319,6 +329,13 @@ impl ServerConfigBuilder {
 
     pub fn security(mut self, value: SecurityConfig) -> Self {
         self.config.security = value;
+        self
+    }
+
+    /// Set the local-to-UTC correction applied to RTSP `Date` headers and
+    /// RTCP sender reports (seconds east of UTC).
+    pub fn utc_offset_secs(mut self, value: i64) -> Self {
+        self.config.utc_offset_secs = value;
         self
     }
 
