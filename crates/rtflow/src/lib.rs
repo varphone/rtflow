@@ -34,6 +34,8 @@
 
 #[cfg(feature = "admin")]
 pub use rtflow_admin as admin;
+#[cfg(feature = "capture")]
+pub use rtflow_capture as capture;
 pub use rtflow_core as core;
 #[cfg(feature = "file-storage")]
 pub use rtflow_file as file;

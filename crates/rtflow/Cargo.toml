@@ -27,6 +27,8 @@ full = [
 ]
 embedded-gateway = ["client", "server", "tls", "metrics", "http", "http-flv", "hls", "ws-flv"]
 experimental-protocols = ["dash", "rtmp", "srt", "webrtc"]
+# Local camera (V4L2) and microphone (ALSA) capture; Linux only.
+capture = ["dep:rtflow-capture", "rtflow-capture/camera", "rtflow-capture/microphone"]
 
 tls = [
     "rtflow-security/tls",
@@ -147,6 +149,11 @@ required-features = ["rtmp", "srt", "dash", "webrtc", "server", "hls", "http-flv
 name = "ffmpeg_live_publish"
 path = "examples/embedded/ffmpeg_live_publish.rs"
 [[example]]
+name = "camera_live"
+path = "examples/server/camera_live.rs"
+required-features = ["capture", "server", "logging"]
+
+[[example]]
 name = "ipc_camera"
 path = "examples/embedded/ipc_camera.rs"
 [[bench]]
@@ -175,6 +182,7 @@ required-features = ["rtmp"]
 
 [dependencies]
 rtflow-admin = { workspace = true, optional = true }
+rtflow-capture = { workspace = true, optional = true }
 rtflow-core.workspace = true
 rtflow-dash = { workspace = true, optional = true }
 rtflow-file = { workspace = true, optional = true }

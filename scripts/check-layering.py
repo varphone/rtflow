@@ -46,6 +46,7 @@ LAYERS: dict[str, int] = {
     "rtflow-rtsp-client": 8,
     "rtflow-rtsp-server": 8,
     "rtflow-source": 8,
+    "rtflow-capture": 8,
     "rtflow-hls": 9,
     "rtflow-dash": 10,
     "rtflow-http-flv": 9,

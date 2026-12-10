@@ -29,6 +29,7 @@
 | 8 | `rtflow-rtsp-client` | RTSP 播放/发布客户端 | `tls`, `srtp`, `multicast` |
 | 8 | `rtflow-rtsp-server` | RTSP 服务端会话、代理、VOD | `tls`, `srtp`, `multicast`, `file-storage`, `metrics` |
 | 8 | `rtflow-source` | 内置合成测试源 | — |
+| 8 | `rtflow-capture` | 本机摄像头（V4L2）与麦克风（ALSA）采集 | `camera`, `microphone` |
 | 9 | `rtflow-hls` | HLS live（MPEG-TS）、VOD（fMP4）、LL-HLS | `multicast` |
 | 9 | `rtflow-http-flv` | HTTP-FLV / WS-FLV | `ws` |
 | 9 | `rtflow-rtmp` | RTMP 推拉流 | — |
@@ -63,6 +64,7 @@
 | `multicast` | media/rtsp/client/server/mount/hls `multicast` |
 | `tls` | `rtflow-security/tls` + client/server/mount `tls` |
 | `test-source` | `rtflow-source` |
+| `capture` | `rtflow-capture`（`camera` + `microphone`，仅 Linux 有设备后端） |
 | `gstreamer` | `rtflow-gst` |
 | `admin` | `rtflow-admin`（并启用 `http`、`server`、`hls`） |
 | `logging` | `tracing-subscriber` + `rtflow::logging`（`full` 默认包含） |

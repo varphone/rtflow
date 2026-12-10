@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- 本机摄像头与麦克风采集：新增 `rtflow-capture` crate（feature `capture`，Linux）。
+  `CameraSource` 通过 V4L2 MMAP 采集，默认 `/dev/video0` **640x480@30**；MJPEG 直接作为
+  `Codec::Jpeg` 推入 mount（RTP/JPEG，零转码、每帧关键帧），NV12/YUYV 采集为原始帧并交给
+  应用实现的 `VideoEncoder`（rtflow 不内置编码器）。`MicrophoneSource` 通过 ALSA 采集
+  16-bit PCM 并编码为 G.711 A-law/μ-law（8 kHz、20 ms 包、`track_id` 可配置），可加入
+  同一挂载点作为第 1 轨。新增示例 `camera_live`（`--list-formats`、`--mic`、
+  `--device/--width/--height/--fps/--format`）、指南 [docs/guides/camera.md](docs/guides/camera.md)
+  与 G.711 参考码表/单调性单测。
+
 ## [0.7.0] — 2026-12（RTSP/WebRTC 一致性、弱网恢复、SDP 扩展、Windows 发布）
 
 ### Added

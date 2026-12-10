@@ -23,6 +23,7 @@ WebRTC（WHIP/WHEP）、HLS/LL-HLS、DASH、HTTP-FLV/WS-FLV，以及开箱即用
 
 | 层 | 能力 |
 |---|---|
+| **本地设备** | 本机摄像头（V4L2：MJPEG 直通 RTSP/JPEG，NV12/YUYV 交给应用编码器）与麦克风（ALSA → G.711）；默认 640x480@30；`cargo run --example camera_live` 一键开播 |
 | **协议接入** | RTSP 1.0 服务端/客户端（RFC 2326，含 `Range: clock`、505、`Require`、REDIRECT、RTP-Info）；RTMP 推拉流；SRT ingest；WebRTC WHIP 发布 / WHEP 播放；ONVIF 发现；MP4/MKV/TS/WAV 文件源与内置测试源 |
 | **媒体分发** | HLS（MPEG-TS live、fMP4 VOD、LL-HLS CMAF parts）、DASH、HTTP-FLV、WS-FLV；录制（崩溃安全分段 + 恢复索引）与 VOD（每会话独立 NPT 游标）；RTSP 组播与 SRTP |
 | **服务端能力** | mount 注册与 `dynamic_publishers` 动态发布、按需拉流代理（故障转移/描述缓存/`idle_grace`/热更新）、多协议 gateway 编排、鉴权（Basic/Digest/token/ACL）、连接与字节限流 |
@@ -205,6 +206,7 @@ WHEP 起播：首帧约 0.5 s，首关键帧 1.2–1.5 s（取决于编码器 GO
 ## 示例
 
 ```bash
+cargo run --example camera_live --features "capture,server,logging"   # 本机摄像头直播
 cargo run --example live_stream_demo            # FFmpeg → rtflow → GStreamer 全链路
 cargo run --example ipc_camera -- --web         # IPC 双码流 + 网页播放
 cargo run --example play_client -- rtsp://127.0.0.1:8554/cam/main
@@ -223,6 +225,7 @@ cargo run --example live_vod_gateway            # RTMP + HLS + VOD + 管理台
 | [服务端](docs/guides/server.md) · [管理台](docs/guides/admin.md) | `rtflow-server` 配置、路径、录制/VOD、控制台 |
 | [代理](docs/guides/proxy.md) · [WebRTC](docs/guides/webrtc.md) | 按需拉流、故障转移、jitter、WHIP/WHEP |
 | [文件源/VOD](docs/guides/file-streaming.md) · [绝对时间](docs/guides/absolute-timeline.md) | 容器矩阵、循环/定位、`clock=` 时间轴 |
+| [本机摄像头/麦克风](docs/guides/camera.md) | V4L2/ALSA 采集、MJPEG 直通、G.711 音频 |
 | [嵌入式](docs/guides/embedded.md) · [测试源](docs/guides/test-source.md) | 交叉编译、内存预算、内置编码源 |
 | [架构](docs/architecture/overview.md) · [能力矩阵](docs/architecture/rtsp-server-matrix.md) | 分层、crate 职责、协议口径 |
 | [迁移](docs/guides/migration/0.6-to-0.7.md) · [发布](docs/guides/release.md) | 版本升级、发版与回滚 |

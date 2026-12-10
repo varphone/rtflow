@@ -13,6 +13,7 @@ repository = "https://github.com/varphone/rtflow"
 # Internal crates (path + version so `cargo publish` rewrites them correctly).
 rtflow = { path = "crates/rtflow", version = "0.7.0" }
 rtflow-admin = { path = "crates/rtflow-admin", version = "0.7.0" }
+rtflow-capture = { path = "crates/rtflow-capture", version = "0.7.0" }
 rtflow-core = { path = "crates/rtflow-core", version = "0.7.0" }
 rtflow-dash = { path = "crates/rtflow-dash", version = "0.7.0" }
 rtflow-file = { path = "crates/rtflow-file", version = "0.7.0" }

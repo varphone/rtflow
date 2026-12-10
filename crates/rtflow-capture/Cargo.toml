@@ -1,0 +1,29 @@
+[package]
+name = "rtflow-capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local camera (V4L2) and microphone (ALSA) capture sources for rtflow"
+readme = false
+publish = ["crates-io"]
+
+[dependencies]
+bytes.workspace = true
+rtflow-core.workspace = true
+rtflow-media.workspace = true
+rtflow-mount.workspace = true
+tracing.workspace = true
+
+# Linux device backends. Both are optional: on other platforms the crate
+# exposes the same configuration types and fails at open() with a clear error,
+# so dependent crates build everywhere.
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = { version = "0.11", optional = true }
+v4l = { version = "0.14", optional = true }
+
+[features]
+default = []
+camera = ["dep:v4l"]
+microphone = ["dep:alsa"]

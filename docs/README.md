@@ -8,7 +8,7 @@
 |---|---|
 | 第一次接触 rtflow | 根 [README](../README.md) → [guides/examples.md](guides/examples.md) → [architecture/overview.md](architecture/overview.md) |
 | 部署 `rtflow-server` | [guides/server.md](guides/server.md) → [guides/admin.md](guides/admin.md) → [guides/logging.md](guides/logging.md) |
-| 接入摄像头 / 做拉流代理 | [guides/proxy.md](guides/proxy.md) → [guides/embedded.md](guides/embedded.md) |
+| 接入摄像头 / 做拉流代理 | [guides/camera.md](guides/camera.md) → [guides/proxy.md](guides/proxy.md) → [guides/embedded.md](guides/embedded.md) |
 | 改协议 / 加模块 | [architecture/overview.md](architecture/overview.md) → [architecture/decisions/0003-layering-rules.md](architecture/decisions/0003-layering-rules.md) → [guides/testing.md](guides/testing.md) |
 | 升级版本 | 对应版本的 [guides/migration/](guides/migration/0.6-to-0.7.md) |
 | 发版 | [guides/release.md](guides/release.md) |
@@ -39,6 +39,7 @@
 | [guides/storage.md](guides/storage.md) | 业务数据、SQLite 与录制索引 |
 | [guides/logging.md](guides/logging.md) | 日志级别、字段与排查方法 |
 | [guides/embedded.md](guides/embedded.md) | 嵌入式交叉编译、`embedded-gateway` profile、资源预算 |
+| [guides/camera.md](guides/camera.md) | 本机摄像头（V4L2）与麦克风（ALSA）采集、格式与排查 |
 | [guides/test-source.md](guides/test-source.md) | 内置编码源：codec 覆盖与用法 |
 | [guides/examples.md](guides/examples.md) | 示例导航与联调命令 |
 | [guides/testing.md](guides/testing.md) | 测试布局、进程级约定、常见「单跑通过整套失败」 |

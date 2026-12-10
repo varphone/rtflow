@@ -39,7 +39,8 @@ core
 - `rtflow-mount`（注册表、FrameBus、启动缓存、代理上游状态）、
   `rtflow-pipeline`（Element DAG）、`rtflow-http`、`rtflow-file`、
   `rtflow-storage`、`rtflow-metrics`（Prometheus 导出）。
-- `rtflow-rtsp-client`、`rtflow-rtsp-server`、`rtflow-source`（合成测试源）。
+- `rtflow-rtsp-client`、`rtflow-rtsp-server`、`rtflow-source`（合成测试源）、
+  `rtflow-capture`（本机摄像头/麦克风采集，Linux 设备后端）。
 - 协议适配器：`rtflow-hls`、`rtflow-dash`、`rtflow-http-flv`、`rtflow-rtmp`、
   `rtflow-srt`、`rtflow-onvif`、`rtflow-webrtc`、`rtflow-gst`。
 - `rtflow-admin`（可选控制台）、`rtflow-gateway`（多协议编排）。
