@@ -164,6 +164,7 @@ pub(super) async fn serve_connection(
     let mut partial_since: Option<tokio::time::Instant> = None;
     let publisher_activity = Arc::new(AtomicU64::new(epoch_millis()));
     let mut version_checked = false;
+    let outcome: Result<()> = async {
     loop {
         // 半截请求（有字节但凑不出完整帧）超过 10 秒没有进展就断开：
         // 否则客户端每个字节挤一次就能永久占住会话与 peer 名额。
@@ -280,7 +281,6 @@ pub(super) async fn serve_connection(
                             String::new(),
                         )))
                         .await;
-                    cleanup_session(&state, peer, &mut resources).await;
                     return Ok(());
                 }
             };
@@ -423,7 +423,6 @@ pub(super) async fn serve_connection(
                     &mut interleaved_depacketizers,
                 )
                 .await?;
-                cleanup_session(&state, peer, &mut resources).await;
                 return Ok(());
             } else {
                 let response = handle_request(req, &state, local_addr, scheme).await;
@@ -434,9 +433,45 @@ pub(super) async fn serve_connection(
                     .await?;
             }
         }
+        }
+        Ok(())
     }
+    .await;
+
+    // Release the session's resources on every path (TEARDOWN, peer hang-up,
+    // protocol error): a dropped connection must not leak mounted senders,
+    // publisher claims, dynamic mounts or the unique-client counter.
     cleanup_session(&state, peer, &mut resources).await;
-    Ok(())
+
+    match outcome {
+        Ok(()) => Ok(()),
+        // A peer that closes the connection without TEARDOWN, or an idle
+        // session, is a normal end (RFC 2326 clients do this constantly) — not
+        // a failure that should reach the supervisor as an error.
+        Err(error) if is_graceful_close(&error) => {
+            tracing::debug!(session = %session_id, %peer, %error, "RTSP connection closed");
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// True when an error only means "the peer went away" (or the session went
+/// idle), which ends a session normally.
+fn is_graceful_close(error: &Error) -> bool {
+    match error {
+        Error::Closed => true,
+        Error::Io(io) => matches!(
+            io.kind(),
+            std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::TimedOut
+                | std::io::ErrorKind::NotConnected
+        ),
+        _ => false,
+    }
 }
 
 fn epoch_millis() -> u64 {
@@ -487,5 +522,29 @@ async fn cleanup_session(
                 }),
             );
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_disconnects_are_graceful() {
+        for kind in [
+            std::io::ErrorKind::BrokenPipe,
+            std::io::ErrorKind::ConnectionReset,
+            std::io::ErrorKind::ConnectionAborted,
+            std::io::ErrorKind::UnexpectedEof,
+            std::io::ErrorKind::TimedOut,
+        ] {
+            assert!(
+                is_graceful_close(&Error::Io(std::io::Error::from(kind))),
+                "{kind:?} must end the session normally"
+            );
+        }
+        assert!(is_graceful_close(&Error::Closed));
+        assert!(!is_graceful_close(&Error::Rtsp(
+            "client sent response".into()
+        )));
     }
 }

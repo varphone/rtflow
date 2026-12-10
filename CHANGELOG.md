@@ -16,6 +16,14 @@
 
 ### Fixed
 
+- RTSP 会话关闭语义：客户端不发 TEARDOWN 直接断开（绝大多数播放器如此）或空闲超时，
+  现在都按**正常结束**处理（`DEBUG "RTSP session closed"`），不再刷
+  `WARN "RTSP session failed"` 和 supervisor 的 `background task failed`。
+  同时把连接主循环包在 async 块里，使 TEARDOWN、解析失败、IO 错误等**任何**退出路径
+  都执行 `cleanup_session`（此前错误路径会跳过：动态发布挂载、`PlaybackStopped`
+  事件和活跃会话计数可能残留）。新增集成测试（PLAY 后直接断开）与
+  `is_graceful_close` 单元测试。
+
 - **RTSP 时间戳与真实时间漂移**（VLC 播放时位置来回跳）：GStreamer 采集源此前按
   "每帧 +1/fps" 计数生成 RTP 时间戳，而 UVC 相机在 640x480 常给不到 30 fps（实测
   ~27.9），导致流时钟比墙钟慢约 9%，播放器周期性重同步。改为使用采集 PTS
@@ -788,6 +796,3 @@
   `Cannot read properties of undefined (reading 'toString')`。
 
 - HLS init/segment 改为 `no-store`，live playlist 内嵌 URI 带每次
-  启动唯一的 `?v=` 令牌，避免浏览器磁盘缓存复用旧 init。
-
-- HLS segmenter 在首个视频 IDR 前丢弃音频，segment 不再从音频 PTS

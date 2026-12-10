@@ -17,6 +17,7 @@ mod conformance;
 mod fragmentation_integration;
 mod gateway;
 mod gop_alignment;
+mod graceful_close;
 mod mount_options;
 mod multitrack;
 mod nack;
