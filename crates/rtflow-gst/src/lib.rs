@@ -8,7 +8,7 @@ pub mod pipeline;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use pipeline::{AudioSourceConfig, EncoderConfig, TrackInfo, VideoSourceConfig};
+pub use pipeline::{AudioSourceConfig, EncoderConfig, PipelineError, TrackInfo, VideoSourceConfig};
 use rtflow_core::error::{Error, Result};
 use rtflow_media::{Codec, MediaDescription, MediaKind, TrackDescription};
 use rtflow_mount::{LocalPublisher, MountConfig, MountRegistry};
@@ -93,15 +93,25 @@ impl GstPipelineBuilder {
                 channels: None,
                 payload_type: 96,
                 caps: chain.caps,
+                step_ticks: (u64::from(rtflow_media::clock::VIDEO_CLOCK_RATE)
+                    / u64::from(video.framerate.max(1)))
+                .max(1),
             });
         }
 
         if let (Some(audio), Some(enc)) = (&self.audio, &self.audio_encoder) {
             let chain = pipeline::build_audio_chain(&pipeline, audio, enc)?;
             let (clock_rate, channels) = match enc.codec {
-                Codec::Aac => (48_000, Some(2)),
+                Codec::Aac => (48_000, Some(audio.channels as u8)),
                 Codec::Pcma | Codec::Pcmu => (8_000, Some(1)),
                 _ => (48_000, None),
+            };
+            let step_ticks = match enc.codec {
+                // One AAC access unit is 1024 samples.
+                Codec::Aac => 1024,
+                // G.711 is packetised in 20 ms chunks.
+                Codec::Pcma | Codec::Pcmu => u64::from(clock_rate) / 50,
+                _ => u64::from(clock_rate) / 50,
             };
             tracks.push(TrackInfo {
                 kind: MediaKind::Audio,
@@ -110,6 +120,7 @@ impl GstPipelineBuilder {
                 channels,
                 payload_type: 97,
                 caps: chain.caps,
+                step_ticks,
             });
         }
 
@@ -127,27 +138,6 @@ impl Default for GstPipelineBuilder {
     }
 }
 
-/// Extract the AudioSpecificConfig from GStreamer AAC caps
-/// (`codec_data`) and build the RFC 3640 fmtp line; without it downstream
-/// players cannot initialize an AAC decoder.
-fn aac_fmtp_from_caps(caps: &gstreamer::Caps) -> Option<String> {
-    let structure = caps.structure(0)?;
-    let value = structure.value("codec_data").ok()?;
-    let codec_data: gstreamer::glib::Bytes = value.get().ok()?;
-    let bytes = codec_data.as_ref();
-    if bytes.is_empty() {
-        return None;
-    }
-    let mut config = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        use std::fmt::Write;
-        let _ = write!(config, "{byte:02X}");
-    }
-    Some(format!(
-        "profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config={config}"
-    ))
-}
-
 impl GStreamerSource {
     /// Build a MediaDescription from the configured tracks.
     pub fn build_media_description(&self) -> MediaDescription {
@@ -155,28 +145,36 @@ impl GStreamerSource {
             .tracks
             .iter()
             .enumerate()
-            .map(|(i, t)| TrackDescription {
-                id: i as u8,
-                kind: t.kind,
-                codec: t.codec,
-                clock_rate: t.clock_rate,
-                channels: t.channels,
-                payload_type: t.payload_type,
-                fmtp: if t.codec == Codec::Aac {
-                    aac_fmtp_from_caps(&t.caps).map(Arc::from)
-                } else {
-                    None
-                },
-                control: Arc::from(format!("trackID={i}")),
-                width: None,
-                height: None,
-                frame_rate: None,
-                crypto: None,
-                direction: None,
-                ptime: None,
-                rtcp: None,
-                bandwidth_as: None,
-                rtx: None,
+            .map(|(i, t)| {
+                // AAC: build the standard RFC 3640 fmtp (ASC from rate/channels)
+                // instead of relying on `codec_data` in the caps, which the
+                // libav encoder path does not always advertise.
+                if t.codec == Codec::Aac {
+                    return TrackDescription::aac_audio(
+                        i as u8,
+                        t.clock_rate,
+                        t.channels.unwrap_or(2),
+                    );
+                }
+                TrackDescription {
+                    id: i as u8,
+                    kind: t.kind,
+                    codec: t.codec,
+                    clock_rate: t.clock_rate,
+                    channels: t.channels,
+                    payload_type: t.payload_type,
+                    fmtp: None,
+                    control: Arc::from(format!("trackID={i}")),
+                    width: None,
+                    height: None,
+                    frame_rate: None,
+                    crypto: None,
+                    direction: None,
+                    ptime: None,
+                    rtcp: None,
+                    bandwidth_as: None,
+                    rtx: None,
+                }
             })
             .collect();
 
@@ -244,6 +242,7 @@ impl GStreamerSource {
                 i as u8,
                 track.codec,
                 track.clock_rate,
+                track.step_ticks,
             );
         }
 

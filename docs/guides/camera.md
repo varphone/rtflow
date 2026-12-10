@@ -120,7 +120,45 @@ microphone.shutdown();
 帧率不是由软件强制：`fps` 只是请求值，实际节奏由摄像头决定；`pts` 用采集时钟，
 RTP 时间戳按 90 kHz 换算。
 
-## 6. 验证
+## 6. H.264 + AAC 直播（GStreamer）
+
+MJPEG 直通只能走 RTSP/JPEG；要让 HLS、HTTP-FLV、WebRTC 也能播，需要 H.264 视频和
+AAC 音频。`gstreamer` feature 提供这条链路（本机摄像头与麦克风实测可用）：
+
+```bash
+cargo run -p rtflow --example camera_h264_aac --features "gstreamer,server,logging" -- \
+    --mic-device plughw:3,0
+# rtsp://127.0.0.1:8544/cam  ->  H.264 640x480@30 + AAC 48 kHz mono
+ffprobe -rtsp_transport tcp -show_streams rtsp://127.0.0.1:8544/cam
+```
+
+管线（`rtflow::protocols::gst::GstPipelineBuilder`）：
+
+```text
+v4l2src ! image/jpeg,width=640,height=480,framerate=30/1 ! jpegdec
+        ! videoconvert ! x264enc tune=zerolatency key-int-max=60
+        ! h264parse config-interval=-1 ! appsink
+alsasrc device=plughw:3,0 ! audio/x-raw,rate=48000,channels=1
+        ! audioconvert ! avenc_aac ! appsink
+```
+
+要点（这些细节决定能否正常播放）：
+
+| 项 | 原因 |
+|---|---|
+| `h264parse` + `stream-format=byte-stream` | 没有它 x264enc 输出 AVCC（长度前缀），rtflow 的 RTP 打包按 Annex-B 切分 |
+| `config-interval=-1` | 每个 IDR 前重发 SPS/PPS，SDP 没有 `sprop-parameter-sets` 也能起播 |
+| `key-int-max` | 默认自动间隔可能数秒，新观众要等很久才有可解码帧 |
+| 优先 MJPEG 采集 | YUYV 640x480@30 需要 ~18 MB/s USB 带宽，UVC 相机常因此掉到 2/3 帧率 |
+| 编码器前强制系统内存 | 否则 VA-API 可能拿到无法导入的 DMABUF，首帧即整条管线失败 |
+| 剥离 ADTS 头 | `avenc_aac` 输出 ADTS，而 RTP MPEG4-GENERIC 自带 AU header |
+| 计数器时间戳 | v4l2src/alsasrc 时基不同且可能重复，不能直接用作 RTP 时间戳 |
+
+硬件编码：`--hardware true` 会优先 `vpuenc_h264`/`v4l2h264enc`/`nvh264enc`/`vaapih264enc`，
+都不可用时回落 `x264enc`；VA-API 在本机导入 DMABUF 失败的问题已通过强制系统内存规避。
+没有硬件编码器时 1080p30 的 x264 约需 1–2 个核，嵌入式场景应优先用 SoC 硬编。
+
+## 7. 验证
 
 ```bash
 cargo test -p rtflow-capture --features camera,microphone            # 单元测试

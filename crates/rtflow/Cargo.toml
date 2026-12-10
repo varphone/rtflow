@@ -149,6 +149,11 @@ required-features = ["rtmp", "srt", "dash", "webrtc", "server", "hls", "http-flv
 name = "ffmpeg_live_publish"
 path = "examples/embedded/ffmpeg_live_publish.rs"
 [[example]]
+name = "camera_h264_aac"
+path = "examples/server/camera_h264_aac.rs"
+required-features = ["gstreamer", "server", "logging"]
+
+[[example]]
 name = "camera_live"
 path = "examples/server/camera_live.rs"
 required-features = ["capture", "server", "logging"]

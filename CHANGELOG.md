@@ -7,6 +7,21 @@
 
 ### Added
 
+- GStreamer 采集/编码链修复与增强（`gstreamer` feature）：视频链补 `h264parse`
+  （输出 Annex-B，`config-interval=-1` 每个 IDR 前重发 SPS/PPS）、优先 MJPEG 采集
+  （`jpegdec`，640x480@30 只需几 MB/s 而不是 YUYV 的 ~18 MB/s）、显式设置
+  `key-int-max`（默认自动关键帧间隔可达数秒，新观众要等很久）；音频链支持
+  `alsasrc/pulsesrc` 的 `device`、AAC 输出剥离 ADTS 头（RTP 侧自带 AU header）、
+  AAC 声道数按配置上报；`x264enc` 的 `tune`/`speed-preset` 改用
+  `set_property_from_str`（原写法在运行期 panic）；编码器前强制系统内存，避免
+  VA-API 无法导入采集缓冲时整条管线失败。
+- 时间戳：GStreamer 采集源的 PTS 不再直接使用（v4l2src 与 alsasrc 时基不同、
+  且可能重复），改为按访问单元计数生成单调 RTP 时间戳，音视频各自从 0 开始，
+  `TrackInfo` 新增 `step_ticks`。
+- 新增示例 `camera_h264_aac`：摄像头 + 麦克风 → H.264 + AAC 单挂载点直播
+  （`--mic-device` 选择 ALSA 设备），实测 640x480 H.264 Constrained Baseline
+  30 fps + AAC-LC 48 kHz 单声道，`ffprobe`/`ffmpeg` 正常解码。
+
 - 本机摄像头与麦克风采集：新增 `rtflow-capture` crate（feature `capture`，Linux）。
   `CameraSource` 通过 V4L2 MMAP 采集，默认 `/dev/video0` **640x480@30**；MJPEG 直接作为
   `Codec::Jpeg` 推入 mount（RTP/JPEG，零转码、每帧关键帧），NV12/YUYV 采集为原始帧并交给

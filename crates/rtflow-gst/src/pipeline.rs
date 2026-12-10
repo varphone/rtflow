@@ -69,6 +69,10 @@ pub struct TrackInfo {
     pub channels: Option<u8>,
     pub payload_type: u8,
     pub caps: gst::Caps,
+    /// RTP clock ticks per access unit (nominal: one video frame, one AAC AU,
+    /// one 20 ms G.711 packet). GStreamer capture sources do not share a time
+    /// base, so the publisher derives a monotonic timeline from this step.
+    pub step_ticks: u64,
 }
 
 /// Chain elements returned by pipeline construction.
@@ -105,24 +109,69 @@ pub(super) fn build_video_chain(
             .or_else(|| try_element("v4l2h264enc"))
             .or_else(|| try_element("nvh264enc"))
             .or_else(|| try_element("vaapih264enc"))
-            .unwrap_or(
-                gst::ElementFactory::make("x264enc")
-                    .property("tune", "zerolatency")
-                    .build()?,
-            )
+            .unwrap_or(tune_x264(gst::ElementFactory::make("x264enc").build()?)?)
     } else {
-        gst::ElementFactory::make("x264enc")
-            .property("bitrate", enc.bitrate.unwrap_or(2000))
-            .build()?
+        tune_x264(
+            gst::ElementFactory::make("x264enc")
+                .property("bitrate", enc.bitrate.unwrap_or(2000))
+                .build()?,
+        )?
     };
+
+    // A live stream needs periodic IDRs: with the default `key-int-max=0`
+    // (automatic) x264enc only emits one every few seconds, so a late subscriber
+    // waits that long for its first decodable frame. Two seconds is a good
+    // compromise between bitrate and join time.
+    if encoder.find_property("key-int-max").is_some() {
+        encoder.set_property("key-int-max", config.framerate.saturating_mul(2).max(1));
+    }
+    if encoder.find_property("key-int-min").is_some() {
+        encoder.set_property("key-int-min", config.framerate.max(1));
+    }
+
+    // Prefer MJPEG from the camera when a JPEG decoder is available: at
+    // 640x480@30 raw YUYV needs ~18 MB/s of USB bandwidth (and UVC cameras
+    // often fall back to ~2/3 of the requested rate), while the same stream
+    // as MJPEG is a few MB/s.
+    let jpegdec = gst::ElementFactory::find("jpegdec").map(|_| {
+        gst::ElementFactory::make("jpegdec")
+            .build()
+            .expect("jpegdec factory exists")
+    });
+
+    // `h264parse` is required: without it the encoder hands out
+    // `stream-format=avc` (length-prefixed) buffers, while rtflow's RTP
+    // packetiser expects Annex-B. `config-interval=-1` repeats SPS/PPS before
+    // every IDR, so a player can start even when the SDP has no
+    // `sprop-parameter-sets`.
+    let parser = gst::ElementFactory::make("h264parse")
+        .property("config-interval", -1)
+        .build()?;
 
     let sink = gst::ElementFactory::make("appsink")
         .property("name", "video-sink")
         .property("emit-signals", true)
-        .property("sync", true)
+        .property("sync", false)
+        .property(
+            "caps",
+            gst::Caps::builder("video/x-h264")
+                .field("stream-format", "byte-stream")
+                .field("alignment", "au")
+                .build(),
+        )
         .build()?;
 
-    pipeline.add_many([&src, &convert, &encoder, &sink])?;
+    let mut elements = vec![
+        src.clone(),
+        convert.clone(),
+        encoder.clone(),
+        parser.clone(),
+        sink.clone(),
+    ];
+    if let Some(jpegdec) = &jpegdec {
+        elements.push(jpegdec.clone());
+    }
+    pipeline.add_many(elements.iter())?;
 
     let caps = gst::Caps::builder("video/x-raw")
         .field("width", config.width as i32)
@@ -130,16 +179,45 @@ pub(super) fn build_video_chain(
         .field("framerate", gst::Fraction::new(config.framerate as i32, 1))
         .build();
 
-    src.link_filtered(&convert, &caps)?;
+    match &jpegdec {
+        Some(jpegdec) => {
+            let source_caps = gst::Caps::builder("image/jpeg")
+                .field("width", config.width as i32)
+                .field("height", config.height as i32)
+                .field("framerate", gst::Fraction::new(config.framerate as i32, 1))
+                .build();
+            src.link_filtered(jpegdec, &source_caps)?;
+            jpegdec.link(&convert)?;
+        }
+        None => {
+            src.link_filtered(&convert, &caps)?;
+        }
+    }
     convert.link(&encoder)?;
-    encoder.link(&sink)?;
+    encoder.link(&parser)?;
+    parser.link(&sink)?;
 
-    let output_caps = encoder
+    let output_caps = parser
         .static_pad("src")
         .and_then(|pad| pad.current_caps())
         .unwrap_or_else(|| gst::Caps::builder("video/x-h264").build());
 
     Ok(ChainElements { caps: output_caps })
+}
+
+/// Apply the low-latency defaults to an `x264enc` instance.
+///
+/// `tune` is a flags property, so the string form has to go through
+/// `set_property_from_str`; setting it with `property()` panics at runtime.
+/// The value is best-effort: older builds may not expose every flag.
+fn tune_x264(encoder: gst::Element) -> std::result::Result<gst::Element, PipelineError> {
+    if encoder.find_property("tune").is_some() {
+        encoder.set_property_from_str("tune", "zerolatency");
+    }
+    if encoder.find_property("speed-preset").is_some() {
+        encoder.set_property_from_str("speed-preset", "ultrafast");
+    }
+    Ok(encoder)
 }
 
 /// Build an audio capture + encode chain.
@@ -156,6 +234,11 @@ pub(super) fn build_audio_chain(
                 "no audio source element available (need pulsesrc or alsasrc)",
             )
         })?;
+    // Both pulsesrc and alsasrc take the device as a string property; without
+    // it the element picks the system default, which is rarely the camera mic.
+    if !config.device.is_empty() {
+        src.set_property("device", &config.device);
+    }
 
     let convert = gst::ElementFactory::make("audioconvert").build()?;
 
@@ -179,10 +262,13 @@ pub(super) fn build_audio_chain(
         }
     };
 
+    // `avenc_aac` emits `audio/mpeg` (ADTS) and no parser in this chain can
+    // convert it to raw access units, so the ADTS header is stripped in the
+    // appsink callback instead (see app_sink::strip_adts).
     let sink = gst::ElementFactory::make("appsink")
         .property("name", "audio-sink")
         .property("emit-signals", true)
-        .property("sync", true)
+        .property("sync", false)
         .build()?;
 
     pipeline.add_many([&src, &convert, &encoder, &sink])?;

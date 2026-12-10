@@ -1,0 +1,121 @@
+//! Stream a local camera and microphone as H.264 + AAC over RTSP.
+//!
+//! The camera is captured with `v4l2src` (640x480@30 by default), decoded if
+//! it delivers MJPEG, and encoded with the first available H.264 encoder
+//! (hardware first, `x264enc` as the fallback). The microphone is captured
+//! with `alsasrc` and encoded to AAC with `avenc_aac`. Both tracks share one
+//! mount, so a single RTSP URL carries audio and video — and the same mount
+//! can be served to HLS/FLV/WebRTC.
+//!
+//! ```bash
+//! cargo run -p rtflow --example camera_h264_aac --features "gstreamer,server,logging" -- \
+//!     --mic-device plughw:3,0
+//! ```
+//!
+//! Play with `ffplay rtsp://127.0.0.1:8544/cam` or `vlc`; verify with
+//! `ffprobe -show_streams` (expect `h264` and `aac`).
+
+use clap::Parser;
+use rtflow::protocols::gst::{
+    AudioSourceConfig, EncoderConfig, GstPipelineBuilder, VideoSourceConfig,
+};
+use rtflow::{RtspServer, ServerConfig};
+use std::time::Duration;
+
+#[derive(Debug, Parser)]
+#[command(about = "Publish camera+microphone as H.264/AAC over RTSP with GStreamer")]
+struct Args {
+    /// V4L2 device node.
+    #[arg(long, default_value = "/dev/video0")]
+    device: String,
+    /// Capture width.
+    #[arg(long, default_value_t = 640)]
+    width: u32,
+    /// Capture height.
+    #[arg(long, default_value_t = 480)]
+    height: u32,
+    /// Capture frame rate.
+    #[arg(long, default_value_t = 30)]
+    fps: u32,
+    /// H.264 bitrate in kbit/s.
+    #[arg(long, default_value_t = 2000)]
+    bitrate: u32,
+    /// Prefer a hardware H.264 encoder (v4l2/vaapi/nvenc). Off by default: a
+    /// VA-API device that cannot import the capture buffers fails the pipeline,
+    /// so software x264 is the predictable default.
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    hardware: bool,
+    /// ALSA capture device for the microphone.
+    #[arg(long, default_value = "default")]
+    mic_device: String,
+    /// Microphone sample rate.
+    #[arg(long, default_value_t = 48_000)]
+    mic_rate: u32,
+    /// Microphone channels.
+    #[arg(long, default_value_t = 1)]
+    mic_channels: u32,
+    /// RTSP listen address.
+    #[arg(long, default_value = "0.0.0.0:8544")]
+    listen: String,
+    /// Mount path (without the leading slash).
+    #[arg(long, default_value = "cam")]
+    mount: String,
+    /// Stop after this many seconds; zero runs until Ctrl-C.
+    #[arg(long, default_value_t = 0)]
+    duration: u64,
+}
+
+#[tokio::main]
+async fn main() -> rtflow::Result<()> {
+    rtflow::logging::init();
+    let args = Args::parse();
+
+    let listen = args.listen.parse().map_err(|error| {
+        rtflow::Error::InvalidConfig(format!("invalid listen address {}: {error}", args.listen))
+    })?;
+    let server = RtspServer::bind(ServerConfig::new(listen)).await?;
+
+    let source = GstPipelineBuilder::new()
+        .video(VideoSourceConfig {
+            device: args.device.clone(),
+            width: args.width,
+            height: args.height,
+            framerate: args.fps,
+        })
+        .video_encoder(EncoderConfig {
+            codec: rtflow::Codec::H264,
+            bitrate: Some(args.bitrate),
+            hardware: args.hardware,
+        })
+        .audio(AudioSourceConfig {
+            device: args.mic_device.clone(),
+            sample_rate: args.mic_rate,
+            channels: args.mic_channels,
+        })
+        .audio_encoder(EncoderConfig::aac())
+        .build()?;
+
+    let description = source.build_media_description();
+    for track in &description.tracks {
+        println!(
+            "track {}: {:?} {:?} {} Hz",
+            track.id, track.kind, track.codec, track.clock_rate
+        );
+    }
+
+    let mount_path = format!("/{}", args.mount.trim_matches('/'));
+    let playback = source
+        .register_and_play(&server, mount_path.as_str())
+        .await?;
+
+    println!("RTSP: rtsp://<host>{mount_path}  (H.264 + AAC)");
+    println!("press Ctrl-C to stop");
+
+    if args.duration == 0 {
+        tokio::signal::ctrl_c().await?;
+    } else {
+        tokio::time::sleep(Duration::from_secs(args.duration)).await;
+    }
+    playback.stop();
+    server.shutdown().await
+}
