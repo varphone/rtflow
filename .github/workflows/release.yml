@@ -32,7 +32,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \n            libasound2-dev libclang-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev 
+            libasound2-dev libclang-dev
       # release-check.sh runs `cargo deny`; the runner image does not ship it.
       - uses: taiki-e/install-action@cargo-deny
       - name: Verify gates
@@ -53,7 +54,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \n            libasound2-dev libclang-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev 
+            libasound2-dev libclang-dev
       - name: Publish dry-run (workspace, topological order)
         run: cargo publish --workspace --dry-run --allow-dirty --registry crates-io
       - name: Publish
