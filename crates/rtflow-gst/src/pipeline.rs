@@ -74,6 +74,9 @@ pub struct TrackInfo {
 /// Chain elements returned by pipeline construction.
 pub(super) struct ChainElements {
     pub caps: gst::Caps,
+    /// The encoder element, when the chain has one: used to force a keyframe
+    /// when a new player asks for one.
+    pub encoder: Option<gst::Element>,
 }
 
 /// Try to create an element, returning None if the factory is not available.
@@ -86,6 +89,7 @@ pub(super) fn build_video_chain(
     pipeline: &gst::Pipeline,
     config: &VideoSourceConfig,
     enc: &EncoderConfig,
+    gop: u32,
 ) -> Result<ChainElements, PipelineError> {
     // Only H.264 encoding is implemented; claiming a different codec in
     // the SDP while emitting H.264 would produce an undecodable stream.
@@ -118,11 +122,19 @@ pub(super) fn build_video_chain(
     // (automatic) x264enc only emits one every few seconds, so a late subscriber
     // waits that long for its first decodable frame. One second also bounds the
     // freeze after a player falls behind and has to wait for a keyframe again.
+    // GOP length bounds the latency a new subscriber sees: it can only start
+    // decoding at an IDR, so the playout position is 0..gop/fps behind live.
+    // 0 means the default of one second.
+    let gop = if gop == 0 {
+        config.framerate.max(1)
+    } else {
+        gop
+    };
     if encoder.find_property("key-int-max").is_some() {
-        encoder.set_property("key-int-max", config.framerate.max(1));
+        encoder.set_property("key-int-max", gop.max(1));
     }
     if encoder.find_property("key-int-min").is_some() {
-        encoder.set_property("key-int-min", config.framerate.max(1));
+        encoder.set_property("key-int-min", gop.max(1) / 2);
     }
 
     // Prefer MJPEG from the camera when a JPEG decoder is available: at
@@ -198,7 +210,10 @@ pub(super) fn build_video_chain(
         .and_then(|pad| pad.current_caps())
         .unwrap_or_else(|| gst::Caps::builder("video/x-h264").build());
 
-    Ok(ChainElements { caps: output_caps })
+    Ok(ChainElements {
+        caps: output_caps,
+        encoder: Some(encoder),
+    })
 }
 
 /// Apply the low-latency defaults to an `x264enc` instance.
@@ -291,7 +306,10 @@ pub(super) fn build_audio_chain(
         .and_then(|pad| pad.current_caps())
         .unwrap_or_else(|| gst::Caps::builder("audio/mpeg").build());
 
-    Ok(ChainElements { caps: output_caps })
+    Ok(ChainElements {
+        caps: output_caps,
+        encoder: None,
+    })
 }
 
 /// Error type for pipeline operations.

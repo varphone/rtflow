@@ -69,6 +69,7 @@ futures = "0.3"
 getrandom = "0.4"
 gstreamer = { version = "0.25" }
 gstreamer-app = { version = "0.25" }
+gstreamer-video = { version = "0.25" }
 hmac = "0.13"
 humantime-serde = "1"
 isobmff = { version = "0.1", default-features = false }

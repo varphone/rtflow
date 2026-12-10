@@ -19,6 +19,7 @@ rtflow-rtsp-server.workspace = true
 bytes.workspace = true
 futures.workspace = true
 gstreamer-app.workspace = true
+gstreamer-video.workspace = true
 gstreamer.workspace = true
 tokio-util.workspace = true
 tokio.workspace = true

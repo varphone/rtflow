@@ -40,6 +40,11 @@ struct Args {
     /// H.264 bitrate in kbit/s.
     #[arg(long, default_value_t = 2000)]
     bitrate: u32,
+    /// Keyframe interval in frames. Bounds the start-up latency, because a
+    /// player can only begin decoding at an IDR: 15 at 30 fps means at most
+    /// 0.5 s behind live, 30 means 1 s. Costs a little bitrate.
+    #[arg(long, default_value_t = 15)]
+    gop: u32,
     /// Prefer a hardware H.264 encoder (v4l2/vaapi/nvenc). Off by default: a
     /// VA-API device that cannot import the capture buffers fails the pipeline,
     /// so software x264 is the predictable default.
@@ -54,6 +59,11 @@ struct Args {
     /// Microphone channels.
     #[arg(long, default_value_t = 1)]
     mic_channels: u32,
+    /// Startup replay window in milliseconds. 0 starts at the forced keyframe
+    /// instead of replaying cached frames: lowest latency, but the player needs
+    /// the encoder to honour a keyframe request.
+    #[arg(long, default_value_t = 0)]
+    startup_window_ms: u64,
     /// RTSP listen address.
     #[arg(long, default_value = "0.0.0.0:8544")]
     listen: String,
@@ -70,6 +80,11 @@ async fn main() -> rtflow::Result<()> {
     rtflow::logging::init();
     let args = Args::parse();
 
+    if args.gop != 0 && !(1..=600).contains(&args.gop) {
+        return Err(rtflow::Error::InvalidConfig(
+            "gop must be 1..=600 frames (0 = one second)".into(),
+        ));
+    }
     if !(8_000..=96_000).contains(&args.mic_rate) {
         return Err(rtflow::Error::InvalidConfig(format!(
             "microphone sample rate {} is out of range (8000..=96000)",
@@ -105,6 +120,7 @@ async fn main() -> rtflow::Result<()> {
             channels: args.mic_channels,
         })
         .audio_encoder(EncoderConfig::aac())
+        .gop(args.gop)
         .build()?;
 
     let description = source.build_media_description();

@@ -30,6 +30,11 @@ pub struct Mount {
     pub startup_cache: Mutex<KeyframeCache>,
     #[allow(dead_code)] // read by update_description from protocol crates
     pub startup_cache_config: crate::continuity::StartupCacheConfig,
+    /// How much media a new subscriber replays before the live edge (RTP
+    /// timestamp span of the startup snapshot). Defaults to [`STARTUP_WINDOW`];
+    /// lowering it cuts start-up latency but makes the player wait for the
+    /// next (or a requested) IDR instead of replaying cached frames.
+    pub startup_window_ns: std::sync::atomic::AtomicU64,
     /// Per-track bootstrap frame: fixed slots indexed by track_id (avoids
     /// hashing + allocating on every pushed frame).
     pub bootstrap: Mutex<[Option<AccessUnit>; 256]>,
@@ -328,7 +333,10 @@ impl Mount {
             // to the whole cached window. Keep at most STARTUP_WINDOW of
             // media, cutting at the nearest keyframe.
             if let Some(last) = startup.last() {
-                let cutoff = last.pts.saturating_sub(STARTUP_WINDOW);
+                let cutoff = last.pts.saturating_sub(std::time::Duration::from_nanos(
+                    self.startup_window_ns
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                ));
                 match startup
                     .iter()
                     .position(|frame| frame.pts >= cutoff && frame.is_keyframe)
@@ -382,7 +390,10 @@ impl Mount {
             }
             // Bound the startup window (see STARTUP_WINDOW).
             if let Some(last) = startup.last() {
-                let cutoff = last.pts.saturating_sub(STARTUP_WINDOW);
+                let cutoff = last.pts.saturating_sub(std::time::Duration::from_nanos(
+                    self.startup_window_ns
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                ));
                 if let Some(cut) = startup
                     .iter()
                     .position(|frame| frame.pts >= cutoff && frame.is_keyframe)
@@ -468,6 +479,20 @@ impl MountHandle {
     /// Request a keyframe from a local source (RTCP PLI/FIR/NACK action).
     pub fn request_keyframe(&self, track_id: u8) {
         self.inner.request_keyframe(track_id);
+    }
+
+    /// Override how much media a new subscriber replays from the startup cache.
+    ///
+    /// A shorter window cuts start-up latency: the player then begins at the
+    /// next IDR (a local source can be asked for one with
+    /// [`Self::request_keyframe`]) instead of replaying up to
+    /// [`STARTUP_WINDOW`] of cached frames. `Duration::ZERO` disables the
+    /// replay entirely.
+    pub fn set_startup_window(&self, window: std::time::Duration) {
+        self.inner.startup_window_ns.store(
+            window.as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     pub fn subscribe(&self) -> crate::FrameReceiver {

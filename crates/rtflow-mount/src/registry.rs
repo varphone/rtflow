@@ -311,6 +311,9 @@ impl MountRegistry {
             description: std::sync::RwLock::new(Arc::new(description.clone())),
             startup_cache: Mutex::new(startup_cache),
             startup_cache_config: options.startup_cache_config.unwrap_or_default(),
+            startup_window_ns: std::sync::atomic::AtomicU64::new(
+                crate::STARTUP_WINDOW.as_nanos() as u64
+            ),
             bootstrap: Mutex::new(std::array::from_fn(|_| None)),
             ssrc_seed: random_ssrc_seed(),
             codec_by_track: std::sync::RwLock::new(codec_lookup_table(&description)),

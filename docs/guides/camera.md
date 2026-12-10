@@ -162,7 +162,30 @@ RTP 时钟率随之改变（实测单声道麦克风可发布 44.1 kHz 立体声
 都不可用时回落 `x264enc`；VA-API 在本机导入 DMABUF 失败的问题已通过强制系统内存规避。
 没有硬件编码器时 1080p30 的 x264 约需 1–2 个核，嵌入式场景应优先用 SoC 硬编。
 
-## 7. 把编码作为 pipeline 元素（Transcoder）
+## 7. 降低延时
+
+端到端延时由三段组成，各自有独立的开关：
+
+| 来源 | 典型值 | 怎么调 |
+|---|---|---|
+| 编码管线（采集→解码→编码→推流） | 20–25 ms | 无需调整（`tune=zerolatency`，appsink `sync=false`） |
+| 播放器启动必须从 IDR 开始 | 0 ～ 一个 GOP | `--gop 15`（0.5 s，默认）；服务端在 PLAY 时会主动请求关键帧 |
+| 启动补帧（回放缓存） | 0 ～ 500 ms | `--startup-window-ms`（默认 0，不回放） |
+| 播放器自身缓冲 | VLC 默认约 1 s | `vlc --network-caching=200`，或 工具 → 首选项 → 输入/编解码器 |
+
+```bash
+# 最低延时：0.5 s GOP + 不回放缓存 + 服务端强制关键帧
+cargo run -p rtflow --example camera_h264_aac --features "gstreamer,server,logging" -- \
+    --mic-device plughw:3,0 --gop 15 --startup-window-ms 0
+# VLC 侧
+vlc --network-caching=200 rtsp://127.0.0.1:8544/cam
+```
+
+服务端在每次 PLAY 时通过 `keyframe_requests` 请求一个 IDR，GStreamer 采集源把它转成
+上游 `GstForceKeyUnit` 事件，因此新观众不必等下一个定时关键帧。若换成不响应关键帧
+请求的编码器，把 `--gop` 调小（例如 10）或把 `--startup-window-ms` 设为 300–500。
+
+## 8. 把编码作为 pipeline 元素（Transcoder）
 
 如果不想用 `GstPipelineBuilder` 的"采集+编码"一体链路，可以用
 `rtflow_gst::encode::Transcoder` 只做编码，把它插进 `rtflow_pipeline`：
@@ -185,7 +208,7 @@ let _ = pipeline_builder.link("encode", transcoder);
 - 测试：`cargo test -p rtflow-gst --test transcoder -- --ignored`（需要
   `videotestsrc`/`jpegenc`/`x264enc`）。
 
-## 8. 验证
+## 9. 验证
 
 ```bash
 cargo test -p rtflow-capture --features camera,microphone            # 单元测试

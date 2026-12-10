@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- 低延时直播：GStreamer 采集源现在响应挂载点的关键帧请求（上游
+  `GstForceKeyUnit`），服务端在每次 PLAY 时请求 IDR，新观众直接从刚产生的关键帧
+  开始解码；`GstPipelineBuilder::gop()` 与示例的 `--gop` 可设关键帧间隔
+  （默认 15 帧 = 0.5 s）；`MountHandle::set_startup_window()` 与示例的
+  `--startup-window-ms`（默认 0）可关闭/缩短启动补帧回放。实测编码管线延时
+  20–25 ms，配合 `vlc --network-caching=200` 可把端到端延时压到 0.2–0.3 s。
+
 ### Fixed
 
 - **RTSP 时间戳与真实时间漂移**（VLC 播放时位置来回跳）：GStreamer 采集源此前按

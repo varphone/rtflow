@@ -23,6 +23,9 @@ use tokio_util::sync::CancellationToken;
 pub struct GStreamerSource {
     pipeline: gst::Pipeline,
     tracks: Vec<TrackInfo>,
+    /// Video encoder used to honour keyframe requests from the mount.
+    keyframe_target: Option<gst::Element>,
+    video_track_id: Option<u8>,
 }
 
 /// Builder for constructing a GStreamerSource.
@@ -31,6 +34,7 @@ pub struct GstPipelineBuilder {
     audio: Option<AudioSourceConfig>,
     video_encoder: Option<EncoderConfig>,
     audio_encoder: Option<EncoderConfig>,
+    gop: u32,
 }
 
 impl GstPipelineBuilder {
@@ -40,7 +44,18 @@ impl GstPipelineBuilder {
             audio: None,
             video_encoder: None,
             audio_encoder: None,
+            gop: 0,
         }
+    }
+
+    /// Keyframe interval in frames (0 = one second).
+    ///
+    /// A subscriber can only start decoding at an IDR, so this bounds the
+    /// latency it sees: `gop / fps` seconds. Halving it (e.g. 15 at 30 fps)
+    /// halves the start-up delay at the cost of a slightly higher bitrate.
+    pub fn gop(mut self, frames: u32) -> Self {
+        self.gop = frames;
+        self
     }
 
     pub fn video(mut self, config: VideoSourceConfig) -> Self {
@@ -84,9 +99,13 @@ impl GstPipelineBuilder {
 
         let pipeline = gst::Pipeline::new();
         let mut tracks = Vec::new();
+        let mut video_encoder = None;
+        let mut video_track_id = None;
 
         if let (Some(video), Some(enc)) = (&self.video, &self.video_encoder) {
-            let chain = pipeline::build_video_chain(&pipeline, video, enc)?;
+            let chain = pipeline::build_video_chain(&pipeline, video, enc, self.gop)?;
+            video_encoder = chain.encoder.clone();
+            video_track_id = Some(tracks.len() as u8);
             tracks.push(TrackInfo {
                 kind: MediaKind::Video,
                 codec: enc.codec,
@@ -120,13 +139,30 @@ impl GstPipelineBuilder {
             return Err(Error::Media("no tracks configured".into()));
         }
 
-        Ok(GStreamerSource { pipeline, tracks })
+        Ok(GStreamerSource {
+            pipeline,
+            tracks,
+            keyframe_target: video_encoder,
+            video_track_id,
+        })
     }
 }
 
 impl Default for GstPipelineBuilder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Ask the encoder for an immediate IDR (GStreamer upstream
+/// `GstForceKeyUnit`), so a new player can start decoding at once.
+fn force_key_unit(encoder: &gst::Element) {
+    let event = gstreamer_video::UpstreamForceKeyUnitEvent::builder()
+        .all_headers(true)
+        .count(0)
+        .build();
+    if !encoder.send_event(event) {
+        tracing::debug!("force key unit event was not handled by the encoder");
     }
 }
 
@@ -215,6 +251,30 @@ impl GStreamerSource {
             .ok_or_else(|| Error::Media("pipeline has no bus".into()))?;
 
         let publisher = Arc::new(publisher);
+        // Honour keyframe requests from the mount: the RTSP server asks for an
+        // IDR when a player starts, and without this the local source ignores
+        // it, so the player would wait for the next scheduled keyframe (up to
+        // one GOP) before its first decodable frame.
+        if let (Some(encoder), Some(video_track)) =
+            (self.keyframe_target.clone(), self.video_track_id)
+        {
+            let mut requests = publisher.keyframe_requests();
+            tokio::spawn(async move {
+                loop {
+                    match requests.recv().await {
+                        Ok(track) => {
+                            if track == video_track {
+                                force_key_unit(&encoder);
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            force_key_unit(&encoder);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+        }
         // One monotonic origin for every track of this mount: audio and video
         // timestamps are then anchored to the same instant, so A/V sync does not
         // depend on when each track's first frame happened to arrive.
