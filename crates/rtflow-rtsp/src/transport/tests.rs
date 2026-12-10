@@ -180,3 +180,39 @@ fn setup_response_echoes_ssrc_and_quoted_mode() {
         "RTP/AVP/TCP;unicast;interleaved=0-1;mode=\"play\""
     );
 }
+#[test]
+fn equal_client_ports_are_rtcp_mux() {
+    // live555/VLC spell RTCP-mux by repeating the port.
+    let udp = TransportSpec::parse("RTP/AVP;unicast;client_port=51713-51713").unwrap();
+    match udp {
+        TransportSpec::Udp {
+            client_rtp,
+            client_rtcp,
+            rtcp_mux,
+            ..
+        } => {
+            assert_eq!(client_rtp, 51713);
+            assert_eq!(client_rtcp, 51713);
+            assert!(rtcp_mux, "equal ports must imply RTCP-mux");
+        }
+        other => panic!("expected UDP transport, got {other:?}"),
+    }
+}
+
+#[test]
+fn equal_interleaved_channels_are_rtcp_mux() {
+    let tcp = TransportSpec::parse("RTP/AVP/TCP;unicast;interleaved=0-0").unwrap();
+    match tcp {
+        TransportSpec::TcpInterleaved {
+            rtp_channel,
+            rtcp_channel,
+            rtcp_mux,
+            ..
+        } => {
+            assert_eq!(rtp_channel, 0);
+            assert_eq!(rtcp_channel, 0);
+            assert!(rtcp_mux);
+        }
+        other => panic!("expected interleaved transport, got {other:?}"),
+    }
+}

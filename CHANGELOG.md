@@ -16,6 +16,13 @@
 
 ### Fixed
 
+- RTSP UDP 传输协商：live555/VLC 用重复端口表达 RTCP-mux
+  （`Transport: RTP/AVP;unicast;client_port=51713-51713`），解析器原先要求两个端口
+  必须相邻，直接回 461，导致客户端**回退到 RTP over TCP**——即使播放器里明确选了
+  UDP 也一样。现在把 `a-a`（以及 `interleaved=0-0`）识别为 RTCP-mux 并接受，
+  实测 VLC `--no-rtsp-tcp` 可正常协商 UDP（`udp_tracks=2`）。SETUP 的
+  Transport 头现在也会以 debug 级别记录，便于排查这类协商问题。
+
 - RTSP 会话关闭语义：客户端不发 TEARDOWN 直接断开（绝大多数播放器如此）或空闲超时，
   现在都按**正常结束**处理（`DEBUG "RTSP session closed"`），不再刷
   `WARN "RTSP session failed"` 和 supervisor 的 `background task failed`。
@@ -784,15 +791,3 @@
 - RTMP 视频帧统一转为 Annex-B 后进入数据面，HLS/RTSP 可正确消费；
   RTMP 拉流输出时再转回 AVCC。修复 HLS 直播出现
   `missing picture` / `data partitioning` / hls.js `internalException`。
-
-- HLS 新 segmenter 首帧来自 startup cache 时不再被去重逻辑跳过，
-  SPS/PPS + 首个 IDR 能进入 init/segment。
-
-- HLS 视频不再在 2×target duration 处硬切；没有 IDR 时等待下一个
-  关键帧，避免 segment 从 P 帧开始导致 `Missing reference picture`。
-
-- RTMP sequence header 生成 H.264 `fmtp`（sprop-parameter-sets），HLS
-  init segment 立即携带 avcC；修复 Edge 中 `resetInitSegment` 抛
-  `Cannot read properties of undefined (reading 'toString')`。
-
-- HLS init/segment 改为 `no-store`，live playlist 内嵌 URI 带每次

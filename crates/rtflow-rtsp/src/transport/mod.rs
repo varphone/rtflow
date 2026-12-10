@@ -240,6 +240,8 @@ impl TransportSpec {
                 .get("interleaved")
                 .ok_or_else(|| Error::Rtsp("TCP Transport has no interleaved channels".into()))?;
             let (rtp, rtcp) = port_or_pair(channels, rtcp_mux)?;
+            // `interleaved=0-0` is the muxed spelling.
+            let rtcp_mux = rtcp_mux || rtp == rtcp;
             return Ok(Self::TcpInterleaved {
                 rtp_channel: u8::try_from(rtp)
                     .map_err(|_| Error::Rtsp("RTP interleaved channel exceeds 255".into()))?,
@@ -262,6 +264,11 @@ impl TransportSpec {
             .get("client_port")
             .ok_or_else(|| Error::Rtsp("UDP Transport has no client_port".into()))?;
         let (client_rtp, client_rtcp) = port_or_pair(client, rtcp_mux)?;
+        // live555/VLC ask for RTCP-mux by repeating the port
+        // (`client_port=51713-51713`) without the `rtcp-mux` parameter.
+        // Rejecting that made those clients fall back to RTP-over-TCP even
+        // when the user asked for UDP.
+        let rtcp_mux = rtcp_mux || client_rtp == client_rtcp;
         if client_rtp == 0 {
             return Err(Error::Rtsp("UDP client_port must be non-zero".into()));
         }
@@ -412,7 +419,8 @@ fn port_or_pair(s: &str, allow_single: bool) -> Result<(u16, u16)> {
     if let Some((a, b)) = s.split_once('-') {
         let a = u16::from_str(a.trim()).map_err(|_| Error::Rtsp("invalid RTP port".into()))?;
         let b = u16::from_str(b.trim()).map_err(|_| Error::Rtsp("invalid RTCP port".into()))?;
-        if b != a.checked_add(1).unwrap_or_default() {
+        // Equal values are the RTCP-mux spelling of a port pair.
+        if a != b && b != a.checked_add(1).unwrap_or_default() {
             return Err(Error::Rtsp(
                 "RTP/RTCP values must be an adjacent pair".into(),
             ));

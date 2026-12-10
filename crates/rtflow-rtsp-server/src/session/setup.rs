@@ -89,6 +89,12 @@ pub(super) async fn handle_setup(
             .await?;
         return Ok(());
     }
+    // Logged at debug: the Transport header is the one thing needed to explain
+    // why a client ended up on TCP or UDP, and clients retry with a different
+    // profile when the first SETUP is refused.
+    if let Some(raw) = req.headers.get("transport") {
+        tracing::debug!(session = %session_id, %raw, "RTSP SETUP transport requested");
+    }
     let Some(raw) = req.headers.get("transport") else {
         writer
             .lock()
