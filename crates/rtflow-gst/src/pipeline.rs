@@ -241,6 +241,10 @@ pub(super) fn build_audio_chain(
     }
 
     let convert = gst::ElementFactory::make("audioconvert").build()?;
+    // The encoder input rate is the configured one (`--mic-rate`), so the
+    // advertised clock rate and the payload always agree; the ALSA plugin may
+    // hand us a different capture rate, which `audioresample` converts.
+    let resample = gst::ElementFactory::make("audioresample").build()?;
 
     let encoder = match enc.codec {
         Codec::Aac => try_element("avenc_aac")
@@ -271,15 +275,19 @@ pub(super) fn build_audio_chain(
         .property("sync", false)
         .build()?;
 
-    pipeline.add_many([&src, &convert, &encoder, &sink])?;
+    pipeline.add_many([&src, &convert, &resample, &encoder, &sink])?;
 
-    let caps = gst::Caps::builder("audio/x-raw")
+    let encoder_caps = gst::Caps::builder("audio/x-raw")
         .field("rate", config.sample_rate as i32)
         .field("channels", config.channels as i32)
         .build();
 
-    src.link_filtered(&convert, &caps)?;
-    convert.link(&encoder)?;
+    // The source keeps its native format (a mono USB microphone cannot be
+    // forced to 44.1 kHz stereo); audioconvert/audioresample produce exactly
+    // what the encoder and the SDP advertise.
+    src.link(&convert)?;
+    convert.link(&resample)?;
+    resample.link_filtered(&encoder, &encoder_caps)?;
     encoder.link(&sink)?;
 
     let output_caps = encoder

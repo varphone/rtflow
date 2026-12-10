@@ -48,7 +48,7 @@ struct Args {
     /// ALSA capture device for the microphone.
     #[arg(long, default_value = "default")]
     mic_device: String,
-    /// Microphone sample rate.
+    /// Microphone / AAC sample rate (e.g. 48000, 44100, 32000, 16000, 8000).
     #[arg(long, default_value_t = 48_000)]
     mic_rate: u32,
     /// Microphone channels.
@@ -69,6 +69,18 @@ struct Args {
 async fn main() -> rtflow::Result<()> {
     rtflow::logging::init();
     let args = Args::parse();
+
+    if !(8_000..=96_000).contains(&args.mic_rate) {
+        return Err(rtflow::Error::InvalidConfig(format!(
+            "microphone sample rate {} is out of range (8000..=96000)",
+            args.mic_rate
+        )));
+    }
+    if !(1..=2).contains(&args.mic_channels) {
+        return Err(rtflow::Error::InvalidConfig(
+            "microphone channels must be 1 or 2".into(),
+        ));
+    }
 
     let listen = args.listen.parse().map_err(|error| {
         rtflow::Error::InvalidConfig(format!("invalid listen address {}: {error}", args.listen))

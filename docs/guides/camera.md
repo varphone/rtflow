@@ -154,11 +154,38 @@ alsasrc device=plughw:3,0 ! audio/x-raw,rate=48000,channels=1
 | 剥离 ADTS 头 | `avenc_aac` 输出 ADTS，而 RTP MPEG4-GENERIC 自带 AU header |
 | 计数器时间戳 | v4l2src/alsasrc 时基不同且可能重复，不能直接用作 RTP 时间戳 |
 
+音频采样率/声道可配置：`--mic-rate 44100 --mic-channels 2`（默认 48000/1），
+采集端保持 ALSA 设备原生格式，`audioconvert + audioresample` 转换到配置值，SDP 与
+RTP 时钟率随之改变（实测单声道麦克风可发布 44.1 kHz 立体声 AAC）。
+
 硬件编码：`--hardware true` 会优先 `vpuenc_h264`/`v4l2h264enc`/`nvh264enc`/`vaapih264enc`，
 都不可用时回落 `x264enc`；VA-API 在本机导入 DMABUF 失败的问题已通过强制系统内存规避。
 没有硬件编码器时 1080p30 的 x264 约需 1–2 个核，嵌入式场景应优先用 SoC 硬编。
 
-## 7. 验证
+## 7. 把编码作为 pipeline 元素（Transcoder）
+
+如果不想用 `GstPipelineBuilder` 的"采集+编码"一体链路，可以用
+`rtflow_gst::encode::Transcoder` 只做编码，把它插进 `rtflow_pipeline`：
+
+```rust,ignore
+use rtflow::protocols::gst::encode::{Transcoder, TranscoderConfig};
+
+let transcoder = Transcoder::new(TranscoderConfig {
+    width: 640, height: 480, fps: 30, bitrate_kbps: 2000,
+    ..TranscoderConfig::default()          // input: Jpeg, output: H264
+})?;
+// 元素接口：非阻塞，编码器内部缓冲的帧在下一次 process() 返回
+let _ = pipeline_builder.link("encode", transcoder);
+```
+
+- 输入 `AccessUnit { codec: Jpeg, .. }`（例如 `CameraSource` 的 MJPEG 帧），
+  输出 Annex-B H.264，可直接进 mount、HLS、FLV、WebRTC 或录制。
+- `process()` 不阻塞：帧交给编码线程，已完成的输出当次返回；编码队列满时丢新帧
+  （实时优先）。
+- 测试：`cargo test -p rtflow-gst --test transcoder -- --ignored`（需要
+  `videotestsrc`/`jpegenc`/`x264enc`）。
+
+## 8. 验证
 
 ```bash
 cargo test -p rtflow-capture --features camera,microphone            # 单元测试

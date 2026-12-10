@@ -7,6 +7,16 @@
 
 ### Added
 
+- `rtflow-gst::encode::Transcoder`：**编码作为 pipeline 元素**（`rtflow_pipeline::Element`）。
+  `process()` 只把帧交给编码线程并取回已完成的输出，不阻塞管线；实现
+  `appsrc → jpegdec → videoconvert → x264enc/硬编 → h264parse → appsink`，
+  输入 JPEG AccessUnit、输出 Annex-B H.264（每 IDR 带 SPS/PPS、2 秒关键帧间隔、
+  单调 RTP 时间戳），可直接插到 `rtflow_pipeline` 的 Element DAG 里，把 MJPEG
+  摄像头转成 HLS/FLV/WebRTC 可用的 H.264。
+- 音频采样率/声道可配置：`GstPipelineBuilder` 的 `AudioSourceConfig` 现在真正决定
+  AAC 的采样率与声道数（`audioresample` + 编码器 capsfilter，采集端保持设备原生格式），
+  SDP 与 RTP 时钟率随之改变；`camera_h264_aac` 的 `--mic-rate`/`--mic-channels`
+  因此可用（实测 44100/2、48000/1）。
 - GStreamer 采集/编码链修复与增强（`gstreamer` feature）：视频链补 `h264parse`
   （输出 Annex-B，`config-interval=-1` 每个 IDR 前重发 SPS/PPS）、优先 MJPEG 采集
   （`jpegdec`，640x480@30 只需几 MB/s 而不是 YUYV 的 ~18 MB/s）、显式设置

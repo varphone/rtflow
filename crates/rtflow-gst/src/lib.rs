@@ -3,6 +3,7 @@
 pub mod app_sink;
 pub mod app_src;
 pub mod buffer;
+pub mod encode;
 pub mod pipeline;
 
 use gstreamer as gst;
@@ -102,9 +103,11 @@ impl GstPipelineBuilder {
         if let (Some(audio), Some(enc)) = (&self.audio, &self.audio_encoder) {
             let chain = pipeline::build_audio_chain(&pipeline, audio, enc)?;
             let (clock_rate, channels) = match enc.codec {
-                Codec::Aac => (48_000, Some(audio.channels as u8)),
+                // AAC keeps the configured rate (--mic-rate) and channel count.
+                Codec::Aac => (audio.sample_rate, Some(audio.channels as u8)),
+                // G.711 is fixed at 8 kHz mono.
                 Codec::Pcma | Codec::Pcmu => (8_000, Some(1)),
-                _ => (48_000, None),
+                _ => (audio.sample_rate, None),
             };
             let step_ticks = match enc.codec {
                 // One AAC access unit is 1024 samples.
@@ -279,6 +282,17 @@ impl GStreamerSource {
 
             let _ = pipeline_ref.set_state(gst::State::Null);
             Ok(())
+        });
+        // Surface pipeline failures: without this the task simply ends and the
+        // mount stays silent with no diagnostic.
+        let task = tokio::spawn(async move {
+            let result = task.await.unwrap_or_else(|error| {
+                Err(Error::Media(format!("GStreamer task join failed: {error}")))
+            });
+            if let Err(error) = &result {
+                tracing::error!(%error, "GStreamer pipeline failed");
+            }
+            result
         });
 
         Ok(GstPlayback {
