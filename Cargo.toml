@@ -56,6 +56,10 @@ broadcast-core = { version = "0.1", default-features = false }
 # source). transmux requires ^0.4, so pinning 0.4.0 here keeps CI (which has no
 # committed lock file) on the working release. See rtflow-dash/Cargo.toml.
 broadcast-dash = { version = "=0.4.0" }
+# Resolution pin: broadcast-common 15.1+ marks XmlLimits #[non_exhaustive], which
+# broadcast-dash 0.4 builds with a struct literal (E0639). 15.0.0 is the last
+# release that matches the published broadcast-dash builds.
+broadcast-common = { version = "=15.0.0" }
 bytes = "1.12"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 cipher = { version = "0.5" }

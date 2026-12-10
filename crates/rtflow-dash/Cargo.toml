@@ -24,6 +24,8 @@ broadcast-core.workspace = true
 # Not used directly: constrains the transitive transmux -> broadcast-dash
 # resolution to 0.4.0 (0.4.1 does not compile; see the workspace Cargo.toml).
 broadcast-dash.workspace = true
+# Resolution pin, see the workspace Cargo.toml.
+broadcast-common.workspace = true
 bytes.workspace = true
 tokio-util.workspace = true
 tokio.workspace = true
