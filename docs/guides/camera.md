@@ -152,7 +152,7 @@ alsasrc device=plughw:3,0 ! audio/x-raw,rate=48000,channels=1
 | 优先 MJPEG 采集 | YUYV 640x480@30 需要 ~18 MB/s USB 带宽，UVC 相机常因此掉到 2/3 帧率 |
 | 编码器前强制系统内存 | 否则 VA-API 可能拿到无法导入的 DMABUF，首帧即整条管线失败 |
 | 剥离 ADTS 头 | `avenc_aac` 输出 ADTS，而 RTP MPEG4-GENERIC 自带 AU header |
-| 计数器时间戳 | v4l2src/alsasrc 时基不同且可能重复，不能直接用作 RTP 时间戳 |
+| 采集 PTS 时间戳 | 用帧计数（每帧 +1/30s）会与真实时间漂移：相机实际只给 ~27.9 fps 时，流时钟慢 9%，播放器会周期性重同步、显示位置来回跳。应按采集 PTS 来，每轨归零并强制单调 |
 
 音频采样率/声道可配置：`--mic-rate 44100 --mic-channels 2`（默认 48000/1），
 采集端保持 ALSA 设备原生格式，`audioconvert + audioresample` 转换到配置值，SDP 与

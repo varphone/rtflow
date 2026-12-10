@@ -94,9 +94,6 @@ impl GstPipelineBuilder {
                 channels: None,
                 payload_type: 96,
                 caps: chain.caps,
-                step_ticks: (u64::from(rtflow_media::clock::VIDEO_CLOCK_RATE)
-                    / u64::from(video.framerate.max(1)))
-                .max(1),
             });
         }
 
@@ -109,13 +106,6 @@ impl GstPipelineBuilder {
                 Codec::Pcma | Codec::Pcmu => (8_000, Some(1)),
                 _ => (audio.sample_rate, None),
             };
-            let step_ticks = match enc.codec {
-                // One AAC access unit is 1024 samples.
-                Codec::Aac => 1024,
-                // G.711 is packetised in 20 ms chunks.
-                Codec::Pcma | Codec::Pcmu => u64::from(clock_rate) / 50,
-                _ => u64::from(clock_rate) / 50,
-            };
             tracks.push(TrackInfo {
                 kind: MediaKind::Audio,
                 codec: enc.codec,
@@ -123,7 +113,6 @@ impl GstPipelineBuilder {
                 channels,
                 payload_type: 97,
                 caps: chain.caps,
-                step_ticks,
             });
         }
 
@@ -226,6 +215,10 @@ impl GStreamerSource {
             .ok_or_else(|| Error::Media("pipeline has no bus".into()))?;
 
         let publisher = Arc::new(publisher);
+        // One monotonic origin for every track of this mount: audio and video
+        // timestamps are then anchored to the same instant, so A/V sync does not
+        // depend on when each track's first frame happened to arrive.
+        let origin = Arc::new(std::sync::OnceLock::new());
 
         for (i, track) in self.tracks.iter().enumerate() {
             let sink_name = match track.kind {
@@ -245,7 +238,7 @@ impl GStreamerSource {
                 i as u8,
                 track.codec,
                 track.clock_rate,
-                track.step_ticks,
+                Arc::clone(&origin),
             );
         }
 

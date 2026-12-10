@@ -10,10 +10,10 @@ use gstreamer_app as gst_app;
 use rtflow_media::{AccessUnit, Codec};
 use rtflow_mount::LocalPublisher;
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Set up an AppSink callback for push mode.
 ///
@@ -24,15 +24,18 @@ pub fn setup_push_callback(
     track_id: u8,
     codec: Codec,
     clock_rate: u32,
-    step_ticks: u64,
+    origin: Arc<OnceLock<Instant>>,
 ) {
-    // GStreamer capture sources do not share a time base (v4l2src may report
-    // the monotonic uptime, alsasrc the running time since PLAYING), and their
-    // PTS can be duplicated. The publisher therefore derives a nominal,
-    // strictly increasing timeline from the access-unit counter: one frame per
-    // `step_ticks`, which is what a live stream needs for RTP timestamps and
-    // for A/V alignment.
-    let counter = Arc::new(AtomicU64::new(0));
+    // Timestamps follow the *capture* clock (the buffer PTS) instead of a frame
+    // counter: a UVC camera does not always deliver the nominal 30 fps (auto
+    // exposure, USB bandwidth), and counting frames at 1/30 s made the stream
+    // clock run slower than wall time — players then resynchronise and the
+    // displayed position jumps back and forth. Each track is normalised to its
+    // own first PTS, which is safe because both pipelines start together, and
+    // is forced to be strictly increasing because capture PTS can repeat
+    // (msec-granularity drivers) which receivers discard as duplicates.
+    let base = Arc::new(AtomicU64::new(u64::MAX));
+    let last_ticks = Arc::new(AtomicU64::new(0));
     appsink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -48,8 +51,34 @@ pub fn setup_push_callback(
                     data
                 };
 
-                let index = counter.fetch_add(1, Ordering::Relaxed);
-                let ticks = index.saturating_mul(step_ticks);
+                // Buffers without a PTS (some sources omit it) fall back to the
+                // arrival instant on the shared mount origin.
+                let arrival = *origin.get_or_init(Instant::now);
+                let raw = meta.pts.map_or_else(
+                    || arrival.elapsed().as_nanos() as u64,
+                    |time| time.nseconds(),
+                );
+                let mut start = base.load(Ordering::Relaxed);
+                if start == u64::MAX {
+                    base.store(raw, Ordering::Relaxed);
+                    start = raw;
+                }
+                let mut ticks = (u128::from(raw.saturating_sub(start)) * u128::from(clock_rate)
+                    / 1_000_000_000) as u64;
+                let previous = last_ticks.load(Ordering::Relaxed);
+                if ticks <= previous {
+                    // Capture PTS repeated (msec-granularity drivers) or went
+                    // backwards. Small steps are nudged by one tick; a large
+                    // backwards jump (device reset) rebases the origin so the
+                    // timeline keeps advancing instead of freezing.
+                    if ticks.saturating_add(u64::from(clock_rate)) < previous {
+                        let offset_ns =
+                            previous.saturating_mul(1_000_000_000) / u64::from(clock_rate);
+                        base.store(raw.saturating_sub(offset_ns), Ordering::Relaxed);
+                    }
+                    ticks = previous.saturating_add(1);
+                }
+                last_ticks.store(ticks, Ordering::Relaxed);
                 let pts = Duration::from_nanos(
                     ticks.saturating_mul(1_000_000_000) / u64::from(clock_rate),
                 );

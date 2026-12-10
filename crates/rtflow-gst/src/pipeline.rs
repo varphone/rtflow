@@ -69,10 +69,6 @@ pub struct TrackInfo {
     pub channels: Option<u8>,
     pub payload_type: u8,
     pub caps: gst::Caps,
-    /// RTP clock ticks per access unit (nominal: one video frame, one AAC AU,
-    /// one 20 ms G.711 packet). GStreamer capture sources do not share a time
-    /// base, so the publisher derives a monotonic timeline from this step.
-    pub step_ticks: u64,
 }
 
 /// Chain elements returned by pipeline construction.
@@ -120,10 +116,10 @@ pub(super) fn build_video_chain(
 
     // A live stream needs periodic IDRs: with the default `key-int-max=0`
     // (automatic) x264enc only emits one every few seconds, so a late subscriber
-    // waits that long for its first decodable frame. Two seconds is a good
-    // compromise between bitrate and join time.
+    // waits that long for its first decodable frame. One second also bounds the
+    // freeze after a player falls behind and has to wait for a keyframe again.
     if encoder.find_property("key-int-max").is_some() {
-        encoder.set_property("key-int-max", config.framerate.saturating_mul(2).max(1));
+        encoder.set_property("key-int-max", config.framerate.max(1));
     }
     if encoder.find_property("key-int-min").is_some() {
         encoder.set_property("key-int-min", config.framerate.max(1));

@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **RTSP 时间戳与真实时间漂移**（VLC 播放时位置来回跳）：GStreamer 采集源此前按
+  "每帧 +1/fps" 计数生成 RTP 时间戳，而 UVC 相机在 640x480 常给不到 30 fps（实测
+  ~27.9），导致流时钟比墙钟慢约 9%，播放器周期性重同步。改为使用采集 PTS
+  （每轨以首帧归零、强制严格单调；PTS 大幅回退时重新锚定，避免时间冻结），
+  音频/视频共用一个挂载点起点，实测 30 s 内音视频偏移 37 ms、无漂移，
+  VLC 的 "picture is too late"/"early" 警告归零；`Transcoder` 输出时间戳同样改用
+  编码器 PTS。
+- 关键帧间隔从 2 s 调整为 1 s：播放器丢包/落后后等待可解码帧的时间更短。
+
 ### Added
 
 - `rtflow-gst::encode::Transcoder`：**编码作为 pipeline 元素**（`rtflow_pipeline::Element`）。

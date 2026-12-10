@@ -285,8 +285,12 @@ fn run_worker(
         return;
     }
 
-    let mut counter: u64 = 0;
-    let step_ticks = u64::from(VIDEO_CLOCK_RATE) / u64::from(config.fps.max(1));
+    // Output timestamps follow the encoder's own PTS (derived from the pushed
+    // frames, i.e. capture time), not a frame counter: a counter drifts from
+    // wall time whenever frames are late or dropped, and players resynchronise
+    // by jumping the displayed position.
+    let mut base: Option<u64> = None;
+    let mut last_ticks: u64 = 0;
     let timeout = gst::ClockTime::from_nseconds(10_000_000);
     while !stop.load(Ordering::Relaxed) {
         // Push at most one input frame per iteration, then drain outputs.
@@ -312,8 +316,15 @@ fn run_worker(
             };
             match buffer_to_bytes(buffer) {
                 Ok((data, meta)) => {
-                    let ticks = counter.saturating_mul(step_ticks);
-                    counter += 1;
+                    let raw = meta.pts.map_or(0, |time| time.nseconds());
+                    let start = *base.get_or_insert(raw);
+                    let mut ticks = (u128::from(raw.saturating_sub(start))
+                        * u128::from(VIDEO_CLOCK_RATE)
+                        / 1_000_000_000) as u64;
+                    if ticks <= last_ticks {
+                        ticks = last_ticks.saturating_add(1);
+                    }
+                    last_ticks = ticks;
                     let pts = Duration::from_nanos(
                         ticks.saturating_mul(1_000_000_000) / u64::from(VIDEO_CLOCK_RATE),
                     );
