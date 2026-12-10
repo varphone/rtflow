@@ -29,11 +29,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # rtflow-gst is published too: packaging it needs these headers.
-      - name: Install GStreamer development files
+      - name: Install system development files
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \n            libasound2-dev libclang-dev
       - name: Check the registry token
         run: |
           if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then

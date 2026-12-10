@@ -183,6 +183,11 @@ required-features = ["rtmp"]
 [dependencies]
 rtflow-admin = { workspace = true, optional = true }
 rtflow-capture = { workspace = true, optional = true }
+# Resolution pins (see the workspace Cargo.toml). They also constrain the graph
+# of a downstream user of the published facade, which otherwise resolves
+# broadcast-common 15.1+ and fails to build broadcast-dash 0.4.
+broadcast-common.workspace = true
+broadcast-dash.workspace = true
 rtflow-core.workspace = true
 rtflow-dash = { workspace = true, optional = true }
 rtflow-file = { workspace = true, optional = true }

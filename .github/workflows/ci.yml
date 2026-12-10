@@ -27,11 +27,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
       # rtflow-gst is a workspace member and needs the GStreamer dev files.
-      - name: Install GStreamer development files
+      - name: Install system development files
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \n            libasound2-dev libclang-dev
       - run: cargo check --workspace --no-default-features --lib
 
   dependency-audit:
@@ -87,11 +87,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # The workspace includes rtflow-gst, whose gstreamer-sys build script
       # needs the system GStreamer/GLib development files.
-      - name: Install GStreamer development files
+      - name: Install system development files
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \n            libasound2-dev libclang-dev
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -116,6 +116,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@cargo-hack
       - uses: Swatinem/rust-cache@v2
+      # The `capture` feature builds alsa-sys; `v4l` needs libclang for bindgen.
+      - name: Install ALSA and clang development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libclang-dev
       - name: Check no default features (lib only)
         run: cargo check -p rtflow --no-default-features --lib
       - name: Unit tests without default features
@@ -217,11 +222,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # rtflow-gst depends on the system GStreamer libraries, which the
       # package-verification build needs (docs.rs cannot build it either).
-      - name: Install GStreamer development files
+      - name: Install system development files
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \n            libasound2-dev libclang-dev
       # `publish` values differ across members (true / ["crates-io"] / false),
       # so the registry has to be named explicitly.
       - name: List package contents

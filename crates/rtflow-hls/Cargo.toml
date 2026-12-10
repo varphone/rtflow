@@ -24,6 +24,10 @@ rtflow-rtsp.workspace = true
 
 base64.workspace = true
 broadcast-core.workspace = true
+# Resolution pins (see the workspace Cargo.toml): keep the packaged crate's own
+# resolution off broadcast-common 15.1+, which breaks broadcast-dash 0.4.
+broadcast-common.workspace = true
+broadcast-dash.workspace = true
 bytes.workspace = true
 isobmff.workspace = true
 tokio-util.workspace = true
