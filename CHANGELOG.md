@@ -7,6 +7,18 @@
 
 ### Added
 
+- 摄像头 **H.264 + Opus** 直播示例 `camera_h264_opus`（RTSP 8545）：
+  `alsasrc → audioconvert → audioresample → opusenc → appsink`，Opus 走 48 kHz
+  RTP 时钟、20 ms 帧、payload type 97（避开视频的 96），`--audio-bitrate`
+  可设码率；GStreamer 音频链新增 `Codec::Opus` 支持与 `EncoderConfig::opus()`。
+  同一挂载点因此可以直接给 WebRTC（WHEP/WHIP）复用，无需为 WebRTC 再转码音频。
+  实测 `ffprobe` 得到 `h264 640x480 + opus 48000 mono`，`ffmpeg` 正常解码。
+
+### Fixed
+
+- `camera_h264_aac` 的 `--startup-window-ms` 之前没有被使用（仍走
+  `register_and_play`），现在与 Opus 示例一致：显式注册挂载点并设置启动补帧窗口。
+
 - 低延时直播：GStreamer 采集源现在响应挂载点的关键帧请求（上游
   `GstForceKeyUnit`），服务端在每次 PLAY 时请求 IDR，新观众直接从刚产生的关键帧
   开始解码；`GstPipelineBuilder::gop()` 与示例的 `--gop` 可设关键帧间隔
@@ -776,16 +788,3 @@
 - 参照 SRS/MediaMTX 审核 live/VOD：补 TS discontinuity sequence、清理
   VOD 临时目录、拒绝 `.`/`..` VOD id、处理 RTMP fmt3 extended timestamp；
   详细对照见 `docs/audits/2026-11-live-vod-srs-mediamtx.md`。
-
-- H.265 live TS、enhanced-RTMP H.264/VP9/AV1、VOD fingerprint/HEAD/suffix Range。
-
-- `live_vod_gateway` 新增 `--hls-segments`（默认 7）和
-  `--hls-segment-seconds`（默认 1）。
-
-- HLS live 输出 `EXT-X-PROGRAM-DATE-TIME`（UTC 毫秒，按 segmenter
-  启动时间锚定）。
-
-- RTMP 发布端连续丢帧 90 次后主动断开，避免慢订阅者拖垮 mount 队列。
-
-- HLS live 支持 LL-HLS blocking playlist reload：`_HLS_msn` 等待目标
-  media sequence，playlist 输出 `CAN-BLOCK-RELOAD=YES`（尚无 parts）。

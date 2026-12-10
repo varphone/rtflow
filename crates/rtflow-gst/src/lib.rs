@@ -123,6 +123,8 @@ impl GstPipelineBuilder {
                 Codec::Aac => (audio.sample_rate, Some(audio.channels as u8)),
                 // G.711 is fixed at 8 kHz mono.
                 Codec::Pcma | Codec::Pcmu => (8_000, Some(1)),
+                // Opus always runs on a 48 kHz RTP clock (RFC 7587 §7.1).
+                Codec::Opus => (48_000, Some(audio.channels as u8)),
                 _ => (audio.sample_rate, None),
             };
             tracks.push(TrackInfo {
@@ -183,6 +185,14 @@ impl GStreamerSource {
                         t.clock_rate,
                         t.channels.unwrap_or(2),
                     );
+                }
+                if t.codec == Codec::Opus {
+                    let mut track = TrackDescription::opus_audio(i as u8, t.channels.unwrap_or(2));
+                    // The media helper defaults to PT 96, which the video track
+                    // already uses in this session; keep the assigned PT so the
+                    // SDP stays unambiguous.
+                    track.payload_type = t.payload_type;
+                    return track;
                 }
                 TrackDescription {
                     id: i as u8,

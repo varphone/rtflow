@@ -162,6 +162,33 @@ RTP 时钟率随之改变（实测单声道麦克风可发布 44.1 kHz 立体声
 都不可用时回落 `x264enc`；VA-API 在本机导入 DMABUF 失败的问题已通过强制系统内存规避。
 没有硬件编码器时 1080p30 的 x264 约需 1–2 个核，嵌入式场景应优先用 SoC 硬编。
 
+### H.264 + Opus（WebRTC 友好的音频）
+
+Opus 是 WebRTC 的默认音频编码：如果同一个挂载点还要给 `/whep`、`/whip` 用，
+用这条链就不用为 WebRTC 再转码一次音频。
+
+```bash
+cargo run -p rtflow --example camera_h264_opus --features "gstreamer,server,logging" -- \
+    --mic-device plughw:3,0 --audio-bitrate 48
+# rtsp://127.0.0.1:8545/cam -> h264 640x480@30 + opus 48 kHz mono (PT 97)
+ffprobe -rtsp_transport tcp -show_streams rtsp://127.0.0.1:8545/cam   # h264 + opus
+```
+
+```text
+v4l2src ! image/jpeg,... ! jpegdec ! videoconvert ! x264enc ! h264parse ! appsink
+alsasrc device=plughw:3,0 ! audioconvert ! audioresample
+        ! audio/x-raw,rate=<8000|12000|16000|24000|48000>,channels=<1|2>
+        ! opusenc bitrate=48000 ! appsink
+```
+
+| 项 | 说明 |
+|---|---|
+| RTP 时钟 | Opus 固定 48 kHz（RFC 7587 §7.1），与采集率无关；`--mic-rate` 只影响编码器输入 |
+| 帧长 | 20 ms（960 样本），每帧一个访问单元 |
+| payload type | 97（视频 H.264 用 96；`TrackDescription::opus_audio` 默认 96，示例里已改成分配的 PT 以免冲突） |
+| 码率 | `--audio-bitrate`（kbit/s，默认 48） |
+| 采样率 | 只接受 8000/12000/16000/24000/48000，其它值直接报配置错误 |
+
 ## 7. 降低延时
 
 端到端延时由三段组成，各自有独立的开关：

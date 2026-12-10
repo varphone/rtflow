@@ -58,6 +58,14 @@ impl EncoderConfig {
             hardware: false,
         }
     }
+    /// Opus audio (RFC 7587: 48 kHz RTP clock, 20 ms frames).
+    pub fn opus() -> Self {
+        Self {
+            codec: Codec::Opus,
+            bitrate: None,
+            hardware: false,
+        }
+    }
 }
 
 /// Track information derived from GStreamer caps.
@@ -266,6 +274,12 @@ pub(super) fn build_audio_chain(
                     "no AAC encoder available",
                 )
             })?,
+        Codec::Opus => try_element("opusenc").ok_or_else(|| {
+            gstreamer::glib::Error::new(
+                gst::CoreError::MissingPlugin,
+                "no Opus encoder available (need gst-plugins-good opusenc)",
+            )
+        })?,
         Codec::Pcma => gst::ElementFactory::make("alawenc").build()?,
         Codec::Pcmu => gst::ElementFactory::make("mulawenc").build()?,
         _ => {
@@ -276,6 +290,17 @@ pub(super) fn build_audio_chain(
             .into());
         }
     };
+
+    // Optional bitrate (kbit/s) for encoders that take one; Opus defaults to
+    // opusenc's own 64 kbit/s when unset.
+    if enc.codec == Codec::Opus
+        && let Some(kbps) = enc.bitrate
+        && encoder.find_property("bitrate").is_some()
+    {
+        // `opusenc:bitrate` is a signed gint (bits/s).
+        let bits = i32::try_from(kbps.saturating_mul(1000)).unwrap_or(i32::MAX);
+        encoder.set_property("bitrate", bits);
+    }
 
     // `avenc_aac` emits `audio/mpeg` (ADTS) and no parser in this chain can
     // convert it to raw access units, so the ADTS header is stripped in the
@@ -288,8 +313,18 @@ pub(super) fn build_audio_chain(
 
     pipeline.add_many([&src, &convert, &resample, &encoder, &sink])?;
 
+    // Opus only accepts 8/12/16/24/48 kHz input, while its RTP clock is
+    // always 48 kHz: resample to a supported rate when the configured one is
+    // not in that set.
+    let encoder_rate = match enc.codec {
+        Codec::Opus => match config.sample_rate {
+            8_000 | 12_000 | 16_000 | 24_000 | 48_000 => config.sample_rate,
+            _ => 48_000,
+        },
+        _ => config.sample_rate,
+    };
     let encoder_caps = gst::Caps::builder("audio/x-raw")
-        .field("rate", config.sample_rate as i32)
+        .field("rate", encoder_rate as i32)
         .field("channels", config.channels as i32)
         .build();
 

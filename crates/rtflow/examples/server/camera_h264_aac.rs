@@ -19,7 +19,7 @@ use clap::Parser;
 use rtflow::protocols::gst::{
     AudioSourceConfig, EncoderConfig, GstPipelineBuilder, VideoSourceConfig,
 };
-use rtflow::{RtspServer, ServerConfig};
+use rtflow::{MountConfig, RtspServer, ServerConfig};
 use std::time::Duration;
 
 #[derive(Debug, Parser)]
@@ -132,11 +132,23 @@ async fn main() -> rtflow::Result<()> {
     }
 
     let mount_path = format!("/{}", args.mount.trim_matches('/'));
-    let playback = source
-        .register_and_play(&server, mount_path.as_str())
+    let handle = server
+        .register_mount(
+            mount_path.as_str(),
+            MountConfig::Local {
+                description: source.build_media_description(),
+            },
+        )
         .await?;
+    // The server requests a keyframe on every PLAY, so a player starts at the
+    // live edge instead of waiting for the next scheduled IDR.
+    handle.set_startup_window(Duration::from_millis(args.startup_window_ms));
+    let playback = source.play(handle.publisher()?)?;
 
-    println!("RTSP: rtsp://<host>{mount_path}  (H.264 + AAC)");
+    println!(
+        "RTSP: rtsp://<host>{mount_path}  (H.264 + AAC, gop {} frames, startup window {} ms)",
+        args.gop, args.startup_window_ms
+    );
     println!("press Ctrl-C to stop");
 
     if args.duration == 0 {
