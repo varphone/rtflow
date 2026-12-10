@@ -164,6 +164,7 @@ pub(super) async fn serve_connection(
     let mut partial_since: Option<tokio::time::Instant> = None;
     let publisher_activity = Arc::new(AtomicU64::new(epoch_millis()));
     let mut version_checked = false;
+    let mut teardown_requested = false;
     let outcome: Result<()> = async {
     loop {
         // 半截请求（有字节但凑不出完整帧）超过 10 秒没有进展就断开：
@@ -416,8 +417,14 @@ pub(super) async fn serve_connection(
                 )
                 .await?;
             } else if req.method == Method::Teardown {
+                // Recorded before the handler runs: the client did send
+                // TEARDOWN even if writing the 200 OK fails because it closed
+                // the socket immediately afterwards.
+                teardown_requested = true;
                 handle_teardown(
                     &writer,
+                    &session_id,
+                    peer,
                     cseq,
                     &mut resources,
                     &mut interleaved_depacketizers,
@@ -441,18 +448,62 @@ pub(super) async fn serve_connection(
     // Release the session's resources on every path (TEARDOWN, peer hang-up,
     // protocol error): a dropped connection must not leak mounted senders,
     // publisher claims, dynamic mounts or the unique-client counter.
+    let played = !resources.played_mounts.is_empty();
+    let elapsed_ms = resources.started.elapsed().as_millis() as u64;
     cleanup_session(&state, peer, &mut resources).await;
 
     match outcome {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            // A TEARDOWN already logged the end of the session at INFO.
+            if played && !teardown_requested {
+                tracing::info!(
+                    session = %session_id,
+                    %peer,
+                    elapsed_ms,
+                    reason = "peer-closed",
+                    "RTSP session closed"
+                );
+            } else {
+                tracing::debug!(session = %session_id, %peer, elapsed_ms, "RTSP session closed");
+            }
+            Ok(())
+        }
         // A peer that closes the connection without TEARDOWN, or an idle
         // session, is a normal end (RFC 2326 clients do this constantly) — not
         // a failure that should reach the supervisor as an error.
         Err(error) if is_graceful_close(&error) => {
-            tracing::debug!(session = %session_id, %peer, %error, "RTSP connection closed");
+            let reason = close_reason(&error);
+            // The TEARDOWN log already reported this session's end; only log
+            // again when the client did not ask for one.
+            if played && !teardown_requested {
+                tracing::info!(
+                    session = %session_id,
+                    %peer,
+                    elapsed_ms,
+                    reason,
+                    "RTSP session closed"
+                );
+            } else {
+                tracing::debug!(
+                    session = %session_id,
+                    %peer,
+                    elapsed_ms,
+                    reason,
+                    "RTSP session closed"
+                );
+            }
             Ok(())
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Human-readable close reason for a graceful end.
+fn close_reason(error: &Error) -> &'static str {
+    match error {
+        Error::Closed => "idle-timeout",
+        Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => "timeout",
+        _ => "peer-closed",
     }
 }
 

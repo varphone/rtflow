@@ -372,11 +372,15 @@ impl RtspServer {
                                     .instrument(session_span)
                                     .await;
                                 match &result {
+                                    // The session layer already logged the
+                                    // lifecycle end (INFO for playback
+                                    // sessions); keep this one distinct so a
+                                    // debug-level log does not repeat it.
                                     Ok(()) => tracing::debug!(
                                         session = %id,
                                         %peer,
                                         elapsed_ms = started.elapsed().as_millis() as u64,
-                                        "RTSP session closed"
+                                        "RTSP connection finished"
                                     ),
                                     Err(error) => tracing::warn!(
                                         session = %id,

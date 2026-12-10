@@ -3,11 +3,18 @@ use super::*;
 /// TEARDOWN: release every resource owned by the session.
 pub(super) async fn handle_teardown(
     writer: &ConnWriter,
+    session_id: &str,
+    peer: SocketAddr,
     cseq: String,
     resources: &mut ConnectionResources,
     depacketizers: &mut HashMap<u8, Depacketizer>,
 ) -> Result<()> {
-    tracing::debug!(
+    // Symmetric with "RTSP PLAY started": a session lifecycle event is logged
+    // at INFO so an operator sees both ends of the same session.
+    tracing::info!(
+        session = %session_id,
+        %peer,
+        elapsed_ms = resources.started.elapsed().as_millis() as u64,
         udp_tracks = resources.senders.len(),
         publisher_claims = resources.claims.len(),
         "RTSP TEARDOWN"

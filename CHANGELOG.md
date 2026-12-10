@@ -14,6 +14,15 @@
   `--startup-window-ms`（默认 0）可关闭/缩短启动补帧回放。实测编码管线延时
   20–25 ms，配合 `vlc --network-caching=200` 可把端到端延时压到 0.2–0.3 s。
 
+### Changed
+
+- RTSP 会话日志对称化：`RTSP PLAY started`（INFO）现在有对应的收尾日志——
+  客户端发 TEARDOWN 时打 `INFO RTSP TEARDOWN`（带 session、peer、elapsed_ms、
+  udp_tracks、publisher_claims）；客户端直接断开或空闲超时时打
+  `INFO RTSP session closed`（`reason=peer-closed|idle-timeout|timeout`）。
+  没有进入过播放的连接（探活、OPTIONS/DESCRIBE-only）仍只记 debug，避免噪音；
+  发送方写 200 OK 失败时也不会重复打印。
+
 ### Fixed
 
 - RTSP UDP 传输协商：live555/VLC 用重复端口表达 RTCP-mux
@@ -780,14 +789,3 @@
 
 - HLS live 支持 LL-HLS blocking playlist reload：`_HLS_msn` 等待目标
   media sequence，playlist 输出 `CAN-BLOCK-RELOAD=YES`（尚无 parts）。
-
-- HLS live segment/init 支持 HEAD 与 Range（含 suffix `bytes=-N`）。
-
-- 新增 `/llhls/{mount}/index.m3u8` LL-HLS 端点：CMAF parts、PART-INF、
-  PRELOAD-HINT、200ms part target；与经典 TS HLS 并存。
-
-- 管理台直播列表增加 “LL” 按钮，播放 LL-HLS；API `ll_hls_url`。
-
-- RTMP 视频帧统一转为 Annex-B 后进入数据面，HLS/RTSP 可正确消费；
-  RTMP 拉流输出时再转回 AVCC。修复 HLS 直播出现
-  `missing picture` / `data partitioning` / hls.js `internalException`。
