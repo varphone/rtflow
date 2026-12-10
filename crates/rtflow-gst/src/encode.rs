@@ -1,7 +1,7 @@
 //! Encoding as a pipeline element: decode + encode a compressed frame into
 //! another codec without touching the source element.
 //!
-//! `Transcoder` is the encode-only counterpart of [`GStreamerSource`]: it takes
+//! [`Transcoder`] is the encode-only counterpart of `GStreamerSource`: it takes
 //! rtflow [`AccessUnit`]s (for example the JPEG frames a camera source pushes)
 //! through an `appsrc -> decode -> convert -> encode -> appsink` pipeline and
 //! emits H.264 access units that every rtflow output can carry (HLS, FLV,
