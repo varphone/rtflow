@@ -5,7 +5,7 @@
 //! emit CMAF parts (`#EXT-X-PART`) as they close, plus the completed segments
 //! and a preload hint. Part/segment bytes are served from memory.
 
-use super::segmenter::{pending_limits, track_spec};
+use super::segmenter::{keyframe_fmtp, pending_limits, track_spec};
 use broadcast_core::ids::TrackId;
 use bytes::Bytes;
 use rtflow_http::Handler;
@@ -102,28 +102,6 @@ fn layout_of(description: &MediaDescription) -> Option<(Vec<TrackSpec>, Layout)>
             video_fmtp,
         },
     ))
-}
-
-/// 关键帧自带的参数集 → fmtp（与 `MountHandle::auto_inject_fmtp` 同一套编码）。
-fn keyframe_fmtp(codec: Codec, data: &[u8]) -> Option<String> {
-    use rtflow_media::bitstream::{
-        h264_fmtp, h264_parameter_sets, h265_fmtp, h265_parameter_sets,
-    };
-    match codec {
-        Codec::H264 => {
-            let sets = h264_parameter_sets(data);
-            Some(h264_fmtp(sets.sps.as_deref()?, sets.pps.as_deref()?))
-        }
-        Codec::H265 => {
-            let sets = h265_parameter_sets(data);
-            Some(h265_fmtp(
-                sets.vps.as_deref()?,
-                sets.sps.as_deref()?,
-                sets.pps.as_deref()?,
-            ))
-        }
-        _ => None,
-    }
 }
 
 /// 收下一个完成的分片，并把断点标记落到它身上；滚出窗口的断点记进序号。
