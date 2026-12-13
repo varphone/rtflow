@@ -5,7 +5,7 @@
 //! emit CMAF parts (`#EXT-X-PART`) as they close, plus the completed segments
 //! and a preload hint. Part/segment bytes are served from memory.
 
-use super::segmenter::{keyframe_fmtp, pending_limits, track_spec};
+use super::segmenter::{keyframe_fmtp, pending_limits, track_spec, video_layout};
 use broadcast_core::ids::TrackId;
 use bytes::Bytes;
 use rtflow_http::Handler;
@@ -54,6 +54,9 @@ struct State {
     discontinuity_segments: BTreeSet<u32>,
     /// 已经滚出窗口的断点数（`#EXT-X-DISCONTINUITY-SEQUENCE`，只增不减）。
     discontinuity_sequence: u64,
+    /// 换过几次 init 段。写进 EXT-X-MAP 的查询串（hls.js 按 URL 缓存 map，
+    /// URI 不变时即使播放列表打了断点也不会重新取 init）。
+    init_generation: u64,
 }
 
 /// 一版轨道布局：切片器用它把 AccessUnit 换成 Sample（timescale/帧长）。
@@ -62,6 +65,8 @@ struct Layout {
     durations: HashMap<u8, u32>,
     /// 视频轨的 fmtp（含 sprop-parameter-sets）：变了就是分辨率/编码参数变了。
     video_fmtp: Option<String>,
+    /// 视频轨的尺寸/帧率指纹（挂载点描述）：hi-ipc 热重配后会 update_description。
+    size: Option<(Option<u32>, Option<u32>, Option<(u32, u32)>)>,
 }
 
 /// 从轨道描述算出切片器规格与布局；缺 codec/fmtp 时返回 `None`。
@@ -100,6 +105,7 @@ fn layout_of(description: &MediaDescription) -> Option<(Vec<TrackSpec>, Layout)>
             timescales,
             durations,
             video_fmtp,
+            size: video_layout(description),
         },
     ))
 }
@@ -161,6 +167,7 @@ impl LlHlsLiveManager {
                         discontinuity_pending: false,
                         discontinuity_segments: BTreeSet::new(),
                         discontinuity_sequence: 0,
+                        init_generation: 0,
                     }),
                     active: Mutex::new(false),
                     ready: tokio::sync::Notify::new(),
@@ -269,17 +276,24 @@ impl LlHlsLiveManager {
                 // 热重配（分辨率/编码参数变化）：新 IDR 带来新 SPS/PPS。
                 // 切片器的 init 段是启动时按旧参数集建的，这里必须换掉并打断点，
                 // 否则播放器一直用旧 init（错尺寸）解新分片。
+                // 两个信号：挂载点描述（尺寸/帧率，hi-ipc 会 update_description）和关键帧参数集
+                // （不是每个平台的 IDR 都重复 SPS，所以不能只靠它）。
                 if matches!(unit.codec, Codec::H264 | Codec::H265) && unit.is_keyframe {
-                    if let Some(fmtp) = keyframe_fmtp(unit.codec, &unit.data) {
-                        let changed = layout.video_fmtp.as_deref() != Some(fmtp.as_str());
+                    let fmtp_now = keyframe_fmtp(unit.codec, &unit.data);
+                    let desc_now = (*mount.description()).clone();
+                    let layout_now = video_layout(&desc_now);
+                    let layout_changed = layout_now.is_some() && layout_now != layout.size;
+                    let changed = fmtp_now.is_some()
+                        && fmtp_now.as_deref() != layout.video_fmtp.as_deref();
 
-                        if changed || !init_ready {
-                            let mut next_desc = (*mount.description()).clone();
+                    {
+                        if changed || layout_changed || !init_ready {
+                            let mut next_desc = desc_now;
                             let announced = mount.announce_fmtp();
 
                             for track in &mut next_desc.tracks {
-                                if track.id == unit.track_id {
-                                    track.fmtp = Some(Arc::from(fmtp.as_str()));
+                                if track.id == unit.track_id && fmtp_now.is_some() {
+                                    track.fmtp = fmtp_now.as_deref().map(Arc::from);
                                 } else if track.fmtp.is_none() {
                                     if let Some(value) = announced.get(&track.id) {
                                         track.fmtp = Some(value.clone());
@@ -308,6 +322,7 @@ impl LlHlsLiveManager {
                                     if let Ok(mut state) = channel.state.lock() {
                                         if !init.is_empty() {
                                             state.init = Bytes::from(init);
+                                            state.init_generation += 1;
                                             init_ready = true;
                                         }
                                         // 旧半截分片的 part 作废（新段号与它相同）
@@ -457,10 +472,14 @@ impl LlHlsLiveManager {
             "#EXT-X-DISCONTINUITY-SEQUENCE:{}\n",
             state.discontinuity_sequence
         ));
-        out.push_str(&format!(
-            "#EXT-X-MAP:URI=\"{prefix}init.m4s{}\"\n",
-            query_suffix(query)
-        ));
+        // EXT-X-MAP 的 URI 跟着 init 段代数变：hls.js 按 URL 缓存 map，URI 不变就
+        // 不会在断点处重新取（真机踩过：拿旧 init 解新分片 → bufferStalled/append 失败）。
+        let mut map_query = query_suffix(query);
+        if state.init_generation > 0 {
+            map_query.push(if map_query.is_empty() { '?' } else { '&' });
+            map_query.push_str(&format!("g={}", state.init_generation));
+        }
+        out.push_str(&format!("#EXT-X-MAP:URI=\"{prefix}init.m4s{map_query}\"\n"));
         let last_segment = state.segments.keys().next_back().copied().unwrap_or(0);
         for (&seq, (_, duration)) in &state.segments {
             if state.discontinuity_segments.contains(&seq) {
@@ -617,6 +636,21 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                         .collect::<Vec<_>>()
                         .join("&");
                     let body = manager.playlist(&channel, &query);
+                    // 还没有任何分片/part（进程刚起、或热重配清过窗口）：回 503 + Retry-After，
+                    // 播放器会自己重试。空播放列表会让 hls.js 报 levelEmptyError 并卡死。
+                    if !body.contains("#EXTINF:") && !body.contains("#EXT-X-PART:") {
+                        writer
+                            .write_headers(
+                                503,
+                                &[
+                                    ("Retry-After", "1"),
+                                    ("Content-Length", "0"),
+                                    ("Connection", "keep-alive"),
+                                ],
+                            )
+                            .await?;
+                        return Ok(writer);
+                    }
                     writer
                         .write_headers(
                             200,

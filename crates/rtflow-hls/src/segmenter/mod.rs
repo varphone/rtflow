@@ -103,6 +103,15 @@ pub(crate) fn video_layout(
         .map(|track| (track.width, track.height, track.frame_rate))
 }
 
+/// HLS 输出的是 fMP4，浏览器 MSE 只认 H.264/H.265 + AAC 的 avcC/hvcC/esds。
+///
+/// G.711（pcm_alaw/pcm_mulaw）封进 fMP4 会让 hls.js 的 appendBuffer 直接抛
+/// bufferAppendingError——**整条流都放不出来，连视频也不行**（真机踩过）。
+/// 与 LL-HLS 的 track_spec 口径保持一致：解不了的轨道根本不封。
+pub(crate) fn hls_playable(codec: Codec) -> bool {
+    matches!(codec, Codec::H264 | Codec::H265 | Codec::Aac)
+}
+
 /// A completed HLS segment.
 #[derive(Clone, Debug)]
 pub struct Segment {

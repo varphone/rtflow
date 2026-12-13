@@ -8,7 +8,7 @@ pub mod vod;
 
 use rtflow_http::Handler;
 use segment_ring::SegmentRing;
-use segmenter::{Segmenter, SegmenterConfig, keyframe_fmtp, video_layout};
+use segmenter::{Segmenter, SegmenterConfig, hls_playable, keyframe_fmtp, video_layout};
 use std::time::Duration;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -57,6 +57,16 @@ pub struct HlsHandlers {
     pub init: Handler,
 }
 
+/// 丢掉 fMP4/MSE 解不了的轨道，返回丢了几路。
+///
+/// HLS 分片是 fMP4：浏览器 MSE 只认 H.264/H.265 + AAC。G.711（pcm_alaw/pcm_mulaw）
+/// 封进 moov 会让 hls.js 的 appendBuffer 抛 bufferAppendingError，整条流连视频都放不出来。
+fn retain_hls_playable(description: &mut rtflow_media::MediaDescription) -> usize {
+    let before = description.tracks.len();
+    description.tracks.retain(|track| hls_playable(track.codec));
+    before - description.tracks.len()
+}
+
 /// Named-constructor variant of [`create_hls_handlers`].
 pub fn create_hls_router(config: HlsConfig, mount: &rtflow_mount::MountHandle) -> HlsHandlers {
     let (playlist, segment, init) = create_hls_handlers(config, mount);
@@ -85,6 +95,16 @@ pub fn create_hls_handlers(
             track.fmtp = Some(fmtp.clone());
         }
     }
+    // 只封 fMP4/MSE 能解的轨道：G.711 音频封进去会让浏览器 appendBuffer 失败，
+    // 整条 HLS 都放不出来（LL-HLS 的 track_spec 本来就是这个口径，经典路径对齐）。
+    let dropped = retain_hls_playable(&mut description);
+    if dropped > 0 {
+        tracing::info!(
+            mount = %mount.path(),
+            dropped,
+            "HLS：跳过 fMP4/MSE 不支持的轨道（如 G.711 音频）"
+        );
+    }
     let (mut receiver, startup) = mount.subscribe_with_startup();
     let cancel = mount.cancellation_token();
     let asset_prefix: Arc<str> = Arc::from(mount.path());
@@ -95,6 +115,9 @@ pub fn create_hls_handlers(
     let metrics = rtflow_core::metrics::registry_from_sink(&mount.mount().event_sink);
 
     let ring_clone = ring.clone();
+    // “换过几次 init 段”：写进 EXT-X-MAP 的查询串，让 URI 跟着变（hls.js 按 URL 缓存 map）。
+    let map_generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let map_generation_task = map_generation.clone();
     let seg_config = SegmenterConfig {
         segment_duration: config.segment_duration,
         lookback_count: config.segment_count,
@@ -166,16 +189,25 @@ pub fn create_hls_handlers(
             {
                 let desc_now = task_mount.description();
                 let layout_now = video_layout(&desc_now);
+                // 重建也要用“过滤掉 MSE 解不了的轨道”的描述，否则 init 段又会带上 G.711
+                let mut desc_playable = (*desc_now).clone();
+                retain_hls_playable(&mut desc_playable);
                 let fmtp_now = keyframe_fmtp(unit.codec, &unit.data);
                 let layout_changed = layout_now.is_some() && layout_now != current_layout;
                 let fmtp_changed = seen_video && fmtp_now.as_deref() != video_fmtp.as_deref();
 
                 if layout_changed || fmtp_changed {
-                    let mut fresh = Segmenter::new(seg_config.clone(), &desc_now);
+                    let mut fresh = Segmenter::new(seg_config.clone(), &desc_playable);
+                    // 分片号接着走（不能用 0，SegmentRing 会丢弃“比现有更旧”的分片）
+                    let next_sequence = ring_clone.latest_sequence().map(|s| s + 1).unwrap_or(0);
 
-                    // 分片号接着走：SegmentRing 会丢弃“比现有更旧”的分片
-                    fresh.set_sequence(ring_clone.latest_sequence().map(|s| s + 1).unwrap_or(0));
+                    // 播放列表只有**一个** EXT-X-MAP（取最新分片的 init）。窗口里留着旧分辨率的
+                    // 分片，客户端就会拿新 init 去解旧数据（hls.js bufferAppendingError，整条流
+                    // 都放不出来）。C 版复位时也是整体清空，这里对齐。
+                    ring_clone.clear();
+                    fresh.set_sequence(next_sequence);
                     fresh.reset_after_discontinuity();
+                    map_generation_task.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     segmenter = fresh;
                     segments = segmenter.subscribe();
                     current_layout = layout_now;
@@ -231,12 +263,33 @@ pub fn create_hls_handlers(
 
     let ring_p = ring.clone();
     let playlist_asset_prefix = asset_prefix.clone();
-    let playlist_handler: Handler = Arc::new(move |_req, writer| {
+    // “换过几次 init 段”：写进 EXT-X-MAP 的查询串，让 URI 跟着变。
+    let generation_p = map_generation.clone();
+    let playlist_handler: Handler = Arc::new(move |mut req, writer| {
         let r = ring_p.clone();
         let asset_prefix = playlist_asset_prefix.clone();
+        let generation = generation_p.load(std::sync::atomic::Ordering::Relaxed);
         Box::pin(async move {
+            // 热重配打断点时会清空窗口（否则客户端拿新 init 解旧分辨率的分片会 append 失败）。
+            // 这里等最多 2 s 再出列表，别把空播放列表发给播放器（hls.js 会报 levelEmptyError
+            // 并在恢复后进入 bufferStalled 的怪状态）。C 版 hls_wait_first() 是同一个思路。
+            if r.is_empty() {
+                for _ in 0..40 {
+                    if !r.is_empty() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+            // EXT-X-MAP 的 URI 必须随“换 init 段”变化：hls.js 按 URL 缓存 map，
+            // URI 不变时即使播放列表打了断点也不会重新取 init（真机踩过：拿 720p 的
+            // init 解 1080p 分片 → bufferAppendingError、画面不切）。查询串对服务端无影响。
+            if generation > 0 {
+                req.query
+                    .insert("g".to_string(), generation.to_string());
+            }
             handler::serve_playlist(
-                _req,
+                req,
                 writer,
                 &r,
                 is_live,
@@ -289,5 +342,22 @@ mod tests {
             ..HlsConfig::default()
         };
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn g711_audio_is_not_muxed_into_hls() {
+        use rtflow_media::{MediaDescription, TrackDescription};
+
+        let mut description = MediaDescription::from_tracks(
+            "hi-ipc",
+            vec![
+                TrackDescription::h264_video(0, &[], &[], 1920, 1080, 30),
+                TrackDescription::pcma_audio(1, 8000, 1),
+            ],
+        );
+
+        assert_eq!(retain_hls_playable(&mut description), 1);
+        assert_eq!(description.tracks.len(), 1);
+        assert_eq!(description.tracks[0].codec, rtflow_media::Codec::H264);
     }
 }
