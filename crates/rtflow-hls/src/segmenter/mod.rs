@@ -63,6 +63,46 @@ pub enum SegmentFormat {
     MpegTs,
 }
 
+/// 关键帧自带的参数集 → fmtp（与 `MountHandle::auto_inject_fmtp` 同一套编码）。
+///
+/// 热重配（改分辨率/编码参数）后新 IDR 会带新的 SPS/PPS；两个直播切片器都靠它判断
+/// "init 段要换、播放列表要打断点"——挂载点的 `announce_fmtp` 只记第一份参数集，不能用在
+/// 这里（它会一直是旧 SPS）。
+pub(crate) fn keyframe_fmtp(codec: Codec, data: &[u8]) -> Option<String> {
+    use rtflow_media::bitstream::{
+        h264_fmtp, h264_parameter_sets, h265_fmtp, h265_parameter_sets,
+    };
+    match codec {
+        Codec::H264 => {
+            let sets = h264_parameter_sets(data);
+            Some(h264_fmtp(sets.sps.as_deref()?, sets.pps.as_deref()?))
+        }
+        Codec::H265 => {
+            let sets = h265_parameter_sets(data);
+            Some(h265_fmtp(
+                sets.vps.as_deref()?,
+                sets.sps.as_deref()?,
+                sets.pps.as_deref()?,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// 视频轨的“尺寸/帧率指纹”：热重配改分辨率时它会变（hi-ipc 会 update_description）。
+///
+/// 参数集不一定每个 IDR 都重复（本板实测分片里没有 in-band SPS），所以挂载点描述是最可靠
+/// 的“换 init 段”信号；关键帧 fmtp 只作为补充（有的平台每个 IDR 都带参数集）。
+pub(crate) fn video_layout(
+    description: &MediaDescription,
+) -> Option<(Option<u32>, Option<u32>, Option<(u32, u32)>)> {
+    description
+        .tracks
+        .iter()
+        .find(|track| matches!(track.kind, MediaKind::Video))
+        .map(|track| (track.width, track.height, track.frame_rate))
+}
+
 /// A completed HLS segment.
 #[derive(Clone, Debug)]
 pub struct Segment {

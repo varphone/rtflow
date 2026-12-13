@@ -8,7 +8,7 @@ pub mod vod;
 
 use rtflow_http::Handler;
 use segment_ring::SegmentRing;
-use segmenter::{Segmenter, SegmenterConfig};
+use segmenter::{Segmenter, SegmenterConfig, keyframe_fmtp, video_layout};
 use std::time::Duration;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -105,9 +105,14 @@ pub fn create_hls_handlers(
         segment_ms = seg_config.segment_duration.as_millis() as u64,
         "HLS segmenter started"
     );
+    let task_mount = (*mount).clone();
     tokio::spawn(async move {
-        let mut segmenter = Segmenter::new(seg_config, &description);
+        let mut segmenter = Segmenter::new(seg_config.clone(), &description);
         let mut segments = segmenter.subscribe();
+        // 最近一次见到的视频参数集 / 描述指纹（热重配后要换 init 段并打断点）
+        let mut video_fmtp: Option<String> = None;
+        let mut seen_video = false;
+        let mut current_layout = video_layout(&description);
         // Skip broadcast replays of frames the startup snapshot already
         // delivered (duplicate keyframes would corrupt segment timing).
         let startup_keys = rtflow_mount::startup_dedup_keys(&startup);
@@ -149,6 +154,41 @@ pub fn create_hls_handlers(
                     awaiting_keyframe = false;
                 } else {
                     continue;
+                }
+            }
+            // 热重配（改分辨率/编码参数）：切片器只在建的时候拿一次轨道描述，init 段
+            // （SPS/PPS）之后不会更新，播放器会按旧尺寸解新分片（花屏）。两个信号：
+            //   1) 挂载点描述的尺寸/帧率变了（hi-ipc 热重配后会 update_description）；
+            //   2) 关键帧自带的 SPS/PPS 变了（有的平台每个 IDR 都带参数集）。
+            // 检测在关键帧上做：重建后第一帧就是随机接入点，分片从干净处开始。
+            if matches!(unit.codec, rtflow_media::Codec::H264 | rtflow_media::Codec::H265)
+                && unit.is_keyframe
+            {
+                let desc_now = task_mount.description();
+                let layout_now = video_layout(&desc_now);
+                let fmtp_now = keyframe_fmtp(unit.codec, &unit.data);
+                let layout_changed = layout_now.is_some() && layout_now != current_layout;
+                let fmtp_changed = seen_video && fmtp_now.as_deref() != video_fmtp.as_deref();
+
+                if layout_changed || fmtp_changed {
+                    let mut fresh = Segmenter::new(seg_config.clone(), &desc_now);
+
+                    // 分片号接着走：SegmentRing 会丢弃“比现有更旧”的分片
+                    fresh.set_sequence(ring_clone.latest_sequence().map(|s| s + 1).unwrap_or(0));
+                    fresh.reset_after_discontinuity();
+                    segmenter = fresh;
+                    segments = segmenter.subscribe();
+                    current_layout = layout_now;
+                    tracing::info!(
+                        mount = %task_mount.path(),
+                        layout_changed,
+                        fmtp_changed,
+                        "HLS：视频参数变化，重建切片器并打断点"
+                    );
+                }
+                if fmtp_now.is_some() {
+                    video_fmtp = fmtp_now;
+                    seen_video = true;
                 }
             }
             // Skip broadcast replays of frames the startup snapshot already
