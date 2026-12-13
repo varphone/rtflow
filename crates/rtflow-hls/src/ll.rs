@@ -9,13 +9,14 @@ use super::segmenter::{pending_limits, track_spec};
 use broadcast_core::ids::TrackId;
 use bytes::Bytes;
 use rtflow_http::Handler;
-use rtflow_media::{Codec, MediaKind};
+use rtflow_media::{Codec, MediaDescription, MediaKind};
 use rtflow_mount::MountRegistry;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
 };
 use transmux::Sample;
+use transmux::TrackSpec;
 use transmux::ll_hls::LlHlsSegmenter;
 
 #[derive(Clone, Debug)]
@@ -46,6 +47,105 @@ struct State {
     init: Bytes,
     parts: BTreeMap<(u32, u32), Part>,
     segments: BTreeMap<u32, (Bytes, f64)>,
+    /// init 段（SPS/PPS）变了：下一个分片开启新的一段（播放列表要打
+    /// `#EXT-X-DISCONTINUITY`，否则播放器拿旧 init 解新分片）。
+    discontinuity_pending: bool,
+    /// 窗口里带断点的分片号。
+    discontinuity_segments: BTreeSet<u32>,
+    /// 已经滚出窗口的断点数（`#EXT-X-DISCONTINUITY-SEQUENCE`，只增不减）。
+    discontinuity_sequence: u64,
+}
+
+/// 一版轨道布局：切片器用它把 AccessUnit 换成 Sample（timescale/帧长）。
+struct Layout {
+    timescales: HashMap<u8, u32>,
+    durations: HashMap<u8, u32>,
+    /// 视频轨的 fmtp（含 sprop-parameter-sets）：变了就是分辨率/编码参数变了。
+    video_fmtp: Option<String>,
+}
+
+/// 从轨道描述算出切片器规格与布局；缺 codec/fmtp 时返回 `None`。
+fn layout_of(description: &MediaDescription) -> Option<(Vec<TrackSpec>, Layout)> {
+    let mut specs = Vec::new();
+    let mut timescales = HashMap::new();
+    let mut durations = HashMap::new();
+    let mut video_fmtp = None;
+
+    for track in &description.tracks {
+        let Some(spec) = track_spec(track) else {
+            continue;
+        };
+        timescales.insert(track.id, track.clock_rate);
+        let duration = match track.kind {
+            MediaKind::Video => track
+                .frame_rate
+                .map(|(n, d)| {
+                    (u64::from(track.clock_rate) * u64::from(d) / u64::from(n).max(1)) as u32
+                })
+                .unwrap_or(3_000),
+            MediaKind::Audio => 1024,
+        };
+        durations.insert(track.id, duration.max(1));
+        if matches!(track.kind, MediaKind::Video) && video_fmtp.is_none() {
+            video_fmtp = track.fmtp.as_deref().map(str::to_owned);
+        }
+        specs.push(spec);
+    }
+    if specs.is_empty() {
+        return None;
+    }
+    Some((
+        specs,
+        Layout {
+            timescales,
+            durations,
+            video_fmtp,
+        },
+    ))
+}
+
+/// 关键帧自带的参数集 → fmtp（与 `MountHandle::auto_inject_fmtp` 同一套编码）。
+fn keyframe_fmtp(codec: Codec, data: &[u8]) -> Option<String> {
+    use rtflow_media::bitstream::{
+        h264_fmtp, h264_parameter_sets, h265_fmtp, h265_parameter_sets,
+    };
+    match codec {
+        Codec::H264 => {
+            let sets = h264_parameter_sets(data);
+            Some(h264_fmtp(sets.sps.as_deref()?, sets.pps.as_deref()?))
+        }
+        Codec::H265 => {
+            let sets = h265_parameter_sets(data);
+            Some(h265_fmtp(
+                sets.vps.as_deref()?,
+                sets.sps.as_deref()?,
+                sets.pps.as_deref()?,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// 收下一个完成的分片，并把断点标记落到它身上；滚出窗口的断点记进序号。
+fn push_segment(state: &mut State, seq: u32, bytes: Bytes, duration: f64, window: u32) {
+    let disc = std::mem::take(&mut state.discontinuity_pending);
+
+    state.segments.insert(seq, (bytes, duration));
+    if disc {
+        state.discontinuity_segments.insert(seq);
+    }
+    state.parts.retain(|(msn, _), _| *msn > seq);
+    let keep_from = seq.saturating_sub(window);
+    let dropped: Vec<u32> = state
+        .discontinuity_segments
+        .range(..keep_from)
+        .copied()
+        .collect();
+    for seq in dropped {
+        state.discontinuity_segments.remove(&seq);
+        state.discontinuity_sequence += 1;
+    }
+    state.segments.retain(|seq, _| *seq >= keep_from);
 }
 
 struct Channel {
@@ -80,6 +180,9 @@ impl LlHlsLiveManager {
                         init: Bytes::new(),
                         parts: BTreeMap::new(),
                         segments: BTreeMap::new(),
+                        discontinuity_pending: false,
+                        discontinuity_segments: BTreeSet::new(),
+                        discontinuity_sequence: 0,
                     }),
                     active: Mutex::new(false),
                     ready: tokio::sync::Notify::new(),
@@ -110,31 +213,11 @@ impl LlHlsLiveManager {
             tracing::warn!(mount = %mount.path(), "LL-HLS：挂载点没有轨道描述，切片器不启动");
             return;
         }
-        let mut specs = Vec::new();
-        let mut timescales = HashMap::new();
-        let mut durations = HashMap::new();
-        for track in &description.tracks {
-            if let Some(spec) = track_spec(track) {
-                timescales.insert(track.id, track.clock_rate);
-                let duration = match track.kind {
-                    MediaKind::Video => track
-                        .frame_rate
-                        .map(|(n, d)| {
-                            (u64::from(track.clock_rate) * u64::from(d) / u64::from(n).max(1))
-                                as u32
-                        })
-                        .unwrap_or(3_000),
-                    MediaKind::Audio => 1024,
-                };
-                durations.insert(track.id, duration.max(1));
-                specs.push(spec);
-            }
-        }
-        if specs.is_empty() {
+        let Some((specs, mut layout)) = layout_of(&description) else {
             tracing::warn!(mount = %mount.path(), tracks = description.tracks.len(),
                 "LL-HLS：轨道无法转成 transmux 规格（缺 codec/fmtp？），切片器不启动");
             return;
-        }
+        };
         let track_count = specs.len();
         let Ok(mut segmenter) = LlHlsSegmenter::with_part_target(
             specs,
@@ -153,6 +236,7 @@ impl LlHlsLiveManager {
             "LL-HLS segmenter started"
         );
         let init = segmenter.init_segment().unwrap_or_default();
+        let mut init_ready = !init.is_empty();
         if init.is_empty() {
             tracing::warn!(mount = %mount.path(), "LL-HLS：init 段为空（SPS/PPS 还没到？）");
         }
@@ -160,7 +244,8 @@ impl LlHlsLiveManager {
             state.init = Bytes::from(init);
         }
         let cancel = mount.cancellation_token();
-        let segment_window = self.config.segment_window.max(1);
+        let cfg = self.config.clone();
+        let segment_window = cfg.segment_window.max(1);
         *active = true;
         drop(active);
         tokio::spawn(async move {
@@ -190,10 +275,11 @@ impl LlHlsLiveManager {
                     }
                     awaiting_keyframe = false;
                 }
-                let Some(&track_id) = timescales.get(&unit.track_id).map(|_| &unit.track_id) else {
+                let Some(&track_id) = layout.timescales.get(&unit.track_id).map(|_| &unit.track_id)
+                else {
                     continue;
                 };
-                let Some(timescale) = timescales.get(&track_id).copied() else {
+                let Some(timescale) = layout.timescales.get(&track_id).copied() else {
                     continue;
                 };
                 let ticks = |d: std::time::Duration| {
@@ -201,7 +287,66 @@ impl LlHlsLiveManager {
                         + u64::from(d.subsec_nanos()) * u64::from(timescale) / 1_000_000_000)
                         as i64
                 };
-                let duration = durations.get(&track_id).copied();
+                let duration = layout.durations.get(&track_id).copied();
+                // 热重配（分辨率/编码参数变化）：新 IDR 带来新 SPS/PPS。
+                // 切片器的 init 段是启动时按旧参数集建的，这里必须换掉并打断点，
+                // 否则播放器一直用旧 init（错尺寸）解新分片。
+                if matches!(unit.codec, Codec::H264 | Codec::H265) && unit.is_keyframe {
+                    if let Some(fmtp) = keyframe_fmtp(unit.codec, &unit.data) {
+                        let changed = layout.video_fmtp.as_deref() != Some(fmtp.as_str());
+
+                        if changed || !init_ready {
+                            let mut next_desc = (*mount.description()).clone();
+                            let announced = mount.announce_fmtp();
+
+                            for track in &mut next_desc.tracks {
+                                if track.id == unit.track_id {
+                                    track.fmtp = Some(Arc::from(fmtp.as_str()));
+                                } else if track.fmtp.is_none() {
+                                    if let Some(value) = announced.get(&track.id) {
+                                        track.fmtp = Some(value.clone());
+                                    }
+                                }
+                            }
+                            if let Some((next_specs, next_layout)) = layout_of(&next_desc) {
+                                let (next_seq, current_segment) = segmenter.next_sequence_numbers();
+
+                                if let Ok(fresh) = LlHlsSegmenter::with_part_target_at(
+                                    next_specs,
+                                    broadcast_core::timescale!(90_000),
+                                    std::time::Duration::from_secs_f64(
+                                        cfg.segment_duration.max(0.001),
+                                    ),
+                                    std::time::Duration::from_millis(u64::from(
+                                        cfg.part_target_ms.max(1),
+                                    )),
+                                    next_seq,
+                                    current_segment,
+                                    pending_limits(),
+                                ) {
+                                    let init = fresh.init_segment().unwrap_or_default();
+                                    segmenter = fresh;
+                                    layout = next_layout;
+                                    if let Ok(mut state) = channel.state.lock() {
+                                        if !init.is_empty() {
+                                            state.init = Bytes::from(init);
+                                            init_ready = true;
+                                        }
+                                        // 旧半截分片的 part 作废（新段号与它相同）
+                                        state
+                                            .parts
+                                            .retain(|(msn, _), _| *msn < current_segment);
+                                        state.discontinuity_pending = true;
+                                    }
+                                    tracing::info!(
+                                        mount = %mount.path(),
+                                        "LL-HLS：参数集变化，切换 init 段并打断点（分片号 {current_segment} 起）"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 let sample = if matches!(unit.codec, Codec::Aac | Codec::Pcma | Codec::Pcmu) {
                     Sample::from_raw(
                         unit.data.clone(),
@@ -246,13 +391,13 @@ impl LlHlsLiveManager {
                 }
                 for segment in segmenter.take_ready_segments() {
                     produced = true;
-                    state.segments.insert(
+                    push_segment(
+                        &mut state,
                         segment.segment_seq,
-                        (Bytes::from(segment.bytes), segment.duration.as_secs_f64()),
+                        Bytes::from(segment.bytes),
+                        segment.duration.as_secs_f64(),
+                        segment_window,
                     );
-                    state.parts.retain(|(msn, _), _| *msn > segment.segment_seq);
-                    let keep_from = segment.segment_seq.saturating_sub(segment_window);
-                    state.segments.retain(|seq, _| *seq >= keep_from);
                 }
                 drop(state);
                 // Parts close every `part_target_ms`, not on every frame:
@@ -281,9 +426,12 @@ impl LlHlsLiveManager {
             }
             for segment in segmenter.take_ready_segments() {
                 produced = true;
-                state.segments.insert(
+                push_segment(
+                    &mut state,
                     segment.segment_seq,
-                    (Bytes::from(segment.bytes), segment.duration.as_secs_f64()),
+                    Bytes::from(segment.bytes),
+                    segment.duration.as_secs_f64(),
+                    segment_window,
                 );
             }
             drop(state);
@@ -326,16 +474,30 @@ impl LlHlsLiveManager {
             .or_else(|| state.parts.keys().next().map(|(msn, _)| *msn))
             .unwrap_or(0);
         out.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{first_sequence}\n"));
+        // 断点序号：滚出窗口的断点数（RFC 8216 §6.2.2，只增不减）
+        out.push_str(&format!(
+            "#EXT-X-DISCONTINUITY-SEQUENCE:{}\n",
+            state.discontinuity_sequence
+        ));
         out.push_str(&format!(
             "#EXT-X-MAP:URI=\"{prefix}init.m4s{}\"\n",
             query_suffix(query)
         ));
         let last_segment = state.segments.keys().next_back().copied().unwrap_or(0);
         for (&seq, (_, duration)) in &state.segments {
+            if state.discontinuity_segments.contains(&seq) {
+                // 新的一段：init 段（SPS/PPS）变了，播放器要重新取 EXT-X-MAP
+                out.push_str("#EXT-X-DISCONTINUITY\n");
+            }
             out.push_str(&format!(
                 "#EXTINF:{duration:.3},\n{prefix}{seq}.m4s{}\n",
                 query_suffix(query)
             ));
+        }
+        // 断点还没落到分片上（新的一段正在累积 part）：DI 要打在这些 part 之前
+        if state.discontinuity_pending && state.parts.range((last_segment + 1, 0)..).next().is_some()
+        {
+            out.push_str("#EXT-X-DISCONTINUITY\n");
         }
         for (&(msn, idx), part) in state.parts.range((last_segment + 1, 0)..) {
             out.push_str(&format!(
