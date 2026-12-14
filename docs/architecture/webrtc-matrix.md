@@ -11,7 +11,7 @@
 | `PATCH /whep/{path}/{id}` | 204（trickle）/ 200 + SDP（重协商、ICE restart） | 400/404/412/415/500 | `Content-Type` 区分 `application/trickle-ice-sdpfrag` 与 `application/sdp` |
 | `DELETE /whep/{path}/{id}` | 200 | 404 | 会话不存在 → 404 |
 | `OPTIONS /whep/{path}` | 204 | — | CORS 预检 + `Link` |
-| `POST /whip/{path}` | 201 + SDP + `Location`/`ETag`/`Link` | 400/404/415/503 | 目标必须是 Publisher mount |
+| `POST /whip/{path}` | 201 + SDP + `Location`/`ETag`/`Link` | 400/415/503（目标不存在时直接断开，见审计 backlog） | 目标必须是 Publisher mount |
 | `PATCH /whip/{path}/{id}` | 204（trickle）/ 200 + SDP（重协商） | 400/404/412/415 | 新 m-line 的轨道由 `on_track` 自动接入 |
 | `DELETE /whip/{path}/{id}` | 200 | 404 | 会话不存在 → 404 |
 
@@ -27,7 +27,7 @@
 | H.264 | 收/发 | `profile-level-id` 按实际 SPS 重写（含 PATCH 重协商） |
 | H.265 | 收/发 | `rtc` 0.21 默认注册 |
 | VP8 / VP9 | 收/发 | 默认注册 |
-| AV1 | 收/发 | 默认注册 |
+| AV1 | 不可协商 | 发送端过滤与 WHIP mime 表均排除；挂载为 AV1 时 WHEP 回 415（2026-12 审计修正旧口径） |
 | Opus | 收/发 | 默认注册，`minptime=10;useinbandfec=1` |
 | PCMA / PCMU | 收/发 | 默认注册（IP 摄像机音频） |
 | AAC-LC | 收/发 | 额外注册 `audio/mp4a.40.2` |
@@ -36,7 +36,7 @@
 ## 3. 媒体面
 
 - ICE（full agent，host + STUN/TURN）、DTLS-SRTP、BUNDLE、`rtcp-mux`。
-- WHEP 发送：SR（每秒）、NACK 重传（32 包窗口）、PLI/FIR 转发给发布端。
+- WHEP 发送：SR（每秒）、NACK 重传（256 包窗口）、PLI/FIR 转发给发布端。
 - 起播：默认不回放缓存的旧帧（`HI_IPC_WHEP_STARTUP_MS` 可调），先请求 IDR。
 - WHIP 接收：RTP → 共享 depacketizer → mount；帧大小受 `max_frame_bytes` 限制。
 - 语音对讲：answer 回 recvonly 音频 m-line，`on_track` → PCM 出口（`talkback::set_sink`）。

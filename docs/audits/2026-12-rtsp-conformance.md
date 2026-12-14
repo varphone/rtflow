@@ -1,5 +1,8 @@
 # RTSP 服务端/客户端一致性审核（RFC 2326 + 事实标准）
 
+> 顶部 §1 总评表与 §3.x 的部分条目是修复前快照，已被正文「修复状态」与
+> architecture/rtsp-server-matrix.md、rtsp-client-matrix.md 取代；以矩阵为准。
+
 - 日期：2026-12
 - 范围：`rtflow-rtsp`（消息/SDP/Transport/Range/鉴权）、`rtflow-rtsp-server`（会话层）、`rtflow-rtsp-client`（播放/发布）、`rtflow-rtcp`/`rtflow-rtp` 的相关面
 - 方法：逐条对照 RFC 2326 方法/头/状态码/Transport/Range/Session/RTP-Info 与 RFC 4566/4568/3605/3550/6184/7798/3640/3551/7587；再用事实标准（VLC/ffmpeg/GStreamer/ONVIF Profile S 的请求形态）核对；只读代码 + 既有测试 + 本仓库互操作用例

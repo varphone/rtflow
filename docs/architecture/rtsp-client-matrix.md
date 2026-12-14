@@ -24,7 +24,7 @@
 | REDIRECT | ✅ | 跟随 3xx；默认只允许同 scheme/host/port，`allow_cross_origin_redirect` 可放开（避免把凭据带给其他源） |
 | `Require` / `Proxy-Require` | ✅ | `ClientOptions::require` / `proxy_require`；551 + `Unsupported` → `Error::RtspUnsupported` |
 
-不发送的方法：服务端到客户端的 `REDIRECT` 由服务端发起，客户端只跟随。
+服务端主动下发的 `REDIRECT`：客户端回 200 OK 后以 `Error::Redirect` 上报（不自动跟随主动下发）。
 
 ## 2. 传输与协商
 
@@ -41,7 +41,7 @@
 回退与重定向：
 
 - **461 / 网络失败**：自动回退 TCP interleaved；SETUP 被拒时复用同一条控制连接重试，
-  不重做 OPTIONS/DESCRIBE（`connect_with_description` 同理）。
+  不重做 OPTIONS/DESCRIBE（注意：`connect_with_description` 配合 Auto 当前直接报错、无回退，2026-12 审计 B4）。
 - **连接复用**：`connect_once` 内部按 `UpstreamTransport` 选择，`Auto` 先 UDP 后 TCP。
 
 ## 3. 会话、保活与重连
@@ -96,7 +96,7 @@
 | RTSP 2.0（RFC 7826） | 不支持 |
 | RTSP over HTTP | 不支持 |
 | `Range: clock=` / `smpte` | 客户端只发 `npt`（服务端支持 clock） |
-| 服务器发起的 REDIRECT | 只跟随，不响应 |
+| 服务器发起的 REDIRECT | 回 200 并以 Error::Redirect 上报，不自动跟随 |
 | 组播 SRTCP 报告 | 仅 RR |
 
 ## 9. 验证入口

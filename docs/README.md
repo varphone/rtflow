@@ -23,6 +23,7 @@
 | [architecture/rtsp-client-matrix.md](architecture/rtsp-client-matrix.md) | RTSP 客户端：方法、传输回退、保活、弱网反馈、发布 |
 | [architecture/rtcp-matrix.md](architecture/rtcp-matrix.md) | RTCP：报文类型、复合包校验、反馈与统计 |
 | [architecture/webrtc-matrix.md](architecture/webrtc-matrix.md) | WebRTC（WHIP/WHEP）：端点/状态码/编解码/媒体面 |
+| [architecture/rtmp-srt-http-matrix.md](architecture/rtmp-srt-http-matrix.md) | RTMP/SRT/HLS/DASH/HTTP-FLV：方向/编解码/加密/限流 |
 | [architecture/decisions/](architecture/decisions/README.md) | ADR：单发布 crate、文件=模块、分层规则、兼容策略 |
 
 ## 使用指南

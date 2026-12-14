@@ -10,7 +10,7 @@
 |---|---|---|---|
 | OPTIONS | 200 | 400/401 | 任意 URI（含 `*`）；返回 `Public` |
 | DESCRIBE | 200 + SDP | 404/406/503 | 绝对 `Content-Base`；IPv4/IPv6 `c=` 与 multicast；`Accept` 不含 SDP 时 406 |
-| ANNOUNCE | 200 | 400/405/409/453/455 | 校验 SDP 与 mount 描述一致；`dynamic_publishers` 开启时可为未知路径创建 Publisher mount；支持 `a=crypto` |
+| ANNOUNCE | 200 | 400/405/409/415/453/455 | 校验 SDP 与 mount 描述一致；`dynamic_publishers` 开启时可为未知路径创建 Publisher mount；支持 `a=crypto` |
 | SETUP | 200 + Session/Transport | 404/453/454/455/459/461 | UDP、TCP interleaved、`rtcp-mux`、multicast、`RTP/SAVP`；`mode=play/record` 与 mount 类型不匹配 → 461；响应回显连续的 `server_port=RTP-RTCP`（RTCP=RTP+1）、播放方向的 `ssrc=<8 位十六进制>` 与带引号的 `mode="play"`（与 C 版/海康一致） |
 | PLAY | 200 + RTP-Info | 454/455/457/551 | `Range: npt=`；`Range: clock=`（ISO 8601，需 `ServerUptime`/`Unix`/`Absolute` 时间轴，`Relative` 直播 457）；Scale/Speed 仅 1.0，其他 551 |
 | PAUSE | 200 | 454/455 | 保留 NPT 游标 |
@@ -74,7 +74,7 @@ JPEG/H.263 另带 `a=framesize`）、`b=AS`、方向属性（`a=recvonly` 等）
 | G.726 16/24/32/40 | RFC 3551 | `G726-xx/8000` | RTSP |
 | AV1 | draft-ietf-payload-av1 | `AV1/90000` | RTSP |
 | JPEG | RFC 2435 | `JPEG/90000` | RTSP |
-| H.263 | RFC 4629 | `H263-1998/90000`、PT 34 | RTSP |
+| H.263 | RFC 4629 | `H263/90000`（生成侧；解析侧兼容 H263-1998）、PT 34 | RTSP |
 | MPEG-4 Part 2 | RFC 3016 | `MP4V-ES/90000` | RTSP |
 
 明确不支持：MPEG-2 Audio（MP3 除外）、RTSP 2.0（RFC 7826）。

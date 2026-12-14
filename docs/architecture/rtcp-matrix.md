@@ -14,13 +14,13 @@
 | APP（PT 204） | ✅ | subtype、4 字节 name、padded data |
 | RTPFB（PT 205） | ✅ | 通用 FCI；NACK（FMT 1）类型化 helper |
 | PSFB（PT 206） | ✅ | 通用 FCI；PLI（FMT 1）、FIR（FMT 4）、REMB（FMT 15） |
-| XR（PT 207） | ✅ | 通用 extended report block（type + payload） |
+| XR（PT 207） | ✅ | 通用 extended report block；另有 RTTR/DLRR 类型化构造器 |
 | 未知 PT | ✅ | 保留为 `Unknown`，不影响复合包其余部分 |
 
 ## 2. 复合包与校验
 
 - 版本 2、32 位对齐、padding、count/body length 校验。
-- 复合包必须以 SR/RR 开头（`CompoundPacket` 强制）。
+- 复合包必须以 SR/RR 开头（`CompoundPacket::new` 强制；`pub packets` 字段的 struct 字面量构造可绕过，`try_encode` 不复验）。
 - report block 上限 31（5 位 count）。
 - SDES chunk/item 长度、BYE reason 有界校验。
 - 反馈 FCI 与 XR block 必须 32 位对齐且在包内。
@@ -45,7 +45,7 @@
 |---|---|
 | `RtcpInterval` 自适应 | 可选；会话默认使用配置的固定间隔 |
 | SSRC 冲突 | 检测到冲突，但自动切换/重启留给应用层 |
-| XR VoIP 指标块 | 以不透明 XR payload 暴露，未做类型化解析 |
+| XR VoIP 指标块 | 以不透明 XR payload 暴露（RTTR/DLRR 已类型化，其余块仍为不透明 payload） |
 | 缩减复合包 | API 可用，未做 profile 互操作验证 |
 
 ## 5. 验证入口
