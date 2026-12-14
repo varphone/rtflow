@@ -216,10 +216,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .add_route(Method::Post, &whep_path, whep_handler)
         .await;
 
-    // Start HTTP accept loop
-    let http_server = gateway; // move gateway into http run
-    // Note: we need to run the HTTP server in background
-    // Actually, gateway.http() already started it. Let's just print info and wait.
+    // start_http already spawned the HTTP accept loop; routes added above
+    // through gateway.http() are picked up by the shared router.
 
     let http_port = http_addr.port();
     let rtsp_url = format!("rtsp://127.0.0.1:{}{}", rtsp_addr.port(), args.mount);
@@ -306,6 +304,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    http_server.shutdown().await?;
+    gateway.shutdown().await?;
     Ok(())
 }

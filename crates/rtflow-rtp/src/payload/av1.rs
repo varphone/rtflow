@@ -4,6 +4,7 @@
 //! OBU header with the size bit cleared and no LEB size field. The
 //! depacketizer restores the size field and emits a complete temporal unit.
 
+use super::depacketizer::MAX_ASSEMBLY_BYTES;
 use bytes::Bytes;
 use rtflow_core::error::{Error, Result};
 
@@ -216,8 +217,18 @@ fn restore_element(element: &[u8]) -> Result<Vec<u8>> {
 }
 
 impl Av1State {
+    fn reset(&mut self) {
+        self.fragment = None;
+        self.frame.clear();
+        self.keyframe = false;
+    }
+
     fn add_element(&mut self, element: &[u8]) -> Result<()> {
         let restored = restore_element(element)?;
+        if self.frame.len().saturating_add(restored.len()) > MAX_ASSEMBLY_BYTES {
+            self.reset();
+            return Err(Error::Media("AV1 access unit exceeds size limit".into()));
+        }
         if restored.len() >= 2 {
             let obu_type = (restored[0] >> 3) & 0x0f;
             if obu_type == 1 {
@@ -255,6 +266,10 @@ impl Av1State {
             let Some(fragment) = self.fragment.as_mut() else {
                 return Ok(None);
             };
+            if fragment.len().saturating_add(body.len()) > MAX_ASSEMBLY_BYTES {
+                self.reset();
+                return Err(Error::Media("AV1 access unit exceeds size limit".into()));
+            }
             fragment.extend_from_slice(body);
             if !last_fragment {
                 self.finish_fragment()?;
@@ -281,6 +296,10 @@ impl Av1State {
                 let element = &body[offset..offset + length];
                 offset += length;
                 if index + 1 == elements && last_fragment {
+                    if element.len() > MAX_ASSEMBLY_BYTES {
+                        self.reset();
+                        return Err(Error::Media("AV1 access unit exceeds size limit".into()));
+                    }
                     self.fragment = Some(element.to_vec());
                 } else {
                     self.add_element(element)?;

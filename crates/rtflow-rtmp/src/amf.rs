@@ -70,6 +70,8 @@ pub enum AmfError {
     InvalidMarker(u8),
     InvalidUtf8,
     InvalidBoolean(u8),
+    /// Object/array nesting exceeded the decode depth limit.
+    TooDeep,
 }
 
 impl std::fmt::Display for AmfError {
@@ -79,6 +81,7 @@ impl std::fmt::Display for AmfError {
             AmfError::InvalidMarker(m) => write!(f, "AMF0: invalid marker 0x{m:02x}"),
             AmfError::InvalidUtf8 => write!(f, "AMF0: invalid UTF-8 string"),
             AmfError::InvalidBoolean(b) => write!(f, "AMF0: invalid boolean value {b}"),
+            AmfError::TooDeep => write!(f, "AMF0: nesting exceeds depth limit"),
         }
     }
 }
@@ -146,7 +149,20 @@ pub fn encode_values(values: &[AmfValue]) -> Bytes {
 }
 
 /// Decode a single AMF0 value from the buffer.
+/// Maximum object/array nesting accepted by the decoder. A command message
+/// from a peer controls this recursion; without a cap a few kilobytes of
+/// nested ECMA arrays overflow the stack (and, in panic=abort builds, the
+/// process).
+const MAX_DECODE_DEPTH: usize = 32;
+
 pub fn decode_value(buf: &mut &[u8]) -> Result<AmfValue, AmfError> {
+    decode_value_at(buf, 0)
+}
+
+fn decode_value_at(buf: &mut &[u8], depth: usize) -> Result<AmfValue, AmfError> {
+    if depth > MAX_DECODE_DEPTH {
+        return Err(AmfError::TooDeep);
+    }
     if buf.is_empty() {
         return Err(AmfError::UnexpectedEof);
     }
@@ -188,7 +204,7 @@ pub fn decode_value(buf: &mut &[u8]) -> Result<AmfValue, AmfError> {
             Ok(AmfValue::Str(s))
         }
         MARKER_OBJECT => {
-            let props = decode_properties(buf)?;
+            let props = decode_properties_at(buf, depth)?;
             Ok(AmfValue::Object(props))
         }
         MARKER_NULL => Ok(AmfValue::Null),
@@ -198,7 +214,7 @@ pub fn decode_value(buf: &mut &[u8]) -> Result<AmfValue, AmfError> {
                 return Err(AmfError::UnexpectedEof);
             }
             let _count = buf.get_u32(); // approximate count, not authoritative
-            let props = decode_properties(buf)?;
+            let props = decode_properties_at(buf, depth)?;
             Ok(AmfValue::EcmaArray(props))
         }
         _ => Err(AmfError::InvalidMarker(marker)),
@@ -220,7 +236,10 @@ fn decode_short_string(buf: &mut &[u8]) -> Result<String, AmfError> {
     Ok(s)
 }
 
-fn decode_properties(buf: &mut &[u8]) -> Result<Vec<(String, AmfValue)>, AmfError> {
+fn decode_properties_at(
+    buf: &mut &[u8],
+    depth: usize,
+) -> Result<Vec<(String, AmfValue)>, AmfError> {
     let mut props = Vec::new();
     loop {
         if buf.remaining() < 2 {
@@ -246,7 +265,7 @@ fn decode_properties(buf: &mut &[u8]) -> Result<Vec<(String, AmfValue)>, AmfErro
             .map_err(|_| AmfError::InvalidUtf8)?
             .to_owned();
         buf.advance(key_len);
-        let value = decode_value(buf)?;
+        let value = decode_value_at(buf, depth + 1)?;
         props.push((key, value));
     }
     Ok(props)
@@ -334,5 +353,22 @@ mod tests {
         let encoded = encode_values(std::slice::from_ref(&val));
         let decoded = decode_values(&encoded).unwrap();
         assert_eq!(decoded, vec![val]);
+    }
+    #[test]
+    fn deeply_nested_object_is_rejected_not_stack_overflow() {
+        // One ECMA array wrapping the next, 200 levels deep.
+        let mut wire = Vec::new();
+        for _ in 0..200 {
+            wire.push(0x08u8); // ECMA array
+            wire.extend_from_slice(&1u32.to_be_bytes());
+            wire.extend_from_slice(&1u16.to_be_bytes());
+            wire.extend_from_slice(b"a");
+        }
+        wire.push(0x05); // null leaf
+        let mut slice: &[u8] = &wire;
+        assert!(matches!(
+            crate::amf::decode_value(&mut slice),
+            Err(crate::amf::AmfError::TooDeep)
+        ));
     }
 }

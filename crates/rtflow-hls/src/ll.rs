@@ -5,7 +5,7 @@
 //! emit CMAF parts (`#EXT-X-PART`) as they close, plus the completed segments
 //! and a preload hint. Part/segment bytes are served from memory.
 
-use super::segmenter::{keyframe_fmtp, pending_limits, track_spec, video_layout};
+use super::segmenter::{VideoLayout, keyframe_fmtp, pending_limits, track_spec, video_layout};
 use broadcast_core::ids::TrackId;
 use bytes::Bytes;
 use rtflow_http::Handler;
@@ -66,7 +66,7 @@ struct Layout {
     /// 视频轨的 fmtp（含 sprop-parameter-sets）：变了就是分辨率/编码参数变了。
     video_fmtp: Option<String>,
     /// 视频轨的尺寸/帧率指纹（挂载点描述）：hi-ipc 热重配后会 update_description。
-    size: Option<(Option<u32>, Option<u32>, Option<(u32, u32)>)>,
+    size: Option<VideoLayout>,
 }
 
 /// 从轨道描述算出切片器规格与布局；缺 codec/fmtp 时返回 `None`。
@@ -260,7 +260,10 @@ impl LlHlsLiveManager {
                     }
                     awaiting_keyframe = false;
                 }
-                let Some(&track_id) = layout.timescales.get(&unit.track_id).map(|_| &unit.track_id)
+                let Some(&track_id) = layout
+                    .timescales
+                    .get(&unit.track_id)
+                    .map(|_| &unit.track_id)
                 else {
                     continue;
                 };
@@ -283,8 +286,8 @@ impl LlHlsLiveManager {
                     let desc_now = (*mount.description()).clone();
                     let layout_now = video_layout(&desc_now);
                     let layout_changed = layout_now.is_some() && layout_now != layout.size;
-                    let changed = fmtp_now.is_some()
-                        && fmtp_now.as_deref() != layout.video_fmtp.as_deref();
+                    let changed =
+                        fmtp_now.is_some() && fmtp_now.as_deref() != layout.video_fmtp.as_deref();
 
                     {
                         if changed || layout_changed || !init_ready {
@@ -294,10 +297,10 @@ impl LlHlsLiveManager {
                             for track in &mut next_desc.tracks {
                                 if track.id == unit.track_id && fmtp_now.is_some() {
                                     track.fmtp = fmtp_now.as_deref().map(Arc::from);
-                                } else if track.fmtp.is_none() {
-                                    if let Some(value) = announced.get(&track.id) {
-                                        track.fmtp = Some(value.clone());
-                                    }
+                                } else if track.fmtp.is_none()
+                                    && let Some(value) = announced.get(&track.id)
+                                {
+                                    track.fmtp = Some(value.clone());
                                 }
                             }
                             if let Some((next_specs, next_layout)) = layout_of(&next_desc) {
@@ -326,9 +329,7 @@ impl LlHlsLiveManager {
                                             init_ready = true;
                                         }
                                         // 旧半截分片的 part 作废（新段号与它相同）
-                                        state
-                                            .parts
-                                            .retain(|(msn, _), _| *msn < current_segment);
+                                        state.parts.retain(|(msn, _), _| *msn < current_segment);
                                         state.discontinuity_pending = true;
                                     }
                                     tracing::info!(
@@ -492,7 +493,8 @@ impl LlHlsLiveManager {
             ));
         }
         // 断点还没落到分片上（新的一段正在累积 part）：DI 要打在这些 part 之前
-        if state.discontinuity_pending && state.parts.range((last_segment + 1, 0)..).next().is_some()
+        if state.discontinuity_pending
+            && state.parts.range((last_segment + 1, 0)..).next().is_some()
         {
             out.push_str("#EXT-X-DISCONTINUITY\n");
         }

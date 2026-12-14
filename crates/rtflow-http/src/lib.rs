@@ -206,6 +206,34 @@ pub struct HttpServer {
     local_addr: SocketAddr,
 }
 
+/// Router/lifecycle handle for an HttpServer that has been handed to run().
+/// Routes added through the handle are picked up by the running accept loop
+/// (the router is shared).
+#[derive(Clone)]
+pub struct HttpServerHandle {
+    router: Arc<RwLock<Router>>,
+    cancel: CancellationToken,
+    local_addr: SocketAddr,
+}
+
+impl HttpServerHandle {
+    pub async fn add_route(&self, method: Method, pattern: &str, handler: Handler) {
+        self.router.write().await.add(method, pattern, handler);
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+
+    pub fn shutdown(&self) {
+        self.cancel.cancel();
+    }
+
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+}
+
 impl HttpServer {
     pub async fn bind(config: HttpConfig) -> Result<Self> {
         config.validate()?;
@@ -425,6 +453,16 @@ impl HttpServer {
 
         tracing::info!("http server listening on {}", self.local_addr);
         Ok(())
+    }
+
+    /// Shared handle to this server's router and lifecycle, usable after the
+    /// server itself has been handed to run().
+    pub fn handle(&self) -> HttpServerHandle {
+        HttpServerHandle {
+            router: Arc::clone(&self.router),
+            cancel: self.cancel.clone(),
+            local_addr: self.local_addr,
+        }
     }
 
     pub fn shutdown(&self) {

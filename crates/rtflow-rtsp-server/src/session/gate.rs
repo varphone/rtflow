@@ -1,5 +1,6 @@
 use super::helpers::*;
 use super::*;
+use rtflow_rtsp::auth::AccessRole;
 
 /// Reject malformed, unauthorized or out-of-state requests before dispatch.
 ///
@@ -14,7 +15,7 @@ pub(super) async fn gate_request(
     session_id: &str,
     phase: ConnectionPhase,
     has_announced: bool,
-    authed: &mut bool,
+    authed_grants: &mut std::collections::HashSet<(AccessRole, String)>,
     cseq: String,
 ) -> Result<bool> {
     if req.method == Method::Unsupported {
@@ -49,7 +50,7 @@ pub(super) async fn gate_request(
             return Ok(false);
         }
     }
-    if let Some(response) = authorize_request(req, peer, state, *authed, cseq.clone()).await {
+    if let Some(response) = authorize_request(req, peer, state, authed_grants, cseq.clone()).await {
         writer
             .lock()
             .await
@@ -57,10 +58,8 @@ pub(super) async fn gate_request(
             .await?;
         return Ok(false);
     }
-    // 认证已通过：本连接后续请求免认证。
-    // 客户端的 SETUP/PLAY 用的是 SDP 里的控制 URL（不带 token），
-    // 逐个请求重新验 token 会 401（ffmpeg 实测）。
-    *authed = true;
+    // 授权已按 (角色, 路径) 记录在 authed_grants 里（见 authorize_request）：
+    // 同角色同路径免认证，跨角色/跨路径仍走认证器。
     let provided_session = req
         .headers
         .get("session")

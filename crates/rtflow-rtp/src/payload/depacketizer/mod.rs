@@ -12,7 +12,7 @@ use rtflow_media::{AccessUnit, Codec, TrackId};
 /// aggregation). A malicious or broken peer must not be able to grow
 /// per-connection buffers without limit; 16 MB covers 8K HEVC frames with
 /// headroom while bounding each session's memory.
-const MAX_ASSEMBLY_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_ASSEMBLY_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Depacketizer {

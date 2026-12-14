@@ -17,15 +17,9 @@ pub(crate) async fn authorize_request(
     req: &rtflow_rtsp::Request,
     peer: SocketAddr,
     state: &State,
-    already_authed: bool,
+    grants: &mut std::collections::HashSet<(AccessRole, String)>,
     cseq: String,
 ) -> Option<Response> {
-    // 连接级认证：一次通过后本连接后续请求直接放行。
-    // 原因：客户端普遍只在 DESCRIBE 的 URL 里带 token，SETUP/PLAY 用的是
-    // SDP 里的控制 URL（不带 query），逐个请求重新验 token 会 401。
-    if already_authed {
-        return None;
-    }
     let registered = registered_mount_for_uri(state, &req.uri).await;
     let path = registered
         .as_ref()
@@ -47,6 +41,13 @@ pub(crate) async fn authorize_request(
     } else {
         AccessRole::Read
     };
+    // 连接级认证按 (角色, 路径) 发放：同一连接上同角色同路径的后续请求直接放行
+    // （原因：客户端普遍只在 DESCRIBE 的 URL 里带 token，SETUP/PLAY 用 SDP 控制
+    // URL 不带 query，逐个重验会 401）。但跨角色/跨路径必须重新认证——否则只有读
+    // 凭据的连接在建立后就能直接 ANNOUNCE 发布。OPTIONS 是能力探测，不发放授权。
+    if req.method != Method::Options && grants.contains(&(role, path.clone())) {
+        return None;
+    }
     // token 三种传递方式：query（?token=，已在 auth_path 里）、
     // Authorization: Bearer/Token（由认证器解析）、自定义头 X-Token 等。
     let token_header = req
@@ -90,6 +91,9 @@ pub(crate) async fn authorize_request(
                 _ = tokio::time::sleep(delay) => {}
             }
         }
+    }
+    if matches!(decision, AuthDecision::Allow) && req.method != Method::Options {
+        grants.insert((role, path.clone()));
     }
     match decision {
         AuthDecision::Allow => None,

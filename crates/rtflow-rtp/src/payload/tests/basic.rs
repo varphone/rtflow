@@ -305,3 +305,36 @@ fn av1_rtp_aggregates_obus_and_fragments_large_frames() {
     assert!(output[0].is_keyframe);
     assert_eq!(output[0].data, data);
 }
+#[test]
+fn av1_depacketizer_rejects_unbounded_assembly() {
+    // A peer that never sends the marker bit must not grow the reassembly
+    // buffer without bound (the 16 MiB cap the other codecs enforce).
+    let mut depacketizer = Depacketizer::new(Codec::Av1, 0, 90_000);
+    let mut sequence = 0u16;
+    let mut rejected = false;
+    for index in 0..300 {
+        sequence = sequence.wrapping_add(1);
+        // First packet opens a fragment (Y bit); the rest continue it (Z|Y).
+        let aggregation = if index == 0 { 0x40 } else { 0xC0 };
+        let mut payload = vec![aggregation];
+        payload.extend_from_slice(&[0x55u8; 64 * 1024]);
+        let packet = RtpPacket {
+            header: RtpHeader {
+                marker: false,
+                payload_type: 96,
+                sequence,
+                timestamp: 90_000,
+                ssrc: 1,
+            },
+            payload: Bytes::from(payload),
+        };
+        match depacketizer.push(packet) {
+            Ok(_) => {}
+            Err(_) => {
+                rejected = true;
+                break;
+            }
+        }
+    }
+    assert!(rejected, "oversize AV1 assembly must be rejected");
+}

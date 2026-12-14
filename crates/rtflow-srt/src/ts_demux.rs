@@ -172,13 +172,19 @@ impl TsStreamDemuxer {
         }
     }
 
+    /// Section payload after the optional pointer field. A corrupt pointer
+    /// (from a peer's TS stream) yields None instead of panicking.
+    fn section_data(payload: &[u8], unit_start: bool) -> Option<&[u8]> {
+        if !unit_start {
+            return Some(payload);
+        }
+        let pointer = usize::from(*payload.first()?);
+        payload.get(pointer.checked_add(1)?..)
+    }
+
     fn parse_pat(&mut self, payload: &[u8], unit_start: bool) {
-        let data = if unit_start {
-            // Skip pointer field
-            let pointer = payload[0] as usize;
-            &payload[1 + pointer..]
-        } else {
-            payload
+        let Some(data) = Self::section_data(payload, unit_start) else {
+            return;
         };
 
         if data.len() < 12 {
@@ -188,7 +194,10 @@ impl TsStreamDemuxer {
         // PAT structure: table_id(8) | section_length(12) | transport_stream_id(16) | ...
         // Program entries start at offset 8, each 4 bytes: program_number(16) | PID(13)
         let section_length = (((data[1] & 0x0F) as usize) << 8) | (data[2] as usize);
-        let entries_end = (3 + section_length - 4).min(data.len()); // -4 for CRC
+        // -4 for CRC; a section shorter than its CRC is malformed.
+        let entries_end = section_length
+            .checked_sub(4)
+            .map_or(0, |rest| (3 + rest).min(data.len()));
 
         let mut pos = 8;
         while pos + 4 <= entries_end {
@@ -205,11 +214,8 @@ impl TsStreamDemuxer {
     }
 
     fn parse_pmt(&mut self, payload: &[u8], unit_start: bool) {
-        let data = if unit_start {
-            let pointer = payload[0] as usize;
-            &payload[1 + pointer..]
-        } else {
-            payload
+        let Some(data) = Self::section_data(payload, unit_start) else {
+            return;
         };
 
         if data.len() < 12 {
@@ -220,7 +226,9 @@ impl TsStreamDemuxer {
         let program_info_length = (((data[10] & 0x0F) as usize) << 8) | (data[11] as usize);
 
         let mut pos = 12 + program_info_length;
-        let entries_end = (3 + section_length - 4).min(data.len());
+        let entries_end = section_length
+            .checked_sub(4)
+            .map_or(0, |rest| (3 + rest).min(data.len()));
 
         while pos + 5 <= entries_end {
             let stream_type = data[pos];
@@ -606,5 +614,23 @@ mod tests {
         let mut demuxer = TsStreamDemuxer::new();
         assert!(demuxer.description().is_none());
         assert!(demuxer.take_units().is_empty());
+    }
+    #[test]
+    fn section_pointer_out_of_bounds_is_ignored() {
+        let mut demuxer = TsStreamDemuxer::new();
+        // pointer=183 but only a few bytes follow: must not panic.
+        demuxer.parse_pat(&[183, 0x00, 0xB0], true);
+        demuxer.parse_pmt(&[183, 0x02, 0xB0], true);
+        demuxer.parse_pat(&[], true);
+        demuxer.parse_pmt(&[], true);
+        // section_length smaller than the CRC size must not underflow.
+        let mut pat = vec![0u8; 12];
+        pat[1] = 0xB0;
+        pat[2] = 0x02;
+        demuxer.parse_pat(&pat, false);
+        let mut pmt = vec![0u8; 12];
+        pmt[1] = 0xB0;
+        pmt[2] = 0x02;
+        demuxer.parse_pmt(&pmt, false);
     }
 }

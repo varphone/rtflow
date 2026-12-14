@@ -184,8 +184,10 @@ pub fn create_hls_handlers(
             //   1) 挂载点描述的尺寸/帧率变了（hi-ipc 热重配后会 update_description）；
             //   2) 关键帧自带的 SPS/PPS 变了（有的平台每个 IDR 都带参数集）。
             // 检测在关键帧上做：重建后第一帧就是随机接入点，分片从干净处开始。
-            if matches!(unit.codec, rtflow_media::Codec::H264 | rtflow_media::Codec::H265)
-                && unit.is_keyframe
+            if matches!(
+                unit.codec,
+                rtflow_media::Codec::H264 | rtflow_media::Codec::H265
+            ) && unit.is_keyframe
             {
                 let desc_now = task_mount.description();
                 let layout_now = video_layout(&desc_now);
@@ -285,8 +287,7 @@ pub fn create_hls_handlers(
             // URI 不变时即使播放列表打了断点也不会重新取 init（真机踩过：拿 720p 的
             // init 解 1080p 分片 → bufferAppendingError、画面不切）。查询串对服务端无影响。
             if generation > 0 {
-                req.query
-                    .insert("g".to_string(), generation.to_string());
+                req.query.insert("g".to_string(), generation.to_string());
             }
             handler::serve_playlist(
                 req,

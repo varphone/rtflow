@@ -16,6 +16,14 @@
 
 ### Fixed
 
+- 全面审核修复（五项，见 docs/audits/2026-12-full-protocol-performance-audit.md）：
+  SRT TS 解复用 PAT/PMT 指针越界 panic 已加边界检查；RTMP AMF0 解码新增
+  深度上限（32 层，AmfError::TooDeep）防栈溢出；AV1 depacketizer 组装加
+  16 MiB 上限防无界内存；RTSP 连接鉴权改为按 (角色, 路径) 发放，读凭据
+  不再能同连接转为发布（OPTIONS 不发放授权）；Gateway::start_http 现在
+  真正 spawn HTTP 运行循环（此前只 bind 不服务），新增 HttpServerHandle，
+  Gateway::http() 改为返回该 handle。五项均附回归测试。
+
 - `camera_h264_aac` 的 `--startup-window-ms` 之前没有被使用（仍走
   `register_and_play`），现在与 Opus 示例一致：显式注册挂载点并设置启动补帧窗口。
 

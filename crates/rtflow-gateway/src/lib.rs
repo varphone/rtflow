@@ -5,7 +5,7 @@
 pub mod protocol;
 
 use rtflow_core::error::Result;
-use rtflow_http::{HttpConfig, HttpServer};
+use rtflow_http::{HttpConfig, HttpServer, HttpServerHandle};
 use rtflow_mount::MountHandle;
 use rtflow_mount::{MountConfig, MountOptions, MountRegistry};
 use rtflow_rtmp::RtmpServer;
@@ -22,7 +22,9 @@ use tokio_util::sync::CancellationToken;
 pub struct Gateway {
     mounts: Arc<MountRegistry>,
     rtsp: Option<RtspServer>,
-    http: Option<HttpServer>,
+    http_handle: Option<HttpServerHandle>,
+    http_addr: Option<std::net::SocketAddr>,
+    http_task: Option<tokio::task::JoinHandle<rtflow_core::error::Result<()>>>,
     rtmp_cancel: Option<CancellationToken>,
     rtmp_task: Option<tokio::task::JoinHandle<rtflow_core::error::Result<()>>>,
     srt_cancel: Option<CancellationToken>,
@@ -35,7 +37,9 @@ impl Gateway {
         Self {
             mounts: Arc::new(MountRegistry::new(max_mounts)),
             rtsp: None,
-            http: None,
+            http_handle: None,
+            http_addr: None,
+            http_task: None,
             rtmp_cancel: None,
             rtmp_task: None,
             srt_cancel: None,
@@ -57,15 +61,22 @@ impl Gateway {
     }
 
     /// Start an HTTP server for HLS/FLV/DASH endpoints.
+    ///
+    /// Binds and spawns the accept loop immediately (like RTMP/SRT below);
+    /// routes can be added afterwards through Self::http. Previously this
+    /// only bound the socket and never ran the loop, so every HTTP route
+    /// silently hung in the kernel backlog.
     pub async fn start_http(&mut self, config: HttpConfig) -> Result<()> {
-        let server = HttpServer::bind(config).await?;
-        self.http = Some(server);
+        let mut server = HttpServer::bind(config).await?;
+        self.http_addr = Some(server.local_addr());
+        self.http_handle = Some(server.handle());
+        self.http_task = Some(tokio::spawn(async move { server.run().await }));
         Ok(())
     }
 
     /// Local address of the HTTP server, when started.
     pub fn http_addr(&self) -> Option<std::net::SocketAddr> {
-        self.http.as_ref().map(HttpServer::local_addr)
+        self.http_addr
     }
 
     /// Start an RTMP server sharing this gateway's mount registry.
@@ -121,9 +132,9 @@ impl Gateway {
         self.rtsp.as_ref()
     }
 
-    /// Get a reference to the running HTTP server, if any.
-    pub fn http(&self) -> Option<&HttpServer> {
-        self.http.as_ref()
+    /// Handle to the running HTTP server (routes/lifecycle), if started.
+    pub fn http(&self) -> Option<HttpServerHandle> {
+        self.http_handle.clone()
     }
 
     /// Register a mount on the shared registry (protocol-agnostic).
@@ -176,8 +187,11 @@ impl Gateway {
         if let Some(rtsp) = self.rtsp.take() {
             rtsp.shutdown().await?;
         }
-        if let Some(http) = self.http.take() {
-            http.shutdown();
+        if let Some(handle) = self.http_handle.take() {
+            handle.shutdown();
+        }
+        if let Some(task) = self.http_task.take() {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
         }
         self.mounts.cancel_all();
         Ok(())
@@ -198,8 +212,11 @@ impl Drop for Gateway {
         if let Some(task) = self.srt_task.take() {
             task.abort();
         }
-        if let Some(http) = self.http.take() {
-            http.shutdown();
+        if let Some(handle) = self.http_handle.take() {
+            handle.shutdown();
+        }
+        if let Some(task) = self.http_task.take() {
+            task.abort();
         }
         self.mounts.cancel_all();
     }

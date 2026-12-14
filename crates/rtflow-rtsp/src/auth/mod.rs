@@ -35,7 +35,7 @@ impl fmt::Debug for Credentials {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum AccessRole {
     Read,
     Publish,
