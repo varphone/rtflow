@@ -80,9 +80,10 @@ impl TlsServerConfig {
         if accepted == 0 || rejected != 0 {
             return Err(Error::Tls("no valid client CA certificates in PEM".into()));
         }
-        let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
-            .build()
-            .map_err(|error| Error::Tls(error.to_string()))?;
+        let verifier =
+            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
+                .build()
+                .map_err(|error| Error::Tls(error.to_string()))?;
         let config = ServerConfig::builder_with_provider(crypto_provider())
             .with_safe_default_protocol_versions()
             .map_err(|error| Error::Tls(error.to_string()))?
