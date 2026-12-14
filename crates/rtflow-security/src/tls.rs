@@ -19,6 +19,13 @@ fn ensure_crypto_provider() {
     });
 }
 
+/// Explicit ring provider for the builder_with_provider APIs (the plain
+/// builder() forms are deprecated in newer rustls).
+#[allow(deprecated)]
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 #[derive(Clone)]
 pub struct TlsServerConfig {
     pub config: Arc<ServerConfig>,
@@ -41,7 +48,9 @@ impl TlsServerConfig {
         let key = private_key(&mut Cursor::new(private_key_pem))
             .map_err(|error| Error::Tls(error.to_string()))?
             .ok_or_else(|| Error::Tls("PEM contains no private key".into()))?;
-        let config = ServerConfig::builder()
+        let config = ServerConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|error| Error::Tls(error.to_string()))?
             .with_no_client_auth()
             .with_single_cert(certificates, key)
             .map_err(|error| Error::Tls(error.to_string()))?;
@@ -71,10 +80,12 @@ impl TlsServerConfig {
         if accepted == 0 || rejected != 0 {
             return Err(Error::Tls("no valid client CA certificates in PEM".into()));
         }
-        let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+        let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
             .build()
             .map_err(|error| Error::Tls(error.to_string()))?;
-        let config = ServerConfig::builder()
+        let config = ServerConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|error| Error::Tls(error.to_string()))?
             .with_client_cert_verifier(verifier)
             .with_single_cert(certificates, key)
             .map_err(|error| Error::Tls(error.to_string()))?;
@@ -113,7 +124,9 @@ impl TlsClientConfig {
         if accepted == 0 || rejected != 0 {
             return Err(Error::Tls("no valid root certificates in PEM".into()));
         }
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|error| Error::Tls(error.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         Ok(Self::new(Arc::new(config)))
