@@ -368,6 +368,13 @@ impl Mount {
         }
     }
 
+    /// Subscribe to live frames only, without replaying the startup keyframe
+    /// cache. RTSP live playback uses this in low-latency mode: the first
+    /// frame is the next live IDR rather than a possibly stale cached GOP.
+    pub fn subscribe_live(&self) -> crate::FrameReceiver {
+        self.frames.subscribe()
+    }
+
     pub fn subscribe_with_all_startup(&self) -> (crate::FrameReceiver, Vec<Arc<AccessUnit>>) {
         let receiver = self.frames.subscribe();
         {

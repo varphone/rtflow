@@ -128,8 +128,13 @@ pub(crate) fn live_sender_input(
     track_id: u8,
     sequence: Arc<AtomicU16>,
     ssrc: u32,
+    replay_startup: bool,
 ) -> SenderInput {
-    let (receiver, startup) = mount.subscribe_with_startup(track_id);
+    let (receiver, startup) = if replay_startup {
+        mount.subscribe_with_startup(track_id)
+    } else {
+        (mount.subscribe_live(), Vec::new())
+    };
     SenderInput {
         receiver,
         startup,

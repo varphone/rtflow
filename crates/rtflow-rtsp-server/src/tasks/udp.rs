@@ -106,6 +106,10 @@ pub(crate) fn spawn_udp_sender_from(
         let mut sent_packets = 0u32;
         let mut sent_octets = 0u32;
         let mut last_rtp_timestamp = 0u32;
+        // One immediate SR on the first sent packet, then the periodic
+        // `report_tick` below. Must live outside the per-frame loop: it was
+        // reset for every frame, so UDP sent an SR (~64 B) at 30 Hz.
+        let mut first_report_sent = false;
         let mut ntp_clock: Option<RtpNtpClock> = None;
         let mut nack_cache = RetransmitCache::new(512);
         let mut rtx_sequence = 0u16;
@@ -309,7 +313,6 @@ pub(crate) fn spawn_udp_sender_from(
                         .await
                         .unwrap_or(0)
                         .min(batch.len());
-                        let mut first_report_sent = false;
                         let mut frame_packets = 0u64;
                         let mut frame_octets = 0u64;
                         for (index, &(sequence_number, payload_len, timestamp)) in

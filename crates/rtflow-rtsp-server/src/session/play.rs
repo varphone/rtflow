@@ -241,7 +241,13 @@ pub(super) async fn handle_play(
     if vod_output.is_none() {
         for (mount, _, _, track) in interleaved {
             let runtime = track_runtime(rtp_tracks, mount.ssrc_for(track.id), track.id);
-            let input = live_sender_input(mount, track.id, runtime.sequence, runtime.ssrc);
+            let input = live_sender_input(
+                mount,
+                track.id,
+                runtime.sequence,
+                runtime.ssrc,
+                state.config.startup_replay,
+            );
             if let Some(entry) = rtp_info_entry(mount, &req.uri, track, &input) {
                 rtp_info.push(entry);
             }
@@ -249,7 +255,13 @@ pub(super) async fn handle_play(
         }
         for (mount, _, _, _, track) in setups {
             let runtime = track_runtime(rtp_tracks, mount.ssrc_for(track.id), track.id);
-            let input = live_sender_input(mount, track.id, runtime.sequence, runtime.ssrc);
+            let input = live_sender_input(
+                mount,
+                track.id,
+                runtime.sequence,
+                runtime.ssrc,
+                state.config.startup_replay,
+            );
             if let Some(entry) = rtp_info_entry(mount, &req.uri, track, &input) {
                 rtp_info.push(entry);
             }

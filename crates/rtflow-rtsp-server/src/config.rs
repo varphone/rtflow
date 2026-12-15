@@ -15,6 +15,10 @@ pub struct ServerConfig {
     pub udp_recv_buffer: usize,
     /// Startup keyframe cache policy applied to non-proxy mounts.
     pub startup_cache: StartupCacheConfig,
+    /// Replay the cached GOP to a new RTSP player. `false` matches the C
+    /// firmware's low-latency PLAY: start from the next live IDR instead of
+    /// showing frames from a stale snapshot.
+    pub startup_replay: bool,
     /// NPT origin for live PLAY responses.
     pub timeline: TimelineMode,
     pub consumer_queue_capacity: usize,
@@ -61,6 +65,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("udp_port_range", &self.udp_port_range)
             .field("udp_recv_buffer", &self.udp_recv_buffer)
             .field("startup_cache", &self.startup_cache)
+            .field("startup_replay", &self.startup_replay)
             .field("timeline", &self.timeline)
             .field("consumer_queue_capacity", &self.consumer_queue_capacity)
             .field("rtcp_report_interval", &self.rtcp_report_interval)
@@ -90,6 +95,7 @@ impl ServerConfig {
             udp_port_range: None,
             udp_recv_buffer: 4 * 1024 * 1024,
             startup_cache: StartupCacheConfig::default(),
+            startup_replay: true,
             timeline: TimelineMode::Relative,
             consumer_queue_capacity: 256,
             // 2 秒一次 SR（原来是 5 秒）：客户端更快建立 NTP↔RTP 映射，
@@ -278,6 +284,12 @@ impl ServerConfigBuilder {
     /// Set the startup cache policy for non-proxy mounts.
     pub fn startup_cache(mut self, value: StartupCacheConfig) -> Self {
         self.config.startup_cache = value;
+        self
+    }
+
+    /// Whether a new RTSP player replays the mount's startup keyframe cache.
+    pub fn startup_replay(mut self, value: bool) -> Self {
+        self.config.startup_replay = value;
         self
     }
 
