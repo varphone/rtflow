@@ -236,6 +236,14 @@ pub async fn handle_whep_post(
         if talkback && track.kind == rtflow_media::MediaKind::Audio {
             continue;
         }
+        // AAC is for RTSP/recording. Browser WebRTC audio only negotiates
+        // Opus/PCMA/PCMU; adding an AAC track here makes Chrome either reject
+        // the answer or leave the preview without a usable video/audio pair.
+        // C's whep_pick_audio() has the same guard; keep both sides aligned.
+        if track.kind == rtflow_media::MediaKind::Audio && track.codec == Codec::Aac {
+            tracing::debug!("WHEP: AAC 音频轨浏览器不支持，跳过（仅视频）");
+            continue;
+        }
         let (kind, codec) = match track.kind {
             rtflow_media::MediaKind::Video => (RtpCodecKind::Video, track.codec),
             rtflow_media::MediaKind::Audio
