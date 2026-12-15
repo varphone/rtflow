@@ -55,6 +55,14 @@ pub struct HlsHandlers {
     pub playlist: Handler,
     pub segment: Handler,
     pub init: Handler,
+    stop: Arc<tokio::sync::Notify>,
+}
+
+impl HlsHandlers {
+    /// 停止后台切片任务。下一次请求请重新创建 handlers。
+    pub fn stop(&self) {
+        self.stop.notify_one();
+    }
 }
 
 /// 丢掉 fMP4/MSE 解不了的轨道，返回丢了几路。
@@ -69,11 +77,12 @@ fn retain_hls_playable(description: &mut rtflow_media::MediaDescription) -> usiz
 
 /// Named-constructor variant of [`create_hls_handlers`].
 pub fn create_hls_router(config: HlsConfig, mount: &rtflow_mount::MountHandle) -> HlsHandlers {
-    let (playlist, segment, init) = create_hls_handlers(config, mount);
+    let (playlist, segment, init, stop) = create_hls_handlers_inner(config, mount);
     HlsHandlers {
         playlist,
         segment,
         init,
+        stop,
     }
 }
 
@@ -82,6 +91,14 @@ pub fn create_hls_handlers(
     config: HlsConfig,
     mount: &rtflow_mount::MountHandle,
 ) -> (Handler, Handler, Handler) {
+    let (playlist, segment, init, _stop) = create_hls_handlers_inner(config, mount);
+    (playlist, segment, init)
+}
+
+fn create_hls_handlers_inner(
+    config: HlsConfig,
+    mount: &rtflow_mount::MountHandle,
+) -> (Handler, Handler, Handler, Arc<tokio::sync::Notify>) {
     let ring = Arc::new(SegmentRing::with_retention(
         config.segment_count,
         config.segment_count.saturating_mul(3),
@@ -108,6 +125,8 @@ pub fn create_hls_handlers(
     let (mut receiver, startup) = mount.subscribe_with_startup();
     let cancel = mount.cancellation_token();
     let asset_prefix: Arc<str> = Arc::from(mount.path());
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stop_task = stop.clone();
 
     // Mirror served-segment counts into the global metrics registry when
     // the mount's event sink is a MetricsEventSink.
@@ -153,6 +172,7 @@ pub fn create_hls_handlers(
                 from_startup = false;
                 tokio::select! {
                     _ = cancel.cancelled() => break,
+                    _ = stop_task.notified() => break,
                     result = receiver.recv() => match result {
                         Ok(unit) => unit,
                         Err(rtflow_mount::FrameRecvError::Lagged(count)) => {
@@ -260,7 +280,7 @@ pub fn create_hls_handlers(
                 Ok(writer)
             })
         });
-        return (reject.clone(), reject.clone(), reject);
+        return (reject.clone(), reject.clone(), reject, stop);
     }
 
     let ring_p = ring.clone();
@@ -329,7 +349,7 @@ pub fn create_hls_handlers(
         Box::pin(async move { handler::serve_init_segment(_req, writer, &r).await })
     });
 
-    (playlist_handler, segment_handler, init_handler)
+    (playlist_handler, segment_handler, init_handler, stop)
 }
 
 #[cfg(test)]

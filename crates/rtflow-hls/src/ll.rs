@@ -14,6 +14,7 @@ use rtflow_mount::MountRegistry;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 use transmux::Sample;
 use transmux::TrackSpec;
@@ -135,6 +136,8 @@ fn push_segment(state: &mut State, seq: u32, bytes: Bytes, duration: f64, window
 struct Channel {
     state: Mutex<State>,
     active: Mutex<bool>,
+    last_used: Mutex<Instant>,
+    stop: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     ready: tokio::sync::Notify,
 }
 
@@ -170,10 +173,60 @@ impl LlHlsLiveManager {
                         init_generation: 0,
                     }),
                     active: Mutex::new(false),
+                    last_used: Mutex::new(Instant::now()),
+                    stop: Mutex::new(None),
                     ready: tokio::sync::Notify::new(),
                 })
             })
             .clone()
+    }
+
+    /// 记录最近一次播放列表/分片请求。
+    fn touch(channel: &Channel) {
+        let mut last = channel
+            .last_used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *last = Instant::now();
+    }
+
+    /// 停止超过 `idle` 没有任何 HLS 请求的切片器，并释放分片缓冲。
+    ///
+    /// 返回本次停止的路数。下一次请求会重新启动切片器；没人看时不订阅码流。
+    pub fn stop_idle(&self, idle: std::time::Duration) -> usize {
+        let channels = self
+            .channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stopped = 0;
+        for channel in channels.values() {
+            if !*channel
+                .active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
+                continue;
+            }
+            let stale = channel
+                .last_used
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .elapsed()
+                >= idle;
+            if !stale {
+                continue;
+            }
+            let tx = channel
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(tx) = tx {
+                let _ = tx.send(());
+                stopped += 1;
+            }
+        }
+        stopped
     }
 
     fn start(&self, mount: rtflow_mount::MountHandle, channel: Arc<Channel>) {
@@ -233,6 +286,12 @@ impl LlHlsLiveManager {
         let segment_window = cfg.segment_window.max(1);
         *active = true;
         drop(active);
+        Self::touch(&channel);
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
+        *channel
+            .stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stop_tx);
         tokio::spawn(async move {
             let (mut receiver, startup) = mount.subscribe_with_startup();
             let mut startup = std::collections::VecDeque::from(startup);
@@ -243,6 +302,7 @@ impl LlHlsLiveManager {
                 } else {
                     tokio::select! {
                         _ = cancel.cancelled() => break,
+                        _ = &mut stop_rx => break,
                         result = receiver.recv() => match result {
                             Ok(unit) => unit,
                             Err(rtflow_mount::FrameRecvError::Lagged(_)) => { awaiting_keyframe = true; continue; }
@@ -432,6 +492,26 @@ impl LlHlsLiveManager {
             if produced {
                 channel.ready.notify_waiters();
             }
+            // 空闲回收：切片任务退出后复位 active 并清空分片/init，
+            // 下一次请求重新建切片器；没人看时不占内存、不消费码流。
+            let mut active = channel
+                .active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *active = false;
+            let _ = channel
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Ok(mut state) = channel.state.lock() {
+                state.parts.clear();
+                state.segments.clear();
+                state.discontinuity_segments.clear();
+                state.discontinuity_pending = false;
+                state.init = Bytes::new();
+                state.init_generation = state.init_generation.wrapping_add(1);
+            }
         });
     }
 
@@ -570,6 +650,7 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                 return Ok(writer);
             };
             let channel = manager.channel(&registry_path);
+            LlHlsLiveManager::touch(&channel);
             manager.start(mount, channel.clone());
             match kind {
                 "playlist" => {
