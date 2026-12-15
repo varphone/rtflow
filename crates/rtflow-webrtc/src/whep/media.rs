@@ -103,7 +103,7 @@ pub(super) async fn spawn_play_task(
         async move {
             let (mut rx, mut startup) = match mounts.get_handle(&mount_path) {
                 Some(mount) => {
-                    let (rx, startup) = mount.subscribe_with_startup();
+                    let (rx, startup) = mount.subscribe_with_startup_track(track_id);
                     // Ask for an IDR right away: for a proxy mount this is
                     // forwarded upstream as an RTCP PLI (publisher() is only
                     // valid for ingest mounts, so go through the mount).
@@ -209,7 +209,11 @@ pub(super) async fn spawn_play_task(
                             Err(rtflow_mount::FrameRecvError::Closed) => break,
                         };
 
-                        if unit.codec != codec {
+                        // The receiver is filtered to this track already; keep
+                        // the explicit check so a future subscription change
+                        // cannot silently mix main/sub (or video/audio) into
+                        // one RTP stream again.
+                        if unit.track_id != track_id || unit.codec != codec {
                             continue;
                         }
                         // **先判断 ICE 是否连上，再看要不要等关键帧**：反过来的话，

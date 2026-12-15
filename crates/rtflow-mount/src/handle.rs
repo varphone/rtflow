@@ -60,6 +60,12 @@ pub struct Mount {
     /// subscriptions instead and would show 2 for a single video+audio
     /// client.
     pub active_sessions: AtomicUsize,
+    /// Receivers that include an audio track. A video-only WHEP/RTSP viewer
+    /// must not keep the Opus encoder running (on Hi3516CV610 the SDK Opus
+    /// ADP costs ~22-28% of one A7 core). Track-specific subscriptions only
+    /// increment this when the requested track is audio; the all-tracks
+    /// subscriptions (HLS/FLV/DASH/recording) count it once per receiver.
+    pub audio_viewers: Arc<AtomicUsize>,
     pub max_queued_bytes_per_session: usize,
     /// SDP fmtp parameters received via ANNOUNCE, keyed by track_id.
     pub announce_fmtp: Mutex<HashMap<u8, Arc<str>>>,
@@ -117,6 +123,30 @@ impl Drop for Mount {
 }
 
 impl Mount {
+    fn track_is_audio(&self, track_id: u8) -> bool {
+        self.description
+            .read()
+            .ok()
+            .and_then(|d| {
+                d.tracks
+                    .iter()
+                    .find(|t| t.id == track_id)
+                    .map(|t| t.kind == rtflow_media::MediaKind::Audio)
+            })
+            .unwrap_or(false)
+    }
+
+    fn has_audio_track(&self) -> bool {
+        self.description
+            .read()
+            .map(|d| {
+                d.tracks
+                    .iter()
+                    .any(|t| t.kind == rtflow_media::MediaKind::Audio)
+            })
+            .unwrap_or(false)
+    }
+
     /// Ask a local source to emit a keyframe on `track_id`.
     /// Ask local sources to produce a keyframe on `track_id`.
     #[doc(hidden)]
@@ -313,7 +343,11 @@ impl Mount {
                 .startup_cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let receiver = self.frames.subscribe();
+            let mut receiver = self.frames.subscribe();
+            receiver.filter_track(track_id);
+            if self.track_is_audio(track_id) {
+                receiver.count_audio_viewer(self.audio_viewers.clone());
+            }
             let mut startup = cache.snapshot(track_id);
             let mut bytes = startup.iter().fold(0usize, |total, frame| {
                 total.saturating_add(frame.data.len())
@@ -372,11 +406,30 @@ impl Mount {
     /// cache. RTSP live playback uses this in low-latency mode: the first
     /// frame is the next live IDR rather than a possibly stale cached GOP.
     pub fn subscribe_live(&self) -> crate::FrameReceiver {
-        self.frames.subscribe()
+        let mut receiver = self.frames.subscribe();
+        if self.has_audio_track() {
+            receiver.count_audio_viewer(self.audio_viewers.clone());
+        }
+        receiver
+    }
+
+    /// Low-latency subscription for one track (no startup replay). Unlike
+    /// [`subscribe_live`](Self::subscribe_live), a video-only track does not
+    /// count as an audio viewer.
+    pub fn subscribe_live_track(&self, track_id: u8) -> crate::FrameReceiver {
+        let mut receiver = self.frames.subscribe();
+        receiver.filter_track(track_id);
+        if self.track_is_audio(track_id) {
+            receiver.count_audio_viewer(self.audio_viewers.clone());
+        }
+        receiver
     }
 
     pub fn subscribe_with_all_startup(&self) -> (crate::FrameReceiver, Vec<Arc<AccessUnit>>) {
-        let receiver = self.frames.subscribe();
+        let mut receiver = self.frames.subscribe();
+        if self.has_audio_track() {
+            receiver.count_audio_viewer(self.audio_viewers.clone());
+        }
         {
             let cache = self
                 .startup_cache
@@ -510,6 +563,21 @@ impl MountHandle {
     #[allow(dead_code)] // used by RTSP sessions and HLS/HTTP-FLV adapters
     pub fn subscribe_with_startup(&self) -> (crate::FrameReceiver, Vec<Arc<AccessUnit>>) {
         self.inner.subscribe_with_all_startup()
+    }
+
+    /// Subscribe to one track with its cached decodable start. A video-only
+    /// WebRTC sender must use this instead of the all-tracks subscription so
+    /// the source can stop encoding audio when nobody listens to it.
+    pub fn subscribe_with_startup_track(
+        &self,
+        track_id: u8,
+    ) -> (crate::FrameReceiver, Vec<Arc<AccessUnit>>) {
+        self.inner.subscribe_with_startup(track_id)
+    }
+
+    /// Receivers currently including an audio track on this mount.
+    pub fn audio_viewers(&self) -> usize {
+        self.inner.audio_viewers.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn announce_fmtp(&self) -> HashMap<u8, Arc<str>> {

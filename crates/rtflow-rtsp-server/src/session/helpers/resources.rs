@@ -133,7 +133,7 @@ pub(crate) fn live_sender_input(
     let (receiver, startup) = if replay_startup {
         mount.subscribe_with_startup(track_id)
     } else {
-        (mount.subscribe_live(), Vec::new())
+        (mount.subscribe_live_track(track_id), Vec::new())
     };
     SenderInput {
         receiver,

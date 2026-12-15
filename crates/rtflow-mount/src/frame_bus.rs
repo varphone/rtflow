@@ -83,6 +83,8 @@ impl FrameBus {
             bus: self.clone(),
             cursor,
             closed: false,
+            track_filter: None,
+            audio_viewers: None,
         }
     }
 
@@ -138,9 +140,34 @@ pub struct FrameReceiver {
     bus: Arc<FrameBus>,
     cursor: u64,
     closed: bool,
+    /// Only deliver frames for this track (None = all tracks). WebRTC sends one
+    /// track per sender; without this filter a video sender also packetizes and
+    /// encrypts the other video track (main + sub) into the same RTP stream.
+    track_filter: Option<u8>,
+    /// Per-mount audio viewer count incremented by `Mount` when this receiver
+    /// includes an audio track. Dropping the receiver releases the count so the
+    /// source can stop the expensive Opus encoder when only video is watched.
+    audio_viewers: Option<Arc<AtomicUsize>>,
 }
 
 impl FrameReceiver {
+    /// Restrict this receiver to one track (see [`Mount`](crate::Mount)).
+    pub(crate) fn filter_track(&mut self, track_id: u8) {
+        self.track_filter = Some(track_id);
+    }
+
+    /// Count this receiver as an audio viewer until it is dropped.
+    pub(crate) fn count_audio_viewer(&mut self, viewers: Arc<AtomicUsize>) {
+        if self.audio_viewers.is_none() {
+            viewers.fetch_add(1, Ordering::Relaxed);
+            self.audio_viewers = Some(viewers);
+        }
+    }
+
+    fn delivers(&self, track_id: u8) -> bool {
+        self.track_filter.is_none_or(|wanted| wanted == track_id)
+    }
+
     pub async fn recv(&mut self) -> Result<Arc<AccessUnit>, FrameRecvError> {
         loop {
             // Register before inspecting state so a send between lock release
@@ -167,6 +194,9 @@ impl FrameReceiver {
                         return Err(FrameRecvError::Closed);
                     };
                     self.cursor = self.cursor.saturating_add(1);
+                    if !self.delivers(frame.track_id) {
+                        continue;
+                    }
                     return Ok(frame);
                 }
                 if self.bus.is_closed() {
@@ -179,30 +209,38 @@ impl FrameReceiver {
     }
 
     pub fn try_recv(&mut self) -> Result<Arc<AccessUnit>, FrameRecvError> {
-        let state = self.bus.lock();
-        if self.cursor < state.front_sequence {
-            let dropped = (state.front_sequence - self.cursor) as usize;
-            self.cursor = state.front_sequence;
-            return Err(FrameRecvError::Lagged(dropped));
-        }
-        if self.cursor < state.next_sequence {
-            let index = (self.cursor - state.front_sequence) as usize;
-            let Some(frame) = state.frames.get(index).cloned() else {
+        loop {
+            let state = self.bus.lock();
+            if self.cursor < state.front_sequence {
+                let dropped = (state.front_sequence - self.cursor) as usize;
+                self.cursor = state.front_sequence;
+                return Err(FrameRecvError::Lagged(dropped));
+            }
+            if self.cursor < state.next_sequence {
+                let index = (self.cursor - state.front_sequence) as usize;
+                let Some(frame) = state.frames.get(index).cloned() else {
+                    return Err(FrameRecvError::Closed);
+                };
+                self.cursor = self.cursor.saturating_add(1);
+                if !self.delivers(frame.track_id) {
+                    continue;
+                }
+                return Ok(frame);
+            }
+            if self.bus.is_closed() {
                 return Err(FrameRecvError::Closed);
-            };
-            self.cursor = self.cursor.saturating_add(1);
-            return Ok(frame);
+            }
+            return Err(FrameRecvError::Lagged(0));
         }
-        if self.bus.is_closed() {
-            return Err(FrameRecvError::Closed);
-        }
-        Err(FrameRecvError::Lagged(0))
     }
 }
 
 impl Drop for FrameReceiver {
     fn drop(&mut self) {
         self.bus.receivers.fetch_sub(1, Ordering::AcqRel);
+        if let Some(viewers) = &self.audio_viewers {
+            viewers.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -344,5 +382,32 @@ mod tests {
         assert!(bus.send(Arc::new(frame(1, 16))).is_err());
         bus.send(Arc::new(frame(2, 4))).unwrap();
         assert_eq!(receiver.recv().await.unwrap().rtp_timestamp, 2);
+    }
+
+    #[tokio::test]
+    async fn track_filter_delivers_only_the_requested_track() {
+        let bus = FrameBus::new(8, 1024);
+        let mut receiver = bus.subscribe();
+        receiver.filter_track(1);
+        let mut first = frame(1, 1);
+        first.track_id = 0;
+        let mut second = frame(2, 1);
+        second.track_id = 1;
+        bus.send(Arc::new(first)).unwrap();
+        bus.send(Arc::new(second)).unwrap();
+        // The audio/video of track 0 is skipped without surfacing a lag.
+        assert_eq!(receiver.recv().await.unwrap().track_id, 1);
+        assert_eq!(receiver.try_recv().unwrap_err(), FrameRecvError::Lagged(0));
+    }
+
+    #[tokio::test]
+    async fn audio_viewer_count_is_released_on_receiver_drop() {
+        let bus = FrameBus::new(8, 1024);
+        let viewers = Arc::new(AtomicUsize::new(0));
+        let mut receiver = bus.subscribe();
+        receiver.count_audio_viewer(viewers.clone());
+        assert_eq!(viewers.load(Ordering::Relaxed), 1);
+        drop(receiver);
+        assert_eq!(viewers.load(Ordering::Relaxed), 0);
     }
 }
