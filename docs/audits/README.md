@@ -9,6 +9,7 @@
 | 审计 | 范围 | 状态 |
 |---|---|---|
 | [2026-12-full-protocol-performance-audit.md](2026-12-full-protocol-performance-audit.md) | 全协议完整性 + 运行性能全面审核（13 面矩阵、5 项修复、backlog） | 本轮已落地修复项见 §1 |
+| [2026-12-rtsp-latency.md](2026-12-rtsp-latency.md) | RTSP 服务端/客户端运行性能与传输延时（数据面/起播/配置面） | 本轮改动与实测见文内 |
 | [2026-12-rtsp-conformance.md](2026-12-rtsp-conformance.md) | RTSP 服务端/客户端 RFC 2326 与事实标准一致性 | 已按优先级修复，见「修复状态」 |
 | [2026-12-performance.md](2026-12-performance.md) | 运行时性能与实时性（分配/锁/定时器/扇出） | 本轮修复已落地，路线见 §5 |
 | [2026-11-live-vod-srs-mediamtx.md](2026-11-live-vod-srs-mediamtx.md) | 推流/直播/点播与 SRS、MediaMTX 对照 | 历史对照 |

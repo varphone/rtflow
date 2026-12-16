@@ -14,6 +14,15 @@
   同一挂载点因此可以直接给 WebRTC（WHEP/WHIP）复用，无需为 WebRTC 再转码音频。
   实测 `ffprobe` 得到 `h264 640x480 + opus 48000 mono`，`ffmpeg` 正常解码。
 
+- RTSP 低延时配置面（见 docs/audits/2026-12-rtsp-latency.md）：
+  `ServerConfig.startup_window`（服务端启动回放窗口，默认 500 ms）、
+  `ServerConfigBuilder::low_latency()`；`rtflow-server` 的 `[rtsp]` 新增
+  `startup_replay`（默认 true，兼容旧行为）与 `startup_window`；
+  `ClientOptions` 新增 `nack_first_delay` / `nack_retry` 与
+  `ClientOptions::low_latency()` 预设（30 ms jitter、10/15 ms NACK、
+  16 帧输出队列）。`Mount::subscribe_with_startup_window()` 允许按订阅者
+  裁剪缓存窗口。
+
 ### Fixed
 
 - 全面审核修复（五项，见 docs/audits/2026-12-full-protocol-performance-audit.md）：
@@ -33,6 +42,18 @@
   （默认 15 帧 = 0.5 s）；`MountHandle::set_startup_window()` 与示例的
   `--startup-window-ms`（默认 0）可关闭/缩短启动补帧回放。实测编码管线延时
   20–25 ms，配合 `vlc --network-caching=200` 可把端到端延时压到 0.2–0.3 s。
+
+- RTSP 运行性能与延时审核（docs/audits/2026-12-rtsp-latency.md）：
+  - 客户端关键帧请求在 SDP `a=ssrc` 与首包匹配时从未生效（`media_ssrc` 只在
+    首包到达后赋值，而匹配分支不写入）——现在 UDP 与 interleaved 都用
+    `a=ssrc` 预置 SSRC，PLAY 后即可发送 PLI/FIR；新增回归测试。
+  - interleaved 发送不再为每个访问单元新建 batch 并整帧拷贝：交织头直接写入
+    `WireFrame` arena，一次 `write_all`；NACK 重传复用缓冲。
+  - 客户端接收循环复用 jitter/NACK 的 `Sleep` 定时器（此前每收一包重建两个
+    `sleep_until`），interleaved 不再每包扫描全部轨求最早 deadline。
+  - 修复近期时间戳按会话归零（c911f5f）与 5 s 保活宽限（4d89c17）后过时的
+    用例（gop_alignment、variable_frame_rate、session_state、conformance），
+  这些用例在 HEAD 上原本是红的。
 
 ### Changed
 

@@ -212,6 +212,13 @@ vlc --network-caching=200 rtsp://127.0.0.1:8544/cam
 上游 `GstForceKeyUnit` 事件，因此新观众不必等下一个定时关键帧。若换成不响应关键帧
 请求的编码器，把 `--gop` 调小（例如 10）或把 `--startup-window-ms` 设为 300–500。
 
+用 `rtflow-server` 或库 API 部署时，同样的开关是 `[rtsp] startup_replay = false`
+（或 `ServerConfig::builder(addr).low_latency()`，可配 `startup_window`），
+客户端库用 `ClientOptions::low_latency()`。实测（loopback，2 s GOP 的合成源）：
+源响应关键帧请求时 PLAY→首帧约 32 ms（不回放）/ 7 ms（命中缓存回放），源不响应时
+需等下一个 IDR（约一个 GOP）。两端与改动数据见
+[docs/audits/2026-12-rtsp-latency.md](../audits/2026-12-rtsp-latency.md)。
+
 ## 8. 把编码作为 pipeline 元素（Transcoder）
 
 如果不想用 `GstPipelineBuilder` 的"采集+编码"一体链路，可以用

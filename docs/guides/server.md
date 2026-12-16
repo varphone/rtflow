@@ -24,6 +24,10 @@ state_dir = "./state"
 
 [rtsp]
 listen = "0.0.0.0:8554"
+# 新观众是否先回放启动关键帧缓存；false = 从下一个实时 IDR 开始（低延时）
+startup_replay = true
+# startup_replay = true 时的回放窗口（humantime 写法）
+startup_window = "500ms"
 
 [rtmp]
 listen = "0.0.0.0:1935"
@@ -40,6 +44,14 @@ publish = true
 read = true
 hls = true
 ```
+
+RTSP 低延时：`[rtsp] startup_replay = false`（或库里的
+`ServerConfig::builder(addr).low_latency()`）让新观众跳过启动缓存回放，直接等
+下一个实时关键帧；服务端每次 PLAY 都会向源请求 IDR，GStreamer 采集源会立即响应，
+起播约 1 帧 + 网络 RTT。源不响应关键帧请求时起播最坏等一个 GOP，此时缩短编码
+GOP 比回放旧帧更有效。客户端库用 `ClientOptions::low_latency()` 收紧 jitter、
+NACK 节奏和输出队列；细节与实测见
+[docs/audits/2026-12-rtsp-latency.md](../audits/2026-12-rtsp-latency.md)。
 
 ## 启动与自检
 

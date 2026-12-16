@@ -97,7 +97,10 @@ AV1/JPEG/H.263/MPEG-4 Part 2 提供基础打包/解包与 SDP 映射，未做 pr
 
 默认 `ServerConfig`：header 16 KiB、body 256 KiB、256 会话、16 track/会话、
 interleaved 64 KiB、消费者队列 256 帧、启动缓存 4 MiB/track（mount 总计 16 MiB）、
-UDP 接收缓冲 4 MiB/socket（rtcp-mux 与普通路径一致）。
+UDP 接收缓冲 4 MiB/socket（rtcp-mux 与普通路径一致）、启动回放开启
+（`startup_replay = true`，窗口 `startup_window = 500ms`）。
+`ServerConfigBuilder::low_latency()` / `[rtsp] startup_replay = false` 关闭
+启动回放以换取最低起播延时（见 docs/audits/2026-12-rtsp-latency.md）。
 
 `ServerConfig::embedded`：UDP 256 KiB、32 会话、8 track/会话、64 帧队列、
 启动缓存 512 KiB/mount。
