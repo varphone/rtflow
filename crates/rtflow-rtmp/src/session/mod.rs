@@ -133,6 +133,8 @@ pub async fn serve_rtmp_session(
 
     let mut dechunker = Dechunker::new();
     let mut state = SessionState::Init;
+    #[cfg(feature = "metrics")]
+    let mut active_metrics: Option<RtmpSessionMetrics> = None;
     let mut msg_stream_id: u32 = 1;
     let mut read_buf = vec![0u8; 8192];
     let mut subscriber_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -281,8 +283,6 @@ pub async fn serve_rtmp_session(
                             &mut subscriber_task,
                             &cancel,
                             peer,
-                            #[cfg(feature = "metrics")]
-                            &metrics,
                         )
                         .await;
 
@@ -716,6 +716,8 @@ pub async fn serve_rtmp_session(
                 _ => {}
             }
         }
+        #[cfg(feature = "metrics")]
+        sync_active_metrics(&metrics, &state, &mut active_metrics);
         if overloaded {
             warn!("RTMP: publisher persistently overloaded, closing session");
             break;
@@ -771,5 +773,23 @@ fn aac_audio_config(data: &[u8]) -> Option<(u32, u8)> {
 mod commands;
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "metrics")]
+fn sync_active_metrics(
+    metrics: &Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
+    state: &SessionState,
+    active: &mut Option<RtmpSessionMetrics>,
+) {
+    let desired = match state {
+        SessionState::Publishing { .. } => Some(true),
+        SessionState::Playing { .. } => Some(false),
+        _ => None,
+    };
+    let current = active.as_ref().map(|guard| guard.is_publisher);
+    if current != desired {
+        *active = None; // drops the old guard, decrementing its counter
+        *active = desired.map(|role| RtmpSessionMetrics::register(metrics.clone(), role));
+    }
+}
 
 use commands::handle_command;

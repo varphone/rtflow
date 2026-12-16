@@ -105,6 +105,34 @@ impl Drop for ProxyRunGuard {
     }
 }
 
+/// Put the proxy into BackingOff, emit the event, and wait for the retry
+/// delay. Returns true when the server or mount was cancelled during the wait.
+async fn proxy_backoff(
+    mount: &Mount,
+    upstream: &UpstreamConfig,
+    server_cancel: &CancellationToken,
+    attempts: u32,
+    delay: Duration,
+) -> bool {
+    upstream.set_state(ProxyState::BackingOff {
+        retry_at: std::time::Instant::now() + delay,
+        attempts,
+    });
+    emit(
+        &mount.event_sink,
+        FrameworkEvent::Proxy(ProxyEvent::Backoff {
+            mount: mount.id.clone(),
+            attempt: attempts,
+            delay,
+        }),
+    );
+    tokio::select! {
+        _ = server_cancel.cancelled() => true,
+        _ = mount.cancel.cancelled() => true,
+        _ = tokio::time::sleep(delay) => false,
+    }
+}
+
 fn spawn_proxy(
     mount: Arc<Mount>,
     upstream: UpstreamConfig,
@@ -186,28 +214,9 @@ async fn run_proxy(
                 .min()
                 .map(|until| until.saturating_duration_since(now))
                 .unwrap_or_else(|| upstream.next_retry(attempts));
-            upstream.set_state(ProxyState::BackingOff {
-                retry_at: now + delay,
-                attempts,
-            });
-            emit(
-                &mount.event_sink,
-                FrameworkEvent::Proxy(ProxyEvent::Backoff {
-                    mount: mount.id.clone(),
-                    attempt: attempts,
-                    delay,
-                }),
-            );
-            tokio::select! {
-                _ = server_cancel.cancelled() => {
-                    finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                    return Ok(());
-                }
-                _ = mount.cancel.cancelled() => {
-                    finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                    return Ok(());
-                }
-                _ = tokio::time::sleep(delay) => {}
+            if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay).await {
+                finish_proxy(&mount, &upstream, ProxyState::Stopped);
+                return Ok(());
             }
             continue;
         };
@@ -496,28 +505,9 @@ async fn run_proxy(
 
         attempts = attempts.saturating_add(1);
         let delay = upstream.next_retry(attempts);
-        upstream.set_state(ProxyState::BackingOff {
-            retry_at: std::time::Instant::now() + delay,
-            attempts,
-        });
-        emit(
-            &mount.event_sink,
-            FrameworkEvent::Proxy(ProxyEvent::Backoff {
-                mount: mount.id.clone(),
-                attempt: attempts,
-                delay,
-            }),
-        );
-        tokio::select! {
-            _ = server_cancel.cancelled() => {
-                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                return Ok(());
-            }
-            _ = mount.cancel.cancelled() => {
-                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                return Ok(());
-            }
-            _ = tokio::time::sleep(delay) => {}
+        if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay).await {
+            finish_proxy(&mount, &upstream, ProxyState::Stopped);
+            return Ok(());
         }
     }
 }

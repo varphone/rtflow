@@ -22,7 +22,7 @@ use rtflow_media::{AccessUnit, Codec, MediaDescription, TrackDescription};
 use rtflow_pipeline::{Element, ElementOutput, StateTransition};
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -120,6 +120,44 @@ impl TranscoderConfig {
     }
 }
 
+/// Condvar-based wakeup used to block the worker until input or shutdown.
+struct WorkerWake {
+    pending: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl WorkerWake {
+    fn new() -> Self {
+        Self {
+            pending: Mutex::new(false),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn notify(&self) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *pending = true;
+        self.cv.notify_all();
+    }
+
+    fn wait(&self, stop: &AtomicBool) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while !*pending && !stop.load(Ordering::Relaxed) {
+            pending = self
+                .cv
+                .wait(pending)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *pending = false;
+    }
+}
+
 /// Decode + encode element (JPEG -> H.264).
 pub struct Transcoder {
     name: String,
@@ -127,6 +165,7 @@ pub struct Transcoder {
     input: mpsc::SyncSender<AccessUnit>,
     output: Mutex<mpsc::Receiver<Result<AccessUnit>>>,
     stop: Arc<AtomicBool>,
+    wake: Arc<WorkerWake>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -154,12 +193,14 @@ impl Transcoder {
         let (input_tx, input_rx) = mpsc::sync_channel(INPUT_QUEUE);
         let (output_tx, output_rx) = mpsc::sync_channel(INPUT_QUEUE);
         let stop = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(WorkerWake::new());
         let thread_stop = Arc::clone(&stop);
+        let thread_wake = Arc::clone(&wake);
         let thread_config = config.clone();
         let worker = std::thread::Builder::new()
             .name("rtflow-transcoder".into())
             .spawn(move || {
-                run_worker(thread_config, input_rx, output_tx, thread_stop);
+                run_worker(thread_config, input_rx, output_tx, thread_stop, thread_wake);
             })
             .map_err(|error| Error::Media(format!("cannot start transcoder: {error}")))?;
 
@@ -169,6 +210,7 @@ impl Transcoder {
             input: input_tx,
             config,
             stop,
+            wake,
             worker: Mutex::new(Some(worker)),
         })
     }
@@ -204,6 +246,7 @@ impl Transcoder {
     /// Stop the worker and release the pipeline.
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.wake.notify();
         if let Some(worker) = self
             .worker
             .lock()
@@ -218,6 +261,7 @@ impl Transcoder {
 impl Drop for Transcoder {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.wake.notify();
     }
 }
 
@@ -243,6 +287,7 @@ impl Element for Transcoder {
             if self.input.try_send(input).is_err() {
                 return Ok(ElementOutput::Drop);
             }
+            self.wake.notify();
             let mut units = Vec::new();
             {
                 let rx = self
@@ -267,88 +312,42 @@ fn run_worker(
     input: mpsc::Receiver<AccessUnit>,
     output: mpsc::SyncSender<Result<AccessUnit>>,
     stop: Arc<AtomicBool>,
+    wake: Arc<WorkerWake>,
 ) {
-    let resources = match build_pipeline(&config) {
+    let output_state = Arc::new(Mutex::new((None::<u64>, 0u64)));
+    let resources = match build_pipeline(&config, output.clone(), output_state) {
         Ok(resources) => resources,
         Err(error) => {
             let _ = output.send(Err(error));
             return;
         }
     };
-    let PipelineResources {
-        pipeline,
-        appsrc,
-        appsink,
-    } = resources;
+    let PipelineResources { pipeline, appsrc } = resources;
     if pipeline.set_state(gst::State::Playing).is_err() {
         let _ = output.send(Err(Error::Media("transcoder play failed".into())));
         return;
     }
 
-    // Output timestamps follow the encoder's own PTS (derived from the pushed
-    // frames, i.e. capture time), not a frame counter: a counter drifts from
-    // wall time whenever frames are late or dropped, and players resynchronise
-    // by jumping the displayed position.
-    let mut base: Option<u64> = None;
-    let mut last_ticks: u64 = 0;
-    let timeout = gst::ClockTime::from_nseconds(10_000_000);
+    // Block until an input frame arrives or shutdown is requested. Output is
+    // delivered by the appsink callback directly into `output`, so the worker
+    // has no idle poll/try_pull loop.
     while !stop.load(Ordering::Relaxed) {
-        // Push at most one input frame per iteration, then drain outputs.
-        match input.recv_timeout(Duration::from_millis(10)) {
-            Ok(unit) => {
-                let mut buffer = gst::Buffer::from_slice(unit.data.clone());
-                let pts = gst::ClockTime::from_nseconds(unit.pts.as_nanos() as u64);
-                if let Some(buffer) = buffer.get_mut() {
-                    buffer.set_pts(Some(pts));
-                }
-                if appsrc.push_buffer(buffer).is_err() {
-                    let _ = output.send(Err(Error::Media("transcoder push failed".into())));
-                    break;
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-
-        while let Some(sample) = appsink.try_pull_sample(timeout) {
-            let Some(buffer) = sample.buffer_owned() else {
+        let unit = match input.try_recv() {
+            Ok(unit) => unit,
+            Err(mpsc::TryRecvError::Empty) => {
+                wake.wait(&stop);
                 continue;
-            };
-            match buffer_to_bytes(buffer) {
-                Ok((data, meta)) => {
-                    let raw = meta.pts.map_or(0, |time| time.nseconds());
-                    let start = *base.get_or_insert(raw);
-                    let mut ticks = (u128::from(raw.saturating_sub(start))
-                        * u128::from(VIDEO_CLOCK_RATE)
-                        / 1_000_000_000) as u64;
-                    if ticks <= last_ticks {
-                        ticks = last_ticks.saturating_add(1);
-                    }
-                    last_ticks = ticks;
-                    let pts = Duration::from_nanos(
-                        ticks.saturating_mul(1_000_000_000) / u64::from(VIDEO_CLOCK_RATE),
-                    );
-                    let unit = AccessUnit {
-                        nal_offsets: None,
-                        track_id: config.track_id,
-                        codec: config.output,
-                        pts,
-                        dts: None,
-                        rtp_timestamp: ticks as u32,
-                        is_keyframe: meta.is_keyframe,
-                        data,
-                    };
-                    if output.try_send(Ok(unit)).is_err() {
-                        // Downstream is behind: dropping the newest keeps the
-                        // latency bounded, matching the pipeline's policy.
-                    }
-                }
-                Err(_) => {
-                    let _ =
-                        output.send(Err(Error::Media("transcoder sample mapping failed".into())));
-                    break;
-                }
             }
+            Err(mpsc::TryRecvError::Disconnected) => break,
+        };
+        let mut buffer = gst::Buffer::from_slice(unit.data.clone());
+        let pts = gst::ClockTime::from_nseconds(unit.pts.as_nanos() as u64);
+        if let Some(buffer) = buffer.get_mut() {
+            buffer.set_pts(Some(pts));
+        }
+        if appsrc.push_buffer(buffer).is_err() {
+            let _ = output.try_send(Err(Error::Media("transcoder push failed".into())));
+            break;
         }
     }
     let _ = pipeline.set_state(gst::State::Null);
@@ -357,7 +356,6 @@ fn run_worker(
 struct PipelineResources {
     pipeline: gst::Pipeline,
     appsrc: gst_app::AppSrc,
-    appsink: gst_app::AppSink,
 }
 
 fn make(name: &str) -> Result<gst::Element> {
@@ -366,7 +364,11 @@ fn make(name: &str) -> Result<gst::Element> {
         .map_err(|error| Error::Media(format!("GStreamer element '{name}': {error}")))
 }
 
-fn build_pipeline(config: &TranscoderConfig) -> Result<PipelineResources> {
+fn build_pipeline(
+    config: &TranscoderConfig,
+    output: mpsc::SyncSender<Result<AccessUnit>>,
+    output_state: Arc<Mutex<(Option<u64>, u64)>>,
+) -> Result<PipelineResources> {
     let pipeline = gst::Pipeline::new();
     let appsrc = make("appsrc")?;
     appsrc.set_property("is-live", true);
@@ -413,21 +415,89 @@ fn build_pipeline(config: &TranscoderConfig) -> Result<PipelineResources> {
             .field("alignment", "au")
             .build(),
     );
+    let appsink = appsink
+        .downcast::<gst_app::AppSink>()
+        .map_err(|_| Error::Media("appsink downcast failed".into()))?;
+    let config_cb = config.clone();
+    appsink.set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |sink| {
+                let sample = sink.pull_sample().map_err(|_| gst::FlowError::Error)?;
+                let Some(buffer) = sample.buffer_owned() else {
+                    return Err(gst::FlowError::Error);
+                };
+                let (data, meta) = match buffer_to_bytes(buffer) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        let _ = output
+                            .try_send(Err(Error::Media("transcoder sample mapping failed".into())));
+                        return Err(gst::FlowError::Error);
+                    }
+                };
+                // Output timestamps follow the encoder's own PTS (derived from
+                // the pushed frames), not a frame counter: a counter drifts from
+                // wall time whenever frames are late or dropped.
+                let raw = meta.pts.map_or(0, |time| time.nseconds());
+                let ticks = {
+                    let mut state = output_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let start = *state.0.get_or_insert(raw);
+                    let mut ticks = (u128::from(raw.saturating_sub(start))
+                        * u128::from(VIDEO_CLOCK_RATE)
+                        / 1_000_000_000) as u64;
+                    if ticks <= state.1 {
+                        ticks = state.1.saturating_add(1);
+                    }
+                    state.1 = ticks;
+                    ticks
+                };
+                let pts = Duration::from_nanos(
+                    ticks.saturating_mul(1_000_000_000) / u64::from(VIDEO_CLOCK_RATE),
+                );
+                let unit = AccessUnit {
+                    nal_offsets: None,
+                    track_id: config_cb.track_id,
+                    codec: config_cb.output,
+                    pts,
+                    dts: None,
+                    rtp_timestamp: ticks as u32,
+                    is_keyframe: meta.is_keyframe,
+                    data,
+                };
+                // Downstream is behind: dropping the newest keeps latency bounded.
+                let _ = output.try_send(Ok(unit));
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
 
+    let appsink_element: gst::Element = appsink.clone().upcast();
     pipeline
-        .add_many([&appsrc, &decode, &convert, &encoder, &parser, &appsink])
+        .add_many([
+            &appsrc,
+            &decode,
+            &convert,
+            &encoder,
+            &parser,
+            &appsink_element,
+        ])
         .map_err(|error| Error::Media(format!("transcoder pipeline: {error}")))?;
-    gst::Element::link_many([&appsrc, &decode, &convert, &encoder, &parser, &appsink])
-        .map_err(|error| Error::Media(format!("transcoder link: {error}")))?;
+    gst::Element::link_many([
+        &appsrc,
+        &decode,
+        &convert,
+        &encoder,
+        &parser,
+        &appsink_element,
+    ])
+    .map_err(|error| Error::Media(format!("transcoder link: {error}")))?;
 
     Ok(PipelineResources {
         pipeline,
         appsrc: appsrc
             .downcast::<gst_app::AppSrc>()
             .map_err(|_| Error::Media("appsrc downcast failed".into()))?,
-        appsink: appsink
-            .downcast::<gst_app::AppSink>()
-            .map_err(|_| Error::Media("appsink downcast failed".into()))?,
     })
 }
 

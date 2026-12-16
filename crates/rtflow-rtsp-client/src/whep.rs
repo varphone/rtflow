@@ -42,7 +42,8 @@ pub struct WhepClientOptions {
     pub ice_transport_policy: String,
     /// How long to wait for ICE/DTLS to connect before giving up.
     pub connect_timeout: Duration,
-    /// How many access units may be buffered before frames are dropped.
+    /// How many access units may be buffered before new frames are dropped
+    /// (the producer never blocks on a slow consumer).
     pub max_queued_units: usize,
     /// Value for the HTTP `Authorization` header on the WHEP POST (and the
     /// DELETE of the session URL), e.g. `Bearer <token>` or `Basic <base64>`.
@@ -116,10 +117,29 @@ impl WhepClientSession {
 
 impl Drop for WhepClientSession {
     fn drop(&mut self) {
-        if !self.closed {
-            // The peer connection is dropped with the runtime; nothing
-            // blocking is safe here, so only mark it closed.
-            self.closed = true;
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        // Best-effort asynchronous teardown from Drop: DELETE the session URL
+        // and close the peer connection so the server does not keep the session
+        // until its idle timeout. Without a running Tokio runtime (e.g. test
+        // teardown after runtime shutdown) the server-side expiry handles it.
+        let url = self.session_url.take();
+        let authorization = self.authorization.clone();
+        let http = self.http.clone();
+        let pc = self.pc.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Some(url) = url {
+                    let mut request = http.delete(url);
+                    if let Some(authorization) = &authorization {
+                        request = request.header("Authorization", authorization);
+                    }
+                    let _ = request.send().await;
+                }
+                let _ = pc.close().await;
+            });
         }
     }
 }
@@ -452,8 +472,16 @@ impl PeerConnectionEventHandler for ClientHandler {
                         };
                         if let Ok(units) = depacketizer.push(rtp) {
                             for unit in units {
-                                if sender.send(unit).await.is_err() {
-                                    return;
+                                match sender.try_send(unit) {
+                                    Ok(()) => {}
+                                    Err(mpsc::error::TrySendError::Full(_)) => {
+                                        // Live semantics: drop the newest unit rather than
+                                        // blocking the depacketizer/RTP receive task.
+                                        tracing::debug!(
+                                            "WHEP client receive queue full; dropping frame"
+                                        );
+                                    }
+                                    Err(mpsc::error::TrySendError::Closed(_)) => return,
                                 }
                             }
                         }

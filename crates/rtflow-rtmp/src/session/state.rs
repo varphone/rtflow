@@ -191,6 +191,30 @@ pub(super) struct RtmpSessionMetrics {
     pub(super) is_publisher: bool,
 }
 #[cfg(feature = "metrics")]
+impl RtmpSessionMetrics {
+    /// Register an active publisher/player for the lifetime of the guard.
+    pub(super) fn register(
+        metrics: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
+        is_publisher: bool,
+    ) -> Self {
+        use std::sync::atomic::Ordering;
+        if let Some(metrics) = &metrics {
+            if is_publisher {
+                metrics
+                    .rtmp_publishers_active
+                    .fetch_add(1, Ordering::Relaxed);
+            } else {
+                metrics.rtmp_players_active.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Self {
+            metrics,
+            is_publisher,
+        }
+    }
+}
+
+#[cfg(feature = "metrics")]
 impl Drop for RtmpSessionMetrics {
     fn drop(&mut self) {
         use std::sync::atomic::Ordering;

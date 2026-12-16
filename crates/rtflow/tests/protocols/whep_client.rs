@@ -10,6 +10,8 @@ use rtflow::mount::{MountConfig, MountRegistry};
 use rtflow::webrtc::{WebRtcConfig, create_webrtc_handlers};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 fn description() -> MediaDescription {
     MediaDescription {
@@ -123,4 +125,49 @@ async fn whep_client_receives_h264_access_units() {
         );
     }
     session.close().await.unwrap();
+}
+
+/// The client must put `WhepClientOptions::authorization` on the WHEP POST
+/// (and DELETE) so token-protected endpoints can authenticate before the
+/// session is created. The mock server rejects the POST after checking it.
+#[tokio::test]
+async fn whep_client_sends_authorization_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut data = Vec::new();
+        let mut buf = [0u8; 2048];
+        loop {
+            let n = stream.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&buf[..n]);
+            if let Some(end) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&data[..end]).to_string();
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+                return headers;
+            }
+        }
+        String::new()
+    });
+    let mut options = WhepClientOptions::default();
+    options.authorization = Some("Bearer test-token".to_string());
+    options.request_timeout = Duration::from_secs(3);
+    let result = WhepClient::connect(format!("http://{addr}/whep/live/stream"), options).await;
+    assert!(result.is_err(), "401 POST must fail the connection");
+    let headers = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("server task timed out")
+        .expect("server task panicked");
+    let lower = headers.to_ascii_lowercase();
+    assert!(
+        lower.contains("authorization: bearer test-token"),
+        "Authorization header missing from WHEP POST: {headers}"
+    );
 }

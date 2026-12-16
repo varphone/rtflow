@@ -16,7 +16,6 @@ pub(super) async fn handle_command(
     subscriber_task: &mut Option<tokio::task::JoinHandle<()>>,
     cancel: &CancellationToken,
     peer: Option<SocketAddr>,
-    #[cfg(feature = "metrics")] metrics: &Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
 ) -> Option<Vec<RtmpMessage>> {
     match cmd {
         RtmpCommand::Connect {
@@ -197,19 +196,6 @@ pub(super) async fn handle_command(
                 }
             };
 
-            #[cfg(feature = "metrics")]
-            if let Some(metrics) = &metrics {
-                use std::sync::atomic::Ordering;
-                metrics
-                    .rtmp_publishers_active
-                    .fetch_add(1, Ordering::Relaxed);
-            }
-            #[cfg(feature = "metrics")]
-            let _session_metrics = RtmpSessionMetrics {
-                metrics: metrics.clone(),
-                is_publisher: true,
-            };
-
             *state = SessionState::Publishing {
                 app,
                 stream_name: stream_name.to_string(),
@@ -318,17 +304,6 @@ pub(super) async fn handle_command(
                         payload: error_payload,
                     }]);
                 }
-            };
-
-            #[cfg(feature = "metrics")]
-            if let Some(metrics) = &metrics {
-                use std::sync::atomic::Ordering;
-                metrics.rtmp_players_active.fetch_add(1, Ordering::Relaxed);
-            }
-            #[cfg(feature = "metrics")]
-            let _session_metrics = RtmpSessionMetrics {
-                metrics: metrics.clone(),
-                is_publisher: false,
             };
 
             let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));

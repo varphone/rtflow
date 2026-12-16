@@ -157,3 +157,40 @@ impl Drop for LocalPublisher {
         self.release();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{MediaDescription, MountConfig, MountRegistry};
+    use std::sync::atomic::Ordering;
+
+    #[tokio::test]
+    async fn wait_for_subscriber_wakes_without_polling() {
+        let registry = MountRegistry::new(4);
+        let handle = registry
+            .register(
+                "/live/wait".into(),
+                MountConfig::Local {
+                    description: MediaDescription::new("wait", Vec::new()),
+                },
+            )
+            .unwrap();
+        let publisher = handle.publisher().unwrap();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            publisher.wait_for_subscriber().await;
+            let _ = done_tx.send(());
+        });
+        // Still waiting while no session is registered.
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(done_rx.is_empty());
+        handle
+            .mount()
+            .active_sessions
+            .fetch_add(1, Ordering::Relaxed);
+        handle.mount().subscribers_notify.notify_waiters();
+        tokio::time::timeout(std::time::Duration::from_secs(1), done_rx)
+            .await
+            .expect("wait_for_subscriber did not wake")
+            .unwrap();
+    }
+}
