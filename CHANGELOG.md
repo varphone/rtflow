@@ -5,6 +5,40 @@
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
+
+### Added
+
+- DASH live 与 LL-DASH 热重配：关键帧检测到分辨率/帧率/fmtp 变化时重建对应切片器、清空
+  segment 窗口并更新 init/轨道描述；MPD 的 init/media URL 追加 `?g=N` 缓存 token，
+  LL-DASH 同时重置段号。
+- WHIP 远端轨发现改为事件驱动：`PcHandler::on_track` 通过 `Notify` 唤醒 ingest，不再每 20ms
+  轮询 `get_receivers()`；`Mount` 增加 `subscribers_notify`，file 源 `pause_when_idle` 改为
+  等待该通知（`LocalPublisher::wait_for_subscriber()`），不再每 20ms 轮询。
+- 公开 `hls::segmenter::video_layout`、`keyframe_fmtp` 与 `VideoLayout`，供 DASH 热重配复用。
+
+### Changed
+
+- SRT 序列号算术统一按 31 位回绕（`SEQUENCE_MASK = 0x7FFF_FFFF`），与 wire 掩码、sender 的
+  序列生成一致；TSBPD/NAK/DROPREQ 在 `0x7FFFFFFF → 0` 边界不再跳变。
+- LL-DASH 的 track 描述与 init 段改为 `RwLock`，支持在运行中更新；DASH live 的轨道描述
+  改为共享可变句柄，MPD 每次请求读取最新值。
+- 新增 `docs/guides/migration/0.10-to-0.11.md`。
+
+### Fixed
+
+- 修复 DASH/LL-DASH 描述快照冻结导致热重配后仍发旧 init/旧分辨率、MPD 与码流不一致的问题。
+- 修复 SRT 31 位序号在 2^31 包回绕时 `seq_after`/`seq_distance` 错判（此前按 32 位回绕）。
+- 修复 WHIP 轨发现与 file `pause_when_idle` 的空转轮询。
+
+### Known issues
+
+- GStreamer Transcoder worker 仍使用 10ms `recv_timeout` 轮询，尚未完全 Notify 化。
+- 7 个基线超大文件（admin/api、dash/mpd、hls/ll、server/api、server/config、server/server、hls tests）
+  尚未拆分；`proxy_runtime` 重连/退避仍是重复实现。
+- WHEP 鉴权与 capture 共享 origin 仍缺端到端用例；8 小时 soak/ARM/浏览器/WAN/TURN 自动化
+  与剩余 P3 项（WHEP Drop DELETE/队列满语义、stale=true 鉴权等）仍待补。
+
 ## [0.10.0] — 2026-12（剩余协议边界、RTMP 增强与输出一致性）
 
 ### Added
@@ -704,88 +738,4 @@
 - 代理详情打开期间每 2 秒刷新状态、重试、流量与错误。
 
 - 路径列表增加停用/启用快捷操作。
-
-- 系统页 RTSP/RTMP 基地址支持一键复制。
-
-- 表单字段自动生成唯一 id 并与 label 关联，提升可访问性与点击聚焦。
-
-- 概览趋势图支持 2/5/15 分钟窗口切换，坐标轴标签同步。
-
-- 审计/录制/点播/路径/密钥/代理的筛选空状态使用对应资源图示。
-
-- 点播多选支持复制所选播放地址（每行一个）。
-
-- 趋势图增加时间轴，空状态使用直播/点播/路径/密钥/代理/SRT/录制对应图标。
-
-- SRT 详情打开期间每 2 秒刷新连接状态、已传输流量与错误。
-
-- 代理详情新增“查看直播”，跳转到 Mount 的直播筛选。
-
-- 管理 API 增加 20 秒超时与明确网络错误提示，避免页面无限加载。
-
-- 系统页展示 RTSP/RTMP 公共基地址。
-
-- 播放器致命错误显示“重试”按钮，重新创建 hls.js 实例。
-
-- 关闭播放器时销毁 hls.js、清空 video src，避免后台继续拉流。
-
-- 路径详情新增 RTSP 访问地址，系统 API 暴露 public_rtsp。
-
-- 直播详情新增 RTSP 播放地址（来自 public_rtsp），可直接复制到 VLC。
-
-- 移动端录制目录使用自动换行，避免长路径横向溢出。
-
-- 录制详情可复制录制目录，代理详情可复制全部上游地址。
-
-- 登录密码支持显示/隐藏切换，带 aria-label 与焦点保持。
-
-- 排序表头同步 aria-sort，toast 增加 role=status/aria-live。
-
-- 点播/录制空状态提供跳转到录制或路径配置的入口。
-
-- SRT 空状态可直接打开对应推/拉流新建抽屉。
-
-- 路径/密钥/代理空状态提供直达新建抽屉的入口。
-
-- 概览快捷操作可直接打开新建路径/密钥/代理抽屉，减少一次点击。
-
-- 命令面板即时打开，静态命令先可用，流/路径/点播资源异步补全且不打断输入。
-
-- 密钥与录制的搜索/状态/排序写入 hash。
-
-- SRT 的推拉流 tab/搜索与点播的搜索/排序写入 hash。
-
-- 路径与代理的搜索/状态/排序写入 hash，刷新或分享保持视图。
-
-- 直播搜索、状态筛选与列排序写入 hash，刷新/分享保持视图。
-
-- 审计搜索/类型/变更筛选/页码写入 hash，刷新与分享可保持视图。
-
-- 审计日志支持按事件类型（路径/密钥/代理/SRT/录制/认证）筛选，并与搜索/变更筛选组合。
-
-- 审计日志动作增加类别色点，便于快速区分认证/配置/流控制事件。
-
-- 推流密钥状态区分有效/即将过期/已过期/已吊销，并修正有效数量统计。
-
-- 移动端侧栏增加遮罩、Esc 关闭、背景滚动锁定与 aria-expanded 状态。
-
-- 代理/ SRT/录制工具栏增加 streaming/已连接/录制中汇总。
-
-- 直播/点播/路径/密钥工具栏增加总数与关键状态汇总。
-
-- SRT 详情支持复制远端地址与跳转到对应 Mount 直播筛选。
-
-- 概览与直播页显示“更新于 HH:mm:ss”，便于判断数据新鲜度。
-
-- 直播流表格支持流名/状态/订阅/帧数列排序。
-
-- 录制详情打开期间每 2 秒刷新分段与写入量，结束后可重新开始。
-
-- 移动端直播表保留状态列，行操作收敛为 HLS/断开，详情通过流名进入。
-
-- 确认对话框限制 Tab 焦点、默认聚焦“取消”并可靠清理 Esc 监听。
-
-- 点播页每 10 秒原地刷新缓存状态，播放/刷新后徽标自动更新。
-
-- 点播支持最新录制/时长/已缓存优先排序；浏览器标题随路由更新。
 
