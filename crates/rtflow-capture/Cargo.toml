@@ -20,7 +20,7 @@ tracing.workspace = true
 # exposes the same configuration types and fails at open() with a clear error,
 # so dependent crates build everywhere.
 [target.'cfg(target_os = "linux")'.dependencies]
-alsa = { version = "0.11", optional = true }
+alsa = { version = "0.12", optional = true }
 v4l = { version = "0.14", optional = true }
 
 [features]
