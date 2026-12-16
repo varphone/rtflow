@@ -325,6 +325,7 @@ impl MountRegistry {
             publishers: AtomicUsize::new(0),
             publisher_claimed: AtomicBool::new(false),
             active_sessions: AtomicUsize::new(0),
+            subscribers_notify: tokio::sync::Notify::new(),
             audio_viewers: Arc::new(AtomicUsize::new(0)),
             max_queued_bytes_per_session: max_bytes,
             announce_fmtp: Mutex::new(HashMap::new()),

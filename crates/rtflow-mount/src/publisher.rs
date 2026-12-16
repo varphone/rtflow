@@ -15,6 +15,27 @@ impl LocalPublisher {
         self.inner.active_sessions.load(Ordering::Relaxed)
     }
 
+    /// Wait until an RTSP play session is active on this mount or the mount
+    /// closes. Combined with `subscriber_count()` this replaces 20ms polling
+    /// in file sources using `pause_when_idle`.
+    pub async fn wait_for_subscriber(&self) {
+        loop {
+            if self.subscriber_count() > 0 || self.is_closed() {
+                return;
+            }
+            let notified = self.inner.subscribers_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.subscriber_count() > 0 || self.is_closed() {
+                return;
+            }
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = self.inner.cancel.cancelled() => return,
+            }
+        }
+    }
+
     /// True after the mount is unregistered or its server begins shutdown.
     pub fn is_closed(&self) -> bool {
         self.inner.cancel.is_cancelled()

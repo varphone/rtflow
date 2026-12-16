@@ -60,6 +60,9 @@ pub struct Mount {
     /// subscriptions instead and would show 2 for a single video+audio
     /// client.
     pub active_sessions: AtomicUsize,
+    /// Signalled when `active_sessions` changes; lets file playback wait for a
+    /// subscriber without polling every 20ms.
+    pub subscribers_notify: tokio::sync::Notify,
     /// Receivers that include an audio track. A video-only WHEP/RTSP viewer
     /// must not keep the Opus encoder running (on Hi3516CV610 the SDK Opus
     /// ADP costs ~22-28% of one A7 core). Track-specific subscriptions only

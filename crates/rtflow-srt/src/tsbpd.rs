@@ -381,13 +381,17 @@ pub struct TsbpdStats {
     pub skipped: u64,
 }
 
-// --- Sequence number arithmetic (handles wrapping) ---
+// --- Sequence number arithmetic (31-bit wraparound) ---
+
+/// SRT sequence numbers are 31-bit on the wire (bit 31 is reserved for the
+/// encryption key flag), so sequence arithmetic must wrap at 2^31 rather
+/// than at 2^32.
+pub const SEQUENCE_MASK: u32 = 0x7FFF_FFFF;
 
 /// Returns true if `a` is "after" `b` in sequence space (wrapping).
 pub fn seq_after(a: u32, b: u32) -> bool {
-    // a is after b if the signed difference (a - b) is positive
-    // Using the standard technique: interpret (a - b) as i32
-    (a.wrapping_sub(b) as i32) > 0
+    let distance = a.wrapping_sub(b) & SEQUENCE_MASK;
+    distance != 0 && distance < (1 << 30)
 }
 
 /// Returns true if `a` is "before" `b` in sequence space (wrapping).
@@ -397,7 +401,7 @@ pub fn seq_before(a: u32, b: u32) -> bool {
 
 /// Distance from `a` to `b` (how many steps from a to reach b).
 pub fn seq_distance(a: u32, b: u32) -> u32 {
-    b.wrapping_sub(a)
+    b.wrapping_sub(a) & SEQUENCE_MASK
 }
 
 #[cfg(test)]
@@ -492,10 +496,12 @@ mod tests {
     #[test]
     fn sequence_wrapping() {
         assert!(seq_after(1, 0));
-        assert!(seq_after(0, 0xFFFF_FFFF)); // wrap
-        assert!(seq_before(0xFFFF_FFFF, 0));
+        assert!(seq_after(0, 0x7FFF_FFFF)); // 31-bit wrap
+        assert!(seq_before(0x7FFF_FFFF, 0));
+        assert!(!seq_before(0, 0x7FFF_FFFF));
         assert!(!seq_after(5, 5)); // equal
-        assert_eq!(seq_distance(0xFFFF_FFFE, 1), 3); // wrap distance
+        assert_eq!(seq_distance(0x7FFF_FFFE, 1), 3); // 31-bit wrap distance
+        assert_eq!(seq_distance(0xFFFF_FFFE, 0x8000_0001), 3);
     }
 
     #[test]
@@ -551,6 +557,7 @@ mod tests {
         // A forged DROPREQ must neither scan the sequence space nor move the
         // cursor: this returns immediately.
         assert!(!buffer.drop_range(0, 0x7FFF_FFFF));
+        assert!(!buffer.drop_range(0, 0x20000), "span above MAX_DROP_SPAN");
         assert_eq!(buffer.ack_number(), 0);
         assert_eq!(buffer.buffered_count(), 1);
         // A full-space wrapped range is also rejected (span 0).
@@ -558,10 +565,10 @@ mod tests {
     }
 
     #[test]
-    fn drop_range_wraps_across_u32_boundary() {
+    fn drop_range_wraps_across_31bit_sequence_boundary() {
         let mut buffer = TsbpdBuffer::new(100, 64);
-        buffer.init(0xFFFF_FFFE);
-        for sequence in [0xFFFF_FFFEu32, 0xFFFF_FFFF] {
+        buffer.init(0x7FFF_FFFE);
+        for sequence in [0x7FFF_FFFEu32, 0x7FFF_FFFF] {
             buffer.push(
                 sequence,
                 bytes::Bytes::from_static(b"x"),
@@ -569,10 +576,10 @@ mod tests {
                 false,
             );
         }
-        assert!(buffer.drop_range(0xFFFF_FFFF, 0));
+        assert!(buffer.drop_range(0x7FFF_FFFF, 0));
         assert_eq!(buffer.buffered_count(), 1);
-        assert_eq!(buffer.ack_number(), 0xFFFF_FFFE);
-        assert!(buffer.drop_range(0xFFFF_FFFE, 0xFFFF_FFFE));
-        assert_eq!(buffer.ack_number(), 0xFFFF_FFFF);
+        assert_eq!(buffer.ack_number(), 0x7FFF_FFFE);
+        assert!(buffer.drop_range(0x7FFF_FFFE, 0x7FFF_FFFE));
+        assert_eq!(buffer.ack_number(), 0x7FFF_FFFF);
     }
 }

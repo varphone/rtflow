@@ -12,6 +12,9 @@ use tokio::io::AsyncWrite;
 /// Shared state for the DASH MPD handler, tracking the fixed availability
 /// start time (wall-clock instant of the first segment).
 pub struct DashState {
+    /// Incremented on hot reconfiguration so init/segment URLs get a new
+    /// cache-busting query token.
+    generation: std::sync::atomic::AtomicU64,
     /// Seconds since UNIX epoch when the first segment was produced.
     /// Stored as AtomicI64 so it can be set once from the segmenter task.
     availability_epoch_secs: AtomicI64,
@@ -35,12 +38,23 @@ impl Default for DashState {
 impl DashState {
     pub fn new() -> Self {
         Self {
+            generation: std::sync::atomic::AtomicU64::new(0),
             availability_epoch_secs: AtomicI64::new(0),
             base_timestamp_micros: AtomicI64::new(-1),
             timeline_offset_micros: AtomicI64::new(0),
             codec_string: std::sync::RwLock::new(None),
             video_dimensions: std::sync::RwLock::new(None),
         }
+    }
+
+    /// Bump the manifest/init cache token after a hot reconfiguration.
+    pub fn bump_generation(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    /// Current cache-busting generation (0 before any reconfiguration).
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
 
     /// Record the availability start instant (called once on first segment).
@@ -151,7 +165,9 @@ fn serialize_query(query: &std::collections::HashMap<String, String>) -> String 
 /// One video or audio track's sliding window.
 pub struct DashTrackRing {
     pub id: u8,
-    pub track: TrackDescription,
+    /// Track metadata, updated on hot reconfiguration while the handler is
+    /// already serving requests.
+    pub track: Arc<std::sync::RwLock<TrackDescription>>,
     pub ring: Arc<SegmentRing>,
 }
 
@@ -172,13 +188,41 @@ pub enum DashTrackSelector {
 
 /// Serve the DASH MPD manifest.
 pub async fn serve_mpd<W: AsyncWrite + Unpin>(
-    req: HttpRequest,
+    mut req: HttpRequest,
     mut writer: ResponseWriter<W>,
     rings: &DashRings,
     description: &MediaDescription,
     config: &MpdConfig,
     state: &DashState,
 ) -> Result<ResponseWriter<W>> {
+    if state.generation() > 0 {
+        req.query
+            .insert("g".to_string(), state.generation().to_string());
+    }
+    // Clone the small descriptors instead of holding !Send std RwLock guards
+    // across the response awaits.
+    let video_descs: Vec<TrackDescription> = rings
+        .video
+        .iter()
+        .map(|track| {
+            track
+                .track
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        })
+        .collect();
+    let audio_descs: Vec<TrackDescription> = rings
+        .audio
+        .iter()
+        .map(|track| {
+            track
+                .track
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        })
+        .collect();
     let mut video_segments = Vec::with_capacity(rings.video.len());
     for track in &rings.video {
         let segments = track.ring.snapshot();
@@ -213,7 +257,8 @@ pub async fn serve_mpd<W: AsyncWrite + Unpin>(
         .video
         .iter()
         .zip(&video_segments)
-        .map(|(track, segments)| {
+        .zip(&video_descs)
+        .map(|((track, segments), track_desc)| {
             let codec = segments.first().and_then(|segment| {
                 crate::extract_h264_codec_string(&segment.init)
                     .or_else(|| crate::extract_h265_codec_string(&segment.init))
@@ -223,7 +268,7 @@ pub async fn serve_mpd<W: AsyncWrite + Unpin>(
                 .and_then(|segment| crate::extract_video_dimensions(&segment.init));
             mpd::MpdVideoTrack {
                 id: track.id,
-                track: &track.track,
+                track: track_desc,
                 segments,
                 codec,
                 dimensions,
@@ -234,9 +279,10 @@ pub async fn serve_mpd<W: AsyncWrite + Unpin>(
         .audio
         .iter()
         .zip(&audio_segments)
-        .map(|(track, segments)| mpd::MpdAudioTrack {
+        .zip(&audio_descs)
+        .map(|((track, segments), track_desc)| mpd::MpdAudioTrack {
             id: track.id,
-            track: &track.track,
+            track: track_desc,
             segments,
         })
         .collect();

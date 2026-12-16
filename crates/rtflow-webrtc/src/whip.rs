@@ -6,7 +6,6 @@
 //! via the shared depacketizer — the same path as RTSP publishing.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use rtc::rtp::packet::Packet as RtpPacket;
 use tokio::sync::RwLock;
@@ -171,6 +170,7 @@ pub async fn handle_whip_post(
     spawn_ingest_task(
         &session,
         pc.clone(),
+        pc_state.clone(),
         mounts.clone(),
         path.clone(),
         config.max_frame_bytes,
@@ -219,6 +219,7 @@ pub async fn handle_whip_post(
 async fn spawn_ingest_task(
     session: &Arc<RwLock<super::session::WebrtcSession>>,
     pc: Arc<dyn PeerConnection>,
+    pc_state: Arc<PcState>,
     mounts: Arc<MountRegistry>,
     mount_path: String,
     max_frame_bytes: usize,
@@ -228,20 +229,21 @@ async fn spawn_ingest_task(
     let task_session = session.clone();
     let task = tokio::spawn(async move {
         // Wait for the browser to connect, then register a depacketizer
-        // per track from the negotiated codec parameters.
+        // per track from the negotiated codec parameters. `on_track` wakes
+        // this loop through a Notify (with a stored permit, so a track that
+        // arrives before we wait is not missed) instead of polling every 20ms.
         let tracks = loop {
+            let receivers = pc.get_receivers().await;
+            let mut found = Vec::new();
+            for receiver in &receivers {
+                found.push(receiver.track().clone());
+            }
+            if !found.is_empty() {
+                break found;
+            }
             tokio::select! {
                 _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(Duration::from_millis(20)) => {
-                    let receivers = pc.get_receivers().await;
-                    let mut found = Vec::new();
-                    for receiver in &receivers {
-                        found.push(receiver.track().clone());
-                    }
-                    if !found.is_empty() {
-                        break found;
-                    }
-                }
+                _ = pc_state.track_notify.notified() => {}
             }
         };
 

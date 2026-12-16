@@ -60,6 +60,8 @@ pub struct PcState {
     pub closed: Notify,
     /// Latest ICE connection state.
     pub ice_state: RwLock<RTCIceConnectionState>,
+    /// Signalled when a remote media track is handed to `on_track`.
+    pub track_notify: Notify,
     /// Maximum candidates kept for the SDP answer (memory bound).
     pub max_candidates: usize,
 }
@@ -132,6 +134,7 @@ impl PeerConnectionEventHandler for PcHandler {
         &self,
         track: std::sync::Arc<dyn webrtc::media_stream::track_remote::TrackRemote>,
     ) {
+        self.state.track_notify.notify_one();
         // 没有 kind()：靠 codec/payload type 判断，PCMA 的静态 PT 是 8。
         // 无条件先打一条：证明 on_track 到底有没有被调用（没有它说明引擎没建远端轨）。
         tracing::debug!("WHEP: on_track 被调用");

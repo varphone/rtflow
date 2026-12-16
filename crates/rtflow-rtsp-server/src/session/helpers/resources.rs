@@ -48,6 +48,7 @@ impl ConnectionResources {
                 .any(|seen| Arc::ptr_eq(seen, mount))
             {
                 mount.active_sessions.fetch_add(1, Ordering::Relaxed);
+                mount.subscribers_notify.notify_waiters();
                 self.played_mounts.push(mount.clone());
             }
         }
@@ -59,6 +60,7 @@ impl ConnectionResources {
         release_recording_mounts(&mut self.recording_mounts);
         for mount in self.played_mounts.drain(..) {
             mount.active_sessions.fetch_sub(1, Ordering::Relaxed);
+            mount.subscribers_notify.notify_waiters();
         }
         // Always release publisher claims when the session ends: the flag
         // guards concurrent take-over while a session is alive, it must not

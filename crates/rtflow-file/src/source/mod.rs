@@ -241,7 +241,7 @@ impl FileSource {
                     was_idle = true;
                     tokio::select! {
                         _ = cancel.cancelled() => break,
-                        _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+                        _ = target.wait_for_subscriber() => {}
                     }
                 }
                 if cancel.is_cancelled() {
@@ -310,6 +310,15 @@ impl PlaybackTarget {
         match self {
             Self::Publisher(publisher) => publisher.is_closed(),
             Self::Pipeline { .. } => false,
+        }
+    }
+
+    async fn wait_for_subscriber(&self) {
+        match self {
+            Self::Publisher(publisher) => publisher.wait_for_subscriber().await,
+            // A pipeline target always reports one consumer; this branch is
+            // never reached by the pause_when_idle loop.
+            Self::Pipeline { .. } => std::future::pending().await,
         }
     }
 

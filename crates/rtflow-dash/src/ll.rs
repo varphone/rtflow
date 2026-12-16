@@ -7,13 +7,14 @@
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Stage;
 use bytes::Bytes;
-use rtflow_hls::segmenter::track_spec;
+use rtflow_hls::segmenter::{keyframe_fmtp, track_spec, video_layout};
 use rtflow_http::{Handler, HttpRequest, ResponseWriter};
 use rtflow_media::{AccessUnit, Codec, MediaKind, TrackDescription};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, SystemTime},
 };
 use tokio::io::AsyncWrite;
@@ -51,8 +52,8 @@ pub struct LlDashHandlers {
 struct LlTrackState {
     id: u8,
     kind: MediaKind,
-    track: TrackDescription,
-    init: Bytes,
+    track: RwLock<TrackDescription>,
+    init: RwLock<Bytes>,
     segments: Mutex<BTreeMap<u64, Vec<Bytes>>>,
     complete: Mutex<BTreeSet<u64>>,
     /// Next 1-based segment number (the MPD's `startNumber`).
@@ -65,6 +66,8 @@ struct LlState {
     tracks: Vec<Arc<LlTrackState>>,
     availability_start: Mutex<Option<SystemTime>>,
     start_notify: Notify,
+    /// Bumped on hot reconfiguration; appended to init/media URLs in the MPD.
+    generation: AtomicU64,
 }
 
 impl LlState {
@@ -116,8 +119,8 @@ pub fn create_ll_dash_handlers(
         let state = Arc::new(LlTrackState {
             id: track.id,
             kind: track.kind,
-            track: track.clone(),
-            init: Bytes::from(init),
+            track: RwLock::new(track.clone()),
+            init: RwLock::new(Bytes::from(init)),
             segments: Mutex::new(BTreeMap::new()),
             complete: Mutex::new(BTreeSet::new()),
             next_segment: Mutex::new(1),
@@ -134,13 +137,20 @@ pub fn create_ll_dash_handlers(
         tracks: tracks.clone(),
         availability_start: Mutex::new(None),
         start_notify: Notify::new(),
+        generation: AtomicU64::new(0),
     });
     let (mut receiver, startup) = mount.subscribe_with_startup();
     let cancel = mount.cancellation_token();
     let task_state = state.clone();
+    let task_mount = mount.clone();
+    let task_config = config.clone();
+    let initial_desc = mount.description();
+    let mut current_layout = video_layout(&initial_desc);
     tokio::spawn(async move {
         let mut startup = std::collections::VecDeque::from(startup);
         let mut awaiting_keyframe = true;
+        let mut video_fmtp: Option<String> = None;
+        let mut seen_video = false;
         loop {
             let unit = if let Some(unit) = startup.pop_front() {
                 unit
@@ -167,12 +177,98 @@ pub fn create_ll_dash_handlers(
                 }
                 awaiting_keyframe = false;
             }
+            if matches!(unit.codec, Codec::H264 | Codec::H265) && unit.is_keyframe {
+                let mut desc_now = (*task_mount.description()).clone();
+                let announced = task_mount.announce_fmtp();
+                for track in &mut desc_now.tracks {
+                    if let Some(fmtp) = announced.get(&track.id) {
+                        track.fmtp = Some(fmtp.clone());
+                    }
+                }
+                let layout_now = video_layout(&desc_now);
+                let fmtp_now = keyframe_fmtp(unit.codec, &unit.data);
+                let layout_changed = layout_now.is_some() && layout_now != current_layout;
+                let fmtp_changed = seen_video && fmtp_now.as_deref() != video_fmtp.as_deref();
+                if layout_changed || fmtp_changed {
+                    for (track_state, segmenter) in &mut plans {
+                        let Some(new_track) = desc_now
+                            .tracks
+                            .iter()
+                            .find(|track| {
+                                track.id == track_state.id && track.kind == track_state.kind
+                            })
+                            .cloned()
+                        else {
+                            continue;
+                        };
+                        *track_state
+                            .track
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_track.clone();
+                        let Some(spec) = track_spec(&new_track) else {
+                            continue;
+                        };
+                        let samples = chunk_samples(&new_track, task_config.chunk_duration);
+                        let Ok(fresh) = LlSegmenter::new(
+                            vec![spec],
+                            broadcast_core::timescale!(90_000),
+                            task_config.segment_duration,
+                            samples,
+                            transmux::segment_log::LogCapacity::Window(
+                                NonZeroUsize::new(2).expect("non-zero log window"),
+                            ),
+                            pending_limits(),
+                        ) else {
+                            continue;
+                        };
+                        let init = fresh.init_segment().unwrap_or_default();
+                        *track_state
+                            .init
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Bytes::from(init);
+                        track_state
+                            .segments
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clear();
+                        track_state
+                            .complete
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clear();
+                        *track_state
+                            .next_segment
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = 1;
+                        *segmenter = fresh;
+                        track_state.notify.notify_waiters();
+                    }
+                    task_state.generation.fetch_add(1, Ordering::Release);
+                    current_layout = layout_now;
+                    tracing::info!(
+                        layout_changed,
+                        fmtp_changed,
+                        "LL-DASH: parameters changed; rebuilt segmenters"
+                    );
+                }
+                if fmtp_now.is_some() {
+                    video_fmtp = fmtp_now;
+                    seen_video = true;
+                }
+            }
             let index = plans
                 .iter()
                 .position(|(track, _)| track.id == unit.track_id);
             if let Some(index) = index {
                 let track = plans[index].0.clone();
-                let Some(sample) = to_sample(&unit, &track.track) else {
+                let sample = {
+                    let desc = track
+                        .track
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    to_sample(&unit, &desc)
+                };
+                let Some(sample) = sample else {
                     continue;
                 };
                 if plans[index]
@@ -425,7 +521,12 @@ async fn serve_init<W: AsyncWrite + Unpin>(
     } else {
         "audio/mp4"
     };
-    writer.write_body(200, content_type, &track.init).await?;
+    let init = track
+        .init
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    writer.write_body(200, content_type, &init).await?;
     Ok(writer)
 }
 
@@ -523,20 +624,28 @@ fn generate_ll_mpd(state: &LlState, config: &LlDashConfig) -> String {
         "  <ServiceDescription id=\"0\"><Latency target=\"{}\"/></ServiceDescription>\n",
         config.latency_target.as_millis()
     ));
+    let suffix = match state.generation.load(Ordering::Acquire) {
+        0 => String::new(),
+        generation => format!("?g={generation}"),
+    };
     xml.push_str("  <Period id=\"0\" start=\"PT0S\">\n");
     for track in &state.tracks {
+        let desc = track
+            .track
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mime = if track.kind == MediaKind::Video {
             "video/mp4"
         } else {
             "audio/mp4"
         };
-        let codec = match track.track.codec {
+        let codec = match desc.codec {
             Codec::H264 => "avc1.42E01E",
             Codec::H265 => "hvc1.1.6.L93.B0",
             Codec::Aac => "mp4a.40.2",
             _ => "avc1.42E01E",
         };
-        let timescale = track.track.clock_rate.max(1);
+        let timescale = desc.clock_rate.max(1);
         let duration = (config.segment_duration.as_secs_f64() * f64::from(timescale)).round();
         let prefix = format!(
             "{}-{}",
@@ -550,17 +659,14 @@ fn generate_ll_mpd(state: &LlState, config: &LlDashConfig) -> String {
         xml.push_str(&format!(
             "    <AdaptationSet mimeType=\"{mime}\" segmentAlignment=\"true\" startWithSAP=\"1\">\n      <Representation id=\"{prefix}\" codecs=\"{codec}\" bandwidth=\"1000000\""
         ));
-        if let Some((width, height)) = track.track.width.zip(track.track.height) {
+        if let Some((width, height)) = desc.width.zip(desc.height) {
             xml.push_str(&format!(" width=\"{width}\" height=\"{height}\""));
         }
         if track.kind == MediaKind::Audio {
-            xml.push_str(&format!(
-                " audioSamplingRate=\"{}\"",
-                track.track.clock_rate
-            ));
+            xml.push_str(&format!(" audioSamplingRate=\"{}\"", desc.clock_rate));
         }
         xml.push_str(&format!(
-            ">\n        <SegmentTemplate timescale=\"{timescale}\" startNumber=\"1\" duration=\"{duration:.0}\" availabilityTimeOffset=\"{ato:.3}\" availabilityTimeComplete=\"false\" initialization=\"{prefix}-init.mp4\" media=\"{prefix}-$Number$.m4s\"/>\n      </Representation>\n    </AdaptationSet>\n"
+            ">\n        <SegmentTemplate timescale=\"{timescale}\" startNumber=\"1\" duration=\"{duration:.0}\" availabilityTimeOffset=\"{ato:.3}\" availabilityTimeComplete=\"false\" initialization=\"{prefix}-init.mp4{suffix}\" media=\"{prefix}-$Number$.m4s{suffix}\"/>\n      </Representation>\n    </AdaptationSet>\n"
         ));
     }
     xml.push_str("  </Period>\n");

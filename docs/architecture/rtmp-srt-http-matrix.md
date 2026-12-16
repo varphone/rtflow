@@ -1,6 +1,6 @@
-# RTMP / SRT / HTTP 输出能力矩阵（0.10）
+# RTMP / SRT / HTTP 输出能力矩阵（0.11）
 
-本文是 rtflow-rtmp、rtflow-srt 与 HTTP 系输出（HLS/DASH/HTTP-FLV/WS-FLV）在 0.7 的能力口径清单，并在 0.10.0 更新；来源为 2026-12 全面审核（docs/audits/2026-12-full-protocol-performance-audit.md）。RTSP 见 rtsp-server-matrix.md / rtsp-client-matrix.md，WebRTC 见 webrtc-matrix.md。
+本文是 rtflow-rtmp、rtflow-srt 与 HTTP 系输出（HLS/DASH/HTTP-FLV/WS-FLV）在 0.7 的能力口径清单，并在 0.11.0 更新；来源为 2026-12 全面审核（docs/audits/2026-12-full-protocol-performance-audit.md）。RTSP 见 rtsp-server-matrix.md / rtsp-client-matrix.md，WebRTC 见 webrtc-matrix.md。
 
 ## 1. RTMP（rtflow-rtmp，仅服务端）
 
@@ -16,7 +16,7 @@
 ## 2. SRT（rtflow-srt，MPEG-TS 载荷）
 
 - 角色：listener（接入）、caller（拉流，返回原始 TS）、sender（推流）；无 rendezvous（设计内不支持，文档如实）。
-- 握手：HSv5（含 cookie TTL 30s）；控制包校验来源与目标 socket id，pending cookie 上限 1024。
+- 握手：HSv5（含 cookie TTL 30s）；控制包校验来源与目标 socket id，pending cookie 上限 1024；序列号算术按 31 位回绕。
 - 传输控制：TSBPD（默认时延 120ms，协商取大）、ACK/NAK（未变化的损失集指数退避、交付后补 ACK）、DROPREQ（有界）、TLPKTDROP、流控窗口；sender 在 ACK 停滞时重传尾包、NAK 解析按有界缓冲迭代。
 - 加密：HaiCrypt AES-CTR 128/192/256，PBKDF2-SHA256 2048 轮，KMREQ/KMRSP 与密钥刷新（收到 KMRSP 后切换发送密钥）；enforced_encryption 可强制。
 - 鉴权：allowed_stream_ids 白名单（空为开放）+ PublishAuthenticator 回调。
@@ -35,7 +35,7 @@
 
 - live：每轨独立 segmenter 与 segment ring，动态 MPD；LL-DASH 为 CMAF chunk + chunked 传输。
 - VOD：静态 MPD + 按指纹的 spawn_blocking 生成。
-- 边界：live 与 VOD fMP4 过滤不可播轨道（仅 H.264/H.265/AAC）；live/LL-DASH 热重配仍待补齐。
+- 边界：live 与 VOD fMP4 过滤不可播轨道（仅 H.264/H.265/AAC）；DASH live 与 LL-DASH 支持热重配（关键帧重建切片器/LL segmenter、清窗口、MPD URL 加 `?g=N` 缓存 token；LL 段号重置为 1），轨道/init 描述以 `RwLock` 共享更新。
 
 ## 5. HTTP-FLV / WS-FLV（rtflow-http-flv）
 

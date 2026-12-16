@@ -34,7 +34,7 @@ pub mod vod;
 use handler::DashState;
 use mpd::MpdConfig;
 use rtflow_hls::segment_ring::SegmentRing;
-use rtflow_hls::segmenter::{Segment, Segmenter, SegmenterConfig};
+use rtflow_hls::segmenter::{Segment, Segmenter, SegmenterConfig, keyframe_fmtp, video_layout};
 use rtflow_http::Handler;
 use rtflow_media::MediaDescription;
 use std::collections::{HashMap, VecDeque};
@@ -98,6 +98,25 @@ pub fn create_dash_router(config: DashConfig, mount: &rtflow_mount::MountHandle)
         segment,
         init,
     }
+}
+
+/// Current mount description filtered to fMP4-playable tracks and enriched
+/// with announced fmtp. Used at startup and on hot reconfiguration.
+fn live_description(mount: &rtflow_mount::MountHandle) -> MediaDescription {
+    let mut description = (*mount.description()).clone();
+    let announced = mount.announce_fmtp();
+    for track in &mut description.tracks {
+        if let Some(fmtp) = announced.get(&track.id) {
+            track.fmtp = Some(fmtp.clone());
+        }
+    }
+    description.tracks.retain(|track| {
+        matches!(
+            track.codec,
+            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::Aac
+        )
+    });
+    description
 }
 
 pub fn create_dash_handlers(
@@ -173,22 +192,32 @@ pub fn create_dash_handlers(
         .iter()
         .map(|_| Arc::new(SegmentRing::new(config.segment_count)))
         .collect();
+    let video_handles: Vec<Arc<std::sync::RwLock<rtflow_media::TrackDescription>>> = video_tracks
+        .iter()
+        .map(|track| Arc::new(std::sync::RwLock::new(track.clone())))
+        .collect();
+    let audio_handles: Vec<Arc<std::sync::RwLock<rtflow_media::TrackDescription>>> = audio_tracks
+        .iter()
+        .map(|track| Arc::new(std::sync::RwLock::new(track.clone())))
+        .collect();
     let rings = Arc::new(handler::DashRings {
         video: video_tracks
             .iter()
             .zip(&video_rings)
-            .map(|(track, ring)| handler::DashTrackRing {
+            .zip(&video_handles)
+            .map(|((track, ring), handle)| handler::DashTrackRing {
                 id: track.id,
-                track: track.clone(),
+                track: handle.clone(),
                 ring: ring.clone(),
             })
             .collect(),
         audio: audio_tracks
             .iter()
             .zip(&audio_rings)
-            .map(|(track, ring)| handler::DashTrackRing {
+            .zip(&audio_handles)
+            .map(|((track, ring), handle)| handler::DashTrackRing {
                 id: track.id,
-                track: track.clone(),
+                track: handle.clone(),
                 ring: ring.clone(),
             })
             .collect(),
@@ -196,7 +225,11 @@ pub fn create_dash_handlers(
 
     let video_rings_task = video_rings.clone();
     let audio_rings_task = audio_rings.clone();
+    let video_handles_task = video_handles.clone();
+    let audio_handles_task = audio_handles.clone();
+    let task_mount = mount.clone();
     let state_task = dash_state.clone();
+    let mut current_layout = video_layout(&description);
     let seg_config = SegmenterConfig {
         segment_duration: config.segment_duration,
         lookback_count: config.segment_count,
@@ -255,6 +288,8 @@ pub fn create_dash_handlers(
         let mut base_pts: Option<Duration> = None;
         let mut last_pts: HashMap<u8, Duration> = HashMap::new();
         let mut initialized = false;
+        let mut video_fmtp: Option<String> = None;
+        let mut seen_video = false;
         tracing::info!(
             video_tracks = video_tracks.len(),
             has_audio = !audio_tracks.is_empty(),
@@ -309,6 +344,90 @@ pub fn create_dash_handlers(
                 awaiting_keyframe = false;
             }
 
+            if matches!(
+                unit.codec,
+                rtflow_media::Codec::H264 | rtflow_media::Codec::H265
+            ) && unit.is_keyframe
+            {
+                let desc_now = live_description(&task_mount);
+                let layout_now = video_layout(&desc_now);
+                let fmtp_now = keyframe_fmtp(unit.codec, &unit.data);
+                let layout_changed = layout_now.is_some() && layout_now != current_layout;
+                let fmtp_changed = seen_video && fmtp_now.as_deref() != video_fmtp.as_deref();
+                if layout_changed || fmtp_changed {
+                    for (index, old) in video_tracks.iter().enumerate() {
+                        let Some(new_track) = desc_now
+                            .tracks
+                            .iter()
+                            .find(|track| {
+                                track.id == old.id && track.kind == rtflow_media::MediaKind::Video
+                            })
+                            .cloned()
+                        else {
+                            continue;
+                        };
+                        *video_handles_task[index]
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_track.clone();
+                        let mut filtered = desc_now.clone();
+                        filtered.tracks = vec![new_track];
+                        let next = video_rings_task[index]
+                            .latest_sequence()
+                            .map(|sequence| sequence + 1)
+                            .unwrap_or(0);
+                        video_rings_task[index].clear();
+                        let mut fresh = Segmenter::new(seg_config.clone(), &filtered);
+                        fresh.set_sequence(next);
+                        fresh.reset_after_discontinuity();
+                        video_receivers[index] = fresh.subscribe();
+                        video_segmenters[index] = fresh;
+                    }
+                    for (index, old) in audio_tracks.iter().enumerate() {
+                        let Some(new_track) = desc_now
+                            .tracks
+                            .iter()
+                            .find(|track| {
+                                track.id == old.id && track.kind == rtflow_media::MediaKind::Audio
+                            })
+                            .cloned()
+                        else {
+                            continue;
+                        };
+                        *audio_handles_task[index]
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_track.clone();
+                        let mut filtered = desc_now.clone();
+                        filtered.tracks = vec![new_track];
+                        let next = audio_rings_task[index]
+                            .latest_sequence()
+                            .map(|sequence| sequence + 1)
+                            .unwrap_or(0);
+                        audio_rings_task[index].clear();
+                        let mut fresh = Segmenter::new(
+                            SegmenterConfig {
+                                segment_duration: audio_segment_duration,
+                                lookback_count: seg_config.lookback_count,
+                            },
+                            &filtered,
+                        );
+                        fresh.set_sequence(next);
+                        fresh.reset_after_discontinuity();
+                        audio_receivers[index] = fresh.subscribe();
+                        audio_segmenters[index] = fresh;
+                    }
+                    state_task.bump_generation();
+                    current_layout = layout_now;
+                    tracing::info!(
+                        layout_changed,
+                        fmtp_changed,
+                        "DASH: parameters changed; rebuilt segmenters"
+                    );
+                }
+                if fmtp_now.is_some() {
+                    video_fmtp = fmtp_now;
+                    seen_video = true;
+                }
+            }
             if startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
                 continue;
             }

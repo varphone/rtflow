@@ -406,6 +406,78 @@ async fn dash_multi_video_representations() {
 }
 
 #[tokio::test]
+async fn dash_hot_reconfigure_rewrites_manifest_urls() {
+    let mounts = Arc::new(MountRegistry::new(10));
+    let mount = mounts
+        .register(
+            Arc::from("/live/reconfig"),
+            rtflow::mount::MountConfig::Publisher {
+                description: h264_description(),
+                allow_replace_after_disconnect: true,
+            },
+        )
+        .unwrap();
+    let config = DashConfig {
+        segment_duration: Duration::from_millis(200),
+        segment_count: 5,
+        ..Default::default()
+    };
+    let (mpd_handler, _seg_handler, _init_handler) = create_dash_handlers(config, &mount);
+    let mut http = HttpServer::bind(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
+    let addr = http.local_addr();
+    http.add_route(Method::Get, "/live/reconfig/manifest.mpd", mpd_handler)
+        .await;
+    http.run().await.unwrap();
+
+    let publisher = mount.publisher().unwrap();
+    for i in 0..25 {
+        let frame = if i % 10 == 0 {
+            h264_keyframe(i)
+        } else {
+            h264_interframe(i)
+        };
+        let _ = publisher.push(frame);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (status, before) = http_get(addr, "/live/reconfig/manifest.mpd").await;
+    assert_eq!(status, 200);
+    assert!(
+        !before.contains("g=1"),
+        "initial manifest must not carry a reconfiguration token: {before}"
+    );
+
+    // Simulate a publisher changing resolution in place.
+    let mut reconfigured = h264_description();
+    reconfigured.tracks[0].width = Some(640);
+    reconfigured.tracks[0].height = Some(360);
+    mount.update_description(reconfigured).unwrap();
+    for i in 100..135 {
+        let frame = if i % 10 == 0 {
+            h264_keyframe(i)
+        } else {
+            h264_interframe(i)
+        };
+        let _ = publisher.push(frame);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let (status, after) = http_get(addr, "/live/reconfig/manifest.mpd").await;
+    assert_eq!(status, 200);
+    assert!(
+        after.contains("g=1"),
+        "reconfigured manifest must use fresh init/segment URLs: {after}"
+    );
+    assert!(
+        after.contains("640"),
+        "MPD should advertise new width: {after}"
+    );
+    http.shutdown();
+}
+
+#[tokio::test]
 async fn dash_init_returns_404_without_segments() {
     let mounts = Arc::new(MountRegistry::new(10));
     let mount = mounts
