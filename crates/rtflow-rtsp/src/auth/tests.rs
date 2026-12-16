@@ -232,3 +232,69 @@ fn managed_ha1_digest_reports_stale_nonce() {
         DigestStatus::StaleNonce
     );
 }
+
+#[test]
+fn digest_nonce_count_advances_with_a_random_cnonce() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT_USER: AtomicU32 = AtomicU32::new(1);
+    let credentials = Credentials {
+        username: format!("u{}", NEXT_USER.fetch_add(1, Ordering::Relaxed)),
+        password: "p".into(),
+    };
+    let manager = test_manager();
+    let nonce_a = manager.issue();
+    let challenge_a =
+        format!("Digest realm=\"r\", nonce=\"{nonce_a}\", algorithm=MD5, qop=\"auth\"");
+    let first = authorization_from_challenge(
+        &challenge_a,
+        Method::Describe,
+        "rtsp://example/x",
+        &credentials,
+    )
+    .unwrap();
+    let second = authorization_from_challenge(
+        &challenge_a,
+        Method::Describe,
+        "rtsp://example/x",
+        &credentials,
+    )
+    .unwrap();
+    assert_ne!(first, second);
+    // Both headers must be accepted, which requires an increasing nonce count
+    // for the same (nonce, user, cnonce).
+    assert!(verify_digest_managed(&first, Method::Describe, &credentials, "r", &manager).unwrap());
+    assert!(verify_digest_managed(&second, Method::Describe, &credentials, "r", &manager).unwrap());
+    let nc = |header: &str| {
+        header
+            .split("nc=")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(nc(&first), "00000001");
+    assert_eq!(nc(&second), "00000002");
+    let cnonce = |header: &str| {
+        header
+            .split("cnonce=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap()
+            .to_owned()
+    };
+    // A new nonce starts a fresh, unpredictable cnonce.
+    let nonce_b = manager.issue();
+    let challenge_b =
+        format!("Digest realm=\"r\", nonce=\"{nonce_b}\", algorithm=MD5, qop=\"auth\"");
+    let other = authorization_from_challenge(
+        &challenge_b,
+        Method::Describe,
+        "rtsp://example/x",
+        &credentials,
+    )
+    .unwrap();
+    assert_ne!(cnonce(&first), cnonce(&other));
+    assert_eq!(nc(&other), "00000001");
+    assert!(verify_digest_managed(&other, Method::Describe, &credentials, "r", &manager).unwrap());
+}

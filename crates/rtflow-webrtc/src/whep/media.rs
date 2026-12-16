@@ -1,6 +1,5 @@
 //! 媒体发送：RTP 打包、启动缓存裁剪、SR/NACK/PLI 处理（会话播放循环）。
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +22,40 @@ use crate::transport::PcState;
 use rtflow_media::Codec;
 use rtflow_mount::MountRegistry;
 use rtflow_rtp::Packetizer;
+
+/// Fixed-size RTP retransmission ring indexed by sequence number.
+///
+/// The window is the last 256 sent sequence numbers; sequence space wrap is
+/// handled by the index mask and the stored sequence check. NACK lookups are
+/// O(1) instead of a linear scan over every buffered packet.
+struct SentPackets {
+    slots: Vec<Option<RtpPacket>>,
+}
+
+impl SentPackets {
+    const WINDOW: usize = 256;
+
+    fn new() -> Self {
+        Self {
+            slots: (0..Self::WINDOW).map(|_| None).collect(),
+        }
+    }
+
+    fn index(sequence: u16) -> usize {
+        usize::from(sequence) & (Self::WINDOW - 1)
+    }
+
+    fn insert(&mut self, packet: RtpPacket) {
+        let index = Self::index(packet.header.sequence_number);
+        self.slots[index] = Some(packet);
+    }
+
+    fn get(&self, sequence: u16) -> Option<&RtpPacket> {
+        self.slots[Self::index(sequence)]
+            .as_ref()
+            .filter(|packet| packet.header.sequence_number == sequence)
+    }
+}
 
 /// Random 32-bit SSRC for a sent track (RFC 3550: chosen uniformly so
 /// collisions are unlikely in a single session).
@@ -142,7 +175,10 @@ pub(super) async fn spawn_play_task(
                 trim_startup(&mut startup, codec, Duration::from_millis(startup_ms));
             }
             let mut startup_iter = startup.into_iter();
-            let mut sent_packets: VecDeque<RtpPacket> = VecDeque::new();
+            // Retransmission window: a fixed ring indexed by sequence number
+            // (a NACK previously scanned a VecDeque linearly). 256 packets
+            // matches the RFC 4585 feedback window used by the WHEP track.
+            let mut sent_packets = SentPackets::new();
             let mut last_sr = Instant::now();
             let mut last_rtp_timestamp = 0u32;
             let mut packet_count = 0u32;
@@ -166,10 +202,7 @@ pub(super) async fn spawn_play_task(
                             {
                                 for pair in &nack.nacks {
                                     for sequence in pair.packet_list() {
-                                        if let Some(rtp) = sent_packets
-                                            .iter()
-                                            .find(|rtp| rtp.header.sequence_number == sequence)
-                                        {
+                                        if let Some(rtp) = sent_packets.get(sequence) {
                                             let _ = track.write_rtp(rtp.clone()).await;
                                         }
                                     }
@@ -256,10 +289,7 @@ pub(super) async fn spawn_play_task(
                                 },
                                 payload: p.payload,
                             };
-                            sent_packets.push_back(rtp.clone());
-                            if sent_packets.len() > 256 {
-                                sent_packets.pop_front();
-                            }
+                            sent_packets.insert(rtp.clone());
                             // 出口码率统计（SRTP 之后真正写出的字节）。
                             rtflow_security::guard::global()
                                 .note_egress(rtp.payload.len() as u64 + 12);
@@ -292,4 +322,40 @@ pub(super) async fn spawn_play_task(
         drop(pc);
     });
     session.write().await.spawn_media_task(task);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet(sequence: u16) -> RtpPacket {
+        RtpPacket {
+            header: RtpHeader {
+                sequence_number: sequence,
+                ..Default::default()
+            },
+            payload: Vec::new().into(),
+        }
+    }
+
+    #[test]
+    fn retransmit_ring_is_fixed_size_and_wrap_safe() {
+        let mut ring = SentPackets::new();
+        for sequence in 0u16..=300 {
+            ring.insert(packet(sequence));
+        }
+        assert!(ring.get(0).is_none());
+        assert!(ring.get(44).is_none(), "sequence 44 was overwritten by 300");
+        assert!(ring.get(45).is_some());
+        assert!(ring.get(300).is_some());
+
+        let mut wrap = SentPackets::new();
+        for sequence in [0xFFFE, 0xFFFF, 0, 1] {
+            wrap.insert(packet(sequence));
+        }
+        assert!(wrap.get(0xFFFE).is_some());
+        assert!(wrap.get(0).is_some());
+        assert!(wrap.get(1).is_some());
+        assert!(wrap.get(0xFFFD).is_none());
+    }
 }

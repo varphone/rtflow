@@ -97,8 +97,12 @@ pub(super) async fn gate_request(
             phase,
             ConnectionPhase::Ready | ConnectionPhase::Paused | ConnectionPhase::Playing
         ),
-        Method::Pause => phase == ConnectionPhase::Playing,
-        Method::Record => phase == ConnectionPhase::Ready && has_announced,
+        // A publishing session may be paused and resumed with RECORD; a
+        // playing session uses PAUSE/PLAY instead.
+        Method::Pause => matches!(phase, ConnectionPhase::Playing | ConnectionPhase::Recording),
+        Method::Record => {
+            matches!(phase, ConnectionPhase::Ready | ConnectionPhase::Paused) && has_announced
+        }
         _ => true,
     };
     if !valid_phase {

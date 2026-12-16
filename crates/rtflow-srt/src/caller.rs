@@ -541,7 +541,7 @@ impl SrtCaller {
                         ctrl.data[6],
                         ctrl.data[7],
                     ]) & 0x7FFF_FFFF;
-                    self.tsbpd.drop_range(first, last);
+                    let _ = self.tsbpd.drop_range(first, last);
                 }
             }
             ControlType::Handshake => {

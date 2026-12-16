@@ -65,7 +65,25 @@ impl CameraSource {
                 config.format.as_str()
             )));
         }
-        Self::start(publisher, config, None)
+        Self::start(publisher, config, None, Instant::now())
+    }
+
+    /// Like [`spawn`](Self::spawn) but timestamps are measured from `origin`.
+    ///
+    /// Pass the same origin to a [`MicrophoneSource`](crate::MicrophoneSource)
+    /// so audio and video PTS share one clock and keep their capture offset.
+    pub fn spawn_with_origin(
+        publisher: LocalPublisher,
+        config: CameraConfig,
+        origin: Instant,
+    ) -> Result<CameraTask> {
+        if !config.format.is_compressed() {
+            return Err(Error::Unsupported(format!(
+                "camera format {} needs an encoder; use spawn_encoded_with_origin()",
+                config.format.as_str()
+            )));
+        }
+        Self::start(publisher, config, None, origin)
     }
 
     /// Start streaming raw frames through `encoder`.
@@ -74,18 +92,30 @@ impl CameraSource {
         config: CameraConfig,
         encoder: Box<dyn VideoEncoder>,
     ) -> Result<CameraTask> {
+        Self::spawn_encoded_with_origin(publisher, config, encoder, Instant::now())
+    }
+
+    /// Like [`spawn_encoded`](Self::spawn_encoded) with a caller-provided
+    /// timestamp origin shared with an audio source.
+    pub fn spawn_encoded_with_origin(
+        publisher: LocalPublisher,
+        config: CameraConfig,
+        encoder: Box<dyn VideoEncoder>,
+        origin: Instant,
+    ) -> Result<CameraTask> {
         if config.format.is_compressed() {
             return Err(Error::InvalidConfig(
                 "spawn_encoded() is for raw formats; use spawn() for MJPEG".into(),
             ));
         }
-        Self::start(publisher, config, Some(encoder))
+        Self::start(publisher, config, Some(encoder), origin)
     }
 
     fn start(
         publisher: LocalPublisher,
         config: CameraConfig,
         encoder: Option<Box<dyn VideoEncoder>>,
+        origin: Instant,
     ) -> Result<CameraTask> {
         config.validate()?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -104,6 +134,7 @@ impl CameraSource {
                     thread_cancel,
                     thread_stats,
                     ready_tx,
+                    origin,
                 );
             })
             .map_err(|error| Error::Media(format!("cannot start camera thread: {error}")))?;
@@ -250,6 +281,7 @@ fn run_capture(
     cancel: Arc<AtomicBool>,
     stats: Arc<CameraStats>,
     ready: mpsc::Sender<Result<CameraInfo>>,
+    origin: Instant,
 ) {
     let device = match open_device(&config.device) {
         Ok(device) => device,
@@ -292,7 +324,7 @@ fn run_capture(
         "camera capture started"
     );
 
-    let start = Instant::now();
+    let start = origin;
     let mut consecutive_errors = 0u32;
     while !cancel.load(Ordering::Relaxed) {
         let (buffer, meta) = match stream.next() {

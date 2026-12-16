@@ -66,6 +66,18 @@ pub struct MicrophoneSource;
 impl MicrophoneSource {
     /// Open the device and start pushing G.711 packets into the publisher.
     pub fn spawn(publisher: LocalPublisher, config: MicrophoneConfig) -> Result<MicrophoneTask> {
+        Self::spawn_with_origin(publisher, config, std::time::Instant::now())
+    }
+
+    /// Like [`spawn`](Self::spawn) but packet PTS are measured from `origin`.
+    ///
+    /// Pass the same origin to a [`CameraSource`](crate::CameraSource) so
+    /// audio and video share one clock.
+    pub fn spawn_with_origin(
+        publisher: LocalPublisher,
+        config: MicrophoneConfig,
+        origin: std::time::Instant,
+    ) -> Result<MicrophoneTask> {
         config.validate()?;
         let cancel = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(MicrophoneStats::default());
@@ -82,6 +94,7 @@ impl MicrophoneSource {
                     thread_cancel,
                     thread_stats,
                     ready_tx,
+                    origin,
                 );
             })
             .map_err(|error| Error::Media(format!("cannot start microphone thread: {error}")))?;
@@ -139,6 +152,7 @@ fn run_capture(
     cancel: Arc<AtomicBool>,
     stats: Arc<MicrophoneStats>,
     ready: mpsc::Sender<Result<()>>,
+    origin: std::time::Instant,
 ) {
     let pcm = match open_capture(&config) {
         Ok(pcm) => pcm,
@@ -171,7 +185,7 @@ fn run_capture(
     let mut mono: Vec<i16> = Vec::with_capacity(frames_per_packet);
     let mut encoded: Vec<u8> = Vec::with_capacity(frames_per_packet);
     let mut rtp_timestamp: u32 = 0;
-    let start = std::time::Instant::now();
+    let start = origin;
 
     while !cancel.load(Ordering::Relaxed) {
         let read = match input.readi(&mut samples) {

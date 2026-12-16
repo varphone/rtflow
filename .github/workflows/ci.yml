@@ -6,6 +6,12 @@ on:
   schedule:
     - cron: "17 2 * * 0"
   workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: "Duration of the ignored system soak test (seconds)"
+        required: false
+        default: 1800
+        type: number
 
 permissions:
   contents: read
@@ -176,9 +182,10 @@ jobs:
 
   semver:
     runs-on: ubuntu-latest
-    # cargo-semver-checks compares against a crates.io baseline; 0.4.0 is the
-    # first release. After publishing, set the repository variable
-    # CI_SEMVER_BASELINE=true and drop continue-on-error to make it blocking.
+    # cargo-semver-checks compares against the latest crates.io release.
+    # 0.x minor releases may contain intentional breaking changes, so keep
+    # this advisory until the 0.8 -> 0.9 report has been reviewed and the
+    # repository variable CI_SEMVER_BASELINE is set.
     if: vars.CI_SEMVER_BASELINE == 'true'
     continue-on-error: true
     steps:
@@ -202,18 +209,26 @@ jobs:
         run: cargo fuzz run rtp_rtcp -- -max_total_time=60
       - name: Fuzz SRTP/SRTCP
         run: cargo fuzz run srtp -- -max_total_time=60
+      - name: Fuzz RTSP messages
+        run: cargo fuzz run rtsp_message -- -max_total_time=60
+      - name: Fuzz SDP
+        run: cargo fuzz run sdp -- -max_total_time=60
+      - name: Fuzz SRT packets
+        run: cargo fuzz run srt_packet -- -max_total_time=60
+      - name: Fuzz transport framing
+        run: cargo fuzz run transport -- -max_total_time=60
 
   soak:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Session churn and fanout soak
         env:
-          RTSP_SOAK_SECONDS: 300
+          RTSP_SOAK_SECONDS: ${{ inputs.soak_seconds || 1800 }}
         run: cargo test -p rtflow --test system -- --ignored --nocapture soak
 
   package:

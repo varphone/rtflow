@@ -107,6 +107,11 @@ pub(crate) struct PendingCookie {
 /// How long an issued SYN cookie stays valid before it must be redeemed.
 const COOKIE_TTL: Duration = Duration::from_secs(30);
 
+/// Upper bound on pending induction entries. A listener answers induction
+/// requests from unknown source addresses, so the table must never grow
+/// without limit (expired entries are swept by the maintenance loop).
+const MAX_PENDING_COOKIES: usize = 1024;
+
 mod config;
 mod connection;
 mod server;

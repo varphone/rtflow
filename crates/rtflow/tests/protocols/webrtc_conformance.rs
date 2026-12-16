@@ -357,3 +357,41 @@ async fn whep_post_without_sdp_content_type_is_415() {
     .await;
     assert_eq!(status, 415);
 }
+
+/// WHIP reuses the RFC 8840 trickle flow: a candidate-only PATCH is a 204 and
+/// the Content-Type (not body sniffing) decides offer renegotiation.
+#[tokio::test]
+async fn whip_trickle_patch_uses_content_type() {
+    let addr = setup_server(&[], None).await;
+    let offer = sdp_offer().replace("a=recvonly", "a=sendonly");
+    let (status, headers, body) = http_call(
+        addr,
+        "POST",
+        "/whip/live/stream",
+        &[("Content-Type", "application/sdp")],
+        Some(&offer),
+    )
+    .await;
+    assert_eq!(status, 201, "WHIP POST failed: {body}");
+    let id = session_id(&headers);
+    let fragment =
+        "a=ice-ufrag:testufrag\r\na=candidate:1 1 UDP 2130706431 127.0.0.1 50000 typ host\r\n";
+    let (status, _, _) = http_call(
+        addr,
+        "PATCH",
+        &format!("/whip/live/stream/{id}"),
+        &[("Content-Type", "text/plain")],
+        Some(fragment),
+    )
+    .await;
+    assert_eq!(status, 415, "unknown PATCH Content-Type must be 415");
+    let (status, _, _) = http_call(
+        addr,
+        "PATCH",
+        &format!("/whip/live/stream/{id}"),
+        &[("Content-Type", "application/trickle-ice-sdpfrag")],
+        Some(fragment),
+    )
+    .await;
+    assert_eq!(status, 204, "trickle-ice-sdpfrag PATCH must be 204");
+}

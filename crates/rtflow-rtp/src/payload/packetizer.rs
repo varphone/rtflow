@@ -68,11 +68,14 @@ impl Packetizer {
             Codec::H264 => self.h264(frame),
             Codec::H265 => self.h265(frame),
             Codec::Aac => self.aac(frame),
-            Codec::Pcma | Codec::Pcmu | Codec::Opus => Ok(vec![self.packet(
-                frame.data.clone(),
-                frame.rtp_timestamp,
-                true,
-            )]),
+            Codec::Pcma | Codec::Pcmu | Codec::Opus => {
+                self.ensure_single_packet_fits(frame)?;
+                Ok(vec![self.packet(
+                    frame.data.clone(),
+                    frame.rtp_timestamp,
+                    true,
+                )])
+            }
             Codec::Mp3 => self.mpa(frame),
             Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {
                 let frame_bytes = match self.codec {
@@ -85,6 +88,7 @@ impl Packetizer {
                 if frame.data.is_empty() || !frame.data.len().is_multiple_of(frame_bytes) {
                     return Err(Error::Media("invalid G.726 access unit length".into()));
                 }
+                self.ensure_single_packet_fits(frame)?;
                 Ok(vec![self.packet(
                     frame.data.clone(),
                     frame.rtp_timestamp,
@@ -104,6 +108,17 @@ impl Packetizer {
             )),
         }
     }
+    /// Codecs that cannot fragment (PCMA/PCMU/Opus/G.726) must fit one RTP
+    /// packet. Without this check an oversized access unit produced a datagram
+    /// larger than the negotiated MTU (and could be dropped/truncated on the
+    /// path without an error at the sender).
+    fn ensure_single_packet_fits(&self, frame: &AccessUnit) -> Result<()> {
+        if frame.data.len() + 12 > self.mtu {
+            return Err(Error::Media("audio access unit exceeds the RTP MTU".into()));
+        }
+        Ok(())
+    }
+
     /// VP9 payload descriptor (draft-ietf-payload-vp9, the format used by
     /// WebRTC and ffmpeg): octet 0 = `I P L F B E V Z`, with I=1 followed
     /// by a 16-bit picture ID. B marks the first fragment of a frame, E
@@ -187,6 +202,17 @@ impl Packetizer {
                 }
             }
         };
+        // RTP aggregation/FU types (24..=31) and the unspecified type 0 are
+        // not valid in an Annex-B access unit. Forwarding them as opaque NALs
+        // would put an RTP-level header into a single NAL packet.
+        for nal in &nals {
+            let nal_type = nal.first().copied().unwrap_or(0) & 0x1f;
+            if nal_type == 0 || nal_type >= 24 {
+                return Err(Error::Media(format!(
+                    "unsupported H264 NAL type {nal_type}"
+                )));
+            }
+        }
         let total = nals.len();
         let fragments: usize = nals
             .iter()
@@ -253,6 +279,14 @@ impl Packetizer {
                 }
             }
         };
+        for nal in &nals {
+            let nal_type = (nal.first().copied().unwrap_or(0) >> 1) & 0x3f;
+            if nal_type >= 48 {
+                return Err(Error::Media(format!(
+                    "unsupported H265 NAL type {nal_type}"
+                )));
+            }
+        }
         let total = nals.len();
         let fragments: usize = nals
             .iter()

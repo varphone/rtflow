@@ -2,7 +2,7 @@
 
 ## 分层
 
-workspace 拆分为 32 个 crate（30 个发布，`rtflow-server` 与 `rtflow-testkit` 不发布），依赖只允许从上往下（`scripts/check-layering.py`
+workspace 拆分为 33 个 crate（31 个发布，`rtflow-server` 与 `rtflow-testkit` 不发布），依赖只允许从上往下（`scripts/check-layering.py`
 按各 `Cargo.toml` 的依赖图校验，当前 0 违规、0 环）：
 
 ```text

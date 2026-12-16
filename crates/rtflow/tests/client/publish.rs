@@ -106,6 +106,83 @@ async fn publishes_h264_over_interleaved_transport() {
     server.shutdown().await.unwrap();
 }
 
+/// A publishing session can PAUSE and resume with RECORD; RTP pushes are
+/// rejected while paused and resume on the same session.
+#[tokio::test]
+async fn publisher_pause_and_record_resume() {
+    let media = description("publish-pause", &[Codec::H264]);
+    let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
+    let mount = server
+        .register_mount(
+            Arc::from("/pause"),
+            MountConfig::Publisher {
+                description: media.clone(),
+                allow_replace_after_disconnect: true,
+            },
+        )
+        .await
+        .unwrap();
+    let url = format!("rtsp://{}/pause", server.local_addr());
+    let mut publisher = RtspClient::publish(
+        &url,
+        media,
+        ClientOptions::builder()
+            .transport(UpstreamTransport::Udp)
+            .build()
+            .unwrap(),
+    )
+    .await
+    .expect("publish connect");
+    wait_until(Duration::from_secs(2), || {
+        mount.snapshot().publisher_connected
+    })
+    .await;
+    publisher
+        .push(rtflow_testkit::unit(0, Codec::H264, 0))
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(2), || {
+        mount.snapshot().stats.accepted_frames >= 1
+    })
+    .await;
+
+    publisher
+        .pause()
+        .await
+        .expect("PAUSE accepted for publisher");
+    assert!(publisher.is_paused());
+    assert!(
+        publisher
+            .push(rtflow_testkit::unit(0, Codec::H264, 1))
+            .await
+            .is_err(),
+        "push must be rejected while paused"
+    );
+    wait_until(Duration::from_secs(2), || {
+        !mount.snapshot().publisher_connected
+    })
+    .await;
+
+    publisher.resume().await.expect("RECORD resumes publisher");
+    assert!(!publisher.is_paused());
+    wait_until(Duration::from_secs(2), || {
+        mount.snapshot().publisher_connected
+    })
+    .await;
+    publisher
+        .push(rtflow_testkit::unit(0, Codec::H264, 2))
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(2), || {
+        mount.snapshot().stats.accepted_frames >= 2
+    })
+    .await;
+    publisher.teardown().await.unwrap();
+    server.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn publishes_multiple_tracks_in_one_session() {
     let media = description("publish-av", &[Codec::H264, Codec::Aac]);

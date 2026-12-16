@@ -412,8 +412,25 @@ pub async fn handle_whip_patch(
         };
         (pc, s.pc_state.clone())
     };
+    // RFC 8840 trickle sdpfrag bodies also contain `m=` sections, so the
+    // Content-Type (not body sniffing) decides between a renegotiation offer
+    // and a candidate-only update.
+    let ctype = req
+        .header("content-type")
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_sdpfrag = ctype.starts_with("application/trickle-ice-sdpfrag");
+    let is_full_sdp = ctype.starts_with("application/sdp");
+    if !is_sdpfrag && !is_full_sdp {
+        return respond_plain(
+            writer,
+            415,
+            "Content-Type must be application/sdp or application/trickle-ice-sdpfrag",
+        )
+        .await;
+    }
     let text = String::from_utf8_lossy(body);
-    if text.contains("\r\nm=") || text.contains("\nm=") {
+    if is_full_sdp {
         let remote = RTCSessionDescription::offer(text.to_string())
             .map_err(|e| Error::Http(format!("WHIP: PATCH invalid offer: {e}")))?;
         if let Err(e) = pc.set_remote_description(remote).await {

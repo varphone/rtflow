@@ -338,3 +338,37 @@ fn av1_depacketizer_rejects_unbounded_assembly() {
     }
     assert!(rejected, "oversize AV1 assembly must be rejected");
 }
+
+#[test]
+fn unknown_nal_types_are_rejected() {
+    let mut h264 = Packetizer::new(Codec::H264, 96, 1, 1200).unwrap();
+    assert!(
+        h264.packetize(&frame(Codec::H264, &[0, 0, 0, 1, 24, 1, 2]))
+            .is_err(),
+        "RTP aggregation/FU NAL types are not valid Annex-B NALs"
+    );
+    let mut h265 = Packetizer::new(Codec::H265, 98, 1, 1200).unwrap();
+    assert!(
+        h265.packetize(&frame(Codec::H265, &[0, 0, 0, 1, 48 << 1, 1]))
+            .is_err(),
+        "reserved H.265 NAL types must be rejected"
+    );
+}
+
+#[test]
+fn oversized_audio_access_units_are_rejected() {
+    for codec in [Codec::Opus, Codec::Pcma, Codec::Pcmu] {
+        let mut packetizer = Packetizer::new(codec, 97, 1, 1200).unwrap();
+        assert!(
+            packetizer.packetize(&frame(codec, &[0u8; 2000])).is_err(),
+            "{codec:?} must reject an access unit that exceeds the MTU"
+        );
+    }
+    let mut g726 = Packetizer::new(Codec::G726_32, 97, 1, 1200).unwrap();
+    assert!(g726.packetize(&frame(Codec::G726_32, &[0u8; 80])).is_ok());
+    assert!(
+        g726.packetize(&frame(Codec::G726_32, &[0u8; 3200]))
+            .is_err(),
+        "G.726 must not emit a datagram larger than the MTU"
+    );
+}

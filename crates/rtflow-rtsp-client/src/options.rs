@@ -12,7 +12,8 @@ pub struct ClientOptions {
     pub jitter: JitterBufferConfig,
     pub output_queue_capacity: usize,
     /// Byte cap for frames buffered in the output queue. When exceeded the
-    /// new frame is dropped (the consumer is not stalled). Defaults to 8 MiB.
+    /// oldest queued frames are evicted (the consumer is not stalled).
+    /// Defaults to 8 MiB.
     pub max_output_bytes: usize,
     pub keep_alive_interval: Option<Duration>,
     /// Interval between client RTCP receiver reports (default 5s).

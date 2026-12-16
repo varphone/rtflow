@@ -61,7 +61,11 @@ impl RtspClient {
         url: impl IntoRtspUrl,
         options: ClientOptions,
     ) -> Result<MediaDescription> {
-        let url = url.into_rtsp_url()?;
+        let mut url = url.into_rtsp_url()?;
+        let mut options = options;
+        // URL userinfo is a credential source for every entry point, and must
+        // be stripped so the request URI does not leak the password.
+        credentials_from_url(&mut url, &mut options);
         tracing::debug!(host = url.host_str().unwrap_or(""), path = %url.path(), "RTSP client DESCRIBE");
         validate_options(&options)?;
         let (_, _, _, description, _, _, _) = open_and_describe(&url, &options).await?;
@@ -153,6 +157,55 @@ impl RtspClient {
         // No DESCRIBE here: the caller supplied the description, so there is
         // no SDP a=ssrc hint to pre-anchor on.
         let expected_ssrc = std::collections::HashMap::new();
+        if options.transport == UpstreamTransport::Auto {
+            let id = next_client_session_id();
+            let mut udp_options = options.clone();
+            udp_options.transport = UpstreamTransport::Udp;
+            let result = setup::connect(
+                stream,
+                uri.clone(),
+                uri.clone(),
+                description.clone(),
+                capabilities.clone(),
+                udp_options,
+                id,
+                &expected_ssrc,
+            )
+            .await;
+            return match result {
+                Ok(session) => Ok(session),
+                Err(failure) if should_fallback_to_tcp(&failure.error) => {
+                    tracing::debug!(
+                        session_id = %id,
+                        error = %failure.error,
+                        "UDP RTSP SETUP failed; retrying with TCP interleaving"
+                    );
+                    emit_client_event(
+                        &options.event_sink,
+                        ClientEvent::Fallback {
+                            id,
+                            from: "udp",
+                            to: "tcp-interleaved",
+                        },
+                    );
+                    let mut tcp_options = options;
+                    tcp_options.transport = UpstreamTransport::TcpInterleaved;
+                    setup::connect(
+                        failure.stream,
+                        failure.setup_base,
+                        uri,
+                        failure.description,
+                        capabilities,
+                        tcp_options,
+                        id,
+                        &expected_ssrc,
+                    )
+                    .await
+                    .map_err(|failure| failure.error)
+                }
+                Err(failure) => Err(failure.error),
+            };
+        }
         setup::connect(
             stream,
             uri.clone(),
@@ -327,7 +380,9 @@ impl RtspClient {
         description: MediaDescription,
         options: ClientOptions,
     ) -> Result<RecordSession> {
-        let url = url.into_rtsp_url()?;
+        let mut url = url.into_rtsp_url()?;
+        let mut options = options;
+        credentials_from_url(&mut url, &mut options);
         validate_options(&options)?;
         super::publish::connect(&url, description, &options).await
     }

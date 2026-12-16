@@ -16,7 +16,7 @@ use rtflow::srt::handshake::{
 };
 use rtflow::srt::packet::{
     ControlPacket, ControlType, DataPacket, SrtPacket, encode_control_packet, encode_data_packet,
-    parse_packet,
+    keepalive_packet, parse_packet,
 };
 use rtflow::srt::{SrtConfig, SrtServer};
 use std::sync::Arc;
@@ -435,6 +435,47 @@ async fn srt_handshake_completes() {
     cancel.cancel();
 }
 
+/// A control packet whose destination socket id does not belong to the
+/// established connection is ignored (no spoofed keepalive/ACK/SHUTDOWN).
+#[tokio::test]
+async fn srt_control_with_wrong_socket_id_is_ignored() {
+    let mounts = Arc::new(MountRegistry::new(10));
+    let config = SrtConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        latency_ms: 0,
+        ack_interval_ms: 60_000,
+        nak_interval_ms: 60_000,
+        keepalive_interval: Duration::from_secs(60),
+        ..Default::default()
+    };
+    let server = SrtServer::with_config(config, mounts).await.unwrap();
+    let server_addr = server.local_addr().unwrap();
+    let cancel = server.cancellation_token();
+    tokio::spawn(server.run());
+    let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (server_sid, _initial_seq) = perform_handshake(&sock, server_addr, 0x7777, None).await;
+
+    // Wrong destination socket id: the listener must not answer.
+    let wrong = encode_control_packet(&keepalive_packet(server_sid.wrapping_add(1), 0));
+    sock.send_to(&wrong, server_addr).await.unwrap();
+    let mut buf = [0u8; 2048];
+    let ignored = tokio::time::timeout(Duration::from_millis(150), sock.recv_from(&mut buf)).await;
+    assert!(ignored.is_err(), "mismatched control packet was answered");
+
+    // The matching socket id gets the keepalive response.
+    let right = encode_control_packet(&keepalive_packet(server_sid, 0));
+    sock.send_to(&right, server_addr).await.unwrap();
+    let (n, _) = tokio::time::timeout(Duration::from_secs(1), sock.recv_from(&mut buf))
+        .await
+        .expect("keepalive response timeout")
+        .unwrap();
+    match parse_packet(&buf[..n]).expect("parse keepalive response") {
+        SrtPacket::Control(ctrl) => assert_eq!(ctrl.control_type, ControlType::Keepalive),
+        _ => panic!("expected keepalive control response"),
+    }
+    cancel.cancel();
+}
+
 #[tokio::test]
 async fn srt_ts_ingest_creates_mount() {
     let mounts = Arc::new(MountRegistry::new(10));
@@ -522,6 +563,77 @@ async fn srt_stream_id_routing() {
         "Expected mount at /live/cam1 from stream ID routing"
     );
 
+    cancel.cancel();
+}
+
+/// Reconnecting from the same UDP address while the old session is still
+/// alive must replace it: the new handshake is accepted even at the connection
+/// limit, and the old mount is unregistered instead of leaking a registry
+/// slot and metric.
+#[tokio::test]
+async fn srt_same_address_reconnect_replaces_old_session() {
+    let mounts = Arc::new(MountRegistry::new(4));
+    let config = SrtConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        latency_ms: 0,
+        max_connections: 1,
+        // Keep periodic ACKs/NAKs out of the scripted handshake exchange.
+        ack_interval_ms: 60_000,
+        nak_interval_ms: 60_000,
+        ..Default::default()
+    };
+    let server = SrtServer::with_config(config, mounts.clone())
+        .await
+        .unwrap();
+    let server_addr = server.local_addr().unwrap();
+    let cancel = server.cancellation_token();
+    tokio::spawn(server.run());
+
+    let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (first_sid, first_seq) =
+        perform_handshake(&sock, server_addr, 0x1111, Some("#!::r=live/reconnect")).await;
+    let pat = build_pat_packet();
+    let pmt = build_pmt_packet();
+    let pes1 = build_pes_ts_packet_start(90000);
+    let pes2 = build_pes_ts_packet_second(93600);
+    send_ts_data(
+        &sock,
+        server_addr,
+        first_sid,
+        first_seq,
+        &[&pat, &pmt, &pes1, &pes2],
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let old_mount = mounts
+        .get_handle("/live/reconnect")
+        .expect("first session registered its mount");
+
+    // Same UDP socket (same source address) reconnects before the old session
+    // timed out. max_connections=1 makes this fail unless the old entry is
+    // replaceable.
+    let (second_sid, second_seq) =
+        perform_handshake(&sock, server_addr, 0x1111, Some("#!::r=live/reconnect")).await;
+    send_ts_data(
+        &sock,
+        server_addr,
+        second_sid,
+        second_seq,
+        &[&pat, &pmt, &pes1, &pes2],
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    assert!(
+        old_mount.mount().cancel_token().is_cancelled(),
+        "the replaced session's mount must be unregistered and cancelled"
+    );
+    assert_eq!(
+        mounts.snapshots().len(),
+        1,
+        "only the replacement mount may remain registered"
+    );
+    assert!(mounts.get_handle("/live/reconnect").is_some());
     cancel.cancel();
 }
 

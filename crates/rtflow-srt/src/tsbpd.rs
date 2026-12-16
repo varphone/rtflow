@@ -17,6 +17,12 @@ pub const DEFAULT_TSBPD_DELAY_MS: u32 = 120;
 /// the delivery cursor past every in-flight packet.
 pub const MAX_GAP_SKIP: u32 = 1 << 20;
 
+/// Largest sequence span accepted from a DROPREQ. A legitimate sender only
+/// drops messages around the receiver's reorder window; keeping this bounded
+/// stops a forged request from jumping the delivery cursor across the
+/// sequence space (the buffer itself is never scanned per sequence number).
+pub const MAX_DROP_SPAN: u32 = 1 << 16;
+
 /// Default reorder-buffer memory bound: 120ms at ~17k packets/s (≈2.6Mbps
 /// of 188B TS) ≈ 2048 packets; raised for higher-bitrate SRT feeds.
 pub const DEFAULT_MAX_BUFFERED: usize = 4096;
@@ -304,18 +310,25 @@ impl TsbpdBuffer {
         self.max_buffered
     }
 
-    /// Drop buffered packets in `[first, last]` (DROPREQ). If the range covers
-    /// the delivery cursor, advance past it so the stream resumes.
-    pub fn drop_range(&mut self, first: u32, last: u32) {
-        let mut seq = first;
-        loop {
-            self.buffer.remove(&seq);
-            if seq == last {
-                break;
-            }
-            seq = seq.wrapping_add(1);
+    /// Drop buffered packets in `[first, last]` (DROPREQ).
+    ///
+    /// Only entries that are actually buffered are visited (the map is bounded
+    /// by `max_buffered`), never every sequence number in the range. A range
+    /// larger than [`MAX_DROP_SPAN`] is ignored: a forged DROPREQ could
+    /// otherwise occupy the single listener loop for minutes, or move the
+    /// delivery cursor across the whole sequence space. Returns whether the
+    /// request was applied.
+    pub fn drop_range(&mut self, first: u32, last: u32) -> bool {
+        let span = seq_distance(first, last.wrapping_add(1));
+        if span == 0 || span > MAX_DROP_SPAN {
+            return false;
         }
-        if seq_before(self.next_deliver_seq, first) || self.next_deliver_seq == first {
+        self.buffer
+            .retain(|sequence, _| seq_distance(first, *sequence) >= span);
+        // Only advance when the cursor itself falls inside the dropped range;
+        // packets missing before `first` stay governed by TLPKTDROP and the
+        // normal loss recovery path.
+        if seq_distance(first, self.next_deliver_seq) < span {
             let skipped = seq_distance(self.next_deliver_seq, last.wrapping_add(1));
             self.next_deliver_seq = last.wrapping_add(1);
             self.skipped_count = self.skipped_count.saturating_add(u64::from(skipped));
@@ -324,6 +337,7 @@ impl TsbpdBuffer {
         if seq_after(self.next_deliver_seq, self.highest_received) {
             self.highest_received = self.next_deliver_seq;
         }
+        true
     }
 
     /// First unacknowledged sequence number (the SRT ACK field).
@@ -504,5 +518,61 @@ mod tests {
         buffer.push(1, bytes::Bytes::from_static(b"a"), 5_000_000, false);
         buffer.push(3, bytes::Bytes::from_static(b"c"), 5_040_000, false);
         assert_eq!(buffer.detect_losses(), vec![(2, 2)]);
+    }
+
+    #[test]
+    fn drop_range_removes_buffered_packets_and_advances_cursor() {
+        let mut buffer = TsbpdBuffer::new(100, 64);
+        buffer.init(10);
+        for sequence in [10u32, 11, 12, 14] {
+            buffer.push(
+                sequence,
+                bytes::Bytes::from_static(b"x"),
+                sequence.wrapping_mul(1_000),
+                false,
+            );
+        }
+        // Cursor 10 is before the range: buffered entries go, cursor stays.
+        assert!(buffer.drop_range(11, 13));
+        assert_eq!(buffer.buffered_count(), 2);
+        assert_eq!(buffer.ack_number(), 10);
+        // Cursor inside the range (and wrap-safe): it advances past the drop.
+        assert!(buffer.drop_range(10, 10));
+        assert_eq!(buffer.buffered_count(), 1);
+        assert_eq!(buffer.ack_number(), 11);
+        assert_eq!(buffer.stats().skipped, 1);
+    }
+
+    #[test]
+    fn drop_range_rejects_oversized_span() {
+        let mut buffer = TsbpdBuffer::new(100, 64);
+        buffer.init(0);
+        buffer.push(0, bytes::Bytes::from_static(b"x"), 0, false);
+        // A forged DROPREQ must neither scan the sequence space nor move the
+        // cursor: this returns immediately.
+        assert!(!buffer.drop_range(0, 0x7FFF_FFFF));
+        assert_eq!(buffer.ack_number(), 0);
+        assert_eq!(buffer.buffered_count(), 1);
+        // A full-space wrapped range is also rejected (span 0).
+        assert!(!buffer.drop_range(5, 4));
+    }
+
+    #[test]
+    fn drop_range_wraps_across_u32_boundary() {
+        let mut buffer = TsbpdBuffer::new(100, 64);
+        buffer.init(0xFFFF_FFFE);
+        for sequence in [0xFFFF_FFFEu32, 0xFFFF_FFFF] {
+            buffer.push(
+                sequence,
+                bytes::Bytes::from_static(b"x"),
+                sequence.wrapping_mul(1_000),
+                false,
+            );
+        }
+        assert!(buffer.drop_range(0xFFFF_FFFF, 0));
+        assert_eq!(buffer.buffered_count(), 1);
+        assert_eq!(buffer.ack_number(), 0xFFFF_FFFE);
+        assert!(buffer.drop_range(0xFFFF_FFFE, 0xFFFF_FFFE));
+        assert_eq!(buffer.ack_number(), 0xFFFF_FFFF);
     }
 }

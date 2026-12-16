@@ -147,20 +147,14 @@ impl SrtServer {
 
         for peer in expired {
             warn!(peer = %peer, "SRT: connection timed out or mount removed");
-            if let Some(conn) = connections.get(&peer) {
+            if let Some(conn) = connections.get_mut(&peer) {
                 if cancelled_mounts.contains(&peer) {
                     let timestamp = conn.start_time.elapsed().as_micros() as u32;
                     self.send_control(&shutdown_packet(conn.peer_socket_id, timestamp), peer)
                         .await;
                 }
                 self.log_connection_stats(conn, peer, "timeout");
-                if conn.mount_registered
-                    && let Some(path) = &conn.mount_path
-                {
-                    self.release_stream_metric();
-                    self.mounts.unregister(path);
-                    info!("SRT: unregistered mount {path} with expired connection");
-                }
+                self.retire_connection_mount(conn, "timeout");
             }
             connections.remove(&peer);
         }

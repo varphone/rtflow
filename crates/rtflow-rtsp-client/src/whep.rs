@@ -44,6 +44,9 @@ pub struct WhepClientOptions {
     pub connect_timeout: Duration,
     /// How many access units may be buffered before frames are dropped.
     pub max_queued_units: usize,
+    /// Value for the HTTP `Authorization` header on the WHEP POST (and the
+    /// DELETE of the session URL), e.g. `Bearer <token>` or `Basic <base64>`.
+    pub authorization: Option<String>,
 }
 
 impl Default for WhepClientOptions {
@@ -56,6 +59,7 @@ impl Default for WhepClientOptions {
             ice_transport_policy: "all".to_string(),
             connect_timeout: Duration::from_secs(10),
             max_queued_units: 64,
+            authorization: None,
         }
     }
 }
@@ -66,6 +70,7 @@ pub struct WhepClientSession {
     pc: Arc<dyn PeerConnection>,
     http: reqwest::Client,
     session_url: Option<String>,
+    authorization: Option<String>,
     closed: bool,
 }
 
@@ -99,7 +104,11 @@ impl WhepClientSession {
         }
         self.closed = true;
         if let Some(url) = self.session_url.take() {
-            let _ = self.http.delete(url).send().await;
+            let mut request = self.http.delete(url);
+            if let Some(authorization) = &self.authorization {
+                request = request.header("Authorization", authorization);
+            }
+            let _ = request.send().await;
         }
         let _ = self.pc.close().await;
     }
@@ -204,10 +213,14 @@ impl WhepClient {
             }
         }
 
-        let response = http
+        let mut request = http
             .post(&url)
             .header("Content-Type", "application/sdp")
-            .header("Accept", "application/sdp")
+            .header("Accept", "application/sdp");
+        if let Some(authorization) = &options.authorization {
+            request = request.header("Authorization", authorization);
+        }
+        let response = request
             .body(offer_sdp)
             .send()
             .await
@@ -259,6 +272,7 @@ impl WhepClient {
             pc,
             http,
             session_url: location,
+            authorization: options.authorization,
             closed: false,
         })
     }

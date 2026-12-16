@@ -105,6 +105,7 @@ pub struct RecordSession {
     cancel: CancellationToken,
     keepalive: Option<tokio::task::JoinHandle<()>>,
     reader: Option<tokio::task::JoinHandle<()>>,
+    paused: bool,
 }
 
 impl RecordSession {
@@ -115,6 +116,11 @@ impl RecordSession {
     /// Publish one access unit. Track id selects the negotiated track; the
     /// caller owns inter-track ordering.
     pub async fn push(&mut self, unit: AccessUnit) -> Result<()> {
+        if self.paused {
+            return Err(Error::Rtsp(
+                "RTSP publisher session is paused; call resume() first".into(),
+            ));
+        }
         let control = &self.control;
         let Some(track) = self.tracks.get_mut(&unit.track_id) else {
             return Err(Error::Rtsp(format!(
@@ -151,6 +157,31 @@ impl RecordSession {
             track.last_sender_report = Some(Instant::now());
         }
         Ok(())
+    }
+
+    /// Send PAUSE and suspend publishing. Further `push` calls return an error
+    /// until [`resume`](Self::resume) sends RECORD again.
+    pub async fn pause(&mut self) -> Result<()> {
+        if self.paused {
+            return Ok(());
+        }
+        self.control.request("PAUSE", None, None).await?;
+        self.paused = true;
+        Ok(())
+    }
+
+    /// Resume a paused publishing session with RECORD.
+    pub async fn resume(&mut self) -> Result<()> {
+        if !self.paused {
+            return Ok(());
+        }
+        self.control.request("RECORD", None, None).await?;
+        self.paused = false;
+        Ok(())
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
     }
 
     /// Send TEARDOWN and release sockets/tasks.
@@ -571,6 +602,7 @@ fn finish(
         cancel,
         keepalive: Some(keepalive),
         reader,
+        paused: false,
     })
 }
 

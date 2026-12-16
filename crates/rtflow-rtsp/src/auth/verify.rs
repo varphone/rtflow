@@ -1,4 +1,63 @@
 use super::*;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// Client-side Digest nonce state.
+///
+/// Servers may require the nonce count of a (nonce, user) pair to advance for
+/// every request and a cnonce that is unpredictable to the server. The
+/// previous implementation always sent nc=1 with a cnonce derived from the
+/// username/nonce/uri. Keep one bounded process-wide table keyed by
+/// (realm, nonce, username): the first request picks a random cnonce, later
+/// requests reuse it and increment nc.
+struct ClientNonce {
+    cnonce: String,
+    count: u32,
+}
+
+const MAX_CLIENT_NONCES: usize = 64;
+
+type ClientNonceKey = (String, String, String);
+type ClientNonceCache = HashMap<ClientNonceKey, ClientNonce>;
+
+fn random_cnonce() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_ok() {
+        use std::fmt::Write as _;
+        let mut out = String::with_capacity(32);
+        for byte in bytes {
+            let _ = write!(out, "{byte:02x}");
+        }
+        out
+    } else {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        format!("{nanos:032x}")
+    }
+}
+
+fn next_client_nonce(realm: &str, nonce: &str, username: &str) -> (String, u32) {
+    static CACHE: OnceLock<Mutex<ClientNonceCache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = (realm.to_owned(), nonce.to_owned(), username.to_owned());
+    if !guard.contains_key(&key)
+        && guard.len() >= MAX_CLIENT_NONCES
+        && let Some(oldest) = guard.keys().next().cloned()
+    {
+        guard.remove(&oldest);
+    }
+    let entry = guard.entry(key).or_insert_with(|| ClientNonce {
+        cnonce: random_cnonce(),
+        count: 0,
+    });
+    entry.count = entry.count.wrapping_add(1).max(1);
+    (entry.cnonce.clone(), entry.count)
+}
 
 pub fn authorization_from_challenge(
     challenge: &str,
@@ -42,8 +101,8 @@ pub fn authorization_from_challenge(
         .get("qop")
         .is_some_and(|value| value.split(',').any(|item| item.trim() == "auth"))
     {
-        let nc = "00000001";
-        let cnonce = digest(&format!("{}:{nonce}:{uri}", credentials.username));
+        let (cnonce, count) = next_client_nonce(realm, nonce, &credentials.username);
+        let nc = format!("{count:08x}");
         response = digest(&format!("{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}"));
         suffix = format!(", qop=auth, nc={nc}, cnonce=\"{cnonce}\"");
     }

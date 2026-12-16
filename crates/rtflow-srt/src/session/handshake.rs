@@ -47,6 +47,24 @@ impl SrtServer {
     #[cfg(not(feature = "metrics"))]
     pub(super) fn release_stream_metric(&self) {}
 
+    /// Unregister the mount held by a connection before it is removed.
+    ///
+    /// Every retirement path (peer shutdown, peer error, idle timeout, and a
+    /// new handshake from the same address) must go through this so the mount
+    /// registry and the active-stream metric do not keep a stale entry.
+    pub(super) fn retire_connection_mount(&self, conn: &mut SrtConnection, reason: &str) {
+        if conn.mount_registered
+            && let Some(path) = conn.mount_path.take()
+        {
+            self.release_stream_metric();
+            self.mounts.unregister(&path);
+            info!(path = %path, reason, "SRT: unregistered mount");
+        }
+        conn.mount_registered = false;
+        conn.mount = None;
+        conn.publisher = None;
+    }
+
     pub(super) fn log_connection_stats(
         &self,
         conn: &SrtConnection,
@@ -81,6 +99,25 @@ impl SrtServer {
         connections: &mut HashMap<SocketAddr, SrtConnection>,
         next_socket_id: &mut u32,
     ) {
+        // Control packets after the handshake must come from a peer we have
+        // a connection with and address our local socket id; otherwise a
+        // spoofed source could send ACKACK/SHUTDOWN/KMREQ into another
+        // stream. Handshake packets are validated by the cookie flow below.
+        if ctrl.control_type != ControlType::Handshake {
+            let Some(conn) = connections.get(&peer) else {
+                debug!(peer = %peer, "SRT: ignoring control packet from unknown peer");
+                return;
+            };
+            if ctrl.socket_id != conn.local_socket_id {
+                debug!(
+                    peer = %peer,
+                    socket_id = ctrl.socket_id,
+                    expected = conn.local_socket_id,
+                    "SRT: ignoring control packet with mismatched destination socket id"
+                );
+                return;
+            }
+        }
         if let Some(conn) = connections.get_mut(&peer) {
             conn.last_recv_time = Instant::now();
         }
@@ -138,13 +175,7 @@ impl SrtServer {
                     let timestamp = conn.start_time.elapsed().as_micros() as u32;
                     let reply = shutdown_packet(conn.peer_socket_id, timestamp);
                     self.send_control(&reply, peer).await;
-                    if conn.mount_registered
-                        && let Some(path) = conn.mount_path.clone()
-                    {
-                        self.release_stream_metric();
-                        self.mounts.unregister(&path);
-                        info!("SRT: unregistered mount {path} on peer shutdown");
-                    }
+                    self.retire_connection_mount(conn, "peer shutdown");
                 }
                 connections.remove(&peer);
             }
@@ -152,21 +183,23 @@ impl SrtServer {
                 if let Some(conn) = connections.get_mut(&peer)
                     && let Some(target) = drop_request_range(ctrl)
                 {
-                    conn.tsbpd.drop_range(target.0, target.1);
-                    debug!(peer = %peer, first = target.0, last = target.1, "SRT: DROPREQ");
+                    if conn.tsbpd.drop_range(target.0, target.1) {
+                        debug!(peer = %peer, first = target.0, last = target.1, "SRT: DROPREQ");
+                    } else {
+                        warn!(
+                            peer = %peer,
+                            first = target.0,
+                            last = target.1,
+                            "SRT: ignoring DROPREQ with oversized sequence range"
+                        );
+                    }
                 }
             }
             ControlType::PeerError => {
                 warn!(peer = %peer, code = ctrl.additional_info, "SRT: peer error");
-                if let Some(conn) = connections.get(&peer) {
+                if let Some(conn) = connections.get_mut(&peer) {
                     self.log_connection_stats(conn, peer, "peer-error");
-                }
-                if let Some(conn) = connections.get(&peer)
-                    && conn.mount_registered
-                    && let Some(path) = &conn.mount_path
-                {
-                    self.release_stream_metric();
-                    self.mounts.unregister(path);
+                    self.retire_connection_mount(conn, "peer error");
                 }
                 connections.remove(&peer);
             }
@@ -245,27 +278,27 @@ impl SrtServer {
                 if !handshake.extensions.is_empty() {
                     debug!(peer = %peer, "SRT: induction carried extensions");
                 }
-                let existing = {
-                    let pending = self
+                let pending_entry = {
+                    let mut pending = self
                         .pending_cookies
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    pending.get(&peer).and_then(|existing| {
-                        (existing.caller_socket_id == handshake.socket_id
-                            && existing.issued_at.elapsed() <= COOKIE_TTL)
-                            .then_some((existing.cookie, existing.listener_socket_id))
-                    })
-                };
-                let (cookie, listener_socket_id) = match existing {
-                    Some((cookie, listener_socket_id)) => (cookie, listener_socket_id),
-                    None => {
-                        let listener_socket_id = *next_socket_id;
-                        *next_socket_id += 1;
-                        let cookie = generate_cookie(peer, ctrl.timestamp);
-                        self.pending_cookies
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .insert(
+                    if let Some(existing) = pending.get(&peer).filter(|existing| {
+                        existing.caller_socket_id == handshake.socket_id
+                            && existing.issued_at.elapsed() <= COOKIE_TTL
+                    }) {
+                        Some((existing.cookie, existing.listener_socket_id))
+                    } else {
+                        // Reclaim expired entries before enforcing the cap so
+                        // an idle table does not reject a legitimate induction.
+                        pending.retain(|_, cookie| cookie.issued_at.elapsed() <= COOKIE_TTL);
+                        if pending.len() >= MAX_PENDING_COOKIES {
+                            None
+                        } else {
+                            let listener_socket_id = *next_socket_id;
+                            *next_socket_id += 1;
+                            let cookie = generate_cookie(peer, ctrl.timestamp);
+                            pending.insert(
                                 peer,
                                 PendingCookie {
                                     cookie,
@@ -274,8 +307,20 @@ impl SrtServer {
                                     issued_at: Instant::now(),
                                 },
                             );
-                        (cookie, listener_socket_id)
+                            Some((cookie, listener_socket_id))
+                        }
                     }
+                };
+                let Some((cookie, listener_socket_id)) = pending_entry else {
+                    self.send_rejection(
+                        peer,
+                        &handshake,
+                        0,
+                        reject::RESOURCE,
+                        "too many pending handshakes",
+                    )
+                    .await;
+                    return;
                 };
                 let _ = listener_socket_id;
                 let mut response = induction_response(handshake.socket_id, cookie);
@@ -521,7 +566,8 @@ impl SrtServer {
             .await;
             return;
         }
-        if connections.len() >= self.config.max_connections {
+        let replacing = connections.contains_key(&peer);
+        if !replacing && connections.len() >= self.config.max_connections {
             self.send_rejection(
                 peer,
                 handshake,
@@ -575,6 +621,13 @@ impl SrtServer {
             metrics
                 .srt_connections_total
                 .fetch_add(1, Ordering::Relaxed);
+        }
+        // A peer can reconnect from the same UDP address before its old
+        // session timed out. Retire the old stream first so its mount and
+        // metric are released and the registry has room for the new one.
+        if let Some(mut previous) = connections.remove(&peer) {
+            self.log_connection_stats(&previous, peer, "replaced");
+            self.retire_connection_mount(&mut previous, "same-address reconnect");
         }
         connections.insert(
             peer,

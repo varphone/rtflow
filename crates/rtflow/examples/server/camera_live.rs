@@ -166,9 +166,15 @@ async fn main() -> rtflow::Result<()> {
         )
         .await?;
 
-    let camera_task = CameraSource::spawn(mount.publisher()?, camera)?;
+    // Audio and video share one timestamp origin so their PTS stay aligned.
+    let origin = std::time::Instant::now();
+    let camera_task = CameraSource::spawn_with_origin(mount.publisher()?, camera, origin)?;
     let mic_task = match &mic {
-        Some(config) => Some(MicrophoneSource::spawn(mount.publisher()?, config.clone())?),
+        Some(config) => Some(MicrophoneSource::spawn_with_origin(
+            mount.publisher()?,
+            config.clone(),
+            origin,
+        )?),
         None => None,
     };
 

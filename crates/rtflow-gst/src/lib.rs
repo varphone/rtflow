@@ -285,10 +285,12 @@ impl GStreamerSource {
                 }
             });
         }
-        // One monotonic origin for every track of this mount: audio and video
-        // timestamps are then anchored to the same instant, so A/V sync does not
-        // depend on when each track's first frame happened to arrive.
+        // One monotonic origin and one base for every track of this mount:
+        // audio and video timestamps share a clock, so their relative offset
+        // does not depend on which track produced its first sample first.
         let origin = Arc::new(std::sync::OnceLock::new());
+        let _ = origin.set(std::time::Instant::now());
+        let clock_base = Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
 
         for (i, track) in self.tracks.iter().enumerate() {
             let sink_name = match track.kind {
@@ -302,13 +304,14 @@ impl GStreamerSource {
                 .downcast::<gst_app::AppSink>()
                 .map_err(|_| Error::Media(format!("'{sink_name}' is not AppSink")))?;
 
-            app_sink::setup_push_callback(
+            app_sink::setup_push_callback_with_clock(
                 &appsink,
                 publisher.clone(),
                 i as u8,
                 track.codec,
                 track.clock_rate,
                 Arc::clone(&origin),
+                Arc::clone(&clock_base),
             );
         }
 
