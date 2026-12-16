@@ -135,6 +135,37 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_rtp_packets_do_not_inflate_reception_stats() {
+        let start = Instant::now();
+        let mut stats = ReceptionStats::new(9, 90_000, start).unwrap();
+        let packet = |sequence, timestamp| RtpPacket {
+            header: RtpHeader {
+                marker: false,
+                payload_type: 96,
+                sequence,
+                timestamp,
+                ssrc: 9,
+            },
+            payload: Bytes::from_static(b"x"),
+        };
+        stats.observe_rtp(&packet(100, 0), start).unwrap();
+        stats
+            .observe_rtp(&packet(101, 3_000), start + Duration::from_millis(33))
+            .unwrap();
+        // Duplicate of the highest packet and an older duplicate in the window.
+        stats
+            .observe_rtp(&packet(101, 3_000), start + Duration::from_millis(50))
+            .unwrap();
+        stats
+            .observe_rtp(&packet(100, 0), start + Duration::from_millis(60))
+            .unwrap();
+        let snapshot = stats.snapshot();
+        assert_eq!(snapshot.packets_received, 2);
+        assert_eq!(snapshot.packets_expected, 2);
+        assert_eq!(snapshot.packets_lost, 0);
+    }
+
+    #[test]
     fn rtt_and_scheduled_compound_report() {
         let start = Instant::now();
         let ntp = 0x0102_0304_0506_0708;

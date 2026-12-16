@@ -364,11 +364,16 @@ impl TsStreamDemuxer {
             }
             track.configured = true;
             let mut last_pts = normalized_pts;
+            // Convert the 90 kHz PES PTS once, then advance by exactly 1024
+            // samples per frame (microsecond rounding must not drift RTP).
+            let base_rtp =
+                (u128::from(normalized_pts) * u128::from(track.clock_rate) / 90_000) as u32;
             for (index, raw) in frames.2.into_iter().enumerate() {
                 let offset =
                     Duration::from_secs_f64(1024.0 * index as f64 / f64::from(sample_rate));
                 let frame_pts = pts_duration + offset;
                 let frame_dts = dts_duration + offset;
+                let rtp_timestamp = base_rtp.wrapping_add((1024 * index) as u32);
                 last_pts = last_pts.saturating_add(1024);
                 self.output.push(AccessUnit {
                     nal_offsets: None,
@@ -376,7 +381,7 @@ impl TsStreamDemuxer {
                     codec: track.codec,
                     pts: frame_pts,
                     dts: Some(frame_dts),
-                    rtp_timestamp: (normalized_dts % (u32::MAX as u64)) as u32,
+                    rtp_timestamp,
                     is_keyframe: true,
                     data: bytes::Bytes::copy_from_slice(raw),
                 });
@@ -397,13 +402,22 @@ impl TsStreamDemuxer {
             _ => true, // Audio is always "keyframe"
         };
 
+        let video = matches!(
+            track.codec,
+            Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9
+        );
+        let rtp_timestamp = if video {
+            (normalized_dts % (u32::MAX as u64)) as u32
+        } else {
+            (u128::from(normalized_pts) * u128::from(track.clock_rate) / 90_000) as u32
+        };
         let unit = AccessUnit {
             nal_offsets: None,
             track_id: track.track_id,
             codec: track.codec,
             pts: pts_duration,
             dts: Some(dts_duration),
-            rtp_timestamp: (normalized_dts % (u32::MAX as u64)) as u32,
+            rtp_timestamp,
             is_keyframe,
             // Zero-copy: split the payload region out of the PES buffer
             // (the PES header prefix is discarded).
@@ -592,6 +606,11 @@ mod tests {
         }
         for pair in audio.windows(2) {
             assert!(pair[1].pts > pair[0].pts, "AAC timestamps must advance");
+            assert_eq!(
+                pair[1].rtp_timestamp.wrapping_sub(pair[0].rtp_timestamp),
+                1024,
+                "AAC RTP timestamps must advance by one 1024-sample frame"
+            );
         }
         let description = demuxer.description().expect("description");
         let track = description

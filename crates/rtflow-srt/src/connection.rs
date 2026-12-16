@@ -63,6 +63,32 @@ pub struct SrtConnection {
     pub(super) bytes_received: u64,
     /// Loss ranges already reported via NAK.
     pub(super) last_nak_losses: Vec<(u32, u32)>,
+    /// Consecutive NAKs sent for an unchanged loss set (exponential backoff).
+    pub(super) nak_repeats: u8,
+    /// TSBPD delivered packets since the last ACK, so the ACK number still
+    /// advances when no new packets arrive afterwards.
+    pub(super) ack_pending: bool,
+}
+
+/// Retry interval for a repeated NAK of an unchanged loss set: base * 2^n,
+/// capped at one second so losses are still recovered promptly.
+pub(super) fn nak_retry_interval(base_ms: u64, repeats: u8) -> std::time::Duration {
+    let factor = 1u64 << u32::from(repeats.min(5));
+    std::time::Duration::from_millis(base_ms.max(1).saturating_mul(factor).min(1_000))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_nak_interval_backs_off_with_a_cap() {
+        assert_eq!(nak_retry_interval(20, 0).as_millis(), 20);
+        assert_eq!(nak_retry_interval(20, 1).as_millis(), 40);
+        assert_eq!(nak_retry_interval(20, 3).as_millis(), 160);
+        assert_eq!(nak_retry_interval(20, 20).as_millis(), 640);
+        assert_eq!(nak_retry_interval(500, 5).as_millis(), 1_000);
+    }
 }
 
 /// Capabilities negotiated during the handshake.

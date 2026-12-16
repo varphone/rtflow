@@ -285,7 +285,21 @@ fn generate(
     directory: &Path,
 ) -> rtflow_core::error::Result<()> {
     std::fs::create_dir_all(directory)?;
-    let description = source.description().clone();
+    let mut description = source.description().clone();
+    let before = description.tracks.len();
+    description.tracks.retain(|track| {
+        matches!(
+            track.codec,
+            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::Aac
+        )
+    });
+    if description.tracks.len() != before {
+        tracing::warn!(
+            title,
+            dropped = before - description.tracks.len(),
+            "DASH VOD: filtered tracks unsupported by fMP4"
+        );
+    }
     tracing::info!(
         title,
         tracks = description.tracks.len(),

@@ -372,3 +372,98 @@ fn oversized_audio_access_units_are_rejected() {
         "G.726 must not emit a datagram larger than the MTU"
     );
 }
+
+fn raw_packet(payload: &[u8], sequence: u16, marker: bool, timestamp: u32) -> RtpPacket {
+    RtpPacket {
+        header: RtpHeader {
+            marker,
+            payload_type: 96,
+            sequence,
+            timestamp,
+            ssrc: 3,
+        },
+        payload: Bytes::copy_from_slice(payload),
+    }
+}
+
+#[test]
+fn vp8_x_extension_does_not_leak_into_the_frame() {
+    let mut d = Depacketizer::new(Codec::Vp8, 0, 90_000);
+    // X=1, S=1; extension I=1; 15-bit PictureID; then the keyframe payload.
+    let payload = [0x90, 0x80, 0x81, 0x00, 0x00, 0xaa, 0xbb];
+    let units = d.push(raw_packet(&payload, 1, true, 1000)).unwrap();
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].data, Bytes::from_static(&[0x00, 0xaa, 0xbb]));
+    assert!(units[0].is_keyframe);
+}
+
+#[test]
+fn vp9_layer_indices_are_skipped_and_ss_is_rejected() {
+    let mut d = Depacketizer::new(Codec::Vp9, 0, 90_000);
+    // I=1 (2-byte PID), L=1, B=1, E=1, non-flexible F=0 (two layer octets).
+    let payload = [0xAC, 0x80, 0x05, 0x00, 0x00, 0x00, 0xaa];
+    let units = d.push(raw_packet(&payload, 1, true, 1000)).unwrap();
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].data, Bytes::from_static(&[0x00, 0xaa]));
+    assert!(units[0].is_keyframe);
+
+    let mut d = Depacketizer::new(Codec::Vp9, 0, 90_000);
+    // V=1 (scalability structure) is rejected instead of corrupting the frame.
+    assert!(d.push(raw_packet(&[0x02, 0x00], 1, true, 1000)).is_err());
+}
+
+#[test]
+fn h263_fragmented_rfc2190_round_trip() {
+    let data: Vec<u8> = (0..64u8).collect();
+    let f = frame(Codec::H263, &data);
+    let mut packetizer = Packetizer::new(Codec::H263, 34, 1, 20).unwrap();
+    let packets = packetizer.packetize(&f).unwrap();
+    assert!(packets.len() > 2, "test must exercise continuation packets");
+    let mut depacketizer = Depacketizer::new(Codec::H263, 0, 90_000);
+    let mut output = Vec::new();
+    for packet in packets {
+        output.extend(depacketizer.push(packet).unwrap());
+    }
+    assert_eq!(output.len(), 1);
+    assert_eq!(output[0].data, Bytes::from(data));
+}
+
+#[test]
+fn h263_rfc4629_input_still_decodes() {
+    let mut d = Depacketizer::new(Codec::H263, 0, 90_000);
+    // P=1: prefix two zero bytes to the picture start code.
+    let first = d
+        .push(raw_packet(&[0x04, 0x00, 0x80, 0x02], 1, false, 500))
+        .unwrap();
+    assert!(first.is_empty());
+    let second = d
+        .push(raw_packet(&[0x00, 0x00, 0x08, 0x04], 2, true, 500))
+        .unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        second[0].data,
+        Bytes::from_static(&[0, 0, 0x80, 0x02, 0x08, 0x04])
+    );
+}
+
+#[test]
+fn mp3_fragments_reassemble_and_use_rfc2250_offsets() {
+    let data: Vec<u8> = (0..40u8).chain(40..80u8).collect();
+    let f = frame(Codec::Mp3, &data);
+    let mut packetizer = Packetizer::new(Codec::Mp3, 14, 1, 20).unwrap();
+    let packets = packetizer.packetize(&f).unwrap();
+    assert!(packets.len() > 1);
+    assert_eq!(&packets[0].payload[..2], &[0, 0], "MBZ must be first");
+    assert_eq!(
+        &packets[1].payload[2..4],
+        &[0, 4],
+        "Frag_offset follows MBZ"
+    );
+    let mut depacketizer = Depacketizer::new(Codec::Mp3, 0, 90_000);
+    let mut output = Vec::new();
+    for packet in packets {
+        output.extend(depacketizer.push(packet).unwrap());
+    }
+    assert_eq!(output.len(), 1);
+    assert_eq!(output[0].data, Bytes::from(data));
+}

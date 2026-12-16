@@ -58,6 +58,9 @@ impl SrtServer {
             // Release play-time packets (TLPKTDROP may skip missing ones).
             let skipped_before = conn.tsbpd.skipped_count();
             let ready = conn.tsbpd.pop_ready();
+            if !ready.is_empty() {
+                conn.ack_pending = true;
+            }
             let skipped = conn.tsbpd.skipped_count() > skipped_before;
             if !ready.is_empty() {
                 for pkt in ready {
@@ -78,35 +81,51 @@ impl SrtServer {
                 self.send_ack(conn, *peer, timestamp).await;
             }
 
-            // Loss reports (NAK) for gaps that may still be recovered.
+            // Loss reports (NAK) for gaps that may still be recovered. A
+            // changed loss set is reported at the configured cadence; repeats
+            // for the same unchanged set back off exponentially instead of
+            // re-sending identical NAKs every interval (NAK storms).
             let losses = conn.tsbpd.detect_losses();
-            if !losses.is_empty() {
-                debug!(peer = %peer, ranges = losses.len(), first = losses[0].0, last = losses[0].1, since_nak_ms = now.duration_since(conn.last_nak_time).as_millis(), "SRT: loss detected");
-            }
-            if !losses.is_empty()
-                && now.duration_since(conn.last_nak_time).as_millis()
-                    >= u128::from(self.config.nak_interval_ms)
-            {
-                let nak = nak_packet(&losses, conn.peer_socket_id, timestamp);
-                self.send_control(&nak, *peer).await;
-                debug!(peer = %peer, ranges = losses.len(), "SRT: sent NAK");
-                conn.last_nak_losses = losses.clone();
-                conn.last_nak_time = now;
-                #[cfg(feature = "metrics")]
-                if let Some(metrics) = &self.config.metrics {
-                    use std::sync::atomic::Ordering;
-                    let total: u64 = losses
-                        .iter()
-                        .map(|(start, end)| {
-                            u64::from(tsbpd::seq_distance(*start, *end).wrapping_add(1))
-                        })
-                        .sum();
-                    metrics.srt_loss_packets.fetch_add(total, Ordering::Relaxed);
+            if losses.is_empty() {
+                conn.last_nak_losses.clear();
+                conn.nak_repeats = 0;
+            } else {
+                let changed = losses != conn.last_nak_losses;
+                let interval = if changed {
+                    Duration::from_millis(self.config.nak_interval_ms.max(1))
+                } else {
+                    crate::connection::nak_retry_interval(
+                        self.config.nak_interval_ms,
+                        conn.nak_repeats,
+                    )
+                };
+                if now.duration_since(conn.last_nak_time) >= interval {
+                    debug!(peer = %peer, ranges = losses.len(), first = losses[0].0, last = losses[0].1, changed, "SRT: sending NAK");
+                    let nak = nak_packet(&losses, conn.peer_socket_id, timestamp);
+                    self.send_control(&nak, *peer).await;
+                    conn.last_nak_losses = losses.clone();
+                    conn.last_nak_time = now;
+                    if changed {
+                        conn.nak_repeats = 0;
+                        #[cfg(feature = "metrics")]
+                        if let Some(metrics) = &self.config.metrics {
+                            use std::sync::atomic::Ordering;
+                            let total: u64 = losses
+                                .iter()
+                                .map(|(start, end)| {
+                                    u64::from(tsbpd::seq_distance(*start, *end).wrapping_add(1))
+                                })
+                                .sum();
+                            metrics.srt_loss_packets.fetch_add(total, Ordering::Relaxed);
+                        }
+                    } else {
+                        conn.nak_repeats = conn.nak_repeats.saturating_add(1).min(6);
+                    }
                 }
             }
 
             // Full ACK cadence.
-            if conn.pkts_since_ack > 0
+            if (conn.pkts_since_ack > 0 || conn.ack_pending)
                 && now.duration_since(conn.last_ack_time).as_millis()
                     >= u128::from(self.config.ack_interval_ms)
             {
@@ -191,6 +210,7 @@ impl SrtServer {
         self.send_control(&ack, peer).await;
         conn.last_ack_time = Instant::now();
         conn.pkts_since_ack = 0;
+        conn.ack_pending = false;
         conn.last_ack_sent = Some((conn.ack_seq, Instant::now()));
     }
 
@@ -267,6 +287,7 @@ impl SrtServer {
         let skipped_before = conn.tsbpd.skipped_count();
         let ready = conn.tsbpd.pop_ready();
         if !ready.is_empty() {
+            conn.ack_pending = true;
             for pkt in ready {
                 conn.demuxer.push(&pkt.payload);
             }

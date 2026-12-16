@@ -11,7 +11,7 @@ use rtflow_media::{AccessUnit, Codec, MediaKind, TrackDescription};
 
 /// FLV video codec IDs
 const FLV_VIDEO_H264: u8 = 7;
-const FLV_VIDEO_H265: u8 = 12; // Enhanced RTMP / non-standard extension
+const FLV_VIDEO_H265: u8 = 12; // legacy HEVC codec id (still parsed on input)
 
 /// Enhanced RTMP: bit 7 of first byte set indicates enhanced format
 const ENHANCED_RTMP_FLAG: u8 = 0x80;
@@ -24,7 +24,7 @@ const ENHANCED_PACKET_CODED_FRAMES: u8 = 1;
 const ENHANCED_PACKET_SEQUENCE_END: u8 = 2;
 const ENHANCED_PACKET_CODED_FRAMES_X: u8 = 3; // no composition time
 
-/// Enhanced RTMP FourCC codes (AV1/VP9 are not muxed yet).
+/// Enhanced RTMP FourCC codes.
 const FOURCC_HEVC: &[u8; 4] = b"hvc1";
 const FOURCC_AV1: &[u8; 4] = b"av01";
 const FOURCC_VP9: &[u8; 4] = b"vp09";
@@ -35,6 +35,8 @@ const FLV_AUDIO_AAC: u8 = 10;
 // FLV sound formats: 7 = A-law, 8 = μ-law.
 const FLV_AUDIO_ALAW: u8 = 7;
 const FLV_AUDIO_ULAW: u8 = 8;
+const FLV_AUDIO_EX_HEADER: u8 = 9;
+const FOURCC_OPUS: &[u8; 4] = b"Opus";
 
 /// AVC packet types
 const AVC_SEQUENCE_HEADER: u8 = 0;
@@ -92,6 +94,14 @@ pub enum AudioData {
     AacSequenceHeader(Bytes),
     /// Raw AAC frame
     AacRaw(Bytes),
+    /// G.711 A-law frame (FLV sound format 7).
+    Pcma(Bytes),
+    /// G.711 μ-law frame (FLV sound format 8).
+    Pcmu(Bytes),
+    /// Enhanced-RTMP Opus sequence header (OpusHead).
+    OpusSequenceHeader(Bytes),
+    /// Enhanced-RTMP Opus coded frame.
+    OpusRaw(Bytes),
 }
 
 /// Parse an RTMP video message payload (FLV video tag body).
@@ -289,12 +299,29 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
 
 /// Parse an RTMP audio message payload (FLV audio tag body).
 pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
-    if data.len() < 2 {
+    if data.is_empty() {
         return None;
     }
     let sound_format = (data[0] >> 4) & 0x0F;
     match sound_format {
+        FLV_AUDIO_EX_HEADER => {
+            // Enhanced RTMP audio: packet type in the low nibble, then a
+            // four-byte codec FourCC. Opus has no extra header bytes.
+            if data.len() < 5 || &data[1..5] != FOURCC_OPUS {
+                return None;
+            }
+            let packet_type = data[0] & 0x0F;
+            let body = data.slice(5..);
+            match packet_type {
+                0 => Some(AudioData::OpusSequenceHeader(body)),
+                1 | 3 => Some(AudioData::OpusRaw(body)),
+                _ => None,
+            }
+        }
         FLV_AUDIO_AAC => {
+            if data.len() < 2 {
+                return None;
+            }
             let aac_packet_type = data[1];
             let body = data.slice(2..);
             match aac_packet_type {
@@ -303,6 +330,10 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
                 _ => None,
             }
         }
+        // G.711 has no sequence header or second header byte; the payload
+        // starts right after the one-byte FLV audio tag header.
+        FLV_AUDIO_ALAW if data.len() > 1 => Some(AudioData::Pcma(data.slice(1..))),
+        FLV_AUDIO_ULAW if data.len() > 1 => Some(AudioData::Pcmu(data.slice(1..))),
         _ => None,
     }
 }
@@ -463,19 +494,31 @@ fn build_video_tag_with_payload(
             );
             buf.put_slice(payload);
         }
-        Codec::H265 => {
-            buf.put_u8((frame_type << 4) | FLV_VIDEO_H265);
-            if is_sequence_header {
-                buf.put_u8(AVC_SEQUENCE_HEADER);
+        // Enhanced RTMP video tags (bit 7 set + FourCC) for HEVC/VP9/AV1.
+        // Legacy codec id 12 only carries old HEVC players and cannot express
+        // VP9/AV1 at all; modern FFmpeg/GStreamer/OBS accept this form.
+        Codec::H265 | Codec::Vp9 | Codec::Av1 => {
+            let fourcc = match unit.codec {
+                Codec::H265 => FOURCC_HEVC,
+                Codec::Vp9 => FOURCC_VP9,
+                Codec::Av1 => FOURCC_AV1,
+                _ => unreachable!(),
+            };
+            let packet_type = if is_sequence_header {
+                ENHANCED_PACKET_SEQUENCE_START
             } else {
-                buf.put_u8(AVC_NALU);
+                ENHANCED_PACKET_CODED_FRAMES
+            };
+            buf.put_u8(ENHANCED_RTMP_FLAG | ((frame_type & 0x07) << 4) | packet_type);
+            buf.put_slice(fourcc);
+            if !is_sequence_header {
+                // Same composition-time (PTS-DTS) computation as H.264:
+                // enhanced-RTMP players expect B-frame offset here too.
+                rtflow_media::flv::write_composition_time(
+                    &mut buf,
+                    rtflow_media::flv::composition_time_ms(unit.pts, unit.dts),
+                );
             }
-            // Same composition-time (PTS-DTS) computation as H.264:
-            // enhanced-RTMP players expect B-frame offset here too.
-            rtflow_media::flv::write_composition_time(
-                &mut buf,
-                rtflow_media::flv::composition_time_ms(unit.pts, unit.dts),
-            );
             buf.put_slice(payload);
         }
         _ => {}
@@ -504,8 +547,15 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
         // zero rate, same convention as the HTTP-FLV muxer).
         Codec::Pcma => buf.put_u8((FLV_AUDIO_ALAW << 4) | 0x0F),
         Codec::Pcmu => buf.put_u8((FLV_AUDIO_ULAW << 4) | 0x0F),
-        Codec::Opus
-        | Codec::Vp8
+        Codec::Opus => {
+            // Enhanced RTMP audio: packet type in the low nibble, FourCC
+            // then the OpusHead (sequence start) or raw Opus packet.
+            let packet_type = if is_sequence_header { 0u8 } else { 1u8 };
+            buf.put_u8((FLV_AUDIO_EX_HEADER << 4) | packet_type);
+            buf.put_slice(FOURCC_OPUS);
+            buf.put_slice(&unit.data);
+        }
+        Codec::Vp8
         | Codec::Vp9
         | Codec::H264
         | Codec::H265
@@ -526,7 +576,7 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
     }
     // G.711 has no sequence-header concept; the payload follows the
     // one-byte audio header directly (AAC already appended its payload).
-    if !matches!(unit.codec, Codec::Aac) {
+    if !matches!(unit.codec, Codec::Aac | Codec::Opus) {
         buf.put_slice(&unit.data);
     }
 
@@ -648,118 +698,10 @@ pub fn rtmp_timestamp_to_duration(ts_ms: u32) -> Duration {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn avcc_annexb_roundtrip() {
-        // Create a fake AVCC stream with 2 NALUs
-        let nalu1 = [0x65, 0x01, 0x02, 0x03]; // IDR
-        let nalu2 = [0x41, 0x04, 0x05]; // non-IDR
-        let mut avcc = BytesMut::new();
-        avcc.put_u32(nalu1.len() as u32);
-        avcc.put_slice(&nalu1);
-        avcc.put_u32(nalu2.len() as u32);
-        avcc.put_slice(&nalu2);
-
-        let annexb = avcc_to_annexb(&avcc, None);
-        let nalus = rtflow_media::bitstream::annex_b_nals(&annexb);
-        assert_eq!(nalus.len(), 2);
-        assert_eq!(nalus[0], &nalu1);
-        assert_eq!(nalus[1], &nalu2);
-    }
-
-    #[test]
-    fn build_and_parse_video_tag() {
-        let unit = AccessUnit {
-            nal_offsets: None,
-            track_id: 0,
-            codec: Codec::H264,
-            pts: Duration::from_millis(100),
-            dts: Some(Duration::from_millis(100)),
-            rtp_timestamp: 9000,
-            is_keyframe: true,
-            data: Bytes::from(vec![0x00, 0x00, 0x00, 0x04, 0x65, 0x01, 0x02, 0x03]),
-        };
-        let tag = build_video_tag(&unit, false);
-        let parsed = parse_video_tag(&tag).unwrap();
-        match parsed {
-            VideoData::AvcNalu {
-                is_keyframe, data, ..
-            } => {
-                assert!(is_keyframe);
-                assert_eq!(data.len(), 8);
-            }
-            _ => panic!("expected AvcNalu"),
-        }
-    }
-
-    #[test]
-    fn aac_sequence_header() {
-        let config = build_aac_sequence_header(44100, 2);
-        assert_eq!(config.len(), 2);
-        let (rate, ch) = parse_aac_config(Some(&config));
-        assert_eq!(rate, 44100);
-        assert_eq!(ch, 2);
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod enhanced_codec_tests {
-    use super::*;
+mod enhanced_codec_tests;
 
-    #[test]
-    fn parses_enhanced_vp9_and_av1_tags() {
-        let mut vp9 = vec![0x90]; // keyframe + sequence start
-        vp9.extend_from_slice(b"vp09");
-        vp9.extend_from_slice(&[1, 2, 3]);
-        assert!(matches!(
-            parse_video_tag(&Bytes::from(vp9)),
-            Some(VideoData::Vp9SequenceHeader(_))
-        ));
-
-        let mut av1 = vec![0x91]; // keyframe + coded frames
-        av1.extend_from_slice(b"av01");
-        av1.extend_from_slice(&[0, 0, 0]);
-        av1.extend_from_slice(&[0x0a, 0x0b]);
-        match parse_video_tag(&Bytes::from(av1)) {
-            Some(VideoData::Av1Nalu {
-                data, is_keyframe, ..
-            }) => {
-                assert!(is_keyframe);
-                assert_eq!(&data[..], &[0x0a, 0x0b]);
-            }
-            other => panic!("expected AV1 NAL, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn cached_video_payload_is_shared_between_players() {
-        use std::sync::Arc;
-        // Two players of one mount must not each convert the same frame: the
-        // second lookup returns the very same allocation.
-        let cache = rtflow_mount::derived::DerivedPayloadCache::new(2);
-        let unit = Arc::new(AccessUnit {
-            nal_offsets: None,
-            track_id: 0,
-            codec: Codec::H264,
-            pts: std::time::Duration::ZERO,
-            dts: None,
-            rtp_timestamp: 1,
-            is_keyframe: true,
-            data: Bytes::from_static(&[0, 0, 0, 1, 0x65, 1, 2, 3]),
-        });
-        let first = video_payload_cached(&unit, &cache).expect("AVCC payload");
-        let second = video_payload_cached(&unit, &cache).expect("AVCC payload");
-        assert!(
-            Arc::ptr_eq(&first, &second),
-            "the second player must reuse the first conversion"
-        );
-        assert_eq!(&first[..4], &[0, 0, 0, 4], "length-prefixed NAL");
-        assert_eq!(
-            build_video_tag_cached(&unit, false, &cache),
-            build_video_tag(&unit, false),
-            "the cached path must produce the same tag"
-        );
-    }
-}
+#[cfg(test)]
+mod enhanced_mux_tests;

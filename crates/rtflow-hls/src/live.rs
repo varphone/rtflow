@@ -3,7 +3,7 @@
 use super::{
     HlsConfig, handler,
     segment_ring::SegmentRing,
-    segmenter::{Segmenter, SegmenterConfig},
+    segmenter::{Segmenter, SegmenterConfig, keyframe_fmtp, video_layout},
 };
 use rtflow_http::Handler;
 use rtflow_mount::{FrameRecvError, MountHandle, MountRegistry};
@@ -119,12 +119,13 @@ impl HlsLiveManager {
         let channel = channel.clone();
         let mount = mount.clone();
         let cancel = mount.cancellation_token();
+        let task_mount = mount.clone();
         let seg_config = SegmenterConfig {
             segment_duration: self.config.segment_duration,
             lookback_count: self.config.segment_count,
         };
         tokio::spawn(async move {
-            let mut segmenter = Segmenter::new_mpegts(seg_config, &description);
+            let mut segmenter = Segmenter::new_mpegts(seg_config.clone(), &description);
             segmenter.set_sequence(next_sequence.load(Ordering::Acquire));
             let mut segments = segmenter.subscribe();
             let (mut receiver, startup) = mount.subscribe_with_startup();
@@ -136,6 +137,11 @@ impl HlsLiveManager {
                 .any(|track| track.kind == rtflow_media::MediaKind::Video);
             let mut awaiting_keyframe = has_video;
             let mut from_startup = true;
+            // Hot reconfiguration (resolution/parameter sets): rebuild the
+            // segmenter on the next keyframe and drop stale segments/init.
+            let mut current_layout = video_layout(&description);
+            let mut video_fmtp: Option<String> = None;
+            let mut seen_video = false;
             loop {
                 let unit = if let Some(unit) = startup.pop_front() {
                     unit
@@ -171,6 +177,53 @@ impl HlsLiveManager {
                         // and the video track would join it mid-GOP. hls.js
                         // then has no decodable video at the segment start.
                         continue;
+                    }
+                }
+                if matches!(
+                    unit.codec,
+                    rtflow_media::Codec::H264 | rtflow_media::Codec::H265
+                ) && unit.is_keyframe
+                {
+                    let desc_now = task_mount.description();
+                    let layout_now = video_layout(&desc_now);
+                    let mut desc_playable = (*desc_now).clone();
+                    let _ = super::retain_hls_playable(&mut desc_playable);
+                    let fmtp_now = keyframe_fmtp(unit.codec, &unit.data);
+                    let layout_changed = layout_now.is_some() && layout_now != current_layout;
+                    let fmtp_changed = seen_video && fmtp_now.as_deref() != video_fmtp.as_deref();
+                    if (layout_changed || fmtp_changed) && !desc_playable.tracks.is_empty() {
+                        let next = next_sequence.load(Ordering::Acquire);
+                        ring.clear();
+                        let mut fresh = Segmenter::new_mpegts(seg_config.clone(), &desc_playable);
+                        fresh.set_sequence(next);
+                        fresh.reset_after_discontinuity();
+                        segments = fresh.subscribe();
+                        segmenter = fresh;
+                        current_layout = layout_now;
+                        // New cache-busting token: clients must refetch the
+                        // playlist/segments built with the new parameters.
+                        let mut generation = channel
+                            .generation
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        *generation = format!(
+                            "{}-{:x}",
+                            channel.next_generation.load(Ordering::Relaxed),
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_nanos()
+                        );
+                        tracing::info!(
+                            mount = %task_mount.path(),
+                            layout_changed,
+                            fmtp_changed,
+                            "HLS live: parameters changed; rebuilt segmenter"
+                        );
+                    }
+                    if fmtp_now.is_some() {
+                        video_fmtp = fmtp_now;
+                        seen_video = true;
                     }
                 }
                 if from_startup || !startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
@@ -248,11 +301,24 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
                     // starting the segmenter; keep a bounded wait so a
                     // publisher that never sends data gets 503 + retry.
                     if channel.ring.is_empty() {
-                        for _ in 0..60 {
-                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        let deadline =
+                            tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+                        loop {
                             if !channel.ring.is_empty() {
                                 break;
                             }
+                            let left =
+                                deadline.saturating_duration_since(tokio::time::Instant::now());
+                            if left.is_zero() {
+                                break;
+                            }
+                            let notified = channel.ring.notified();
+                            tokio::pin!(notified);
+                            let _ = notified.as_mut().enable();
+                            if !channel.ring.is_empty() {
+                                break;
+                            }
+                            let _ = tokio::time::timeout(left, notified).await;
                         }
                     }
                     if channel.ring.is_empty() {

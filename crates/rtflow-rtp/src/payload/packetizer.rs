@@ -361,10 +361,13 @@ impl Packetizer {
         let total = f.data.len().div_ceil(chunk);
         let mut out = Vec::with_capacity(total);
         for (index, data) in f.data.chunks(chunk).enumerate() {
-            let offset = (index * chunk) as u16;
+            let offset = u16::try_from(index * chunk).map_err(|_| {
+                Error::Media("MPEG audio frame exceeds 16-bit fragment offset".into())
+            })?;
             let mut payload = BytesMut::with_capacity(4 + data.len());
-            payload.extend_from_slice(&offset.to_be_bytes());
+            // RFC 2250: 16 bits MBZ, then 16-bit fragment offset.
             payload.extend_from_slice(&[0, 0]);
+            payload.extend_from_slice(&offset.to_be_bytes());
             payload.extend_from_slice(data);
             out.push(self.packet(payload.freeze(), f.rtp_timestamp, index + 1 == total));
         }

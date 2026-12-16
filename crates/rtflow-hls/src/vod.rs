@@ -343,7 +343,17 @@ fn generate(
     directory: &Path,
 ) -> rtflow_core::error::Result<()> {
     std::fs::create_dir_all(directory)?;
-    let description = source.description().clone();
+    let mut description = source.description().clone();
+    // The fMP4 fallback cannot carry codecs MSE rejects (e.g. G.711); filter
+    // up front so a fallback init segment is packable.
+    let dropped = super::retain_hls_playable(&mut description);
+    if dropped > 0 {
+        tracing::warn!(
+            title,
+            dropped,
+            "HLS VOD: filtered tracks unsupported by fMP4"
+        );
+    }
     tracing::info!(
         title,
         tracks = description.tracks.len(),

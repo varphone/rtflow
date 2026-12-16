@@ -21,7 +21,10 @@ const LABEL_RTCP_AUTH: u8 = 0x04;
 const LABEL_RTCP_SALT: u8 = 0x05;
 
 /// Derived session keys from the SRTP KDF.
-#[derive(Clone, Debug)]
+///
+/// The debug representation redacts all key material so a stray `{:?}` on a
+/// config/error path cannot leak session keys into logs.
+#[derive(Clone)]
 pub struct SessionKeys {
     pub rtp_cipher_key: [u8; 16],
     pub rtp_auth_key: [u8; 20],
@@ -29,6 +32,19 @@ pub struct SessionKeys {
     pub rtcp_cipher_key: [u8; 16],
     pub rtcp_auth_key: [u8; 20],
     pub rtcp_salt: [u8; 14],
+}
+
+impl std::fmt::Debug for SessionKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionKeys")
+            .field("rtp_cipher_key", &"<redacted>")
+            .field("rtp_auth_key", &"<redacted>")
+            .field("rtp_salt", &"<redacted>")
+            .field("rtcp_cipher_key", &"<redacted>")
+            .field("rtcp_auth_key", &"<redacted>")
+            .field("rtcp_salt", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Derive all session keys from the master key and master salt.

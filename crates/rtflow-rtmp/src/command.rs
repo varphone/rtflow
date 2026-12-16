@@ -27,6 +27,16 @@ pub enum RtmpCommand {
         stream_name: String,
         start: Option<f64>,
     },
+    /// Pause/unpause an active playback.
+    Pause {
+        transaction_id: f64,
+        pause: bool,
+    },
+    /// Seek request (live streams reject it with a status notification).
+    Seek {
+        transaction_id: f64,
+        milliseconds: f64,
+    },
     DeleteStream {
         transaction_id: f64,
         stream_id: f64,
@@ -122,6 +132,20 @@ impl RtmpCommand {
                     transaction_id,
                     stream_name,
                     start,
+                })
+            }
+            "pause" => {
+                let pause = values.get(3).and_then(|v| v.as_bool()).unwrap_or(false);
+                Some(RtmpCommand::Pause {
+                    transaction_id,
+                    pause,
+                })
+            }
+            "seek" => {
+                let milliseconds = values.get(3).and_then(|v| v.as_number()).unwrap_or(0.0);
+                Some(RtmpCommand::Seek {
+                    transaction_id,
+                    milliseconds,
                 })
             }
             "deleteStream" => {
@@ -279,6 +303,74 @@ pub fn null_result(transaction_id: f64) -> Bytes {
 }
 
 /// Build an onMetaData message for play output.
+/// Build onMetaData for a concrete mount description (actual video/audio
+/// codecs, frame rate, resolution and audio parameters) instead of assuming
+/// H.264 + AAC.
+pub fn on_metadata_for(description: &rtflow_media::MediaDescription, duration: f64) -> Bytes {
+    use rtflow_media::{Codec, MediaKind};
+    let video = description
+        .tracks
+        .iter()
+        .find(|track| track.kind == MediaKind::Video);
+    let audio = description
+        .tracks
+        .iter()
+        .find(|track| track.kind == MediaKind::Audio);
+    let mut props = vec![
+        ("duration".to_string(), AmfValue::Number(duration)),
+        ("server".to_string(), AmfValue::Str("rtflow".to_string())),
+    ];
+    if let Some(track) = video {
+        let codec_id = match track.codec {
+            Codec::H264 => AmfValue::Number(7.0),
+            Codec::H265 => AmfValue::Number(12.0),
+            Codec::Vp9 => AmfValue::Str("vp09".to_string()),
+            Codec::Av1 => AmfValue::Str("av01".to_string()),
+            other => AmfValue::Str(format!("{other:?}").to_ascii_lowercase()),
+        };
+        props.push(("videocodecid".to_string(), codec_id));
+        if let Some((numerator, denominator)) = track.frame_rate
+            && denominator != 0
+        {
+            props.push((
+                "framerate".to_string(),
+                AmfValue::Number(f64::from(numerator) / f64::from(denominator)),
+            ));
+        }
+        if let Some(width) = track.width {
+            props.push(("width".to_string(), AmfValue::Number(f64::from(width))));
+        }
+        if let Some(height) = track.height {
+            props.push(("height".to_string(), AmfValue::Number(f64::from(height))));
+        }
+    }
+    if let Some(track) = audio {
+        let codec_id = match track.codec {
+            Codec::Aac => AmfValue::Number(10.0),
+            Codec::Pcma => AmfValue::Number(7.0),
+            Codec::Pcmu => AmfValue::Number(8.0),
+            Codec::Mp3 => AmfValue::Number(2.0),
+            Codec::Opus => AmfValue::Str("Opus".to_string()),
+            other => AmfValue::Str(format!("{other:?}").to_ascii_lowercase()),
+        };
+        props.push(("audiocodecid".to_string(), codec_id));
+        props.push((
+            "audiosamplerate".to_string(),
+            AmfValue::Number(f64::from(track.clock_rate)),
+        ));
+        props.push(("audiosamplesize".to_string(), AmfValue::Number(16.0)));
+        props.push((
+            "stereo".to_string(),
+            AmfValue::Boolean(track.channels.unwrap_or(1) > 1),
+        ));
+    }
+    let values = vec![
+        AmfValue::Str("onMetaData".to_string()),
+        AmfValue::EcmaArray(props),
+    ];
+    encode_values(&values)
+}
+
 pub fn on_metadata(has_video: bool, has_audio: bool, duration: f64) -> Bytes {
     let mut props = vec![
         ("duration".to_string(), AmfValue::Number(duration)),
@@ -384,5 +476,40 @@ mod tests {
         let values = decode_values(&result).unwrap();
         assert_eq!(values[0].as_str(), Some("_result"));
         assert_eq!(values[1].as_number(), Some(1.0));
+    }
+    #[test]
+    fn parse_pause_and_seek() {
+        let payload = encode_values(&[
+            AmfValue::Str("pause".to_string()),
+            AmfValue::Number(7.0),
+            AmfValue::Null,
+            AmfValue::Boolean(true),
+        ]);
+        match RtmpCommand::parse(&payload).unwrap() {
+            RtmpCommand::Pause {
+                transaction_id,
+                pause,
+            } => {
+                assert_eq!(transaction_id, 7.0);
+                assert!(pause);
+            }
+            other => panic!("expected Pause, got {other:?}"),
+        }
+        let payload = encode_values(&[
+            AmfValue::Str("seek".to_string()),
+            AmfValue::Number(8.0),
+            AmfValue::Null,
+            AmfValue::Number(1500.0),
+        ]);
+        match RtmpCommand::parse(&payload).unwrap() {
+            RtmpCommand::Seek {
+                transaction_id,
+                milliseconds,
+            } => {
+                assert_eq!(transaction_id, 8.0);
+                assert_eq!(milliseconds, 1500.0);
+            }
+            other => panic!("expected Seek, got {other:?}"),
+        }
     }
 }

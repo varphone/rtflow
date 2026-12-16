@@ -74,10 +74,11 @@ JPEG/H.263 另带 `a=framesize`）、`b=AS`、方向属性（`a=recvonly` 等）
 | G.726 16/24/32/40 | RFC 3551 | `G726-xx/8000` | RTSP |
 | AV1 | draft-ietf-payload-av1 | `AV1/90000` | RTSP |
 | JPEG | RFC 2435 | `JPEG/90000` | RTSP |
-| H.263 | RFC 4629 | `H263/90000`（生成侧；解析侧兼容 H263-1998）、PT 34 | RTSP |
+| H.263 | RFC 2190 mode A（出口）/ RFC 4629（入口） | `H263/90000`、PT 34 | RTSP |
 | MPEG-4 Part 2 | RFC 3016 | `MP4V-ES/90000` | RTSP |
 
 明确不支持：MPEG-2 Audio（MP3 除外）、RTSP 2.0（RFC 7826）。
+JPEG 解包仅返回熵编码扫描数据（不重建 DQT/DHT/SOF/SOS）；
 AV1/JPEG/H.263/MPEG-4 Part 2 提供基础打包/解包与 SDP 映射，未做 profile/level
 级 fmtp 校验与浏览器/ffmpeg 互操作矩阵。
 
@@ -124,7 +125,7 @@ UDP 接收缓冲 4 MiB/socket（rtcp-mux 与普通路径一致）、启动回放
 |---|---|---|---|
 | MPEG-4 Part 2 | **通过** | 通过（rtpmp4vdepay/avdec_mpeg4） | 首帧关键帧识别已修正 |
 | JPEG | **通过**（RTP/JPEG Q=80、块尺寸与分片偏移修正后） | 通过（rtpjpegdepay/jpegdec） | ffmpeg/GStreamer 均通过 |
-| H.263 | **通过**（H263-2000 推流，H263/PT34 拉流） | **通过**（rtph263depay/avdec_h263） | 出口按 RFC 2190 mode A 打包，入口兼容 RFC 4629 |
+| H.263 | **通过**（H263-2000 推流，H263/PT34 拉流） | **通过**（rtph263depay/avdec_h263） | 出口 RFC 2190 mode A（4 字节头），入口同时兼容 RFC 4629；分片往返回归已补 |
 | AV1 | **通过**（FFmpeg master/8.x，`-strict -2`） | 不可测：GStreamer 1.24 无 `rtpav1pay/depay` | AV1 RTP v1.0 聚合/OBU 重组已实现 |
 | H.264/AAC | 既有测试通过 | 既有测试通过 | — |
 

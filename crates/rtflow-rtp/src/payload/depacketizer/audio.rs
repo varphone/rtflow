@@ -67,8 +67,27 @@ impl Depacketizer {
                 }])
             }
             Codec::Mp3 => {
+                // RFC 2250: 16 bits MBZ followed by a 16-bit fragment offset.
+                // Reassemble fragments until the RTP marker completes the
+                // frame; offset 0 starts a new frame and discards any partial
+                // one left by a damaged/missing fragment.
                 if p.payload.len() < 4 {
                     return Err(Error::Media("short MPEG audio payload".into()));
+                }
+                let offset = usize::from(u16::from_be_bytes([p.payload[2], p.payload[3]]));
+                let data = &p.payload[4..];
+                if offset == 0 {
+                    self.au.clear();
+                } else if self.au.len() != offset {
+                    // Out-of-order or a lost fragment: drop the partial frame
+                    // and wait for the next offset 0.
+                    self.au.clear();
+                    return Ok(vec![]);
+                }
+                self.reserve_au(data.len())?;
+                self.au.extend_from_slice(data);
+                if !p.header.marker {
+                    return Ok(vec![]);
                 }
                 let pts = self.pts_from_timestamp(timestamp);
                 Ok(vec![AccessUnit {
@@ -79,7 +98,7 @@ impl Depacketizer {
                     dts: None,
                     rtp_timestamp: timestamp,
                     is_keyframe: true,
-                    data: p.payload.slice(4..),
+                    data: std::mem::take(&mut self.au).freeze(),
                 }])
             }
             Codec::Opus | Codec::Pcma | Codec::Pcmu => {

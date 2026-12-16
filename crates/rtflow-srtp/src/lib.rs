@@ -25,6 +25,9 @@ use rtflow_core::error::{Error, Result};
 use std::collections::HashMap;
 
 pub use key_derive::SessionKeys;
+
+/// Upper bound on per-SSRC SRTP state (send and receive tables separately).
+const MAX_SSRC_CONTEXTS: usize = 32;
 pub use srtcp::SrtcpContext;
 
 /// SRTP profile identifier.
@@ -111,8 +114,10 @@ impl SrtpContext {
     /// Input: raw RTP packet bytes.
     /// Output: SRTP packet = encrypted RTP + auth tag (10 bytes).
     ///
-    /// The first 12 bytes (RTP fixed header + CSRC) are authenticated but not encrypted.
-    /// The header extension (if present) and payload are encrypted.
+    /// The RTP fixed header, CSRC list and header extension are authenticated
+    /// but not encrypted; only the payload (including RTP padding) is
+    /// encrypted, as specified by RFC 3711 §3.1 (header-extension encryption
+    /// is a separate RFC 6904 profile and is not enabled here).
     pub fn protect_rtp(&mut self, packet: &[u8]) -> Result<Bytes> {
         if packet.len() < 12 {
             return Err(Error::Media("RTP packet too short for SRTP".into()));
@@ -164,6 +169,9 @@ impl SrtpContext {
 
         let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
         let seq = u16::from_be_bytes([packet[2], packet[3]]);
+        if !self.send_state.contains_key(&ssrc) && self.send_state.len() >= MAX_SSRC_CONTEXTS {
+            return Err(Error::Media("too many SRTP send SSRCs".into()));
+        }
         let state = self.send_state.entry(ssrc).or_insert(SrtpSendState {
             roc: 0,
             last_seq: seq,
@@ -191,10 +199,10 @@ impl SrtpContext {
         // the 4-byte-ROC auth copy and a packet-sized keystream).
         let mut output = BytesMut::with_capacity(packet.len() + 4 + 10);
 
-        // Authenticated header (first `ext_end` bytes) — copied verbatim.
+        // Authenticated header (through the optional extension) — copied verbatim.
         output.extend_from_slice(&packet[..ext_end]);
 
-        // Encrypt extension + payload in place.
+        // Encrypt the payload in place (RFC 3711 §3.1: extension is not encrypted).
         let encrypted_start = output.len();
         output.extend_from_slice(&packet[ext_end..payload_end]);
         if encrypted_start < output.len() {
@@ -231,6 +239,23 @@ impl SrtpContext {
 
         // Parse SSRC from the header.
         let ssrc = u32::from_be_bytes([body[8], body[9], body[10], body[11]]);
+
+        // Authenticate before creating per-SSRC state: otherwise an attacker
+        // could slowly exhaust memory with random SSRCs whose tags never
+        // verify. The table is also bounded once authenticated.
+        let existing = self.receive.contains_key(&ssrc);
+        if !existing {
+            if self.receive.len() >= MAX_SSRC_CONTEXTS {
+                return Err(Error::Media("too many SRTP receive SSRCs".into()));
+            }
+            let auth = auth::HmacSha1_80::new(&self.auth_key);
+            let verified = [0u32, 1u32]
+                .into_iter()
+                .any(|candidate| auth.verify_parts(&[body, &candidate.to_be_bytes()], &tag));
+            if !verified {
+                return Err(Error::Media("SRTP authentication failed".into()));
+            }
+        }
 
         // Get or create the receiver for this SSRC.
         let cipher_key = self.cipher_key;
@@ -325,7 +350,8 @@ impl SrtpContext {
             return Err(Error::Media("invalid RTP extension/padding".into()));
         }
 
-        // Decrypt extension + payload in place inside the output buffer.
+        // Decrypt the payload in place inside the output buffer; the header
+        // and extension stay in clear text.
         let mut output = BytesMut::with_capacity(body.len());
         output.extend_from_slice(&body[..ext_end]);
 
@@ -566,5 +592,93 @@ mod rtx_stream_tests {
         let protected_rtx = sender.protect_rtp(&rtx).unwrap();
         assert_eq!(receiver.unprotect_rtp(&protected_media).unwrap(), media);
         assert_eq!(receiver.unprotect_rtp(&protected_rtx).unwrap(), rtx);
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    fn rtp(ssrc: u32, sequence: u16, payload: &[u8]) -> Bytes {
+        let mut packet = BytesMut::with_capacity(12 + payload.len());
+        packet.extend_from_slice(&[0x80, 0x60]);
+        packet.extend_from_slice(&sequence.to_be_bytes());
+        packet.extend_from_slice(&9_000u32.to_be_bytes());
+        packet.extend_from_slice(&ssrc.to_be_bytes());
+        packet.extend_from_slice(payload);
+        packet.freeze()
+    }
+
+    #[test]
+    fn unauthenticated_ssrcs_do_not_allocate_receiver_state() {
+        let key = [0x11; 16];
+        let salt = [0x22; 14];
+        let mut receiver = SrtpContext::new(SrtpProfile::AES_128_CM_HMAC_SHA1_80, &key, &salt);
+        for ssrc in 0..64u32 {
+            let mut forged = rtp(ssrc, 1, b"payload").to_vec();
+            forged.extend_from_slice(&[0u8; 10]);
+            assert!(receiver.unprotect_rtp(&forged).is_err());
+        }
+        assert!(
+            receiver.receive.is_empty(),
+            "forged SSRCs must not allocate state"
+        );
+    }
+
+    #[test]
+    fn receiver_ssrc_table_is_bounded() {
+        let key = [0x11; 16];
+        let salt = [0x22; 14];
+        let mut receiver = SrtpContext::new(SrtpProfile::AES_128_CM_HMAC_SHA1_80, &key, &salt);
+        for ssrc in 0..=MAX_SSRC_CONTEXTS as u32 {
+            let mut sender = SrtpContext::new(SrtpProfile::AES_128_CM_HMAC_SHA1_80, &key, &salt);
+            let protected = sender.protect_rtp(&rtp(ssrc, 1, b"x")).unwrap();
+            let result = receiver.unprotect_rtp(&protected);
+            if ssrc < MAX_SSRC_CONTEXTS as u32 {
+                assert!(result.is_ok(), "SSRC {ssrc} should fit");
+            } else {
+                assert!(result.is_err(), "SSRC table must have an upper bound");
+            }
+        }
+        assert_eq!(receiver.receive.len(), MAX_SSRC_CONTEXTS);
+    }
+
+    #[test]
+    fn extension_is_authenticated_but_not_encrypted_per_rfc3711() {
+        let key = [0x11; 16];
+        let salt = [0x22; 14];
+        let mut sender = SrtpContext::new(SrtpProfile::AES_128_CM_HMAC_SHA1_80, &key, &salt);
+        let mut receiver = SrtpContext::new(SrtpProfile::AES_128_CM_HMAC_SHA1_80, &key, &salt);
+        let mut packet = Vec::new();
+        packet.extend_from_slice(&[0x90, 0x60]); // V=2, X=1
+        packet.extend_from_slice(&1u16.to_be_bytes());
+        packet.extend_from_slice(&1000u32.to_be_bytes());
+        packet.extend_from_slice(&0x1234_5678u32.to_be_bytes());
+        packet.extend_from_slice(&[0xBE, 0xDE, 0x00, 0x01]); // one-word extension
+        packet.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+        packet.extend_from_slice(b"secret payload");
+        let protected = sender.protect_rtp(&packet).unwrap();
+        assert_eq!(
+            &protected[..20],
+            &packet[..20],
+            "extension must stay in clear text"
+        );
+        assert_ne!(
+            &protected[20..34],
+            &packet[20..34],
+            "payload must be encrypted"
+        );
+        assert_eq!(
+            receiver.unprotect_rtp(&protected).unwrap(),
+            Bytes::from(packet)
+        );
+    }
+
+    #[test]
+    fn session_keys_debug_is_redacted() {
+        let keys = key_derive::derive_session_keys(&[0x11; 16], &[0x22; 14]);
+        let text = format!("{keys:?}");
+        assert!(text.contains("redacted"));
+        assert!(!text.contains("17, 17"), "{text}");
     }
 }

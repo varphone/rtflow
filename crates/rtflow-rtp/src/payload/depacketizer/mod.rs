@@ -54,6 +54,9 @@ pub struct Depacketizer {
     /// Whether the first RTP timestamp has been anchored.
     timestamp_initialized: bool,
     av1: super::av1::Av1State,
+    /// H.263 payload header dialect, latched from the first unambiguous
+    /// packet: RFC 4629 (2-byte header) or RFC 2190 mode A (4-byte header).
+    h263_rfc2190: Option<bool>,
     /// NPT base added to the RTP-timestamp-derived PTS.
     pts_base: std::time::Duration,
 }
@@ -78,6 +81,7 @@ impl Depacketizer {
             extended_ts: 0,
             timestamp_initialized: false,
             av1: super::av1::Av1State::default(),
+            h263_rfc2190: None,
             pts_base: std::time::Duration::ZERO,
         }
     }
@@ -290,6 +294,12 @@ impl Depacketizer {
                 self.assembled_is_keyframe |= payload[0] & 0x40 != 0;
             }
             Codec::Jpeg => {
+                // RFC 2435: the 8-byte RTP payload header is stripped and
+                // the entropy-coded scan is returned. JPEG tables/frame
+                // headers are intentionally NOT reconstructed here; callers
+                // that need a decodable JFIF must prepend the matching
+                // DQT/DHT/SOF/SOS headers (the packetizer likewise accepts a
+                // complete JPEG or a bare scan).
                 if payload.len() < 8 {
                     return Err(Error::Media("short JPEG payload header".into()));
                 }
@@ -301,21 +311,53 @@ impl Depacketizer {
                 if payload.len() < 2 {
                     return Err(Error::Media("short H263 payload header".into()));
                 }
-                let header = u16::from_be_bytes([payload[0], payload[1]]);
-                let startcode = header & 0x0400 != 0;
-                let mut offset = 2usize;
-                if header & 0x0200 != 0 {
-                    offset += 1; // VRC byte
+                // RFC 4629 has a 2-byte header whose top 5 bits (RR) are
+                // zero; RFC 2190 mode A has a 4-byte header. Latch the
+                // dialect so fragmented continuation packets (whose RFC 2190
+                // header is all zeros) are stripped by the same length as
+                // their start packet.
+                let first = u16::from_be_bytes([payload[0], payload[1]]);
+                if first & 0xF800 != 0 {
+                    self.h263_rfc2190 = Some(true);
+                } else if self.h263_rfc2190.is_none() {
+                    self.h263_rfc2190 = Some(false);
                 }
-                offset += ((header & 0x01f8) >> 3) as usize;
-                if offset > payload.len() {
-                    return Err(Error::Media("short H263 payload header".into()));
+                if self.h263_rfc2190 == Some(true) {
+                    if payload.len() < 4 {
+                        return Err(Error::Media("short H263 mode-A header".into()));
+                    }
+                    // F=1 selects modes B/C; SBIT/EBIT are bit-level
+                    // offsets. We only implement byte-aligned mode A.
+                    if payload[0] & 0x80 != 0 {
+                        return Err(Error::Media(
+                            "H.263 RFC 2190 mode B/C is unsupported".into(),
+                        ));
+                    }
+                    if payload[0] & 0x3f != 0 {
+                        return Err(Error::Media(
+                            "H.263 RFC 2190 bit offsets are unsupported".into(),
+                        ));
+                    }
+                    // Mode A has the picture/GOB start code in-band; strip
+                    // only the 4-byte RTP payload header.
+                    self.reserve_au(payload.len() - 4)?;
+                    self.au.extend_from_slice(&payload[4..]);
+                } else {
+                    let startcode = first & 0x0400 != 0;
+                    let mut offset = 2usize;
+                    if first & 0x0200 != 0 {
+                        offset += 1; // VRC byte
+                    }
+                    offset += ((first & 0x01f8) >> 3) as usize;
+                    if offset > payload.len() {
+                        return Err(Error::Media("short H263 payload header".into()));
+                    }
+                    self.reserve_au(payload.len() - offset + 2)?;
+                    if startcode {
+                        self.au.extend_from_slice(&[0, 0]);
+                    }
+                    self.au.extend_from_slice(&payload[offset..]);
                 }
-                self.reserve_au(payload.len() - offset + 2)?;
-                if startcode {
-                    self.au.extend_from_slice(&[0, 0]);
-                }
-                self.au.extend_from_slice(&payload[offset..]);
                 self.assembled_is_keyframe = true;
             }
             Codec::Mpeg4 => {

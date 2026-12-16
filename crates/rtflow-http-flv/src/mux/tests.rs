@@ -392,3 +392,43 @@ fn g711_tag_pts_normalized_to_zero() {
     // Sound format bits: A-law (7) << 4 | 0x0F.
     assert_eq!(tag1[11] >> 4, 7, "sound format A-law");
 }
+
+#[test]
+fn unsupported_codecs_are_counted_instead_of_silently_ignored() {
+    let desc = MediaDescription {
+        session_name: "flv-skip".into(),
+        tracks: vec![TrackDescription {
+            id: 0,
+            kind: MediaKind::Video,
+            codec: Codec::Vp9,
+            clock_rate: 90_000,
+            channels: None,
+            payload_type: 96,
+            fmtp: None,
+            control: "track0".into(),
+            width: Some(640),
+            height: Some(360),
+            frame_rate: None,
+            direction: None,
+            ptime: None,
+            rtcp: None,
+            crypto: None,
+            bandwidth_as: None,
+            rtx: None,
+        }],
+        connection: None,
+    };
+    let mut muxer = FlvMuxer::new(&desc);
+    let unit = AccessUnit {
+        nal_offsets: None,
+        track_id: 0,
+        codec: Codec::Vp9,
+        pts: Duration::ZERO,
+        dts: None,
+        rtp_timestamp: 0,
+        is_keyframe: true,
+        data: Bytes::from_static(&[1, 2, 3]),
+    };
+    assert!(muxer.encode(&unit).is_empty());
+    assert_eq!(muxer.unsupported_skipped(), 1);
+}

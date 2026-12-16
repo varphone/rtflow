@@ -79,7 +79,9 @@ pub struct SrtCaller {
     last_ack_time: Instant,
     last_nak_time: Instant,
     last_nak_losses: Vec<(u32, u32)>,
+    nak_repeats: u8,
     pkts_since_ack: u32,
+    ack_pending: bool,
     packets_received: u64,
     bytes_received: u64,
     rtt_us: u32,
@@ -288,13 +290,17 @@ impl SrtCaller {
             crypto,
             latency_ms,
             timestamp,
-            initial_sequence: _,
+            initial_sequence,
             stream_id,
         } = outcome;
         let _ = timestamp;
         let mut tsbpd = TsbpdBuffer::new(latency_ms, config.tsbpd_max_buffered);
         tsbpd.set_tlpktdrop(config.tlpktdrop);
         tsbpd.set_time_base(Instant::now(), timestamp);
+        // The peer's conclusion advertises the first data sequence it will
+        // send; use it as the delivery cursor instead of waiting for the
+        // first packet to arrive.
+        tsbpd.init(initial_sequence);
         let now = Instant::now();
         info!(
             remote = %config.remote,
@@ -315,7 +321,9 @@ impl SrtCaller {
             last_ack_time: now,
             last_nak_time: now,
             last_nak_losses: Vec::new(),
+            nak_repeats: 0,
             pkts_since_ack: 0,
+            ack_pending: false,
             packets_received: 0,
             bytes_received: 0,
             rtt_us: 0,
@@ -416,22 +424,36 @@ impl SrtCaller {
             self.send(&packet).await;
         }
 
-        // Loss reports.
+        // Loss reports: report changed losses promptly, then retry the same
+        // set with exponential backoff instead of every 20 ms.
         let losses = self.tsbpd.detect_losses();
-        if !losses.is_empty()
-            && now.duration_since(self.last_nak_time) >= Duration::from_millis(20)
-            && losses != self.last_nak_losses
-        {
-            let nak = nak_packet(&losses, self.peer_id, timestamp);
-            self.send(&nak).await;
-            self.last_nak_losses = losses;
-            self.last_nak_time = now;
+        if losses.is_empty() {
+            self.last_nak_losses.clear();
+            self.nak_repeats = 0;
+        } else {
+            let changed = losses != self.last_nak_losses;
+            let interval = if changed {
+                Duration::from_millis(20)
+            } else {
+                crate::connection::nak_retry_interval(20, self.nak_repeats)
+            };
+            if now.duration_since(self.last_nak_time) >= interval {
+                let nak = nak_packet(&losses, self.peer_id, timestamp);
+                self.send(&nak).await;
+                self.last_nak_losses = losses;
+                self.last_nak_time = now;
+                if changed {
+                    self.nak_repeats = 0;
+                } else {
+                    self.nak_repeats = self.nak_repeats.saturating_add(1).min(6);
+                }
+            }
         }
 
         if self.tsbpd.skipped_count() > self.last_skipped {
             self.last_skipped = self.tsbpd.skipped_count();
             self.send_ack(timestamp).await;
-        } else if self.pkts_since_ack > 0
+        } else if (self.pkts_since_ack > 0 || self.ack_pending)
             && now.duration_since(self.last_ack_time) >= Duration::from_millis(10)
         {
             self.send_ack(timestamp).await;
@@ -571,6 +593,7 @@ impl SrtCaller {
         let ack = ack_packet(&fields, self.peer_id, timestamp);
         self.send(&ack).await;
         self.pkts_since_ack = 0;
+        self.ack_pending = false;
         self.last_ack_time = Instant::now();
         self.last_ack_sent = Some((self.ack_seq, Instant::now()));
     }

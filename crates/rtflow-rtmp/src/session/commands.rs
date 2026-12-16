@@ -1,204 +1,9 @@
 use super::*;
-use crate::amf::AmfValue;
 use std::net::SocketAddr;
 
-fn gcd(mut left: u32, mut right: u32) -> u32 {
-    while right != 0 {
-        let remainder = left % right;
-        left = right;
-        right = remainder;
-    }
-    left.max(1)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn video_fmtp(codec: Codec, config: Option<&[u8]>) -> Option<String> {
-    let config = config?;
-    match codec {
-        Codec::H264 => {
-            let params = crate::flv::extract_sps_pps_from_avcc_config(config)?;
-            if params.len() < 2 {
-                return None;
-            }
-            use base64::{Engine, engine::general_purpose::STANDARD};
-            Some(format!(
-                "profile-level-id=42e01e;sprop-parameter-sets={},{}",
-                STANDARD.encode(&params[0]),
-                STANDARD.encode(&params[1])
-            ))
-        }
-        Codec::H265 => {
-            let (vps, sps, pps) = h265_parameter_sets_from_hvcc(config)?;
-            Some(rtflow_media::bitstream::h265_fmtp(&vps, &sps, &pps))
-        }
-        Codec::Vp9 | Codec::Av1 => {
-            let hex: String = config.iter().map(|byte| format!("{byte:02x}")).collect();
-            Some(format!("config={hex}"))
-        }
-        _ => None,
-    }
-}
-
-/// Extract VPS/SPS/PPS from a HEVCDecoderConfigurationRecord (`hvcC`).
-fn h265_parameter_sets_from_hvcc(config: &[u8]) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    if config.len() < 23 || config[0] != 1 {
-        return None;
-    }
-    let num_arrays = config[22] as usize;
-    let mut pos = 23usize;
-    let mut vps = None;
-    let mut sps = None;
-    let mut pps = None;
-    for _ in 0..num_arrays {
-        if pos + 3 > config.len() {
-            return None;
-        }
-        let nal_type = config[pos] & 0x3f;
-        pos += 1;
-        let count = u16::from_be_bytes([config[pos], config[pos + 1]]) as usize;
-        pos += 2;
-        for _ in 0..count {
-            if pos + 2 > config.len() {
-                return None;
-            }
-            let len = u16::from_be_bytes([config[pos], config[pos + 1]]) as usize;
-            pos += 2;
-            if pos + len > config.len() {
-                return None;
-            }
-            let nal = config[pos..pos + len].to_vec();
-            pos += len;
-            match nal_type {
-                32 => vps = Some(nal),
-                33 => sps = Some(nal),
-                34 => pps = Some(nal),
-                _ => {}
-            }
-        }
-    }
-    Some((vps?, sps?, pps?))
-}
-
-#[allow(clippy::too_many_arguments)] // protocol metadata fields stay explicit
-pub(super) fn sync_description(
-    mount_handle: &MountHandle,
-    stream_name: &str,
-    video_codec: Option<Codec>,
-    has_video: bool,
-    has_audio: bool,
-    width: Option<u32>,
-    height: Option<u32>,
-    frame_rate: Option<(u32, u32)>,
-    audio_sample_rate: Option<u32>,
-    audio_channels: Option<u8>,
-    video_config: Option<&[u8]>,
-) -> rtflow_core::error::Result<()> {
-    if !has_video && !has_audio {
-        return Ok(());
-    }
-    let video_id = 0u8;
-    let audio_id = if has_video { 1 } else { 0 };
-    let mut tracks = Vec::new();
-    if has_video {
-        tracks.push(rtflow_media::TrackDescription {
-            id: video_id,
-            kind: rtflow_media::MediaKind::Video,
-            codec: video_codec.unwrap_or(Codec::H264),
-            clock_rate: 90_000,
-            channels: None,
-            payload_type: 96,
-            fmtp: video_fmtp(video_codec.unwrap_or(Codec::H264), video_config).map(Arc::from),
-            control: Arc::from("trackID=0"),
-            width,
-            height,
-            frame_rate,
-            direction: None,
-            ptime: None,
-            rtcp: None,
-            bandwidth_as: None,
-            crypto: None,
-            rtx: None,
-        });
-    }
-    if has_audio {
-        tracks.push(rtflow_media::TrackDescription {
-            id: audio_id,
-            kind: rtflow_media::MediaKind::Audio,
-            codec: Codec::Aac,
-            clock_rate: audio_sample_rate.unwrap_or(48_000),
-            channels: Some(audio_channels.unwrap_or(2).max(1)),
-            payload_type: 97,
-            fmtp: None,
-            control: Arc::from(format!("trackID={audio_id}")),
-            width: None,
-            height: None,
-            frame_rate: None,
-            direction: None,
-            ptime: None,
-            rtcp: None,
-            bandwidth_as: None,
-            crypto: None,
-            rtx: None,
-        });
-    }
-    mount_handle
-        .mount()
-        .update_description(rtflow_media::MediaDescription::new(stream_name, tracks))
-}
-
-pub(crate) fn apply_metadata(state: &mut SessionState, data: &AmfValue) {
-    let SessionState::Publishing {
-        mount_handle,
-        video_codec,
-        has_video,
-        has_audio,
-        width,
-        height,
-        frame_rate,
-        audio_sample_rate,
-        audio_channels,
-        video_seq_header,
-        stream_name,
-        ..
-    } = state
-    else {
-        return;
-    };
-    if let Some(value) = data.get("width").and_then(|v| v.as_number()) {
-        *width = Some(value.max(0.0) as u32);
-    }
-    if let Some(value) = data.get("height").and_then(|v| v.as_number()) {
-        *height = Some(value.max(0.0) as u32);
-    }
-    if let Some(value) = data.get("framerate").and_then(|v| v.as_number())
-        && value > 0.0
-    {
-        let numerator = (value * 1_000.0).round() as u32;
-        let divisor = gcd(numerator, 1_000);
-        *frame_rate = Some((numerator / divisor, 1_000 / divisor));
-    }
-    if let Some(value) = data.get("audiosamplerate").and_then(|v| v.as_number())
-        && value > 0.0
-    {
-        *audio_sample_rate = Some(value as u32);
-    }
-    if let Some(stereo) = data.get("stereo").and_then(|v| v.as_bool()) {
-        *audio_channels = Some(if stereo { 2 } else { 1 });
-    }
-    let _ = sync_description(
-        mount_handle,
-        stream_name,
-        *video_codec,
-        *has_video,
-        *has_audio,
-        *width,
-        *height,
-        *frame_rate,
-        *audio_sample_rate,
-        *audio_channels,
-        video_seq_header.as_deref(),
-    );
-}
+#[cfg(test)]
+pub(super) use super::description::h265_parameter_sets_from_hvcc;
+pub(super) use super::description::{apply_metadata, sync_description};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_command(
@@ -287,7 +92,20 @@ pub(super) async fn handle_command(
         } => {
             let app = match &*state {
                 SessionState::Connected { app } => app.clone(),
-                _ => String::new(),
+                _ => {
+                    warn!("RTMP: publish before connect");
+                    return Some(vec![RtmpMessage {
+                        chunk_stream_id: 5,
+                        timestamp: 0,
+                        msg_type: MessageType::CommandAmf0 as u8,
+                        msg_stream_id: 1,
+                        payload: command::error_response(
+                            *transaction_id,
+                            "NetStream.Publish.Failed",
+                            "Not connected. Send connect first.",
+                        ),
+                    }]);
+                }
             };
 
             let (stream_name, token_value) = match config.token.as_ref() {
@@ -408,6 +226,7 @@ pub(super) async fn handle_command(
                 frame_rate: None,
                 audio_sample_rate: None,
                 audio_channels: None,
+                audio_codec: None,
                 base_timestamp: None,
                 drop_streak: 0,
             };
@@ -439,7 +258,20 @@ pub(super) async fn handle_command(
         } => {
             let app = match &*state {
                 SessionState::Connected { app } => app.clone(),
-                _ => String::new(),
+                _ => {
+                    warn!("RTMP: play before connect");
+                    return Some(vec![RtmpMessage {
+                        chunk_stream_id: 5,
+                        timestamp: 0,
+                        msg_type: MessageType::CommandAmf0 as u8,
+                        msg_stream_id: 1,
+                        payload: command::error_response(
+                            *transaction_id,
+                            "NetStream.Play.Failed",
+                            "Not connected. Send connect first.",
+                        ),
+                    }]);
+                }
             };
 
             let (stream_name, token_value) = match config.token.as_ref() {
@@ -499,10 +331,12 @@ pub(super) async fn handle_command(
                 is_publisher: false,
             };
 
+            let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
             *state = SessionState::Playing {
                 app,
                 stream_name: stream_name.to_string(),
                 mount_handle: mount_handle.clone(),
+                paused: paused.clone(),
             };
 
             // StreamBegin
@@ -542,18 +376,11 @@ pub(super) async fn handle_command(
             let handle = mount_handle.clone();
             let description = mount_handle.description();
 
-            let has_video = description
-                .tracks
-                .iter()
-                .any(|t| t.kind == MediaKind::Video);
-            let has_audio = description
-                .tracks
-                .iter()
-                .any(|t| t.kind == MediaKind::Audio);
+            let meta_payload = command::on_metadata_for(&description, 0.0);
+            let paused_task = paused.clone();
 
             let task = tokio::spawn(async move {
-                // Send onMetaData
-                let meta_payload = command::on_metadata(has_video, has_audio, 0.0);
+                // Send onMetaData for the mount's actual codecs/parameters.
                 let _ = tx_clone
                     .send(RtmpMessage {
                         chunk_stream_id: 4,
@@ -681,6 +508,13 @@ pub(super) async fn handle_command(
                                     if startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
                                         continue;
                                     }
+                                    if paused_task.load(std::sync::atomic::Ordering::Relaxed) {
+                                        // Live stream paused: drop frames instead of
+                                        // building an unbounded backlog; resume waits
+                                        // for the next keyframe.
+                                        awaiting_key = true;
+                                        continue;
+                                    }
                                     if awaiting_key && unit.kind() == MediaKind::Video {
                                         if !unit.is_keyframe {
                                             continue;
@@ -730,6 +564,57 @@ pub(super) async fn handle_command(
             *subscriber_task = Some(task);
 
             Some(responses)
+        }
+
+        RtmpCommand::Pause {
+            transaction_id,
+            pause,
+        } => {
+            if let SessionState::Playing { paused, .. } = &*state {
+                paused.store(*pause, std::sync::atomic::Ordering::Relaxed);
+                let (code, description) = if *pause {
+                    ("NetStream.Pause.Notify", "Playback paused.")
+                } else {
+                    ("NetStream.Unpause.Notify", "Playback resumed.")
+                };
+                Some(vec![RtmpMessage {
+                    chunk_stream_id: 5,
+                    timestamp: 0,
+                    msg_type: MessageType::CommandAmf0 as u8,
+                    msg_stream_id: 1,
+                    payload: command::on_status("status", code, description),
+                }])
+            } else {
+                Some(vec![RtmpMessage {
+                    chunk_stream_id: 5,
+                    timestamp: 0,
+                    msg_type: MessageType::CommandAmf0 as u8,
+                    msg_stream_id: 1,
+                    payload: command::error_response(
+                        *transaction_id,
+                        "NetStream.Pause.Failed",
+                        "Not playing.",
+                    ),
+                }])
+            }
+        }
+
+        RtmpCommand::Seek { transaction_id, .. } => {
+            let (code, description) = if matches!(&*state, SessionState::Playing { .. }) {
+                (
+                    "NetStream.Seek.Failed",
+                    "Seeking is not supported on live streams.",
+                )
+            } else {
+                ("NetStream.Seek.Failed", "Not playing.")
+            };
+            Some(vec![RtmpMessage {
+                chunk_stream_id: 5,
+                timestamp: 0,
+                msg_type: MessageType::CommandAmf0 as u8,
+                msg_stream_id: 1,
+                payload: command::error_response(*transaction_id, code, description),
+            }])
         }
 
         RtmpCommand::DeleteStream { transaction_id, .. }

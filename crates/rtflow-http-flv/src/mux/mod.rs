@@ -38,6 +38,8 @@ pub struct FlvMuxer {
     // non-zero delta is the encoded frame duration.
     last_video_pts: Option<Duration>,
     video_frame_duration: Option<Duration>,
+    /// Access units skipped because HTTP-FLV has no mapping for their codec.
+    unsupported_skipped: u64,
 }
 
 impl FlvMuxer {
@@ -63,6 +65,25 @@ impl FlvMuxer {
             next_video_dts: None,
             last_video_pts: None,
             video_frame_duration: None,
+            unsupported_skipped: 0,
+        }
+    }
+
+    /// Number of access units skipped because their codec is unsupported.
+    pub fn unsupported_skipped(&self) -> u64 {
+        self.unsupported_skipped
+    }
+
+    fn skip_unsupported(&mut self, codec: Codec) {
+        self.unsupported_skipped = self.unsupported_skipped.saturating_add(1);
+        // Log once and then every 100 skipped frames: a single unknown track
+        // must be diagnosable without flooding the log at frame rate.
+        if self.unsupported_skipped == 1 || self.unsupported_skipped.is_multiple_of(100) {
+            tracing::warn!(
+                ?codec,
+                skipped = self.unsupported_skipped,
+                "HTTP-FLV: codec is not supported; skipping access units"
+            );
         }
     }
 
@@ -271,11 +292,12 @@ impl FlvMuxer {
             | Codec::Jpeg
             | Codec::H263
             | Codec::Mpeg4 => {
-                // FLV does not support these codecs; skip silently.
+                // FLV has no mapping for these codecs.
+                self.skip_unsupported(unit.codec);
             }
             // `Codec` is `#[non_exhaustive]`: treat unknown codecs like the
             // unsupported family above.
-            _ => {}
+            _ => self.skip_unsupported(unit.codec),
         }
 
         self.tag_buffer.split_to(self.tag_buffer.len()).freeze()

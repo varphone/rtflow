@@ -2,7 +2,9 @@
 //!
 //! Handles a single RTMP connection through its lifecycle:
 //! Handshake -> Command (connect/createStream) -> Publish or Play.
+mod description;
 mod publish_auth;
+mod state;
 pub use publish_auth::{AsyncPublishAuthenticator, PublishAuthenticator, StreamKeyAuthenticator};
 
 use super::chunk::{
@@ -14,6 +16,9 @@ use super::flv::{self, AudioData, VideoData};
 use super::handshake;
 mod authz;
 use bytes::Bytes;
+#[cfg(feature = "metrics")]
+use state::RtmpSessionMetrics;
+use state::{SessionState, expand_aggregate, publish_frame, publish_g711};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,7 +29,7 @@ use tracing::{debug, info, warn};
 
 use rtflow_core::error::{Error, Result};
 use rtflow_media::{AccessUnit, Codec, MediaDescription, MediaKind};
-use rtflow_mount::{LocalPublisher, MountConfig, MountHandle, MountRegistry, PushResult};
+use rtflow_mount::{MountConfig, MountHandle, MountRegistry};
 
 /// RTMP session configuration.
 #[derive(Clone, Debug)]
@@ -66,93 +71,6 @@ impl Default for RtmpSessionConfig {
 /// (publish/play wiring is partially implemented); kept so the shape is
 /// complete for the remaining work.
 #[allow(dead_code)]
-enum SessionState {
-    /// Waiting for connect command.
-    Init,
-    /// Connected, waiting for createStream/publish/play.
-    Connected { app: String },
-    /// Publishing to a mount.
-    Publishing {
-        app: String,
-        stream_name: String,
-        publisher: LocalPublisher,
-        mount_handle: MountHandle,
-        /// Whether this session registered the mount itself (and should
-        /// unregister it when the session ends).
-        registered_here: bool,
-        video_seq_header: Option<Bytes>,
-        audio_seq_header: Option<Bytes>,
-        video_codec: Option<Codec>,
-        has_video: bool,
-        has_audio: bool,
-        width: Option<u32>,
-        height: Option<u32>,
-        frame_rate: Option<(u32, u32)>,
-        audio_sample_rate: Option<u32>,
-        audio_channels: Option<u8>,
-        base_timestamp: Option<u32>,
-        /// Consecutive publisher-queue drops; a persistently slow
-        /// subscriber must not grow the mount buffer forever.
-        drop_streak: u32,
-    },
-    /// Playing from a mount.
-    Playing {
-        app: String,
-        stream_name: String,
-        mount_handle: MountHandle,
-    },
-}
-
-/// Push one frame to the mount. Returns false once the publisher has been
-/// continuously dropping for `MAX_DROP_STREAK` frames; continuing would only
-/// grow latency for every subscriber.
-fn publish_frame(publisher: &LocalPublisher, unit: AccessUnit, drop_streak: &mut u32) -> bool {
-    match publisher.push(unit) {
-        Ok(PushResult::Dropped) => {
-            *drop_streak = drop_streak.saturating_add(1);
-            if *drop_streak == 1 || drop_streak.is_multiple_of(30) {
-                debug!(
-                    streak = *drop_streak,
-                    "RTMP: publisher queue dropping frames"
-                );
-            }
-            *drop_streak < 90
-        }
-        Ok(_) => {
-            *drop_streak = 0;
-            true
-        }
-        Err(error) => {
-            debug!(?error, "RTMP: publisher push failed");
-            false
-        }
-    }
-}
-
-/// Serve a single RTMP connection.
-/// Mirrors RTMP publisher/player session counts into the global metrics
-/// registry for the lifetime of the session (RAII).
-#[cfg(feature = "metrics")]
-struct RtmpSessionMetrics {
-    metrics: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
-    is_publisher: bool,
-}
-#[cfg(feature = "metrics")]
-impl Drop for RtmpSessionMetrics {
-    fn drop(&mut self) {
-        use std::sync::atomic::Ordering;
-        if let Some(metrics) = &self.metrics {
-            if self.is_publisher {
-                metrics
-                    .rtmp_publishers_active
-                    .fetch_sub(1, Ordering::Relaxed);
-            } else {
-                metrics.rtmp_players_active.fetch_sub(1, Ordering::Relaxed);
-            }
-        }
-    }
-}
-
 pub async fn serve_rtmp_session(
     mut stream: TcpStream,
     mounts: Arc<MountRegistry>,
@@ -302,11 +220,27 @@ pub async fn serve_rtmp_session(
             }
         }
 
-        // Process all complete messages
+        // Process all complete messages, expanding RTMP Aggregate payloads.
         let messages = dechunker.poll_messages();
-        let mut overloaded = false;
+        let mut expanded = Vec::new();
         for msg in messages {
+            expanded.extend(expand_aggregate(msg));
+        }
+        let mut overloaded = false;
+        for msg in expanded {
             // Handle protocol control messages
+            if msg.msg_type == MessageType::Abort as u8 {
+                if msg.payload.len() >= 4 {
+                    let chunk_stream_id = u32::from_be_bytes([
+                        msg.payload[0],
+                        msg.payload[1],
+                        msg.payload[2],
+                        msg.payload[3],
+                    ]);
+                    dechunker.abort_stream(chunk_stream_id);
+                }
+                continue;
+            }
             if msg.msg_type == MessageType::SetChunkSize as u8 {
                 if msg.payload.len() >= 4 {
                     let size = u32::from_be_bytes([
@@ -375,6 +309,7 @@ pub async fn serve_rtmp_session(
                         frame_rate,
                         audio_sample_rate,
                         audio_channels,
+                        audio_codec,
                         base_timestamp,
                         drop_streak,
                         ..
@@ -403,6 +338,7 @@ pub async fn serve_rtmp_session(
                                     *frame_rate,
                                     *audio_sample_rate,
                                     *audio_channels,
+                                    *audio_codec,
                                     video_seq_header.as_deref(),
                                 );
                             }
@@ -427,6 +363,7 @@ pub async fn serve_rtmp_session(
                                     *frame_rate,
                                     *audio_sample_rate,
                                     *audio_channels,
+                                    *audio_codec,
                                     video_seq_header.as_deref(),
                                 );
                             }
@@ -510,6 +447,7 @@ pub async fn serve_rtmp_session(
                                     *frame_rate,
                                     *audio_sample_rate,
                                     *audio_channels,
+                                    *audio_codec,
                                     video_seq_header.as_deref(),
                                 );
                             }
@@ -535,6 +473,7 @@ pub async fn serve_rtmp_session(
                                     *frame_rate,
                                     *audio_sample_rate,
                                     *audio_channels,
+                                    *audio_codec,
                                     video_seq_header.as_deref(),
                                 );
                             }
@@ -603,6 +542,7 @@ pub async fn serve_rtmp_session(
                         frame_rate,
                         audio_sample_rate,
                         audio_channels,
+                        audio_codec,
                         video_seq_header,
                         base_timestamp,
                         drop_streak,
@@ -614,6 +554,7 @@ pub async fn serve_rtmp_session(
                             AudioData::AacSequenceHeader(data) => {
                                 tracing::info!(stream = %stream_name, codec = "aac", "RTMP audio sequence header");
                                 *audio_seq_header = Some(data.clone());
+                                *audio_codec = Some(Codec::Aac);
                                 if let Some((rate, channels)) = aac_audio_config(&data) {
                                     *audio_sample_rate = Some(rate);
                                     *audio_channels = Some(channels);
@@ -636,10 +577,12 @@ pub async fn serve_rtmp_session(
                                     *frame_rate,
                                     *audio_sample_rate,
                                     *audio_channels,
+                                    *audio_codec,
                                     video_seq_header.as_deref(),
                                 );
                             }
                             AudioData::AacRaw(data) => {
+                                audio_codec.get_or_insert(Codec::Aac);
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
                                 let track_id: u8 = if *has_video { 1 } else { 0 };
@@ -661,6 +604,95 @@ pub async fn serve_rtmp_session(
                                     data,
                                 };
                                 if !publish_frame(publisher, unit, drop_streak) {
+                                    overloaded = true;
+                                    break;
+                                }
+                            }
+                            AudioData::OpusSequenceHeader(data) => {
+                                tracing::info!(stream = %stream_name, codec = "opus", "RTMP audio sequence header");
+                                *audio_seq_header = Some(data.clone());
+                                *audio_codec = Some(Codec::Opus);
+                                *audio_sample_rate = Some(48_000);
+                                // OpusHead: 8-byte magic, version, channel count.
+                                if data.len() >= 10 && &data[..8] == b"OpusHead" {
+                                    *audio_channels = Some(data[9].max(1));
+                                } else {
+                                    *audio_channels = Some(2);
+                                }
+                                let track_id: u8 = if *has_video { 1 } else { 0 };
+                                if let Ok(mut headers) =
+                                    mount_handle.mount().rtmp_seq_headers.lock()
+                                {
+                                    headers.insert(track_id, data);
+                                }
+                                *has_audio = true;
+                                let _ = commands::sync_description(
+                                    mount_handle,
+                                    stream_name,
+                                    *video_codec,
+                                    *has_video,
+                                    true,
+                                    *width,
+                                    *height,
+                                    *frame_rate,
+                                    *audio_sample_rate,
+                                    *audio_channels,
+                                    *audio_codec,
+                                    video_seq_header.as_deref(),
+                                );
+                            }
+                            AudioData::OpusRaw(data) => {
+                                audio_codec.get_or_insert(Codec::Opus);
+                                let sample_rate = audio_sample_rate.unwrap_or(48_000);
+                                *audio_sample_rate = Some(sample_rate);
+                                let base = *base_timestamp.get_or_insert(msg.timestamp);
+                                let ts_ms = msg.timestamp.wrapping_sub(base);
+                                let unit = AccessUnit {
+                                    nal_offsets: None,
+                                    track_id: if *has_video { 1 } else { 0 },
+                                    codec: Codec::Opus,
+                                    pts: Duration::from_millis(u64::from(ts_ms)),
+                                    dts: None,
+                                    rtp_timestamp: ((u64::from(ts_ms) * u64::from(sample_rate))
+                                        / 1_000)
+                                        as u32,
+                                    is_keyframe: true,
+                                    data,
+                                };
+                                if !publish_frame(publisher, unit, drop_streak) {
+                                    overloaded = true;
+                                    break;
+                                }
+                            }
+                            AudioData::Pcma(data) | AudioData::Pcmu(data) => {
+                                let codec = if matches!(msg.payload.first(), Some(first) if (first >> 4) == 7)
+                                {
+                                    Codec::Pcma
+                                } else {
+                                    Codec::Pcmu
+                                };
+                                let ok = publish_g711(
+                                    codec,
+                                    data,
+                                    msg.timestamp,
+                                    publisher,
+                                    mount_handle,
+                                    stream_name,
+                                    *video_codec,
+                                    *has_video,
+                                    *width,
+                                    *height,
+                                    *frame_rate,
+                                    audio_seq_header,
+                                    audio_sample_rate,
+                                    audio_channels,
+                                    audio_codec,
+                                    has_audio,
+                                    video_seq_header.as_deref(),
+                                    base_timestamp,
+                                    drop_streak,
+                                );
+                                if !ok {
                                     overloaded = true;
                                     break;
                                 }

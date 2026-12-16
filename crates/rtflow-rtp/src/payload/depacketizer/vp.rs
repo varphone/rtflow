@@ -34,25 +34,89 @@ impl Depacketizer {
             keyframe: keyframe_fn,
         } = if self.codec == Codec::Vp8 {
             let first = payload[0];
+            let start_bit = first & 0x10 != 0;
+            let mut offset = 1usize;
+            // RFC 7741 extended control bits: X I L T K RSV. Skip the
+            // optional PictureID (1 or 2 bytes), TL0PICIDX and the
+            // TID/Y/KEYIDX octet instead of letting them leak into the frame.
+            if first & 0x80 != 0 {
+                if payload.len() <= offset {
+                    return Err(Error::Media("short VP8 payload descriptor".into()));
+                }
+                let ext = payload[offset];
+                offset += 1;
+                if ext & 0x80 != 0 {
+                    if payload.len() <= offset {
+                        return Err(Error::Media("short VP8 payload descriptor".into()));
+                    }
+                    let long = payload[offset] & 0x80 != 0;
+                    offset += 1;
+                    if long {
+                        if payload.len() <= offset {
+                            return Err(Error::Media("short VP8 payload descriptor".into()));
+                        }
+                        offset += 1;
+                    }
+                }
+                if ext & 0x40 != 0 {
+                    if payload.len() <= offset {
+                        return Err(Error::Media("short VP8 payload descriptor".into()));
+                    }
+                    offset += 1;
+                }
+                if ext & 0x30 != 0 {
+                    if payload.len() <= offset {
+                        return Err(Error::Media("short VP8 payload descriptor".into()));
+                    }
+                    offset += 1;
+                }
+            }
+            if payload.len() < offset {
+                return Err(Error::Media("short VP8 payload descriptor".into()));
+            }
             VpFragment {
-                start_bit: first & 0x10 != 0,
+                start_bit,
                 end_bit: false,
-                data: &payload[1..],
+                data: &payload[offset..],
                 keyframe: |data| data.first().is_some_and(|byte| byte & 0x01 == 0),
             }
         } else {
             let first = payload[0];
-            // I=1: picture ID follows. The M bit (octet 1, bit 7)
-            // selects a 7-bit (2-byte descriptor, ffmpeg style) or
-            // 15-bit (3-byte) picture ID.
-            let offset = if first & 0x80 != 0 {
-                if payload.len() < 2 {
+            let mut offset = 1usize;
+            // I=1: PictureID follows; the M bit of its first octet selects 7
+            // or 15 bits (1 or 2 bytes).
+            if first & 0x80 != 0 {
+                if payload.len() <= offset {
                     return Err(Error::Media("short VP9 payload descriptor".into()));
                 }
-                if payload[1] & 0x80 != 0 { 3 } else { 2 }
-            } else {
-                1
-            };
+                let long = payload[offset] & 0x80 != 0;
+                offset += 1;
+                if long {
+                    if payload.len() <= offset {
+                        return Err(Error::Media("short VP9 payload descriptor".into()));
+                    }
+                    offset += 1;
+                }
+            }
+            // L=1: one octet (flexible mode) or two octets (non-flexible mode,
+            // the second is TL0PICIDX) of layer indices.
+            if first & 0x20 != 0 {
+                let layer_bytes = if first & 0x10 != 0 { 1 } else { 2 };
+                if payload.len() < offset + layer_bytes {
+                    return Err(Error::Media("short VP9 payload descriptor".into()));
+                }
+                offset += layer_bytes;
+            }
+            if first & 0x02 != 0 {
+                return Err(Error::Media(
+                    "VP9 scalability structure is unsupported".into(),
+                ));
+            }
+            if first & 0x10 != 0 && first & 0x40 != 0 {
+                return Err(Error::Media(
+                    "VP9 flexible reference indices are unsupported".into(),
+                ));
+            }
             if payload.len() < offset {
                 return Err(Error::Media("short VP9 payload descriptor".into()));
             }

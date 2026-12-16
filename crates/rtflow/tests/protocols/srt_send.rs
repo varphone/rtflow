@@ -4,10 +4,12 @@
 //!
 //! Skipped when ffmpeg is absent or was built without libsrt.
 use rtflow::mount::MountRegistry;
+use rtflow::srt::packet::{SrtPacket, parse_packet};
 use rtflow::srt::{SrtCallerConfig, SrtConfig, SrtSender, SrtServer};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+use tokio::net::UdpSocket;
 
 fn ffmpeg_supports_srt() -> bool {
     let Ok(output) = Command::new("ffmpeg")
@@ -221,6 +223,110 @@ async fn srt_sender_rekeys_without_data_loss() {
     assert!(entry.bytes_received >= 4 * 8084, "{entry:?}");
     assert_eq!(entry.undecryptable, 0, "{entry:?}");
     assert!(mounts.get_handle("/live/rekey").is_some());
+    let _ = sender.close().await;
+    cancel.cancel();
+}
+
+/// Forward UDP in both directions while dropping one client data packet.
+/// Control/handshake packets always pass.
+async fn relay_drop_data(
+    server: std::net::SocketAddr,
+    drop_data_packet: u32,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let upstream = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let relay_addr = client.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let mut client_buf = [0u8; 2048];
+        let mut upstream_buf = [0u8; 2048];
+        let mut client_addr = None;
+        let mut data_count = 0u32;
+        loop {
+            tokio::select! {
+                result = client.recv_from(&mut client_buf) => {
+                    let Ok((n, src)) = result else { break; };
+                    client_addr = Some(src);
+                    let drop = matches!(parse_packet(&client_buf[..n]), Some(SrtPacket::Data(_))) && {
+                        data_count += 1;
+                        data_count == drop_data_packet
+                    };
+                    if !drop {
+                        let _ = upstream.send_to(&client_buf[..n], server).await;
+                    }
+                }
+                result = upstream.recv_from(&mut upstream_buf) => {
+                    let Ok((n, _)) = result else { break; };
+                    if let Some(dst) = client_addr {
+                        let _ = client.send_to(&upstream_buf[..n], dst).await;
+                    }
+                }
+            }
+        }
+    });
+    (relay_addr, handle)
+}
+
+/// Losing the last packet of a stream leaves no later sequence for the
+/// receiver to report via NAK; the sender must retransmit its oldest
+/// unacknowledged packet when the ACK stalls.
+#[tokio::test(flavor = "multi_thread")]
+async fn srt_sender_retransmits_lost_tail_packet() {
+    let mounts = std::sync::Arc::new(MountRegistry::new(10));
+    let server = SrtServer::with_config(
+        SrtConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            latency_ms: 120,
+            ..SrtConfig::default()
+        },
+        mounts.clone(),
+    )
+    .await
+    .unwrap();
+    let stats = server.stats_handle();
+    let server_addr = server.local_addr().unwrap();
+    let cancel = server.cancellation_token();
+    tokio::spawn(server.run());
+
+    let mut data = Vec::new();
+    std::fs::File::open(fixture("h264-aac.ts"))
+        .unwrap()
+        .read_to_end(&mut data)
+        .unwrap();
+    let chunk = 1316usize;
+    let packets = data.len().div_ceil(chunk);
+    let (relay_addr, _relay) = relay_drop_data(server_addr, packets as u32).await;
+
+    let mut sender = SrtSender::connect(SrtCallerConfig {
+        remote: relay_addr,
+        stream_id: Some("live/tail".into()),
+        payload_size: chunk,
+        ..SrtCallerConfig::default()
+    })
+    .await
+    .expect("sender connects");
+    for part in data.chunks(chunk) {
+        sender.send(part).await.expect("send chunk");
+    }
+    let mut received = 0u64;
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = sender.tick().await;
+        received = stats
+            .read()
+            .unwrap()
+            .first()
+            .map(|entry| entry.bytes_received)
+            .unwrap_or(0);
+        if received == data.len() as u64 {
+            break;
+        }
+    }
+    assert_eq!(
+        received,
+        data.len() as u64,
+        "lost tail packet was not retransmitted (received {received} of {})",
+        data.len()
+    );
     let _ = sender.close().await;
     cancel.cancel();
 }

@@ -69,7 +69,7 @@ impl HlsHandlers {
 ///
 /// HLS 分片是 fMP4：浏览器 MSE 只认 H.264/H.265 + AAC。G.711（pcm_alaw/pcm_mulaw）
 /// 封进 moov 会让 hls.js 的 appendBuffer 抛 bufferAppendingError，整条流连视频都放不出来。
-fn retain_hls_playable(description: &mut rtflow_media::MediaDescription) -> usize {
+pub(crate) fn retain_hls_playable(description: &mut rtflow_media::MediaDescription) -> usize {
     let before = description.tracks.len();
     description.tracks.retain(|track| hls_playable(track.codec));
     before - description.tracks.len()

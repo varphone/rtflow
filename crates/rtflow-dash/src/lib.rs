@@ -116,6 +116,23 @@ pub fn create_dash_handlers(
             track.fmtp = Some(fmtp.clone());
         }
     }
+    // fMP4 cannot carry G.711 or other codecs the segmenter does not support;
+    // leaving them in would add an unplayable adaptation set and can break
+    // player initialisation for the whole manifest.
+    let before = description.tracks.len();
+    description.tracks.retain(|track| {
+        matches!(
+            track.codec,
+            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::Aac
+        )
+    });
+    if description.tracks.len() != before {
+        tracing::warn!(
+            mount = %mount.path(),
+            dropped = before - description.tracks.len(),
+            "DASH: filtered tracks unsupported by fMP4"
+        );
+    }
     let (mut receiver, startup) = mount.subscribe_with_startup();
     let cancel = mount.cancellation_token();
     let mount_source = mount.announce_fmtp_source();

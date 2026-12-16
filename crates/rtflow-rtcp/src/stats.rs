@@ -38,6 +38,10 @@ pub struct ReceptionStats {
     base_sequence: Option<u16>,
     maximum_sequence: u16,
     sequence_cycles: u32,
+    /// Bounded duplicate/reorder bitmap: bit 0 is `maximum_sequence`, bit k
+    /// is the packet k positions behind it. Packets already seen inside this
+    /// window do not inflate the received count or the jitter estimate.
+    seen: u64,
     received: u64,
     expected_prior: u64,
     received_prior: u64,
@@ -64,6 +68,7 @@ impl ReceptionStats {
             base_sequence: None,
             maximum_sequence: 0,
             sequence_cycles: 0,
+            seen: 0,
             received: 0,
             expected_prior: 0,
             received_prior: 0,
@@ -86,18 +91,37 @@ impl ReceptionStats {
             None => {
                 self.base_sequence = Some(sequence);
                 self.maximum_sequence = sequence;
+                self.seen = 1;
             }
             Some(_) => {
-                if sequence < self.maximum_sequence
-                    && self.maximum_sequence.wrapping_sub(sequence) > u16::MAX / 2
-                {
-                    self.sequence_cycles =
-                        self.sequence_cycles.saturating_add(RTP_SEQUENCE_MODULUS);
+                // Signed 16-bit distance from the highest sequence seen:
+                // positive is a newer packet (possibly wrapping), negative an
+                // older/reordered one.
+                let diff = sequence.wrapping_sub(self.maximum_sequence) as i16;
+                if diff > 0 {
+                    let step = usize::from(diff as u16);
+                    if step >= 64 {
+                        self.seen = 0;
+                    } else {
+                        self.seen <<= step;
+                    }
+                    if self.maximum_sequence.wrapping_add(step as u16) < self.maximum_sequence {
+                        self.sequence_cycles =
+                            self.sequence_cycles.saturating_add(RTP_SEQUENCE_MODULUS);
+                    }
                     self.maximum_sequence = sequence;
-                } else if sequence > self.maximum_sequence
-                    && sequence.wrapping_sub(self.maximum_sequence) < u16::MAX / 2
-                {
-                    self.maximum_sequence = sequence;
+                    self.seen |= 1;
+                } else {
+                    let back = diff.unsigned_abs();
+                    if back < 64 {
+                        let bit = 1u64 << back;
+                        if self.seen & bit != 0 {
+                            // Retransmission/duplicate: do not count it twice
+                            // or feed it into the jitter estimator.
+                            return Ok(());
+                        }
+                        self.seen |= bit;
+                    }
                 }
             }
         }

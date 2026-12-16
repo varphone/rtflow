@@ -6,7 +6,7 @@
 use crate::SrtConnectionStats;
 use crate::caller::{SrtCallerConfig, connect_handshake};
 use crate::crypto::SessionCrypto;
-use crate::handshake::SRT_CMD_KMREQ;
+use crate::handshake::{SRT_CMD_KMREQ, SRT_CMD_KMRSP};
 use crate::packet::{
     ControlPacket, ControlType, DataPacket, SrtPacket, ackack_packet, encode_control_packet,
     encode_data_packet, keepalive_packet, parse_ack, parse_nak_loss_list, parse_packet_borrowed,
@@ -19,6 +19,29 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tracing::{debug, info};
+
+const MAX_NAK_SPAN: u32 = 1 << 20;
+
+/// Sentences to retransmit for a NAK range, capped and independent of the
+/// numeric span: the buffer is bounded by the send window, so iterate it
+/// instead of walking `start..=end` (a forged NAK could otherwise stall the
+/// sender for minutes).
+fn nak_sequences(buffer: &VecDeque<SentPacket>, losses: &[(u32, u32)]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for &(start, end) in losses {
+        let span = crate::tsbpd::seq_distance(start, end.wrapping_add(1));
+        if span == 0 || span > MAX_NAK_SPAN {
+            debug!(start, end, span, "SRT sender: ignoring oversized NAK range");
+            continue;
+        }
+        for packet in buffer {
+            if crate::tsbpd::seq_distance(start, packet.sequence) < span {
+                out.push(packet.sequence);
+            }
+        }
+    }
+    out
+}
 
 struct SentPacket {
     sequence: u32,
@@ -54,6 +77,14 @@ pub struct SrtSender {
     max_inflight: usize,
     key_refresh_packets: u32,
     key_packets: u32,
+    /// Time the currently pending KMREQ was sent; the new key is only used
+    /// for outgoing packets after the peer's KMRSP acknowledges it.
+    pending_key_refresh: Option<Instant>,
+    /// Last time the peer advanced its ACK; used to retransmit the tail when
+    /// the last packet(s) of a message were lost and no later packet exists
+    /// to reveal the gap through a NAK.
+    last_ack_progress: Instant,
+    tail_backoff: Duration,
 }
 
 const MAX_SEND_BUFFER: usize = 8192;
@@ -96,6 +127,9 @@ impl SrtSender {
             max_inflight: config.flow_window.clamp(64, 8192) as usize,
             key_refresh_packets: config.key_refresh_packets,
             key_packets: 0,
+            pending_key_refresh: None,
+            last_ack_progress: now,
+            tail_backoff: Duration::from_millis(100),
         };
         // Consume any immediate handshake leftovers (e.g. duplicate conclusion).
         sender.poll_inbound().await?;
@@ -148,6 +182,7 @@ impl SrtSender {
             if self.key_refresh_packets > 0
                 && self.key_packets >= self.key_refresh_packets
                 && self.crypto.is_some()
+                && self.pending_key_refresh.is_none()
             {
                 self.refresh_key().await?;
             }
@@ -167,6 +202,7 @@ impl SrtSender {
                 return Err(Error::Srt("SRT sender: flow window timeout".into()));
             }
             self.poll_inbound().await?;
+            self.retransmit_tail_if_due().await?;
             if self.buffer.len() < self.max_inflight {
                 break;
             }
@@ -187,7 +223,9 @@ impl SrtSender {
                 return Ok(());
             }
         };
-        crypto.switch_to_odd();
+        // Keep sending with the current key until KMRSP arrives; the peer
+        // already accepts both keys during the switch window.
+        self.pending_key_refresh = Some(Instant::now());
         self.key_packets = 0;
         let timestamp = self.started.elapsed().as_micros() as u32;
         let packet =
@@ -291,6 +329,11 @@ impl SrtSender {
         match ctrl.control_type {
             ControlType::Ack => {
                 if let Some(fields) = parse_ack(ctrl) {
+                    if fields.last_ack_sequence != self.last_ack {
+                        self.last_ack_progress = Instant::now();
+                        self.tail_backoff = Duration::from_millis(100)
+                            .max(Duration::from_micros(u64::from(fields.rtt_us) * 2));
+                    }
                     self.last_ack = fields.last_ack_sequence;
                     self.have_ack = true;
                     self.rtt_us = fields.rtt_us;
@@ -305,33 +348,28 @@ impl SrtSender {
             }
             ControlType::Nak => {
                 let losses = parse_nak_loss_list(&ctrl.data);
-                for (start, end) in losses {
-                    let mut sequence = start;
-                    loop {
-                        if let Some(index) = self
-                            .buffer
-                            .iter()
-                            .position(|packet| packet.sequence == sequence)
-                        {
-                            let packet = &self.buffer[index];
-                            let (timestamp, position, message_number) =
-                                (packet.timestamp, packet.position, packet.message_number);
-                            let payload = packet.payload.clone();
-                            self.transmit(
-                                sequence,
-                                timestamp,
-                                position,
-                                message_number,
-                                &payload,
-                                true,
-                            )
-                            .await?;
-                        }
-                        if sequence == end {
-                            break;
-                        }
-                        sequence = sequence.wrapping_add(1) & 0x7FFF_FFFF;
-                    }
+                let sequences = nak_sequences(&self.buffer, &losses);
+                for sequence in sequences {
+                    let Some(index) = self
+                        .buffer
+                        .iter()
+                        .position(|packet| packet.sequence == sequence)
+                    else {
+                        continue;
+                    };
+                    let packet = &self.buffer[index];
+                    let (timestamp, position, message_number) =
+                        (packet.timestamp, packet.position, packet.message_number);
+                    let payload = packet.payload.clone();
+                    self.transmit(
+                        sequence,
+                        timestamp,
+                        position,
+                        message_number,
+                        &payload,
+                        true,
+                    )
+                    .await?;
                 }
             }
             ControlType::Keepalive => {
@@ -349,9 +387,18 @@ impl SrtSender {
                 return Err(Error::Closed);
             }
             ControlType::UserDefined => {
-                // KMRSP for our refresh; nothing to switch until the next
-                // scheduled refresh.
-                debug!(peer = %self.remote, subtype = ctrl.type_specific, "SRT sender: KM response");
+                if ctrl.type_specific == SRT_CMD_KMRSP {
+                    if self.pending_key_refresh.take().is_some() {
+                        if let Some(crypto) = self.crypto.as_mut() {
+                            crypto.switch_to_odd();
+                        }
+                        info!(peer = %self.remote, "SRT sender: KMRSP acknowledged, switched to new key");
+                    } else {
+                        debug!(peer = %self.remote, "SRT sender: KMRSP without a pending refresh");
+                    }
+                } else {
+                    debug!(peer = %self.remote, subtype = ctrl.type_specific, "SRT sender: KM response");
+                }
             }
             ControlType::AckAck | ControlType::DropReq | ControlType::Handshake => {}
             _ => {
@@ -371,12 +418,50 @@ impl SrtSender {
     /// Keepalive when idle, process inbound, and drop acknowledged packets.
     pub async fn tick(&mut self) -> Result<()> {
         self.poll_inbound().await?;
+        if let Some(sent) = self.pending_key_refresh
+            && sent.elapsed() >= Duration::from_secs(1)
+        {
+            // KMRSP was lost; regenerate and resend the KMREQ.
+            self.refresh_key().await?;
+        }
         if self.last_sent.elapsed() >= Duration::from_secs(1) {
             let timestamp = self.started.elapsed().as_micros() as u32;
             let packet = keepalive_packet(self.peer_id, timestamp);
             self.send_control(&packet).await;
         }
+        self.retransmit_tail_if_due().await?;
         self.trim_buffer();
+        Ok(())
+    }
+
+    /// The last packet(s) of a message can be lost without any later packet
+    /// revealing the gap, so no NAK is generated. When the receiver's ACK has
+    /// not advanced for a while, retransmit the oldest unacknowledged packet.
+    async fn retransmit_tail_if_due(&mut self) -> Result<()> {
+        if self.buffer.is_empty() || self.last_ack_progress.elapsed() < self.tail_backoff {
+            return Ok(());
+        }
+        let Some(packet) = self.buffer.front() else {
+            return Ok(());
+        };
+        let (sequence, timestamp, position, message_number, payload) = (
+            packet.sequence,
+            packet.timestamp,
+            packet.position,
+            packet.message_number,
+            packet.payload.clone(),
+        );
+        self.transmit(
+            sequence,
+            timestamp,
+            position,
+            message_number,
+            &payload,
+            true,
+        )
+        .await?;
+        self.last_ack_progress = Instant::now();
+        self.tail_backoff = (self.tail_backoff * 2).min(Duration::from_secs(1));
         Ok(())
     }
 
@@ -394,8 +479,8 @@ impl SrtSender {
             bytes_sent: self.bytes_sent,
             delivered: self.packets_sent,
             skipped: 0,
-            loss_events: self.retransmits,
-            retransmitted: 0,
+            loss_events: 0,
+            retransmitted: self.retransmits,
             undecryptable: 0,
             duration_secs: self.started.elapsed().as_secs(),
             srt_version: 0,
@@ -414,4 +499,28 @@ impl SrtSender {
 
 fn seq_before(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) < 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent(sequence: u32) -> SentPacket {
+        SentPacket {
+            sequence,
+            timestamp: 0,
+            position: 3,
+            message_number: 1,
+            payload: vec![0; 4],
+        }
+    }
+
+    #[test]
+    fn nak_sequences_ignore_oversized_ranges_and_walk_only_the_buffer() {
+        let buffer: VecDeque<SentPacket> = [10u32, 11, 12, 13, 14].into_iter().map(sent).collect();
+        assert_eq!(nak_sequences(&buffer, &[(11, 12)]), vec![11, 12]);
+        // A forged enormous range is skipped instead of looping billions of
+        // sequence numbers.
+        assert!(nak_sequences(&buffer, &[(0, 0x7000_0000)]).is_empty());
+    }
 }

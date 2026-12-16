@@ -661,6 +661,8 @@ impl SrtServer {
                 packets_received: 0,
                 bytes_received: 0,
                 last_nak_losses: Vec::new(),
+                nak_repeats: 0,
+                ack_pending: false,
             },
         );
         info!(
