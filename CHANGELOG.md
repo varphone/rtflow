@@ -15,6 +15,8 @@
   在命令处理结束后立即被减掉的问题）。
 - proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`，去掉两处重复逻辑。
 - 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试。
+- 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满。
+- 拆分 admin API testing 处理器、DASH MPD 测试与 HLS 协议测试文件；基线超大文件由 7 个降至 4 个。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
 
@@ -675,27 +677,3 @@
 - 保存视图支持导入/导出 JSON（校验名称与 hash，去重后最多 12 个）。
 
 - 修复管理视图嵌套模板导致 app.js 在浏览器中解析失败、界面空白的问题。
-
-- 抽屉保存按钮提交期间显示加载 spinner 与 aria-busy，避免重复提交。
-
-- 主题支持“跟随系统”，随 prefers-color-scheme 实时切换。
-
-- 管理视图对话框点击名称直接打开对应筛选视图。
-
-- 保存的视图支持上移/下移调整顺序。
-
-- 保存的视图支持重命名，重名时拒绝并提示。
-
-- 命令面板支持管理保存的视图：逐条删除或清空全部。
-
-- 命令面板支持保存/恢复筛选视图（本地最多 12 个）。
-
-- 数据表增加 sr-only caption，审计表补充 aria-label。
-
-- 直播详情支持复制全部播放地址（每行一个）。
-
-- 支持 prefers-reduced-motion，关闭过渡与循环动画。
-
-- 全站链接、按钮、输入与可聚焦元素统一 focus-visible 焦点环。
-
-- 网络断开/恢复提示；toast 最多同时保留 3 条。

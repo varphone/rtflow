@@ -231,6 +231,7 @@ impl Transcoder {
         self.input
             .try_send(unit)
             .map_err(|_| Error::Limit("transcoder input queue"))?;
+        self.wake.notify();
         let wait = Duration::from_millis(u64::from(1_000 / self.config.fps.max(1)) * 2);
         let mut out = Vec::new();
         let rx = self
