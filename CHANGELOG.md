@@ -5,6 +5,47 @@
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12（协议边界安全、统一时钟与客户端收尾）
+
+### Added
+
+- RTSP 发布客户端支持暂停/恢复：服务端允许 Recording 阶段的 PAUSE，并以 RECORD 从 Paused 恢复；
+  "RecordSession::pause()/resume()/is_paused()" 可用；暂停期间 "push()" 返回明确错误，不再静默写入。
+- WHEP 客户端 HTTP 鉴权："WhepClientOptions.authorization"（Authorization 头值，POST 与 DELETE 都会携带）。
+- 媒体时钟：GStreamer "setup_push_callback_with_clock()" 允许同一流水线的音视频共用一个 origin/base；
+  "rtflow-capture" 新增 "CameraSource::spawn_with_origin()"、"spawn_encoded_with_origin()" 与
+  "MicrophoneSource::spawn_with_origin()"；"camera_live" 让视频与麦克风共享 origin。
+- 新增 "docs/guides/migration/0.8-to-0.9.md"（本版本无破坏性 API 变更，记录行为变化）。
+
+### Changed
+
+- SRT listener：DROPREQ 限制序列跨度（"MAX_DROP_SPAN"）并按已缓冲键清理，不再按序号遍历；
+  同地址重连替换旧连接并注销旧 mount；pending cookie 上限 1024；非 handshake 控制包校验
+  目标 socket id 与已知 peer。
+- RTSP 客户端：Digest qop=auth 使用随机 cnonce，并对同一 nonce 递增 nc；"describe()"/"publish()"
+  消费 URL userinfo 凭据并剥离；"connect_with_description()" 支持 "UpstreamTransport::Auto"
+  （SETUP 461 后复用连接转 TCP interleaved）。
+- RTSP 服务端：发布连接可 PAUSE（Recording → Paused）并由 RECORD 恢复，暂停不结束会话。
+- 媒体时钟：GStreamer 音视频共用 base（首个样本定基准，保留 A/V 相对偏移），每轨固定
+  PTS/Arrival 时钟域；缺 PTS 时按到达间隔续推，不与其他时基混排；大回退只重锚本轨。
+- WHEP：NACK 重传改为按序列号索引的 256 包定长环（O(1) 查找）；WHIP PATCH 按 Content-Type
+  区分 trickle sdpfrag 与重协商（未知类型返回 415）。
+- RTP：H.264/H.265 拒绝无效/保留 NAL 类型；PCMA/PCMU/Opus/G.726 拒绝超过 MTU 的访问单元。
+- CI：fuzz-smoke 覆盖全部 7 个 target；soak 默认 1800s（workflow_dispatch 可调）；文档 crate
+  计数修正为 31 个发布 / 33 个 workspace 包。
+
+### Fixed
+
+- 修复 SRT 恶意 DROPREQ 可长期占用 listener、同地址重连泄漏 mount/连接槽位、pending cookie
+  无上限、伪造控制包可按 socket id 影响其他流的问题。
+- 修复 RTSP 客户端 Digest 重放计数恒为 1 / cnonce 可预测、"describe()" 与 "publish()" 的 URL
+  凭据失效、"connect_with_description()" 不随 Auto 回退的问题。
+- 修复 RTSP 发布会话无法 PAUSE 后由 RECORD 恢复的问题。
+- 修复 GStreamer 每轨独立 PTS 归零导致多轨输出丢失 A/V 偏移、None-PTS 与真实 PTS 混排；
+  修复 capture 摄像头与麦克风各自计时的问题。
+- 修复 WHEP NACK 线性扫描与 WHIP PATCH 误把 trickle sdpfrag 当完整 offer 的问题。
+- 修复 H.264/H.265 无效 NAL 被透传、超 MTU 音频包发出后才在路径上被丢弃的问题。
+
 ## [0.8.0] — 2026-12（RTSP 低延时、本机采集与全协议审核）
 
 ### Added

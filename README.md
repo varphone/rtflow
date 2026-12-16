@@ -11,13 +11,13 @@ WebRTC（WHIP/WHEP）、HLS/LL-HLS、DASH、HTTP-FLV/WS-FLV，以及开箱即用
 - **零转码数据面**：只传递编码后的 `bytes::Bytes`，不解码、不转码；从硬件编码器、
   DMA 缓冲或自定义管线进来的帧，经一次所有权转移即可到达所有订阅端。
 - **两种用法**：直接运行单进程 `rtflow-server`（配置/管理台/指标齐全），或作为库嵌入
-  自己的服务（门面 crate `rtflow`，30 个可发布子 crate）。
+  自己的服务（门面 crate `rtflow`，31 个可发布子 crate）。
 - **面向生产**：有界队列与背压、会话/连接/内存上限、RTCP 质量统计、弱网重传与关键帧
   请求、鉴权与 TLS/SRTP、结构化日志与 Prometheus 指标。
 - **嵌入式同样一等公民**：`embedded-gateway` profile、HiMPP 示例、可裁剪 feature；
   Linux 与 Windows 均有预编译 `rtflow-server`。
 
-当前版本 **0.8.0**（MSRV 1.95）。完整文档入口：[docs/README.md](docs/README.md)。
+当前版本 **0.9.0**（MSRV 1.95）。完整文档入口：[docs/README.md](docs/README.md)。
 
 ## 能力总览
 
@@ -147,7 +147,7 @@ RTMP/SRT/DASH/WebRTC/ONVIF 通过 `experimental-protocols` 聚合或独立 featu
       media ── core
 ```
 
-- **32 个 crate**（30 个发布到 crates.io；`rtflow-server` 与 `rtflow-testkit` 不发布），
+- **33 个 crate**（31 个发布到 crates.io；`rtflow-server` 与 `rtflow-testkit` 不发布），
   依赖只从上层指向下层，由 `scripts/check-layering.py` 强制无环。
 - 单文件硬上限 800 行；目录结构即模块结构（ADR-0002/0003）。详见
   [架构与扩展约定](docs/architecture/overview.md) 与 [crate 参考](docs/architecture/crates.md)。
@@ -244,7 +244,7 @@ cargo build --examples
 
 ## 状态与许可
 
-- 版本：`0.8.0`（0.x 语义：破坏性变更集中在 minor，迁移指南随版本提供）。
+- 版本：`0.9.0`（0.x 语义：破坏性变更集中在 minor，迁移指南随版本提供）。
 - 平台：Linux 为主要目标；Windows 提供 `rtflow-server` 预编译二进制；嵌入式 Linux/Yocto
   使用 `embedded-gateway` profile。
 - 许可：[MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。
