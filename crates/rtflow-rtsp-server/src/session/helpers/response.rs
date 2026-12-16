@@ -133,7 +133,12 @@ pub(crate) async fn handle_request(
     if !cseq.is_empty() {
         headers.insert("cseq".into(), cseq);
     }
-    let mount = state.mounts.get(path.as_str());
+    // VLC/live555 sends GET_PARAMETER (keep-alive) with the Content-Base URL,
+    // which ends in `/` for `/Streaming/Channels/101/`. Mounts are registered
+    // without that trailing slash; a raw lookup returned 404, so VLC failed
+    // its keep-alive and tore the session down after ~60 s.
+    let lookup_path = mount_lookup_path(&path);
+    let mount = state.mounts.get(lookup_path);
     if !matches!(req.method, Method::Options) && mount.is_none() {
         return Response {
             status: 404,
@@ -284,6 +289,29 @@ pub(crate) async fn handle_request(
             headers,
             body: vec![],
         },
+    }
+}
+
+/// Mount paths are registered without a trailing slash, while clients such as
+/// VLC/live555 use the Content-Base URL (often `/Streaming/Channels/101/`) in
+/// their GET_PARAMETER keep-alive. Normalise only for the mount lookup.
+fn mount_lookup_path(path: &str) -> &str {
+    if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mount_lookup_path;
+
+    #[test]
+    fn mount_lookup_ignores_trailing_slash() {
+        assert_eq!(mount_lookup_path("/Streaming/Channels/101/"), "/Streaming/Channels/101");
+        assert_eq!(mount_lookup_path("/Streaming/Channels/101"), "/Streaming/Channels/101");
+        assert_eq!(mount_lookup_path("/"), "/");
     }
 }
 pub(crate) fn announced_fmtp(

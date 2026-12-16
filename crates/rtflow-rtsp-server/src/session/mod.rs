@@ -162,6 +162,11 @@ pub(super) async fn serve_connection(
     rtcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     rtcp_tick.tick().await;
     let mut last_activity = tokio::time::Instant::now();
+    // Session header advertises `timeout=60`; keep the same 5 s grace as the
+    // C implementation (RTSP_KEEPALIVE_MS=65 s). VLC sends GET_PARAMETER just
+    // before the advertised timeout, and a strict 60 s read deadline can close
+    // a healthy session before that keep-alive reaches us.
+    let control_timeout = state.config.session_timeout + std::time::Duration::from_secs(5);
     let mut partial_since: Option<tokio::time::Instant> = None;
     let publisher_activity = Arc::new(AtomicU64::new(epoch_millis()));
     let mut version_checked = false;
@@ -227,12 +232,12 @@ pub(super) async fn serve_connection(
                     ).await?;
                     continue;
                 }
-                result = tokio::time::timeout(state.config.session_timeout, reader.read(&mut scratch)) => result.map_err(|_| Error::Closed)??,
+                result = tokio::time::timeout(control_timeout, reader.read(&mut scratch)) => result.map_err(|_| Error::Closed)??,
             }
         } else {
             tokio::select! {
                 _ = state.cancel.cancelled() => break,
-                result = tokio::time::timeout(state.config.session_timeout, reader.read(&mut scratch)) => result.map_err(|_| Error::Closed)??,
+                result = tokio::time::timeout(control_timeout, reader.read(&mut scratch)) => result.map_err(|_| Error::Closed)??,
             }
         };
         if n == 0 {
