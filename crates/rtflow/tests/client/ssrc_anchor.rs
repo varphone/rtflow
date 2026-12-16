@@ -38,7 +38,12 @@ async fn send_rtp(socket: &UdpSocket, target: SocketAddr, ssrc: u32) {
 }
 
 /// Start a scripted upstream that advertises `a=ssrc` in its SDP.
-async fn start_upstream() -> (Arc<UdpSocket>, RawRtspServer, Arc<AtomicU16>) {
+async fn start_upstream() -> (
+    Arc<UdpSocket>,
+    Arc<UdpSocket>,
+    RawRtspServer,
+    Arc<AtomicU16>,
+) {
     let (rtp, _rtcp, rtp_port, rtcp_port) = loop {
         let rtp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let rtp_port = rtp.local_addr().unwrap().port();
@@ -80,8 +85,7 @@ async fn start_upstream() -> (Arc<UdpSocket>, RawRtspServer, Arc<AtomicU16>) {
         _ => ServerReply::Response(with_header(reply(request, 200, "OK"), "session", "sess-1")),
     }))
     .await;
-    let _ = rtcp;
-    (rtp, server, client_rtp)
+    (rtp, rtcp, server, client_rtp)
 }
 
 async fn connect(
@@ -105,7 +109,7 @@ async fn connect(
 
 #[tokio::test]
 async fn advertised_ssrc_is_accepted() {
-    let (rtp, server, client_rtp) = start_upstream().await;
+    let (rtp, _rtcp, server, client_rtp) = start_upstream().await;
     let (mut client, target) = connect(&server, &client_rtp).await;
     send_rtp(&rtp, target, ADVERTISED_SSRC).await;
     let unit = tokio::time::timeout(Duration::from_secs(2), client.next())
@@ -118,10 +122,38 @@ async fn advertised_ssrc_is_accepted() {
 
 #[tokio::test]
 async fn foreign_ssrc_is_dropped_before_the_grace_period() {
-    let (rtp, server, client_rtp) = start_upstream().await;
+    let (rtp, _rtcp, server, client_rtp) = start_upstream().await;
     let (mut client, target) = connect(&server, &client_rtp).await;
     // A different SSRC than the SDP advertises: dropped, not adopted yet.
     send_rtp(&rtp, target, 0x1111_1111).await;
     let received = tokio::time::timeout(Duration::from_millis(800), client.next()).await;
     assert!(received.is_err(), "foreign SSRC must not be delivered");
+}
+
+/// A keyframe request issued before the first RTP packet must already target
+/// the RFC 5576 advertised SSRC instead of being dropped (the receiver used to
+/// learn the SSRC only from media).
+#[tokio::test]
+async fn keyframe_request_uses_advertised_ssrc_before_media() {
+    let (rtp, rtcp, server, client_rtp) = start_upstream().await;
+    let (client, _target) = connect(&server, &client_rtp).await;
+    assert!(client.request_keyframe(0), "session has no keyframe handle");
+    let mut buffer = [0u8; 256];
+    let (length, _) = tokio::time::timeout(Duration::from_secs(2), rtcp.recv_from(&mut buffer))
+        .await
+        .expect("no RTCP keyframe request arrived before media")
+        .expect("rtcp recv");
+    // RTCP PSFB (206): PLI (FMT 1) and FIR (FMT 4) both carry media SSRC.
+    assert_eq!(
+        buffer[1], 206,
+        "expected PSFB, got payload type {}",
+        buffer[1]
+    );
+    assert!(
+        buffer[..length]
+            .windows(4)
+            .any(|window| window == ADVERTISED_SSRC.to_be_bytes()),
+        "keyframe request does not name the advertised SSRC"
+    );
+    drop(rtp);
 }

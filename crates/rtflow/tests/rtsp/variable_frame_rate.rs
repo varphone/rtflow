@@ -25,6 +25,10 @@ fn frame_pts(index: u64) -> Duration {
 
 fn frame(index: u64) -> AccessUnit {
     let pts = frame_pts(index);
+    // Embed the source index so the assertions do not depend on absolute RTP
+    // timestamps: the server rebases them to 0 at each session's first packet.
+    let high = 0x80 | ((index >> 7) as u8 & 0x7f);
+    let low = 0x80 | (index as u8 & 0x7f);
     AccessUnit {
         nal_offsets: None,
         track_id: 0,
@@ -35,11 +39,18 @@ fn frame(index: u64) -> AccessUnit {
         rtp_timestamp: (pts.as_micros() as u64 * 90_000 / 1_000_000) as u32,
         is_keyframe: index.is_multiple_of(25),
         data: if index.is_multiple_of(25) {
-            vec![0, 0, 0, 1, 0x65, 0x88, 0x84].into()
+            vec![0, 0, 0, 1, 0x65, 0x88, 0x84, high, low].into()
         } else {
-            vec![0, 0, 0, 1, 0x41, 0x9a].into()
+            vec![0, 0, 0, 1, 0x41, 0x9a, high, low].into()
         },
     }
+}
+
+fn frame_index(unit: &AccessUnit) -> u64 {
+    let data = &unit.data;
+    let high = u64::from(data[data.len() - 2] & 0x7f);
+    let low = u64::from(data[data.len() - 1] & 0x7f);
+    (high << 7) | low
 }
 
 #[tokio::test]
@@ -87,7 +98,9 @@ async fn vfr_frames_are_delivered_losslessly_with_linear_timestamps() {
     });
 
     // Expect all 200 frames, in order, with rtp_timestamp linear in pts.
-    let mut last_ts: Option<u32> = None;
+    // The session rebases timestamps to 0 at its first packet, so the linear
+    // mapping is checked relative to the first delivered timestamp.
+    let mut first_ts: Option<u32> = None;
     for expected_index in 0..200u64 {
         let unit = tokio::time::timeout(Duration::from_secs(10), client.next())
             .await
@@ -95,25 +108,27 @@ async fn vfr_frames_are_delivered_losslessly_with_linear_timestamps() {
             .unwrap()
             .unwrap();
         assert_eq!(unit.track_id, 0);
+        assert_eq!(
+            frame_index(&unit),
+            expected_index,
+            "frame order / identity mismatch"
+        );
         // Keyframe alignment: first delivered unit is an IDR.
         if expected_index == 0 {
             assert!(unit.is_keyframe, "first unit must be a keyframe");
         }
-        // Timestamps must be strictly monotonic and match the published
-        // linear mapping (pts*90kHz), including across the VFR gaps.
+        // Timestamps must match the published linear mapping (pts*90kHz),
+        // including across the VFR gaps, offset by the session base.
+        let base_pts = frame_pts(0).as_micros() as u64;
         let expected_ts =
-            (frame_pts(expected_index).as_micros() as u64 * 90_000 / 1_000_000) as u32;
+            ((frame_pts(expected_index).as_micros() as u64 - base_pts) * 90_000 / 1_000_000) as u32;
+        let now_ts = unit
+            .rtp_timestamp
+            .wrapping_sub(*first_ts.get_or_insert(unit.rtp_timestamp));
         assert_eq!(
-            unit.rtp_timestamp, expected_ts,
-            "index {expected_index}: timestamp mismatch"
+            now_ts, expected_ts,
+            "index {expected_index}: relative timestamp mismatch"
         );
-        if let Some(last) = last_ts {
-            assert!(
-                unit.rtp_timestamp.wrapping_sub(last) > 0,
-                "index {expected_index}: timestamp regression"
-            );
-        }
-        last_ts = Some(unit.rtp_timestamp);
     }
     let _ = pusher.await;
     drop(client);
@@ -196,10 +211,11 @@ async fn vfr_startup_snapshot_replays_at_pts_spacing() {
         .unwrap()
         .unwrap();
     assert!(first.is_keyframe, "first delivered unit must be a keyframe");
-    // The waited-for IDR is index 75: pts = 7s + 15×66666µs = 7999990µs
-    // → floor(7999990 × 90000 / 1e6) = 719999 ticks.
+    // The waited-for IDR is index 75. RTP timestamps are rebased at session
+    // start, so identify the frame by the index embedded in its payload.
     assert_eq!(
-        first.rtp_timestamp, 719_999,
+        frame_index(&first),
+        75,
         "expected the next IDR after the gap"
     );
     let _ = pusher.await;

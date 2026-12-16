@@ -17,6 +17,12 @@ pub struct ClientOptions {
     pub keep_alive_interval: Option<Duration>,
     /// Interval between client RTCP receiver reports (default 5s).
     pub rtcp_report_interval: Duration,
+    /// Delay before the first NACK for a missing RTP packet (default 15 ms).
+    /// Must stay below `jitter.max_delay` to give retransmission a chance
+    /// before the jitter buffer releases the gap.
+    pub nack_first_delay: Duration,
+    /// Spacing between NACK retries for a still-missing packet (default 30 ms).
+    pub nack_retry: Duration,
     #[cfg(feature = "tls")]
     pub tls: Option<TlsClientConfig>,
     pub play_range: Option<NptRange>,
@@ -53,6 +59,8 @@ impl std::fmt::Debug for ClientOptions {
             .field("max_output_bytes", &self.max_output_bytes)
             .field("keep_alive_interval", &self.keep_alive_interval)
             .field("rtcp_report_interval", &self.rtcp_report_interval)
+            .field("nack_first_delay", &self.nack_first_delay)
+            .field("nack_retry", &self.nack_retry)
             .field("play_range", &self.play_range)
             .field("event_sink", &self.event_sink.as_ref().map(|_| "<sink>"))
             .field("udp_recv_buffer", &self.udp_recv_buffer)
@@ -82,6 +90,8 @@ impl Default for ClientOptions {
             max_output_bytes: 8 * 1024 * 1024,
             keep_alive_interval: Some(Duration::from_secs(20)),
             rtcp_report_interval: Duration::from_secs(5),
+            nack_first_delay: Duration::from_millis(15),
+            nack_retry: Duration::from_millis(30),
             #[cfg(feature = "tls")]
             tls: None,
             play_range: None,
@@ -167,6 +177,12 @@ pub(super) fn validate_options(options: &ClientOptions) -> Result<()> {
     }
     if options.rtcp_report_interval == Duration::ZERO {
         return Err(Error::Limit("client RTCP report interval"));
+    }
+    if options.nack_first_delay == Duration::ZERO {
+        return Err(Error::Limit("client NACK first delay"));
+    }
+    if options.nack_retry == Duration::ZERO {
+        return Err(Error::Limit("client NACK retry spacing"));
     }
     if options.keep_alive_interval == Some(Duration::ZERO) {
         return Err(Error::Limit("client keep-alive interval"));
@@ -258,6 +274,18 @@ impl ClientOptionsBuilder {
 
     pub fn rtcp_report_interval(mut self, value: Duration) -> Self {
         self.options.rtcp_report_interval = value;
+        self
+    }
+
+    /// Set the delay before the first NACK for a missing packet.
+    pub fn nack_first_delay(mut self, value: Duration) -> Self {
+        self.options.nack_first_delay = value;
+        self
+    }
+
+    /// Set the spacing between NACK retries.
+    pub fn nack_retry(mut self, value: Duration) -> Self {
+        self.options.nack_retry = value;
         self
     }
 
@@ -381,6 +409,30 @@ impl ClientOptions {
             output_queue_capacity: 16,
             max_output_bytes: 2 * 1024 * 1024,
             udp_recv_buffer: Some(256 * 1024),
+            ..Self::default()
+        }
+    }
+
+    /// Latency-oriented defaults for live capture.
+    ///
+    /// Tightens the jitter window to 30 ms and pulls NACKs earlier (10 ms
+    /// first request, 15 ms retry, so both fit inside the window), and keeps
+    /// only 16 frames / 2 MiB in the output queue: a slow consumer drops
+    /// stale frames instead of accumulating seconds of delay. The UDP
+    /// receive buffer stays at the 4 MiB default so an IDR burst is not lost
+    /// on a busy host. Loss on a high-RTT WAN link may prefer the defaults
+    /// (40 ms jitter, 15/30 ms NACKs).
+    pub fn low_latency() -> Self {
+        Self {
+            jitter: JitterBufferConfig {
+                max_packets: 64,
+                max_reorder_window: 32,
+                max_delay: Duration::from_millis(30),
+            },
+            output_queue_capacity: 16,
+            max_output_bytes: 2 * 1024 * 1024,
+            nack_first_delay: Duration::from_millis(10),
+            nack_retry: Duration::from_millis(15),
             ..Self::default()
         }
     }

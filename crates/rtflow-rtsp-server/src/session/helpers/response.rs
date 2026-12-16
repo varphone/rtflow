@@ -270,23 +270,6 @@ fn mount_lookup_path(path: &str) -> &str {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::mount_lookup_path;
-
-    #[test]
-    fn mount_lookup_ignores_trailing_slash() {
-        assert_eq!(
-            mount_lookup_path("/Streaming/Channels/101/"),
-            "/Streaming/Channels/101"
-        );
-        assert_eq!(
-            mount_lookup_path("/Streaming/Channels/101"),
-            "/Streaming/Channels/101"
-        );
-        assert_eq!(mount_lookup_path("/"), "/");
-    }
-}
 pub(crate) fn announced_fmtp(
     expected: &MediaDescription,
     announced: &MediaDescription,
@@ -319,4 +302,22 @@ pub(crate) fn announced_fmtp(
         })
         .filter_map(|result| result.transpose())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mount_lookup_path;
+
+    #[test]
+    fn mount_lookup_ignores_trailing_slash() {
+        assert_eq!(
+            mount_lookup_path("/Streaming/Channels/101/"),
+            "/Streaming/Channels/101"
+        );
+        assert_eq!(
+            mount_lookup_path("/Streaming/Channels/101"),
+            "/Streaming/Channels/101"
+        );
+        assert_eq!(mount_lookup_path("/"), "/");
+    }
 }

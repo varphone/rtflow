@@ -15,6 +15,18 @@ fn rejects_unknown_keys() {
 }
 
 #[test]
+fn rtsp_startup_replay_is_configurable() {
+    let defaults = Config::default();
+    assert!(defaults.rtsp.startup_replay);
+    assert_eq!(defaults.rtsp.startup_window, Duration::from_millis(500));
+    let config =
+        Config::from_toml("[rtsp]\nstartup_replay = false\nstartup_window = \"120ms\"\n").unwrap();
+    assert!(!config.rtsp.startup_replay);
+    assert_eq!(config.rtsp.startup_window, Duration::from_millis(120));
+    config.validate().unwrap();
+}
+
+#[test]
 fn glob_matching() {
     assert!(glob_match("live/*", "live/cam"));
     assert!(!glob_match("live/*", "live/a/b"));

@@ -247,6 +247,7 @@ pub(super) async fn handle_play(
                 runtime.sequence,
                 runtime.ssrc,
                 state.config.startup_replay,
+                state.config.startup_window,
             );
             if let Some(entry) = rtp_info_entry(mount, &req.uri, track, &input) {
                 rtp_info.push(entry);
@@ -261,6 +262,7 @@ pub(super) async fn handle_play(
                 runtime.sequence,
                 runtime.ssrc,
                 state.config.startup_replay,
+                state.config.startup_window,
             );
             if let Some(entry) = rtp_info_entry(mount, &req.uri, track, &input) {
                 rtp_info.push(entry);

@@ -366,7 +366,11 @@ pub(super) async fn connect_udp(
         let (nack_tx, mut nack_rx) = mpsc::channel::<Vec<u16>>(8);
         let mut rtcp_fir_sequence = 0u8;
         let ssrc_hint = expected_ssrc.get(&track_id).copied();
-        let media_ssrc = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        // RFC 5576 a=ssrc tells us the sender SSRC before the first packet, so
+        // a keyframe request emitted during PLAY (or right after) can reach
+        // the sender without waiting for media to arrive first.
+        let media_ssrc =
+            std::sync::Arc::new(std::sync::atomic::AtomicU32::new(ssrc_hint.unwrap_or(0)));
         let rtcp_media_ssrc = media_ssrc.clone();
         tasks.push(tokio::spawn(async move {
             let mut jitter = JitterBuffer::new(jitter_config);
@@ -380,7 +384,7 @@ pub(super) async fn connect_udp(
             let mut adopted = expected_ssrc.is_none();
             let mut fir_sequence = 0u8;
             let started = std::time::Instant::now();
-            let mut nack = super::NackTracker::default();
+            let mut nack = super::NackTracker::new(options.nack_first_delay, options.nack_retry);
             let mut depacketizer = Depacketizer::new(track.codec, track.id, track.clock_rate);
             if let Some(sequence) = rtp_info.sequence {
                 jitter.prime(sequence);
@@ -392,14 +396,18 @@ pub(super) async fn connect_udp(
             }
             let mut buffer = bytes::BytesMut::zeroed(65_536);
             let mut dropped = 0u64;
+            let mut jitter_timer = DeadlineTimer::new();
+            let mut nack_timer = DeadlineTimer::new();
             loop {
                 // Event-driven jitter release (audit RT-17): sleep until the
                 // buffered deadline instead of polling every 1-10ms.
                 let deadline = jitter.next_deadline();
                 let nack_deadline = nack.next_deadline();
+                jitter_timer.set(deadline);
+                nack_timer.set(nack_deadline);
                 let received = tokio::select! {
                     _ = rtp_cancel.cancelled() => return,
-                    _ = wait_for_deadline(nack_deadline) => {
+                    _ = nack_timer.wait() => {
                         let missing = nack.flush(std::time::Instant::now());
                         if !missing.is_empty() {
                             let ssrc = media_ssrc.load(std::sync::atomic::Ordering::Relaxed);
@@ -451,7 +459,7 @@ pub(super) async fn connect_udp(
                         }
                         continue;
                     }
-                    _ = wait_for_deadline(deadline) => {
+                    _ = jitter_timer.wait() => {
                         for result in drain_jitter(&mut jitter, &mut depacketizer) {
                             if !try_deliver(&tx, result, &mut dropped) {
                                 return;
@@ -556,7 +564,13 @@ pub(super) async fn connect_udp(
                                     std::sync::atomic::Ordering::Relaxed,
                                 );
                             }
-                            _ => {}
+                            _ => {
+                                // Hint matched: keep it published for PLI/NACK.
+                                media_ssrc.store(
+                                    packet.header.ssrc,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                );
+                            }
                         }
                         nack.on_packet(packet.header.sequence, std::time::Instant::now());
                         if let Err(error) = observe_quality(

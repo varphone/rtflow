@@ -338,6 +338,19 @@ impl Mount {
         &self,
         track_id: u8,
     ) -> (crate::FrameReceiver, Vec<Arc<AccessUnit>>) {
+        self.subscribe_with_startup_window(track_id, None)
+    }
+
+    /// Like [`subscribe_with_startup`](Self::subscribe_with_startup), but
+    /// with an explicit replay window for this subscriber. RTSP servers can
+    /// expose the window as a server option without changing the mount-wide
+    /// setting used by other protocols.
+    #[allow(dead_code)] // used by RTSP sessions when the server feature is on
+    pub fn subscribe_with_startup_window(
+        &self,
+        track_id: u8,
+        window: Option<std::time::Duration>,
+    ) -> (crate::FrameReceiver, Vec<Arc<AccessUnit>>) {
         {
             let cache = self
                 .startup_cache
@@ -367,10 +380,13 @@ impl Mount {
             // to the whole cached window. Keep at most STARTUP_WINDOW of
             // media, cutting at the nearest keyframe.
             if let Some(last) = startup.last() {
-                let cutoff = last.pts.saturating_sub(std::time::Duration::from_nanos(
-                    self.startup_window_ns
-                        .load(std::sync::atomic::Ordering::Relaxed),
-                ));
+                let window = window.unwrap_or_else(|| {
+                    std::time::Duration::from_nanos(
+                        self.startup_window_ns
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                    )
+                });
+                let cutoff = last.pts.saturating_sub(window);
                 match startup
                     .iter()
                     .position(|frame| frame.pts >= cutoff && frame.is_keyframe)
@@ -577,7 +593,9 @@ impl MountHandle {
 
     /// Receivers currently including an audio track on this mount.
     pub fn audio_viewers(&self) -> usize {
-        self.inner.audio_viewers.load(std::sync::atomic::Ordering::Relaxed)
+        self.inner
+            .audio_viewers
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn announce_fmtp(&self) -> HashMap<u8, Arc<str>> {

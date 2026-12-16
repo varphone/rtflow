@@ -384,8 +384,11 @@ async fn expired_session_is_454() {
     assert_eq!(setup.status, 200);
     let session = session_of(&setup);
     let base = format!("rtsp://{}/conf", server.local_addr());
-    // Wait past the timeout without sending anything, then try to PLAY.
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // Wait past the advertised timeout *plus the 5 s keep-alive grace* the
+    // server grants (same as the C implementation, so a VLC GET_PARAMETER
+    // that arrives just after the advertised deadline still keeps the
+    // session alive), then try to PLAY.
+    tokio::time::sleep(Duration::from_millis(6500)).await;
     // An idle connection may be closed by the server or the request may be
     // rejected with 454; both are valid RTSP 1.0 timeout outcomes.
     if let Some(response) = play_optional(&mut stream, &base, &session, "npt=0-").await {

@@ -62,6 +62,10 @@ pub(crate) fn spawn_interleaved_sender_from(
         let mut rtx_sequence = 0u16;
         // One wire arena per access unit instead of one buffer per packet.
         let mut wire_frame = rtflow_rtp::WireFrame::new();
+        // Reused across frames: the old code allocated a fresh batch buffer
+        // per access unit and copied every packet into it a second time.
+        let mut batch = BytesMut::new();
+        let mut retransmit_batch = BytesMut::new();
         let mut nack_rx = mount.nack_requests.subscribe();
         let mut report_tick = tokio::time::interval(report_interval);
         report_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -89,7 +93,7 @@ pub(crate) fn spawn_interleaved_sender_from(
                             if request.track_id != track.id {
                                 continue;
                             }
-                            let mut batch = BytesMut::with_capacity(1500 * request.sequences.len().max(1));
+                            retransmit_batch.clear();
                             for sequence in request.sequences {
                                 let payload = if let Some(rtx) = rtx
                                     && let Some(original) = nack_cache.get_rtp(sequence)
@@ -106,12 +110,14 @@ pub(crate) fn spawn_interleaved_sender_from(
                                 let Ok(length) = u16::try_from(payload.len()) else {
                                     continue;
                                 };
-                                batch.extend_from_slice(&[b'$', rtp_channel]);
-                                batch.extend_from_slice(&length.to_be_bytes());
-                                batch.extend_from_slice(&payload);
+                                retransmit_batch.extend_from_slice(&[b'$', rtp_channel]);
+                                retransmit_batch.extend_from_slice(&length.to_be_bytes());
+                                retransmit_batch.extend_from_slice(&payload);
                                 mount.stats.add_rtp(1, payload.len() as u64);
                             }
-                            if !batch.is_empty() && !write_interleaved(&writer, &batch).await {
+                            if !retransmit_batch.is_empty()
+                                && !write_interleaved(&writer, &retransmit_batch).await
+                            {
                                 return;
                             }
                             continue;
@@ -183,65 +189,108 @@ pub(crate) fn spawn_interleaved_sender_from(
             if packets.is_empty() {
                 continue;
             }
-            // Pack the plain RTP of the whole access unit into one arena, then
-            // frame it into the single write buffer. The previous code built a
-            // fresh `Bytes` per packet (`encode`) only to copy it into `batch`
-            // a second time.
             wire_frame.clear();
             let base = *timestamp_base.get_or_insert(packets[0].header.timestamp);
-            for packet in &mut packets {
-                packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
-                // Rebase each sender to rtptime=0 (like the C implementation);
-                // RTP-Info can then describe the first packet exactly.
-                packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
-                wire_frame.push_packet(packet);
-            }
-            let mut batch = BytesMut::with_capacity(1500 * packets.len().max(1));
             let mut batch_packets = 0u64;
             let mut batch_octets = 0u64;
             let crypto_active = crypto.is_active();
-            for (index, plain) in wire_frame.segments().iter().enumerate() {
-                let packet = &packets[index];
-                let payload_len = packet.payload.len() as u32;
-                let payload = if crypto_active {
-                    match crypto.protect_rtp(plain.clone()) {
+            if crypto_active {
+                // SRTP: protect each packet, then frame it into the reused
+                // batch buffer (the protected payload is a new allocation
+                // anyway, so it is copied once into the interleaved stream).
+                for packet in &mut packets {
+                    packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
+                    // Rebase each sender to rtptime=0 (like the C implementation);
+                    // RTP-Info can then describe the first packet exactly.
+                    packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
+                    wire_frame.push_packet(packet);
+                }
+                batch.clear();
+                for (index, plain) in wire_frame.segments().iter().enumerate() {
+                    let packet = &packets[index];
+                    let payload_len = packet.payload.len() as u32;
+                    let payload = match crypto.protect_rtp(plain.clone()) {
                         Ok(payload) => payload,
                         Err(error) => {
                             mount.stats.add_dropped(1);
                             tracing::warn!(track = track.id, %error, "SRTP protect failed");
                             continue;
                         }
+                    };
+                    let Ok(length) = u16::try_from(payload.len()) else {
+                        mount.stats.add_dropped(1);
+                        tracing::warn!(track = track.id, "interleaved frame too large");
+                        continue;
+                    };
+                    batch.extend_from_slice(&[b'$', rtp_channel]);
+                    batch.extend_from_slice(&length.to_be_bytes());
+                    batch.extend_from_slice(&payload);
+                    nack_cache.insert(packet.header.sequence, payload, Some(packet.clone()));
+                    sent_packets = sent_packets.wrapping_add(1);
+                    sent_octets = sent_octets.wrapping_add(payload_len);
+                    last_rtp_timestamp = packet.header.timestamp;
+                    if ntp_clock.is_none() {
+                        ntp_clock = RtpNtpClock::new_with_anchor(
+                            last_rtp_timestamp,
+                            track.clock_rate,
+                            anchor_ntp,
+                            utc_offset_secs,
+                        );
                     }
-                } else {
-                    plain.clone()
-                };
-                let Ok(length) = u16::try_from(payload.len()) else {
-                    mount.stats.add_dropped(1);
-                    tracing::warn!(track = track.id, "interleaved frame too large");
-                    continue;
-                };
-                // Batch every RTP packet of this access unit into one
-                // write: one lock + one syscall instead of one per packet.
-                batch.extend_from_slice(&[b'$', rtp_channel]);
-                batch.extend_from_slice(&length.to_be_bytes());
-                batch.extend_from_slice(&payload);
-                nack_cache.insert(packet.header.sequence, payload, Some(packet.clone()));
-                sent_packets = sent_packets.wrapping_add(1);
-                sent_octets = sent_octets.wrapping_add(payload_len);
-                last_rtp_timestamp = packet.header.timestamp;
-                if ntp_clock.is_none() {
-                    ntp_clock = RtpNtpClock::new_with_anchor(
-                        last_rtp_timestamp,
-                        track.clock_rate,
-                        anchor_ntp,
-                        utc_offset_secs,
-                    );
+                    batch_packets = batch_packets.saturating_add(1);
+                    batch_octets = batch_octets.saturating_add(u64::from(payload_len));
                 }
-                batch_packets = batch_packets.saturating_add(1);
-                batch_octets = batch_octets.saturating_add(u64::from(payload_len));
-            }
-            if !batch.is_empty() && !write_interleaved(&writer, &batch).await {
-                return;
+                if !batch.is_empty() && !write_interleaved(&writer, &batch).await {
+                    return;
+                }
+            } else {
+                // Plain RTP: prefix each packet with its 4-byte interleaved
+                // header inside the same arena, so the whole access unit is one
+                // contiguous Bytes that goes out with a single write_all. The
+                // old path copied every packet a second time into a per-frame
+                // batch buffer and allocated that buffer on every frame.
+                for packet in &mut packets {
+                    packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
+                    packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
+                    let rtp_len = 12 + packet.payload.len();
+                    let Ok(length) = u16::try_from(rtp_len) else {
+                        mount.stats.add_dropped(1);
+                        tracing::warn!(track = track.id, "interleaved frame too large");
+                        continue;
+                    };
+                    wire_frame.push_bytes(&[b'$', rtp_channel, (length >> 8) as u8, length as u8]);
+                    wire_frame.push_packet(packet);
+                }
+                let wire = wire_frame.freeze();
+                let mut offset = 0usize;
+                for packet in &packets {
+                    let rtp_len = 12 + packet.payload.len();
+                    if u16::try_from(rtp_len).is_err() {
+                        continue;
+                    }
+                    offset += 4;
+                    let start = offset;
+                    offset += rtp_len;
+                    let payload = wire.slice(start..offset);
+                    let payload_len = packet.payload.len() as u32;
+                    nack_cache.insert(packet.header.sequence, payload, Some(packet.clone()));
+                    sent_packets = sent_packets.wrapping_add(1);
+                    sent_octets = sent_octets.wrapping_add(payload_len);
+                    last_rtp_timestamp = packet.header.timestamp;
+                    if ntp_clock.is_none() {
+                        ntp_clock = RtpNtpClock::new_with_anchor(
+                            last_rtp_timestamp,
+                            track.clock_rate,
+                            anchor_ntp,
+                            utc_offset_secs,
+                        );
+                    }
+                    batch_packets = batch_packets.saturating_add(1);
+                    batch_octets = batch_octets.saturating_add(u64::from(payload_len));
+                }
+                if !wire.is_empty() && !write_interleaved(&writer, &wire).await {
+                    return;
+                }
             }
             mount.stats.add_rtp(batch_packets, batch_octets);
             if first_batch

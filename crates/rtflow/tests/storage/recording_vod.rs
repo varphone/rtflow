@@ -7,6 +7,25 @@ use rtflow::{
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+/// The RTSP sender rebases RTP timestamps to 0 at each PLAY, so identify the
+/// recorded frames by an index embedded in their payload instead of by
+/// absolute RTP timestamp.
+fn marked_unit(sequence: u32) -> rtflow::media::AccessUnit {
+    let mut unit = rtflow_testkit::unit(0, Codec::H264, sequence);
+    let mut data = unit.data.to_vec();
+    data.extend_from_slice(&[
+        0x80 | ((sequence >> 7) as u8 & 0x7f),
+        0x80 | (sequence as u8 & 0x7f),
+    ]);
+    unit.data = data.into();
+    unit
+}
+
+fn unit_sequence(unit: &rtflow::media::AccessUnit) -> u32 {
+    let data = &unit.data;
+    (u32::from(data[data.len() - 2] & 0x7f) << 7) | u32::from(data[data.len() - 1] & 0x7f)
+}
+
 fn temporary_directory() -> PathBuf {
     std::env::temp_dir().join(format!(
         "rtsp-recording-test-{}-{}",
@@ -37,7 +56,7 @@ async fn segmented_recording_recovers_seeks_and_streams_as_vod() {
     let sink = recorder.sink();
     for sequence in [0, 6, 12] {
         assert_eq!(
-            sink.try_record(rtflow_testkit::unit(0, Codec::H264, sequence)),
+            sink.try_record(marked_unit(sequence)),
             RecordOutcome::Accepted
         );
     }
@@ -80,7 +99,7 @@ async fn segmented_recording_recovers_seeks_and_streams_as_vod() {
         .unwrap()
         .unwrap();
     assert_eq!(frame.codec, Codec::H264);
-    assert_eq!(frame.rtp_timestamp, 10_800);
+    assert_eq!(unit_sequence(&frame), 6);
     client.pause().await.unwrap();
     client.play().await.unwrap();
     let resumed = tokio::time::timeout(Duration::from_secs(1), client.next())
@@ -88,7 +107,7 @@ async fn segmented_recording_recovers_seeks_and_streams_as_vod() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(resumed.rtp_timestamp, 21_600);
+    assert_eq!(unit_sequence(&resumed), 12);
 
     let default_options = ClientOptions::builder()
         .transport(UpstreamTransport::TcpInterleaved)
@@ -103,7 +122,7 @@ async fn segmented_recording_recovers_seeks_and_streams_as_vod() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(beginning.rtp_timestamp, 0);
+    assert_eq!(unit_sequence(&beginning), 0);
     drop((client, independent, mount));
     server.shutdown().await.unwrap();
     std::fs::remove_dir_all(directory).unwrap();

@@ -382,6 +382,8 @@ impl ServerApp {
             rtsp_config.max_sessions = config.rtsp.max_sessions;
             rtsp_config.resource_limits.max_sessions_per_ip = config.rtsp.max_sessions_per_ip;
             rtsp_config.dynamic_publishers = config.rtsp.dynamic_publishers;
+            rtsp_config.startup_replay = config.rtsp.startup_replay;
+            rtsp_config.startup_window = config.rtsp.startup_window;
             rtsp_config.authenticator = auth.clone();
             if let Some(tls) = &config.rtsp.tls {
                 let certificate = std::fs::read(&tls.certificate)?;

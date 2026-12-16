@@ -276,6 +276,8 @@ pub(super) async fn connect_interleaved(
     let media_for_control = tx.clone();
     let redirect_id = id;
     let redirect_sink = options.event_sink.clone();
+    let nack_first_delay = options.nack_first_delay;
+    let nack_retry = options.nack_retry;
     let reader_task = tokio::spawn(async move {
         let mut framer = ConnectionFramer::new(16 * 1024, 256 * 1024, 65_536);
         let mut scratch = [0u8; 4096];
@@ -285,8 +287,13 @@ pub(super) async fn connect_interleaved(
         let mut fir_sequence = 0u8;
         let mut adopted_ssrc: std::collections::HashSet<u8> = std::collections::HashSet::new();
         let started = std::time::Instant::now();
-        // Media SSRC per RTP channel, learned from the first packet; PLI needs it.
-        let mut server_ssrc: HashMap<u8, u32> = HashMap::new();
+        // Media SSRC per RTP channel. RFC 5576 a=ssrc pre-populates it so a
+        // keyframe request can be sent before the first RTP packet arrives;
+        // otherwise it is learned from the first packet.
+        let mut server_ssrc: HashMap<u8, u32> = channel_ssrc
+            .iter()
+            .filter_map(|(channel, hint)| hint.map(|ssrc| (*channel, ssrc)))
+            .collect();
         #[cfg(feature = "srtp")]
         let rr_enabled = !interleaved_crypto.is_empty();
         #[cfg(not(feature = "srtp"))]
@@ -294,6 +301,8 @@ pub(super) async fn connect_interleaved(
         let mut rr_tick = tokio::time::interval(options.rtcp_report_interval);
         rr_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         rr_tick.tick().await;
+        let mut jitter_timer = DeadlineTimer::new();
+        let mut nack_timer = DeadlineTimer::new();
         loop {
             // Event-driven jitter release (audit RT-17): arm a timer for the
             // earliest buffered deadline instead of polling every 1-10ms.
@@ -307,9 +316,11 @@ pub(super) async fn connect_interleaved(
                     tracker.next_deadline().map(|deadline| (deadline, *channel))
                 })
                 .min_by_key(|(deadline, _)| *deadline);
+            jitter_timer.set(deadline);
+            nack_timer.set(nack_deadline.map(|(deadline, _)| deadline));
             let read = tokio::select! {
                 _ = reader_cancel.cancelled() => return,
-                _ = wait_for_deadline(nack_deadline.map(|(deadline, _)| deadline)) => {
+                _ = nack_timer.wait() => {
                     if let Some((_, channel)) = nack_deadline
                         && let Some(tracker) = nacks.get_mut(&channel)
                     {
@@ -417,7 +428,7 @@ pub(super) async fn connect_interleaved(
                     }
                     continue;
                 }
-                _ = wait_for_deadline(deadline) => {
+                _ = jitter_timer.wait() => {
                     for (jitter, depacketizer, ..) in tracks.values_mut() {
                         for result in drain_jitter(jitter, depacketizer) {
                             if !try_deliver(&tx, result, &mut dropped) {
@@ -557,10 +568,15 @@ pub(super) async fn connect_interleaved(
                                         adopted_ssrc.insert(frame.channel);
                                     }
                                     server_ssrc.insert(frame.channel, packet.header.ssrc);
-                                    nacks.entry(frame.channel).or_default().on_packet(
-                                        packet.header.sequence,
-                                        std::time::Instant::now(),
-                                    );
+                                    nacks
+                                        .entry(frame.channel)
+                                        .or_insert_with(|| {
+                                            super::NackTracker::new(nack_first_delay, nack_retry)
+                                        })
+                                        .on_packet(
+                                            packet.header.sequence,
+                                            std::time::Instant::now(),
+                                        );
                                     if let Err(error) = observe_quality(
                                         &reader_quality,
                                         *track_id,

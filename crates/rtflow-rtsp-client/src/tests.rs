@@ -323,6 +323,24 @@ fn low_memory_preset_is_bounded() {
 }
 
 #[test]
+fn low_latency_preset_fits_nacks_inside_the_jitter_window() {
+    let options = ClientOptions::low_latency();
+    assert!(options.jitter.max_delay < JitterBufferConfig::default().max_delay);
+    assert!(options.output_queue_capacity <= 16);
+    assert!(options.nack_first_delay < options.jitter.max_delay);
+    assert!(options.nack_retry < options.jitter.max_delay);
+    // Unlike low_memory, keep the default UDP burst tolerance.
+    assert_eq!(options.udp_recv_buffer, None);
+    options.validate().unwrap();
+    let mut invalid = options.clone();
+    invalid.nack_first_delay = Duration::ZERO;
+    assert!(invalid.validate().is_err());
+    invalid = options.clone();
+    invalid.nack_retry = Duration::ZERO;
+    assert!(invalid.validate().is_err());
+}
+
+#[test]
 fn rtp_info_pairs_tracks_by_control_url_and_order() {
     let description = rtflow_media::MediaDescription {
         session_name: "info".into(),

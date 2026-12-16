@@ -39,6 +39,11 @@ fn description() -> MediaDescription {
 }
 
 fn frame(index: u64, is_keyframe: bool) -> AccessUnit {
+    // The payload carries the source index so the test can identify which
+    // frame was delivered even though RTP timestamps are rebased per session
+    // (rtptime starts at 0 for every PLAY).
+    let high = 0x80 | ((index >> 7) as u8 & 0x7f);
+    let low = 0x80 | (index as u8 & 0x7f);
     AccessUnit {
         nal_offsets: None,
         track_id: 0,
@@ -48,11 +53,18 @@ fn frame(index: u64, is_keyframe: bool) -> AccessUnit {
         rtp_timestamp: (index * 3_000) as u32,
         is_keyframe,
         data: if is_keyframe {
-            vec![0, 0, 0, 1, 0x65, 0x88, 0x84].into()
+            vec![0, 0, 0, 1, 0x65, 0x88, 0x84, high, low].into()
         } else {
-            vec![0, 0, 0, 1, 0x41, 0x9a].into()
+            vec![0, 0, 0, 1, 0x41, 0x9a, high, low].into()
         },
     }
+}
+
+fn frame_index(unit: &AccessUnit) -> u64 {
+    let data = &unit.data;
+    let high = u64::from(data[data.len() - 2] & 0x7f);
+    let low = u64::from(data[data.len() - 1] & 0x7f);
+    (high << 7) | low
 }
 
 /// Joining mid-GOP: the first delivered unit must be a keyframe that is
@@ -132,14 +144,86 @@ async fn joining_mid_gop_waits_for_next_idr() {
         first.is_keyframe
     );
     // It must be the *next* IDR (index 120), not the old GOP start (index 90
-    // is a P frame; index 60 was the last keyframe before the join):
-    // index 120 → pts ≈ 4.0s.
-    let pts_secs = first.pts.as_secs_f64();
-    assert!(
-        (pts_secs - 4.0).abs() < 0.1,
-        "expected the next IDR at ~4s, got pts={pts_secs:.2}s"
+    // is a P frame; index 60 was the last keyframe before the join).
+    assert_eq!(
+        frame_index(&first),
+        120,
+        "expected the next IDR (index 120), got index {}",
+        frame_index(&first)
     );
 
+    drop(client);
+    server.shutdown().await.unwrap();
+}
+
+/// The RTSP startup window is configurable: zero disables replay even when
+/// the cache holds a recent keyframe, so the player starts at the next IDR.
+#[tokio::test]
+async fn zero_startup_window_waits_for_next_idr() {
+    let server = RtspServer::bind(
+        ServerConfig::builder("127.0.0.1:0".parse().unwrap())
+            .startup_window(Duration::ZERO)
+            .build()
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let mount = server
+        .register_mount(
+            "/gop3",
+            MountConfig::Publisher {
+                description: description(),
+                allow_replace_after_disconnect: true,
+            },
+        )
+        .await
+        .unwrap();
+    let publisher = mount.publisher().unwrap();
+    let _warm = RtspClient::connect(
+        Url::parse(&format!("rtsp://{}/gop3", server.local_addr())).unwrap(),
+        ClientOptions::builder()
+            .transport(UpstreamTransport::TcpInterleaved)
+            .keep_alive_interval(None)
+            .build()
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    for index in 0..=5 {
+        assert!(
+            publisher.try_push(frame(index, index == 0)).unwrap()
+                == rtflow::mount::PushResult::Accepted
+        );
+    }
+    let second = mount.publisher().unwrap();
+    let pusher = tokio::spawn(async move {
+        for index in 6..60u64 {
+            tokio::time::sleep(Duration::from_millis(33)).await;
+            let _ = second.try_push(frame(index, index % 30 == 0));
+        }
+    });
+    let mut client = RtspClient::connect(
+        Url::parse(&format!("rtsp://{}/gop3", server.local_addr())).unwrap(),
+        ClientOptions::builder()
+            .transport(UpstreamTransport::TcpInterleaved)
+            .keep_alive_interval(None)
+            .build()
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(3), client.next())
+        .await
+        .expect("frame within timeout")
+        .unwrap()
+        .unwrap();
+    let _ = pusher.await;
+    assert!(first.is_keyframe, "first unit must be the next IDR");
+    assert_eq!(
+        frame_index(&first),
+        30,
+        "zero window must skip the cached keyframe (index 0) and wait for index 30"
+    );
     drop(client);
     server.shutdown().await.unwrap();
 }
@@ -207,10 +291,10 @@ async fn joining_near_keyframe_starts_immediately() {
         .unwrap()
         .unwrap();
     assert!(first.is_keyframe, "first unit must be the cached keyframe");
-    assert!(
-        first.pts.as_millis() < 500,
-        "startup should begin at the window keyframe (pts ~0), got {:?}",
-        first.pts
+    assert_eq!(
+        frame_index(&first),
+        0,
+        "startup should begin at the cached window keyframe"
     );
 
     drop(client);

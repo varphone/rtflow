@@ -122,10 +122,11 @@ async fn rejects_invalid_session_and_state_transitions() {
         Some("npt=now-")
     );
     // RTP-Info reports the sequence the first packet will use, so it is a
-    // random per-session value (RFC 3550 §5.1); only the RTP timestamp anchor
-    // is deterministic here.
+    // random per-session value (RFC 3550 §5.1). Senders rebase RTP
+    // timestamps to 0 at their first packet (RTP-Info must describe that
+    // exact packet), so the advertised rtptime is 0.
     let rtp_info = response.headers.get("rtp-info").cloned().expect("RTP-Info");
-    assert!(rtp_info.contains("rtptime=90000"), "{rtp_info}");
+    assert!(rtp_info.contains("rtptime=0"), "{rtp_info}");
     let seq = rtp_info
         .split(';')
         .find_map(|part| part.trim().strip_prefix("seq="))

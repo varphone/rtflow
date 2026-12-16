@@ -19,6 +19,12 @@ pub struct ServerConfig {
     /// firmware's low-latency PLAY: start from the next live IDR instead of
     /// showing frames from a stale snapshot.
     pub startup_replay: bool,
+    /// Maximum media time replayed to a new player when [`Self::startup_replay`]
+    /// is enabled. Defaults to [`rtflow_mount::STARTUP_WINDOW`] (500 ms); zero
+    /// keeps only a keyframe at the live edge, which normally means waiting
+    /// for the next IDR. Larger windows trade start-up latency for a longer
+    /// decodable replay.
+    pub startup_window: Duration,
     /// NPT origin for live PLAY responses.
     pub timeline: TimelineMode,
     pub consumer_queue_capacity: usize,
@@ -66,6 +72,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("udp_recv_buffer", &self.udp_recv_buffer)
             .field("startup_cache", &self.startup_cache)
             .field("startup_replay", &self.startup_replay)
+            .field("startup_window", &self.startup_window)
             .field("timeline", &self.timeline)
             .field("consumer_queue_capacity", &self.consumer_queue_capacity)
             .field("rtcp_report_interval", &self.rtcp_report_interval)
@@ -96,6 +103,7 @@ impl ServerConfig {
             udp_recv_buffer: 4 * 1024 * 1024,
             startup_cache: StartupCacheConfig::default(),
             startup_replay: true,
+            startup_window: rtflow_mount::STARTUP_WINDOW,
             timeline: TimelineMode::Relative,
             consumer_queue_capacity: 256,
             // 2 秒一次 SR（原来是 5 秒）：客户端更快建立 NTP↔RTP 映射，
@@ -290,6 +298,20 @@ impl ServerConfigBuilder {
     /// Whether a new RTSP player replays the mount's startup keyframe cache.
     pub fn startup_replay(mut self, value: bool) -> Self {
         self.config.startup_replay = value;
+        self
+    }
+
+    /// Set the maximum media time replayed to a new RTSP player.
+    pub fn startup_window(mut self, value: Duration) -> Self {
+        self.config.startup_window = value;
+        self
+    }
+
+    /// Low-latency playback profile: new players start at the next live
+    /// keyframe instead of replaying up to a startup window of cached media.
+    pub fn low_latency(mut self) -> Self {
+        self.config.startup_replay = false;
+        self.config.startup_window = Duration::ZERO;
         self
     }
 

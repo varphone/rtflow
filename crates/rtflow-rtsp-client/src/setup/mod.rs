@@ -184,15 +184,34 @@ const NACK_MAX_GAP: u16 = 128;
 ///
 /// Requests are timer driven (not tied to packet arrival) so the first one
 /// leaves before the jitter buffer releases the gap.
-#[derive(Default)]
 pub(super) struct NackTracker {
     highest: Option<u16>,
     missing: std::collections::BTreeMap<u16, u8>,
     first_gap: Option<std::time::Instant>,
     last_flush: Option<std::time::Instant>,
+    first_delay: std::time::Duration,
+    retry: std::time::Duration,
+}
+
+impl Default for NackTracker {
+    fn default() -> Self {
+        Self::new(NACK_FIRST_DELAY, NACK_RETRY)
+    }
 }
 
 impl NackTracker {
+    /// Build a tracker with the client's configured NACK timing.
+    pub(super) fn new(first_delay: std::time::Duration, retry: std::time::Duration) -> Self {
+        Self {
+            highest: None,
+            missing: std::collections::BTreeMap::new(),
+            first_gap: None,
+            last_flush: None,
+            first_delay,
+            retry,
+        }
+    }
+
     /// Record a received sequence and the gaps it reveals.
     pub(super) fn on_packet(&mut self, sequence: u16, now: std::time::Instant) {
         if let Some(highest) = self.highest {
@@ -224,9 +243,9 @@ impl NackTracker {
         }
         let base = self.last_flush.or(self.first_gap)?;
         let delay = if self.last_flush.is_some() {
-            NACK_RETRY
+            self.retry
         } else {
-            NACK_FIRST_DELAY
+            self.first_delay
         };
         Some(base + delay)
     }
@@ -297,12 +316,47 @@ pub(super) fn encode_nack(
         .try_encode()
         .ok()
 }
-/// Sleep until the jitter buffer's next release deadline. Never fires while
-/// nothing is buffered, replacing the old 1–10ms poll tick (audit RT-17).
-async fn wait_for_deadline(deadline: Option<std::time::Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
-        None => std::future::pending().await,
+/// Reusable deadline timer for the receive loops.
+///
+/// `sleep_until` is created, inserted into the timer wheel and dropped on
+/// every iteration otherwise; the receive loops recompute the jitter/NACK
+/// deadline once per packet, so most of those timers never fired. Keep one
+/// `Sleep` per deadline kind and reset it only when the deadline changes.
+pub(super) struct DeadlineTimer {
+    sleep: std::pin::Pin<Box<tokio::time::Sleep>>,
+    deadline: Option<std::time::Instant>,
+}
+
+impl DeadlineTimer {
+    pub(super) fn new() -> Self {
+        Self {
+            sleep: Box::pin(tokio::time::sleep_until(
+                tokio::time::Instant::now() + std::time::Duration::from_secs(3600),
+            )),
+            deadline: None,
+        }
+    }
+
+    pub(super) fn set(&mut self, deadline: Option<std::time::Instant>) {
+        if deadline == self.deadline {
+            return;
+        }
+        let target = match deadline {
+            Some(deadline) => tokio::time::Instant::from_std(deadline),
+            None => tokio::time::Instant::now() + std::time::Duration::from_secs(3600),
+        };
+        self.sleep.as_mut().reset(target);
+        self.deadline = deadline;
+    }
+
+    pub(super) async fn wait(&mut self) {
+        if self.deadline.is_some() {
+            self.sleep.as_mut().await;
+            // The caller recomputes and re-arms through set().
+            self.deadline = None;
+        } else {
+            std::future::pending::<()>().await;
+        }
     }
 }
 

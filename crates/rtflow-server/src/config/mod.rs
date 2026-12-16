@@ -118,6 +118,12 @@ pub struct RtspSection {
     /// need a higher value).
     pub max_sessions_per_ip: usize,
     pub dynamic_publishers: bool,
+    /// Replay the mount's startup keyframe cache to a new RTSP player;
+    /// `false` starts at the next live keyframe (low-latency zapping).
+    pub startup_replay: bool,
+    /// Maximum media time of that replay (only with `startup_replay`).
+    #[serde(with = "humantime_serde")]
+    pub startup_window: Duration,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -137,6 +143,8 @@ impl Default for RtspSection {
             max_sessions: 256,
             max_sessions_per_ip: 32,
             dynamic_publishers: true,
+            startup_replay: true,
+            startup_window: rtflow::mount::STARTUP_WINDOW,
         }
     }
 }

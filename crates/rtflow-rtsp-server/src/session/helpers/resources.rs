@@ -129,9 +129,10 @@ pub(crate) fn live_sender_input(
     sequence: Arc<AtomicU16>,
     ssrc: u32,
     replay_startup: bool,
+    startup_window: std::time::Duration,
 ) -> SenderInput {
     let (receiver, startup) = if replay_startup {
-        mount.subscribe_with_startup(track_id)
+        mount.subscribe_with_startup_window(track_id, Some(startup_window))
     } else {
         (mount.subscribe_live_track(track_id), Vec::new())
     };
