@@ -56,6 +56,7 @@ pub(crate) fn spawn_interleaved_sender_from(
         let mut sent_packets = 0u32;
         let mut sent_octets = 0u32;
         let mut last_rtp_timestamp = 0u32;
+        let mut timestamp_base: Option<u32> = None;
         let mut ntp_clock: Option<RtpNtpClock> = None;
         let mut nack_cache = RetransmitCache::new(512);
         let mut rtx_sequence = 0u16;
@@ -179,13 +180,20 @@ pub(crate) fn spawn_interleaved_sender_from(
                 }
             };
             let first_batch = sent_packets == 0;
+            if packets.is_empty() {
+                continue;
+            }
             // Pack the plain RTP of the whole access unit into one arena, then
             // frame it into the single write buffer. The previous code built a
             // fresh `Bytes` per packet (`encode`) only to copy it into `batch`
             // a second time.
             wire_frame.clear();
+            let base = *timestamp_base.get_or_insert(packets[0].header.timestamp);
             for packet in &mut packets {
                 packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
+                // Rebase each sender to rtptime=0 (like the C implementation);
+                // RTP-Info can then describe the first packet exactly.
+                packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
                 wire_frame.push_packet(packet);
             }
             let mut batch = BytesMut::with_capacity(1500 * packets.len().max(1));

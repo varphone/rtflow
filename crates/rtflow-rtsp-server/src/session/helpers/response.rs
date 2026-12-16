@@ -1,56 +1,23 @@
 use super::*;
 
 pub(crate) fn rtp_info_entry(
-    mount: &Arc<Mount>,
+    _mount: &Arc<Mount>,
     play_uri: &str,
     track: &rtflow_media::TrackDescription,
     input: &SenderInput,
 ) -> Option<String> {
-    // Preferred base: the first keyframe of the startup snapshot. If the
-    // client's PLAY arrives before the first GOP lands in the cache (a
-    // fresh publisher + immediate SETUP→PLAY), fall back to the latest
-    // keyframe the publisher pushed — the NPT offset is then a fraction
-    // of a second instead of missing entirely (VLC shows no progress bar
-    // without RTP-Info).
-    let first = input
-        .startup
-        .iter()
-        .find(|unit| {
-            unit.track_id == track.id
-                && unit.codec == track.codec
-                && (track.kind != rtflow_media::MediaKind::Video || unit.is_keyframe)
-        })
-        .map(|unit| &**unit);
-    let bootstrap_frame = mount
-        .bootstrap
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(track.id as usize)
-        .cloned()
-        .flatten();
-    let first = first.or(bootstrap_frame.as_ref());
-    let first = match first {
-        Some(unit) => unit,
-        None => {
-            tracing::debug!(
-                "rtp-info: no base frame for track {} (startup={} frames, codec={:?})",
-                track.id,
-                input.startup.len(),
-                track.codec,
-            );
-            return None;
-        }
-    };
-    // `url` is optional (RFC 2326 §12.33): when the PLAY request used a
-    // relative URI (ffmpeg sends "/live/") control_uri cannot resolve an
-    // absolute url — omit it instead of dropping RTP-Info entirely.
-    // Clients pair the entry with the session/track by seq+rtptime.
+    // RTSP senders rebase their RTP timestamps to 0 at the first packet (see
+    // tasks/interleaved.rs and tasks/udp.rs), so RTP-Info can always describe
+    // the exact first packet. This is the C implementation's behaviour; the
+    // old bootstrap-frame fallback could announce a stale timestamp when
+    // low-latency mode had an empty startup cache, which made VLC's timeline
+    // jump. `url` is optional (RFC 2326 §12.33).
     let url = sdp::control_uri(play_uri, &track.control).ok();
     let prefix = url.map(|url| format!("url={url};")).unwrap_or_default();
     Some(format!(
         "{prefix}seq={};rtptime={}",
         input.sequence.load(Ordering::Relaxed),
-        first.rtp_timestamp
+        0
     ))
 }
 
@@ -309,8 +276,14 @@ mod tests {
 
     #[test]
     fn mount_lookup_ignores_trailing_slash() {
-        assert_eq!(mount_lookup_path("/Streaming/Channels/101/"), "/Streaming/Channels/101");
-        assert_eq!(mount_lookup_path("/Streaming/Channels/101"), "/Streaming/Channels/101");
+        assert_eq!(
+            mount_lookup_path("/Streaming/Channels/101/"),
+            "/Streaming/Channels/101"
+        );
+        assert_eq!(
+            mount_lookup_path("/Streaming/Channels/101"),
+            "/Streaming/Channels/101"
+        );
         assert_eq!(mount_lookup_path("/"), "/");
     }
 }

@@ -106,6 +106,7 @@ pub(crate) fn spawn_udp_sender_from(
         let mut sent_packets = 0u32;
         let mut sent_octets = 0u32;
         let mut last_rtp_timestamp = 0u32;
+        let mut timestamp_base: Option<u32> = None;
         // One immediate SR on the first sent packet, then the periodic
         // `report_tick` below. Must live outside the per-frame loop: it was
         // reset for every frame, so UDP sent an SR (~64 B) at 30 Hz.
@@ -266,6 +267,9 @@ pub(crate) fn spawn_udp_sender_from(
                             continue;
                         }
                     };
+                    if packets.is_empty() {
+                        continue;
+                    }
                     {
                         // Pack the whole access unit into one buffer. Building
                         // a fresh `BytesMut` per packet (then `split().freeze()`)
@@ -273,8 +277,12 @@ pub(crate) fn spawn_udp_sender_from(
                         // split buffer is shared and cannot reuse its tail.
                         wire_frame.clear();
                         meta.clear();
+                        let base = *timestamp_base.get_or_insert(packets[0].header.timestamp);
                         for packet in &mut packets {
                             packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
+                            // Rebase each sender to rtptime=0 so RTP-Info and
+                            // the first packet agree (C does the same).
+                            packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
                         }
                         for packet in &packets {
                             meta.push((
