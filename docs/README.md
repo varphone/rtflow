@@ -1,6 +1,6 @@
 # rtflow 文档索引
 
-> 适用版本：0.7.x。文档与代码同仓维护，所有命令默认在仓库根目录执行。
+> 适用版本：0.8.x。文档与代码同仓维护，所有命令默认在仓库根目录执行。
 
 ## 阅读路径
 
@@ -10,7 +10,7 @@
 | 部署 `rtflow-server` | [guides/server.md](guides/server.md) → [guides/admin.md](guides/admin.md) → [guides/logging.md](guides/logging.md) |
 | 接入摄像头 / 做拉流代理 | [guides/camera.md](guides/camera.md) → [guides/proxy.md](guides/proxy.md) → [guides/embedded.md](guides/embedded.md) |
 | 改协议 / 加模块 | [architecture/overview.md](architecture/overview.md) → [architecture/decisions/0003-layering-rules.md](architecture/decisions/0003-layering-rules.md) → [guides/testing.md](guides/testing.md) |
-| 升级版本 | 对应版本的 [guides/migration/](guides/migration/0.6-to-0.7.md) |
+| 升级版本 | 对应版本的 [guides/migration/](guides/migration/0.7-to-0.8.md) |
 | 发版 | [guides/release.md](guides/release.md) |
 
 ## 架构与能力矩阵
@@ -62,6 +62,7 @@
 | [0.3 → 0.4](guides/migration/0.3-to-0.4.md) · [0.4 → 0.5](guides/migration/0.4-to-0.5.md) | MSRV 与依赖基线、TLS provider、性能与实时性 |
 | [0.5 → 0.6](guides/migration/0.5-to-0.6.md) | Arc 化描述、`MetricsRegistry` 填充、pipeline 去 relay |
 | [0.6 → 0.7](guides/migration/0.6-to-0.7.md) | Digest `stale`/托管 nonce 校验、505/Date 头、NACK 与 PLI/FIR |
+| [0.7 → 0.8](guides/migration/0.7-to-0.8.md) | Gateway HTTP 句柄、RTSP 时间戳归零/鉴权/保活、AmfError::TooDeep、低延时配置 |
 
 ## 路线图
 

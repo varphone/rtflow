@@ -1,7 +1,7 @@
 # WebRTC（WHIP/WHEP）能力与兼容矩阵
 
 本文是 WebRTC 子系统的实现口径清单：端点/状态码、编解码、媒体面与已知边界。
-基线版本：0.7.0（`crates/rtflow-webrtc`）。
+基线版本：0.8.0（`crates/rtflow-webrtc`）。
 
 ## 1. 端点与状态码
 

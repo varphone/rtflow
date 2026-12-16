@@ -5,126 +5,112 @@
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12（RTSP 低延时、本机采集与全协议审核）
+
 ### Added
 
-- 摄像头 **H.264 + Opus** 直播示例 `camera_h264_opus`（RTSP 8545）：
-  `alsasrc → audioconvert → audioresample → opusenc → appsink`，Opus 走 48 kHz
-  RTP 时钟、20 ms 帧、payload type 97（避开视频的 96），`--audio-bitrate`
-  可设码率；GStreamer 音频链新增 `Codec::Opus` 支持与 `EncoderConfig::opus()`。
-  同一挂载点因此可以直接给 WebRTC（WHEP/WHIP）复用，无需为 WebRTC 再转码音频。
-  实测 `ffprobe` 得到 `h264 640x480 + opus 48000 mono`，`ffmpeg` 正常解码。
+- **本机摄像头与麦克风采集**：新增 `rtflow-capture` crate（feature `capture`，Linux）。
+  `CameraSource` 通过 V4L2 MMAP 采集（默认 `/dev/video0` 640x480@30；MJPEG 直接作为
+  `Codec::Jpeg` 推入 mount，NV12/YUYV 交给应用实现的 `VideoEncoder`）；
+  `MicrophoneSource` 通过 ALSA 采集 16-bit PCM 并编码为 G.711 A-law/μ-law
+  （8 kHz、20 ms 包），可加入同一挂载点。新示例 `camera_live` 与指南
+  `docs/guides/camera.md`（`--list-formats`、`--mic`、设备/格式/分辨率参数）。
+- **GStreamer 编码元素** `rtflow-gst::encode::Transcoder`（实现 `Element`）：
+  `appsrc → jpegdec → videoconvert → x264enc/硬编 → h264parse → appsink`，
+  输入 JPEG、输出 Annex-B H.264，`process()` 只提交帧不阻塞管线。
+- **音频采样率/声道可配置**：`GstPipelineBuilder` 的 `AudioSourceConfig` 现在决定
+  AAC 的采样率与声道（`audioresample` + capsfilter），SDP 与 RTP 时钟率随之改变；
+  `camera_h264_aac` 的 `--mic-rate`/`--mic-channels` 可用。
+- **摄像头 H.264 + Opus 示例** `camera_h264_opus`（RTSP 8545）：GStreamer 音频链新增
+  `Codec::Opus`（`opusenc`、RTP 时钟固定 48 kHz、20 ms 帧、独立 payload type）与
+  `EncoderConfig::opus()`；同一挂载点可直接复用于 WebRTC。
+- **低延时直播**：GStreamer 采集源响应挂载点的关键帧请求（`keyframe_requests` →
+  上游 `GstForceKeyUnit`）；`GstPipelineBuilder::gop()` 与示例 `--gop`（默认 15 帧
+  = 0.5 s）可配关键帧间隔；`MountHandle::set_startup_window()` 与示例
+  `--startup-window-ms`（默认 0）可关闭/缩短启动补帧回放；RTSP 服务端每次 PLAY 请求 IDR。
+- **RTSP 低延时配置面**（见 `docs/audits/2026-12-rtsp-latency.md`）：
+  `ServerConfig.startup_replay` / `startup_window`（默认 500 ms）、
+  `ServerConfigBuilder::low_latency()`、`Mount::subscribe_with_startup_window()`；
+  `rtflow-server` 的 `[rtsp]` 新增 `startup_replay` 与 `startup_window`；
+  `ClientOptions` 新增 `nack_first_delay` / `nack_retry` 与 `ClientOptions::low_latency()`
+  预设（30 ms jitter、10/15 ms NACK、16 帧输出队列）。
+- **RTSP 服务端 SSRC 与时区**：SDP 由 mount 统一签发 `a=ssrc:<id> cname:`（DESCRIBE、
+  SETUP 回显 `ssrc=`/`mode=`、RTP 头与组播 sender 一致）；`set_utc_offset_secs()` 使
+  SR 锚点、`Date` 与 `TimelineMode::Unix` 在运行期读取进程时区；SDP 新增 `a=x-dimensions`；
+  畸形请求行返回 400。`rtflow-http` 响应统一补 `Date`（IMF-fixdate GMT）。
+- **RTSP 会话关闭**：客户端不发 TEARDOWN 直接断开或空闲超时都按正常结束处理；
+  非 Recording 连接在宣告的 `Session timeout` 后保留 5 s 宽限（与 C 实现一致）。
+- **HLS**：`HlsHandlers::stop_idle()` 停止空闲切片器并释放分片缓冲；`stop()` 立即停止。
+- **HTTP**：新增 `HttpServerHandle`（`add_route` / `local_addr` / `shutdown` /
+  `cancellation_token`）；`Gateway::start_http()` 现在绑定后立即 spawn accept loop，
+  `Gateway::http()` 返回该 handle。
 
-- RTSP 低延时配置面（见 docs/audits/2026-12-rtsp-latency.md）：
-  `ServerConfig.startup_window`（服务端启动回放窗口，默认 500 ms）、
-  `ServerConfigBuilder::low_latency()`；`rtflow-server` 的 `[rtsp]` 新增
-  `startup_replay`（默认 true，兼容旧行为）与 `startup_window`；
-  `ClientOptions` 新增 `nack_first_delay` / `nack_retry` 与
-  `ClientOptions::low_latency()` 预设（30 ms jitter、10/15 ms NACK、
-  16 帧输出队列）。`Mount::subscribe_with_startup_window()` 允许按订阅者
-  裁剪缓存窗口。
+### Changed (breaking)
 
-### Fixed
-
-- 全面审核修复（五项，见 docs/audits/2026-12-full-protocol-performance-audit.md）：
-  SRT TS 解复用 PAT/PMT 指针越界 panic 已加边界检查；RTMP AMF0 解码新增
-  深度上限（32 层，AmfError::TooDeep）防栈溢出；AV1 depacketizer 组装加
-  16 MiB 上限防无界内存；RTSP 连接鉴权改为按 (角色, 路径) 发放，读凭据
-  不再能同连接转为发布（OPTIONS 不发放授权）；Gateway::start_http 现在
-  真正 spawn HTTP 运行循环（此前只 bind 不服务），新增 HttpServerHandle，
-  Gateway::http() 改为返回该 handle。五项均附回归测试。
-
-- `camera_h264_aac` 的 `--startup-window-ms` 之前没有被使用（仍走
-  `register_and_play`），现在与 Opus 示例一致：显式注册挂载点并设置启动补帧窗口。
-
-- 低延时直播：GStreamer 采集源现在响应挂载点的关键帧请求（上游
-  `GstForceKeyUnit`），服务端在每次 PLAY 时请求 IDR，新观众直接从刚产生的关键帧
-  开始解码；`GstPipelineBuilder::gop()` 与示例的 `--gop` 可设关键帧间隔
-  （默认 15 帧 = 0.5 s）；`MountHandle::set_startup_window()` 与示例的
-  `--startup-window-ms`（默认 0）可关闭/缩短启动补帧回放。实测编码管线延时
-  20–25 ms，配合 `vlc --network-caching=200` 可把端到端延时压到 0.2–0.3 s。
-
-- RTSP 运行性能与延时审核（docs/audits/2026-12-rtsp-latency.md）：
-  - 客户端关键帧请求在 SDP `a=ssrc` 与首包匹配时从未生效（`media_ssrc` 只在
-    首包到达后赋值，而匹配分支不写入）——现在 UDP 与 interleaved 都用
-    `a=ssrc` 预置 SSRC，PLAY 后即可发送 PLI/FIR；新增回归测试。
-  - interleaved 发送不再为每个访问单元新建 batch 并整帧拷贝：交织头直接写入
-    `WireFrame` arena，一次 `write_all`；NACK 重传复用缓冲。
-  - 客户端接收循环复用 jitter/NACK 的 `Sleep` 定时器（此前每收一包重建两个
-    `sleep_until`），interleaved 不再每包扫描全部轨求最早 deadline。
-  - 修复近期时间戳按会话归零（c911f5f）与 5 s 保活宽限（4d89c17）后过时的
-    用例（gop_alignment、variable_frame_rate、session_state、conformance），
-  这些用例在 HEAD 上原本是红的。
+- `Gateway::http()` 由 `Option<&HttpServer>` 改为 `Option<HttpServerHandle>`；
+  `start_http()` 此前只 bind 不服务，现在会立即运行 HTTP 接受循环。启动后通过 handle
+  添加路由，`shutdown()` 取消服务（见迁移指南）。
+- **RTSP RTP 时间戳按会话归零**：每个 sender 在会话首个 RTP 包把时间戳重基为 0，
+  RTP-Info 给出 `rtptime=0` 与随机首包序列号（对齐 C 实现，修复 VLC 进度/时间轴跳动）。
+  依赖绝对 RTP 时间戳的客户端应改用 RTP-Info / NPT 相对时间；会话内媒体时间间隔不变。
+- **RTSP 连接级鉴权**改为按 `(AccessRole, 路径)` 发放：OPTIONS 不发放授权，同一连接
+  跨角色或跨路径必须重新认证（读凭据连接不再能直接转为发布）。
+- RTSP 保活细节：`GET_PARAMETER` 的 control URL 带结尾斜杠（VLC/live555）按挂载点
+  规范化识别；空闲宽限见上。`ClientOptions` 新增字段与 `ServerConfig` 新增字段均带
+  默认值，旧代码/配置无需修改。
+- `AmfError` 新增变体 `TooDeep`（AMF0 嵌套深度 >32）；对外穷举匹配需要补分支。
+- 依赖解析固定：`broadcast-common =15.0.0`、`broadcast-dash =0.4.0`、
+  `transmux =0.34.0`；发布到 crates.io 的 `rtflow` 同样带上这些约束，避免下游在无
+  lock file 时解析到互不兼容的版本。
 
 ### Changed
 
-- RTSP 会话日志对称化：`RTSP PLAY started`（INFO）现在有对应的收尾日志——
-  客户端发 TEARDOWN 时打 `INFO RTSP TEARDOWN`（带 session、peer、elapsed_ms、
-  udp_tracks、publisher_claims）；客户端直接断开或空闲超时时打
-  `INFO RTSP session closed`（`reason=peer-closed|idle-timeout|timeout`）。
-  没有进入过播放的连接（探活、OPTIONS/DESCRIBE-only）仍只记 debug，避免噪音；
-  发送方写 200 OK 失败时也不会重复打印。
+- RTSP 会话日志对称化：`RTSP PLAY started` 现在有对应的收尾日志（TEARDOWN 打
+  `INFO RTSP TEARDOWN`，直接断开/空闲超时打 `INFO RTSP session closed` 带 reason）；
+  未进入播放的连接仍只记 debug。
+- RTSP UDP 传输协商：识别 live555/VLC 用重复端口表达的 RTCP-mux
+  （`client_port=51713-51713`、`interleaved=0-0`），不再回 461 导致客户端回退 TCP；
+  SETUP 的 Transport 头以 debug 记录。
+- GStreamer 时间戳改用采集 PTS（每轨首帧归零、严格单调、大回退重锚），音视频共用
+  挂载点起点，消除 UVC 实际帧率不足导致的流时钟漂移与 VLC 周期性重同步；关键帧间隔
+  默认 0.5–1 s（可配）。
+- HLS 热重配：LL-HLS 参数集变化时切换 init 段并打断点；经典 HLS 热重配后重建切片器
+  并打断点；`keyframe_fmtp`/`VideoLayout` 收敛到 segmenter。
+- TLS：rustls `builder()` 迁移到 `builder_with_provider()`，适配新版 rustls。
 
 ### Fixed
 
-- RTSP UDP 传输协商：live555/VLC 用重复端口表达 RTCP-mux
-  （`Transport: RTP/AVP;unicast;client_port=51713-51713`），解析器原先要求两个端口
-  必须相邻，直接回 461，导致客户端**回退到 RTP over TCP**——即使播放器里明确选了
-  UDP 也一样。现在把 `a-a`（以及 `interleaved=0-0`）识别为 RTCP-mux 并接受，
-  实测 VLC `--no-rtsp-tcp` 可正常协商 UDP（`udp_tracks=2`）。SETUP 的
-  Transport 头现在也会以 debug 级别记录，便于排查这类协商问题。
+- RTSP UDP 发送器**每帧重复发 SR** 的缺陷：`first_report_sent` 原先在帧循环内重置，
+  导致 30 Hz 发 SR；现在首包立即发一次 SR，之后按 `rtcp_report_interval`（默认 2 s）。
+- RTSP 客户端关键帧请求在 SDP `a=ssrc` 与首包匹配时从未发出（`media_ssrc` 只在
+  首包到达后赋值，匹配分支不写入）：UDP 与 interleaved 现在都用 `a=ssrc` 预置 SSRC，
+  PLAY 后即可发送 PLI/FIR；新增回归测试。
+- RTSP 低延时性能：interleaved 发送不再为每个访问单元新建 batch 并整帧拷贝（交织头
+  写进 `WireFrame` arena，一次 `write_all`；NACK 重传复用缓冲）；客户端接收循环复用
+  jitter/NACK 的 `Sleep`，不再每收一包重建两个 `sleep_until`。
+- 全面审核修复（`docs/audits/2026-12-full-protocol-performance-audit.md`）：SRT TS 解复用
+  越界 panic、RTMP AMF0 无界递归、AV1 重组无界内存、RTSP 鉴权 latch、Gateway HTTP
+  未运行（均已加回归测试；安全项见下）。
+- 浏览器 HLS 播放：G.711 音频不再封入 fMP4；`EXT-X-MAP` 带介质序列号代数；热重配
+  重建后清理旧窗口/空列表不再返回 503。
+- WebRTC/WHEP：AAC 音频轨不再进入浏览器协商；音频编码按音频订阅者启停；WHEP 只向
+  订阅了对应轨道的观众发送。
+- GStreamer 采集/编码链：补 `h264parse`（每 IDR 重发 SPS/PPS）、优先 MJPEG 采集、
+  显式 `key-int-max`、ALSA/Pulse device、AAC 剥离 ADTS 头、`tune`/`speed-preset`
+  改用 `set_property_from_str`（原写法运行期 panic）、编码器前强制系统内存；
+  `camera_h264_aac` 的 `--startup-window-ms` 之前未生效的问题已修。
+- RTSP 反馈/低延时文档与回归测试：新增 `tests/client/latency.rs`（稳态分位数、起播、
+  低延时预设）、`ssrc_anchor` 早期 PLI 用例、`gop_alignment` 零窗口用例，并修正
+  时间戳按会话归零/5 s 保活宽限后过时的 gop/vfr/VOD/session_state/conformance 用例。
+- CI/门禁：修复 apt 安装续行与字面量换行；固定 `transmux` 与 `broadcast-*` 版本；
+  补录 `rtflow-hls/src/ll.rs` 与 `rtflow-server` 大文件到 tree 基线，恢复 `check-tree`。
 
-- RTSP 会话关闭语义：客户端不发 TEARDOWN 直接断开（绝大多数播放器如此）或空闲超时，
-  现在都按**正常结束**处理（`DEBUG "RTSP session closed"`），不再刷
-  `WARN "RTSP session failed"` 和 supervisor 的 `background task failed`。
-  同时把连接主循环包在 async 块里，使 TEARDOWN、解析失败、IO 错误等**任何**退出路径
-  都执行 `cleanup_session`（此前错误路径会跳过：动态发布挂载、`PlaybackStopped`
-  事件和活跃会话计数可能残留）。新增集成测试（PLAY 后直接断开）与
-  `is_graceful_close` 单元测试。
+### Security
 
-- **RTSP 时间戳与真实时间漂移**（VLC 播放时位置来回跳）：GStreamer 采集源此前按
-  "每帧 +1/fps" 计数生成 RTP 时间戳，而 UVC 相机在 640x480 常给不到 30 fps（实测
-  ~27.9），导致流时钟比墙钟慢约 9%，播放器周期性重同步。改为使用采集 PTS
-  （每轨以首帧归零、强制严格单调；PTS 大幅回退时重新锚定，避免时间冻结），
-  音频/视频共用一个挂载点起点，实测 30 s 内音视频偏移 37 ms、无漂移，
-  VLC 的 "picture is too late"/"early" 警告归零；`Transcoder` 输出时间戳同样改用
-  编码器 PTS。
-- 关键帧间隔从 2 s 调整为 1 s：播放器丢包/落后后等待可解码帧的时间更短。
-
-### Added
-
-- `rtflow-gst::encode::Transcoder`：**编码作为 pipeline 元素**（`rtflow_pipeline::Element`）。
-  `process()` 只把帧交给编码线程并取回已完成的输出，不阻塞管线；实现
-  `appsrc → jpegdec → videoconvert → x264enc/硬编 → h264parse → appsink`，
-  输入 JPEG AccessUnit、输出 Annex-B H.264（每 IDR 带 SPS/PPS、2 秒关键帧间隔、
-  单调 RTP 时间戳），可直接插到 `rtflow_pipeline` 的 Element DAG 里，把 MJPEG
-  摄像头转成 HLS/FLV/WebRTC 可用的 H.264。
-- 音频采样率/声道可配置：`GstPipelineBuilder` 的 `AudioSourceConfig` 现在真正决定
-  AAC 的采样率与声道数（`audioresample` + 编码器 capsfilter，采集端保持设备原生格式），
-  SDP 与 RTP 时钟率随之改变；`camera_h264_aac` 的 `--mic-rate`/`--mic-channels`
-  因此可用（实测 44100/2、48000/1）。
-- GStreamer 采集/编码链修复与增强（`gstreamer` feature）：视频链补 `h264parse`
-  （输出 Annex-B，`config-interval=-1` 每个 IDR 前重发 SPS/PPS）、优先 MJPEG 采集
-  （`jpegdec`，640x480@30 只需几 MB/s 而不是 YUYV 的 ~18 MB/s）、显式设置
-  `key-int-max`（默认自动关键帧间隔可达数秒，新观众要等很久）；音频链支持
-  `alsasrc/pulsesrc` 的 `device`、AAC 输出剥离 ADTS 头（RTP 侧自带 AU header）、
-  AAC 声道数按配置上报；`x264enc` 的 `tune`/`speed-preset` 改用
-  `set_property_from_str`（原写法在运行期 panic）；编码器前强制系统内存，避免
-  VA-API 无法导入采集缓冲时整条管线失败。
-- 时间戳：GStreamer 采集源的 PTS 不再直接使用（v4l2src 与 alsasrc 时基不同、
-  且可能重复），改为按访问单元计数生成单调 RTP 时间戳，音视频各自从 0 开始，
-  `TrackInfo` 新增 `step_ticks`。
-- 新增示例 `camera_h264_aac`：摄像头 + 麦克风 → H.264 + AAC 单挂载点直播
-  （`--mic-device` 选择 ALSA 设备），实测 640x480 H.264 Constrained Baseline
-  30 fps + AAC-LC 48 kHz 单声道，`ffprobe`/`ffmpeg` 正常解码。
-
-- 本机摄像头与麦克风采集：新增 `rtflow-capture` crate（feature `capture`，Linux）。
-  `CameraSource` 通过 V4L2 MMAP 采集，默认 `/dev/video0` **640x480@30**；MJPEG 直接作为
-  `Codec::Jpeg` 推入 mount（RTP/JPEG，零转码、每帧关键帧），NV12/YUYV 采集为原始帧并交给
-  应用实现的 `VideoEncoder`（rtflow 不内置编码器）。`MicrophoneSource` 通过 ALSA 采集
-  16-bit PCM 并编码为 G.711 A-law/μ-law（8 kHz、20 ms 包、`track_id` 可配置），可加入
-  同一挂载点作为第 1 轨。新增示例 `camera_live`（`--list-formats`、`--mic`、
-  `--device/--width/--height/--fps/--format`）、指南 [docs/guides/camera.md](docs/guides/camera.md)
-  与 G.711 参考码表/单调性单测。
+- RTSP 连接级鉴权按 `(AccessRole, 路径)` 发放，OPTIONS 不发放；修复读凭据连接
+  同连接切换发布角色的权限提升。
+- 解析健壮性：SRT PAT/PMT 与 section_length 边界检查；RTMP AMF0 深度上限 32；
+  AV1 depacketizer 组装上限 16 MiB。畸形/恶意输入不再 panic 或无限占用内存。
 
 ## [0.7.0] — 2026-12（RTSP/WebRTC 一致性、弱网恢复、SDP 扩展、Windows 发布）
 
@@ -763,57 +749,3 @@
 - 点播支持多选、全选与批量刷新生成缓存。
 
 - RTSP 代理与 SRT 页改为本地筛选/搜索，代理增加排序，SRT 切页不刷新。
-
-- 代理详情抽屉与录制到点播的直达入口。
-
-- 录制页增加搜索/状态筛选/排序，自动刷新保持筛选与滚动区域。
-
-- 审计日志增加分页、自动刷新开关与固定高度表体，避免长列表把分页器推离视口。
-
-- 直播流表格支持多选、全选与批量断开，并在筛选时保留选择。
-
-- 直播流页面增加本地即时筛选、流详情抽屉（轨道、RTP、播放地址、操作），避免
-  输入搜索时整页重绘。
-
-- 管理台新增 `Ctrl+K` 命令面板、表单未保存确认与焦点约束；移动端顶栏/KPI/表格
-  进一步适配。
-
-- 管理控制台重构：分组侧栏、hash 路由、独立业务页面、抽屉表单、搜索/筛选、
-  状态与异常聚合、只读服务配置页、深浅主题切换；前端拆分为原生 ES modules，
-  无构建链依赖。
-
-- 仓库重构为 Cargo workspace 多 crate 布局：根 `Cargo.toml` 只保留 workspace
-  配置，源码迁入 `crates/<name>/src/`；`tests/`、`examples/`、`benches/` 随之
-  迁入 `crates/rtflow/`，`support/` 变为 `crates/rtflow-testkit`。
-
-- 对外 API 路径保持不变：`rtflow` 仍是唯一门面 crate，`rtflow::server`、
-  `rtflow::client`、`rtflow::hls`、`rtflow::mount`、`rtflow::media` 等全部
-  re-export；分层改由 Cargo 依赖图强制。
-
-- 新增 `docs/architecture/crates.md`；分层/树形/示例/发布脚本与 CI 改为
-  workspace 口径。
-
-- SRT TSBPD 时间基重复扣除握手时间戳，导致数据包到达即被判过期：抖动缓冲
-  和 ARQ 实际失效。修正后丢包可经 NAK/重传恢复（10% 丢包下 0 跳过）。
-
-- `auth.token_secrets` 少于 32 字节时给出明确配置错误，避免启动期
-  "resource limit exceeded: Digest nonce secret"。
-
-- HLS 直播改为 MPEG-TS（`transmux::StreamingTsHlsSegmenter`）：按关键帧
-  切段、每段自带 PAT/PMT、跨段 continuity counter，Firefox/Edge 的
-  hls.js 均可持续播放；VOD/静态 HLS 仍使用 fMP4。
-
-- HLS live 不再自动启动 segmenter；由首个 playlist 请求启动，修复长推流
-  只产出首段、播放器缓冲停在 1.88s 的问题。
-
-- TS 分段为每个 sample 写入稳定 duration：此前 duration 全为 0，所有 PES
-  使用同一 PTS/DTS，播放器只显示首帧（1 fps）；现在视频按码流帧率
-  （默认 30 fps）、AAC 按 1024 sample 计算 duration，不再依赖 RTMP 端
-  被放大的时间戳。
-
-- 管理台 HLS 播放移除会重置 currentTime 的 seek/nudge，交给 hls.js 正常
-  live sync；RTMP fmt3 用显式 in_message 标记，避免续包重复累计时间戳。
-
-- 参照 SRS/MediaMTX 审核 live/VOD：补 TS discontinuity sequence、清理
-  VOD 临时目录、拒绝 `.`/`..` VOD id、处理 RTMP fmt3 extended timestamp；
-  详细对照见 `docs/audits/2026-11-live-vod-srs-mediamtx.md`。
