@@ -235,6 +235,7 @@ fn parse_control_packet(data: &[u8], first_word: u32) -> Option<SrtPacket> {
 /// Encode a data packet.
 /// Encode only the 16-byte SRT data header, so senders can append the
 /// payload (and encrypt it in place) without building a temporary DataPacket.
+#[allow(clippy::too_many_arguments)]
 pub fn encode_data_header(
     sequence: u32,
     position: u8,
