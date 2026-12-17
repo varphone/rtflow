@@ -408,13 +408,14 @@ pub(super) async fn connect_udp(
             {
                 depacketizer.set_time_base(rtptime, pts_base);
             }
-            let mut buffer = bytes::BytesMut::zeroed(65_536);
+            let mut buffer = bytes::BytesMut::with_capacity(65_536);
             let mut dropped = 0u64;
             let mut jitter_timer = DeadlineTimer::new();
             let mut nack_timer = DeadlineTimer::new();
             loop {
                 // Event-driven jitter release (audit RT-17): sleep until the
                 // buffered deadline instead of polling every 1-10ms.
+                buffer.reserve(65_536);
                 let deadline = jitter.next_deadline();
                 let nack_deadline = nack.next_deadline();
                 jitter_timer.set(deadline);
@@ -481,10 +482,11 @@ pub(super) async fn connect_udp(
                         }
                         continue;
                     }
-                    result = pair.rtp.recv_from(&mut buffer) => result,
+                    result = pair.rtp.recv_buf_from(&mut buffer) => result,
                 };
                 match received {
                     Ok((size, source)) => {
+                        let datagram = buffer.split_to(size).freeze();
                         // Reject packets from any address other than the
                         // negotiated server RTP port: RTSP/RTCP has no
                         // built-in authenticity, so an on-path attacker
@@ -494,8 +496,8 @@ pub(super) async fn connect_udp(
                         }
                         // rtcp-mux: RTCP shares the RTP socket; classify by
                         // payload type (192..=223) before RTP parsing.
-                        if mux && size >= 2 && (192..=223).contains(&buffer[1]) {
-                            let payload = bytes::Bytes::copy_from_slice(&buffer[..size]);
+                        if mux && datagram.len() >= 2 && (192..=223).contains(&datagram[1]) {
+                            let payload = datagram;
                             #[cfg(feature = "srtp")]
                             let payload = match srtcp.as_mut() {
                                 Some(context) => match context.unprotect(&payload) {
@@ -527,7 +529,7 @@ pub(super) async fn connect_udp(
                             }
                             continue;
                         }
-                        let payload = bytes::Bytes::copy_from_slice(&buffer[..size]);
+                        let payload = datagram;
                         #[cfg(feature = "srtp")]
                         let payload = match srtp.as_mut() {
                             Some(context) => match context.unprotect_rtp(&payload) {
@@ -617,8 +619,9 @@ pub(super) async fn connect_udp(
             let rtcp_cancel = cancel.clone();
             let rtcp_quality = quality.clone();
             tasks.push(tokio::spawn(async move {
-                let mut buffer = vec![0u8; 2048];
+                let mut buffer = bytes::BytesMut::with_capacity(2_048);
                 loop {
+                    buffer.reserve(2_048);
                     let received = tokio::select! {
                         _ = rtcp_cancel.cancelled() => return,
                         missing = nack_rx.recv() => {
@@ -667,21 +670,20 @@ pub(super) async fn connect_udp(
                             }
                             continue;
                         }
-                        result = rtcp_pair.rtcp.recv_from(&mut buffer) => result,
+                        result = rtcp_pair.rtcp.recv_buf_from(&mut buffer) => result,
                     };
                     let Ok((size, _)) = received else {
                         return;
                     };
+                    let payload = buffer.split_to(size).freeze();
                     #[cfg(feature = "srtp")]
                     let payload = match srtcp_rr.as_mut() {
-                        Some(context) => match context.unprotect(&buffer[..size]) {
+                        Some(context) => match context.unprotect(&payload) {
                             Ok(payload) => payload,
                             Err(_) => continue,
                         },
-                        None => bytes::Bytes::copy_from_slice(&buffer[..size]),
+                        None => payload,
                     };
-                    #[cfg(not(feature = "srtp"))]
-                    let payload = bytes::Bytes::copy_from_slice(&buffer[..size]);
                     if let Ok(packets) = RtcpPacket::parse(payload)
                         && let Ok(Some(report)) = quality_report(
                             &rtcp_quality,
