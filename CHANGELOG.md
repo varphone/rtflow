@@ -36,6 +36,7 @@
 - HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；与阻塞播放列表重载保持一致。
 - RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求。
 - SRT sender 复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；`packet::encode_data_header()` 与 `encode_data_packet()` 共享头部逻辑。
+- RTSP UDP publisher 的活跃时间戳最多每 100ms 更新一次，避免每个收包都调用 `SystemTime::now()`（看门狗为秒级粒度）。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -605,7 +606,3 @@
 
 - 录制从首个视频关键帧开始，HLS segmenter 在切段前提取 SPS/PPS，修复中途开始录制
   时 VOD init 的 avcC 为空、首段无法解码。
-
-- VOD 目录在录制过程中持续刷新 `duration_seconds`，不再停留在首次扫描的短时长。
-
-- RTMP chunk 解析器在 payload 未完整时提前提交 timestamp delta，TCP 分段会重复

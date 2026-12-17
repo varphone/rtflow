@@ -401,6 +401,7 @@ pub(crate) struct PublisherUdpReceiver {
     report_interval: std::time::Duration,
     local_ssrc: u32,
     activity: Arc<std::sync::atomic::AtomicU64>,
+    last_activity_mark: Option<tokio::time::Instant>,
 }
 
 impl PublisherUdpReceiver {
@@ -426,10 +427,19 @@ impl PublisherUdpReceiver {
             report_interval,
             local_ssrc,
             activity,
+            last_activity_mark: None,
         }
     }
 
-    fn mark_activity(&self) {
+    /// Activity is consumed by the stale-publisher watchdog at second-scale
+    /// granularity; avoid a SystemTime clock read on every received packet.
+    fn mark_activity(&mut self, now: tokio::time::Instant) {
+        if self.last_activity_mark.is_some_and(|last| {
+            now.saturating_duration_since(last) < std::time::Duration::from_millis(100)
+        }) {
+            return;
+        }
+        self.last_activity_mark = Some(now);
         self.activity.store(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -470,7 +480,7 @@ impl PublisherUdpReceiver {
             self.mount.stats.add_dropped(1);
             return;
         }
-        self.mark_activity();
+        self.mark_activity(now);
         let payload = match self.crypto.unprotect_rtp(wire) {
             Ok(payload) => payload,
             Err(_) => {
@@ -557,7 +567,7 @@ impl PublisherUdpReceiver {
             self.mount.stats.add_dropped(1);
             return;
         }
-        self.mark_activity();
+        self.mark_activity(now);
         let payload = match self.crypto.unprotect_rtcp(wire) {
             Ok(payload) => payload,
             Err(_) => {
