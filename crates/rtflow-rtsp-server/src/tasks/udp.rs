@@ -651,8 +651,8 @@ pub(crate) fn spawn_udp_receiver(
             report_interval,
             activity,
         );
-        let mut rtp_buffer = BytesMut::zeroed(65_536);
-        let mut rtcp_buffer = BytesMut::zeroed(2_048);
+        let mut rtp_buffer = BytesMut::with_capacity(65_536);
+        let mut rtcp_buffer = BytesMut::with_capacity(2_048);
         let mut report_tick = tokio::time::interval(report_interval);
         report_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         report_tick.tick().await;
@@ -662,6 +662,12 @@ pub(crate) fn spawn_udp_receiver(
             pair.rtcp.clone()
         };
         loop {
+            // recv_buf_from advances the BytesMut cursor with the datagram;
+            // split_to(size).freeze() hands that slab slice downstream without
+            // copying the payload. Reserve before every receive so a large
+            // datagram is never truncated after earlier slices were handed out.
+            rtp_buffer.reserve(65_536);
+            rtcp_buffer.reserve(2_048);
             if mux {
                 tokio::select! {
                     biased;
@@ -672,9 +678,9 @@ pub(crate) fn spawn_udp_receiver(
                             mount.stats.add_receiver_reports(1);
                         }
                     }
-                    result = pair.rtp.recv_from(&mut rtp_buffer) => {
+                    result = pair.rtp.recv_buf_from(&mut rtp_buffer) => {
                         let Ok((size, source)) = result else { break; };
-                        let wire = Bytes::copy_from_slice(&rtp_buffer[..size]);
+                        let wire = rtp_buffer.split_to(size).freeze();
                         if wire.get(1).is_some_and(|byte| (192..=223).contains(byte)) {
                             receiver.on_rtcp(source, wire, tokio::time::Instant::now());
                         } else {
@@ -692,13 +698,15 @@ pub(crate) fn spawn_udp_receiver(
                             mount.stats.add_receiver_reports(1);
                         }
                     }
-                    result = pair.rtp.recv_from(&mut rtp_buffer) => {
+                    result = pair.rtp.recv_buf_from(&mut rtp_buffer) => {
                         let Ok((size, source)) = result else { break; };
-                        receiver.on_rtp(source, Bytes::copy_from_slice(&rtp_buffer[..size]), tokio::time::Instant::now());
+                        let wire = rtp_buffer.split_to(size).freeze();
+                        receiver.on_rtp(source, wire, tokio::time::Instant::now());
                     }
-                    result = pair.rtcp.recv_from(&mut rtcp_buffer) => {
+                    result = pair.rtcp.recv_buf_from(&mut rtcp_buffer) => {
                         let Ok((size, source)) = result else { break; };
-                        receiver.on_rtcp(source, Bytes::copy_from_slice(&rtcp_buffer[..size]), tokio::time::Instant::now());
+                        let wire = rtcp_buffer.split_to(size).freeze();
+                        receiver.on_rtcp(source, wire, tokio::time::Instant::now());
                     }
                 }
             }

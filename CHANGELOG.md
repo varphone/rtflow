@@ -37,6 +37,7 @@
 - RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求。
 - SRT sender 复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；`packet::encode_data_header()` 与 `encode_data_packet()` 共享头部逻辑。
 - RTSP UDP publisher 的活跃时间戳最多每 100ms 更新一次，避免每个收包都调用 `SystemTime::now()`（看门狗为秒级粒度）。
+- RTSP UDP publisher 收包改用 `recv_buf_from` + `BytesMut::split_to().freeze()`，从 64 KiB/2 KiB slab 直接交付下游，去掉每包 `Bytes::copy_from_slice`；保留按最大 datagram 大小预留。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -603,6 +604,3 @@
 
 - SRT MPEG-TS demux 按 ADTS 拆分音频帧、剥离 ADTS 头并从 ADTS 解析采样率/声道，
   修复 HLS 直播 AAC DTS 非单调与 48kHz 源被标成 44.1kHz。
-
-- 录制从首个视频关键帧开始，HLS segmenter 在切段前提取 SPS/PPS，修复中途开始录制
-  时 VOD init 的 avcC 为空、首段无法解码。
