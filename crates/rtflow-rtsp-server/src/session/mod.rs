@@ -169,6 +169,7 @@ pub(super) async fn serve_connection(
     let control_timeout = state.config.session_timeout + std::time::Duration::from_secs(5);
     let mut partial_since: Option<tokio::time::Instant> = None;
     let publisher_activity = Arc::new(AtomicU64::new(epoch_millis()));
+    let mut publisher_activity_mark = tokio::time::Instant::now();
     let mut version_checked = false;
     let mut teardown_requested = false;
     let outcome: Result<()> = async {
@@ -244,7 +245,12 @@ pub(super) async fn serve_connection(
             break;
         }
         last_activity = tokio::time::Instant::now();
-        publisher_activity.store(epoch_millis(), Ordering::Relaxed);
+        // The publisher watchdog is fine with 100ms resolution; avoid a
+        // SystemTime clock read on every interleaved media frame.
+        if publisher_activity_mark.elapsed() >= tokio::time::Duration::from_millis(100) {
+            publisher_activity.store(epoch_millis(), Ordering::Relaxed);
+            publisher_activity_mark = tokio::time::Instant::now();
+        }
         framer.push(&scratch[..n]);
         // RTSP/2.0 clients get 505 instead of a parse error and a dropped
         // connection (RFC 2326 §12.36). Peek through the framer so a first

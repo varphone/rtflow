@@ -41,7 +41,7 @@
 - HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；与阻塞播放列表重载保持一致。
 - RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求；多播 SETUP/PLAY 集成用例新增关键帧请求断言。
 - SRT sender 复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；`packet::encode_data_header()` 与 `encode_data_packet()` 共享头部逻辑。
-- RTSP UDP publisher 的活跃时间戳最多每 100ms 更新一次，避免每个收包都调用 `SystemTime::now()`（看门狗为秒级粒度）。
+- RTSP UDP publisher 的活跃时间戳最多每 100ms 更新一次，避免每个收包都调用 `SystemTime::now()`（看门狗为秒级粒度）；TCP interleaved 发布会话同样按 100ms 节流 `publisher_activity` 更新。
 - RTSP UDP publisher 收包改用 `recv_buf_from` + `BytesMut::split_to().freeze()`，从 64 KiB/2 KiB slab 直接交付下游，去掉每包 `Bytes::copy_from_slice`；保留按最大 datagram 大小预留。
 - RTSP UDP 客户端 RTP/RTCP 接收同样改用 `recv_buf_from` slab，去掉每包 `Bytes::copy_from_slice`（SRTP 解密前直接借用该 Bytes）。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
@@ -581,7 +581,3 @@
 - 录制器识别代理 `streaming` 状态，拉流 mount 不再因为 `publisher_connected=false` 而跳过录制。
 
 - 剪贴板 API 不可用或拒绝时回退 execCommand，局域网 HTTP 管理端也可复制。
-
-- 增加启动失败兜底页，脚本初始化异常时显示错误与重新加载按钮，避免白屏。
-
-- 移动端命令面板按钮不再被 `span` 隐藏规则清空，放大镜图标正常显示。
