@@ -8,11 +8,11 @@ use crate::caller::{SrtCallerConfig, connect_handshake};
 use crate::crypto::SessionCrypto;
 use crate::handshake::{SRT_CMD_KMREQ, SRT_CMD_KMRSP};
 use crate::packet::{
-    ControlPacket, ControlType, DataPacket, SrtPacket, ackack_packet, encode_control_packet,
-    encode_data_packet, keepalive_packet, parse_ack, parse_nak_loss_list, parse_packet_borrowed,
+    ControlPacket, ControlType, SrtPacket, ackack_packet, encode_control_packet,
+    encode_data_header, keepalive_packet, parse_ack, parse_nak_loss_list, parse_packet_borrowed,
     shutdown_packet, user_defined_packet,
 };
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use rtflow_core::error::{Error, Result};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -86,6 +86,8 @@ pub struct SrtSender {
     last_ack_progress: Instant,
     tail_backoff: Duration,
     srt_version: u32,
+    /// Reused datagram buffer for transmit (header + payload).
+    wire: BytesMut,
 }
 
 const MAX_SEND_BUFFER: usize = 8192;
@@ -129,6 +131,7 @@ impl SrtSender {
             key_refresh_packets: config.key_refresh_packets,
             key_packets: 0,
             srt_version: outcome.srt_version,
+            wire: BytesMut::new(),
             pending_key_refresh: None,
             last_ack_progress: now,
             tail_backoff: Duration::from_millis(100),
@@ -246,32 +249,31 @@ impl SrtSender {
         payload: &[u8],
         retransmitted: bool,
     ) -> Result<()> {
-        let mut data = payload.to_vec();
-        let key_flags = match &self.crypto {
-            Some(crypto) => {
-                if !crypto.encrypt(sequence, &mut data) {
-                    return Err(Error::Srt("SRT sender: encryption key missing".into()));
-                }
-                crypto.key_flags()
-            }
-            None => 0,
-        };
-        let packet = DataPacket {
+        let key_flags = self.crypto.as_ref().map_or(0, |crypto| crypto.key_flags());
+        let header = encode_data_header(
             sequence,
             position,
-            ordered: true,
+            true,
             retransmitted,
             key_flags,
             message_number,
             timestamp,
-            socket_id: self.peer_id,
-            payload: Bytes::from(data),
-        };
-        let encoded = encode_data_packet(&packet);
-        self.socket
-            .send_to(&encoded, self.remote)
-            .await
-            .map_err(|error| Error::Srt(format!("SRT sender send: {error}")))?;
+            self.peer_id,
+        );
+        let mut wire = std::mem::take(&mut self.wire);
+        wire.clear();
+        wire.extend_from_slice(&header);
+        let payload_start = wire.len();
+        wire.extend_from_slice(payload);
+        if let Some(crypto) = &self.crypto
+            && !crypto.encrypt(sequence, &mut wire[payload_start..])
+        {
+            self.wire = wire;
+            return Err(Error::Srt("SRT sender: encryption key missing".into()));
+        }
+        let result = self.socket.send_to(&wire, self.remote).await;
+        self.wire = wire;
+        result.map_err(|error| Error::Srt(format!("SRT sender send: {error}")))?;
         self.last_sent = Instant::now();
         self.packets_sent += 1;
         self.bytes_sent = self.bytes_sent.saturating_add(payload.len() as u64);

@@ -35,6 +35,7 @@
 - RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本。
 - HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；与阻塞播放列表重载保持一致。
 - RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求。
+- SRT sender 复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；`packet::encode_data_header()` 与 `encode_data_packet()` 共享头部逻辑。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -608,5 +609,3 @@
 - VOD 目录在录制过程中持续刷新 `duration_seconds`，不再停留在首次扫描的短时长。
 
 - RTMP chunk 解析器在 payload 未完整时提前提交 timestamp delta，TCP 分段会重复
-  累加，导致音频时间戳/录像时长膨胀（10s 录成 14.5s）。改为整块到齐后再提交，
-  并补充逐字节 feed 回归测试。

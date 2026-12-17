@@ -233,26 +233,49 @@ fn parse_control_packet(data: &[u8], first_word: u32) -> Option<SrtPacket> {
 }
 
 /// Encode a data packet.
-pub fn encode_data_packet(pkt: &DataPacket) -> BytesMut {
-    let mut buf = BytesMut::with_capacity(SRT_HEADER_SIZE + pkt.payload.len());
-
-    let first_word = pkt.sequence & 0x7FFF_FFFF; // data packet: bit 31 = 0
-    buf.put_u32(first_word);
-
-    let mut second_word = ((pkt.position as u32) << 30) | (pkt.message_number & 0x03FF_FFFF);
-    if pkt.ordered {
+/// Encode only the 16-byte SRT data header, so senders can append the
+/// payload (and encrypt it in place) without building a temporary DataPacket.
+pub fn encode_data_header(
+    sequence: u32,
+    position: u8,
+    ordered: bool,
+    retransmitted: bool,
+    key_flags: u8,
+    message_number: u32,
+    timestamp: u32,
+    socket_id: u32,
+) -> [u8; SRT_HEADER_SIZE] {
+    let first_word = sequence & 0x7FFF_FFFF; // data packet: bit 31 = 0
+    let mut second_word = ((position as u32) << 30) | (message_number & 0x03FF_FFFF);
+    if ordered {
         second_word |= 1 << 29;
     }
-    if pkt.retransmitted {
+    if retransmitted {
         second_word |= 1 << 26;
     }
-    second_word |= (u32::from(pkt.key_flags) & 0x03) << 27;
-    buf.put_u32(second_word);
+    second_word |= (u32::from(key_flags) & 0x03) << 27;
+    let mut header = [0u8; SRT_HEADER_SIZE];
+    header[0..4].copy_from_slice(&first_word.to_be_bytes());
+    header[4..8].copy_from_slice(&second_word.to_be_bytes());
+    header[8..12].copy_from_slice(&timestamp.to_be_bytes());
+    header[12..16].copy_from_slice(&socket_id.to_be_bytes());
+    header
+}
 
-    buf.put_u32(pkt.timestamp);
-    buf.put_u32(pkt.socket_id);
+pub fn encode_data_packet(pkt: &DataPacket) -> BytesMut {
+    let header = encode_data_header(
+        pkt.sequence,
+        pkt.position,
+        pkt.ordered,
+        pkt.retransmitted,
+        pkt.key_flags,
+        pkt.message_number,
+        pkt.timestamp,
+        pkt.socket_id,
+    );
+    let mut buf = BytesMut::with_capacity(SRT_HEADER_SIZE + pkt.payload.len());
+    buf.put_slice(&header);
     buf.put_slice(&pkt.payload);
-
     buf
 }
 
