@@ -16,6 +16,7 @@
 - proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`，去掉两处重复逻辑。
 - 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试，以及 DASH/LL-DASH/HLS live 热重配集成测试；WHIP 远端轨等待抽成 `wait_for_tracks()` 并新增 Notify 提前到达/许可保留回归测试。
 - capture 的摄像头/麦克风 PTS 统一走共享 origin 的 `clock::pts_since()`，并补单元测试（设备级仍依赖真实 V4L2/ALSA）。
+- GStreamer Transcoder 输出 PTS→90 kHz 映射抽成 `map_output_pts()`，补 None-PTS 单调递增、时间戳换算与迟到 PTS 回退测试。
 - 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满。
 - 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
 - 托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false），并补回归测试。

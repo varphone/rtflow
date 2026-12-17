@@ -359,6 +359,21 @@ struct PipelineResources {
     appsrc: gst_app::AppSrc,
 }
 
+/// Map an encoder output PTS (nanoseconds, or 0 when GStreamer gives none)
+/// into the monotonic 90 kHz RTP timeline shared by the transcoder output.
+fn map_output_pts(state: &mut (Option<u64>, u64), raw: u64) -> (Duration, u64) {
+    let start = *state.0.get_or_insert(raw);
+    let mut ticks = (u128::from(raw.saturating_sub(start)) * u128::from(VIDEO_CLOCK_RATE)
+        / 1_000_000_000) as u64;
+    if ticks <= state.1 {
+        ticks = state.1.saturating_add(1);
+    }
+    state.1 = ticks;
+    let pts =
+        Duration::from_nanos(ticks.saturating_mul(1_000_000_000) / u64::from(VIDEO_CLOCK_RATE));
+    (pts, ticks)
+}
+
 fn make(name: &str) -> Result<gst::Element> {
     gst::ElementFactory::make(name)
         .build()
@@ -439,23 +454,12 @@ fn build_pipeline(
                 // the pushed frames), not a frame counter: a counter drifts from
                 // wall time whenever frames are late or dropped.
                 let raw = meta.pts.map_or(0, |time| time.nseconds());
-                let ticks = {
+                let (pts, ticks) = {
                     let mut state = output_state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let start = *state.0.get_or_insert(raw);
-                    let mut ticks = (u128::from(raw.saturating_sub(start))
-                        * u128::from(VIDEO_CLOCK_RATE)
-                        / 1_000_000_000) as u64;
-                    if ticks <= state.1 {
-                        ticks = state.1.saturating_add(1);
-                    }
-                    state.1 = ticks;
-                    ticks
+                    map_output_pts(&mut state, raw)
                 };
-                let pts = Duration::from_nanos(
-                    ticks.saturating_mul(1_000_000_000) / u64::from(VIDEO_CLOCK_RATE),
-                );
                 let unit = AccessUnit {
                     nal_offsets: None,
                     track_id: config_cb.track_id,
@@ -505,6 +509,29 @@ fn build_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn none_pts_outputs_still_advance_the_rtp_timeline() {
+        let mut state = (None, 0);
+        let (pts_a, ticks_a) = map_output_pts(&mut state, 0);
+        let (pts_b, ticks_b) = map_output_pts(&mut state, 0);
+        assert_eq!((ticks_a, ticks_b), (1, 2));
+        assert!(pts_b > pts_a, "PTS must be strictly increasing");
+    }
+
+    #[test]
+    fn encoder_pts_drives_monotonic_90khz_ticks() {
+        let mut state = (None, 0);
+        let (_, first) = map_output_pts(&mut state, 1_000_000_000);
+        let (_, second) = map_output_pts(&mut state, 1_040_000_000);
+        // The first sample is nudged from 0 to 1 by the monotonic guard; the
+        // second advances by exactly 40 ms at 90 kHz.
+        assert_eq!(first, 1);
+        assert_eq!(second, 3_600);
+        // A late/duplicate timestamp is nudged forward instead of going back.
+        let (_, late) = map_output_pts(&mut state, 1_020_000_000);
+        assert_eq!(late, 3_601);
+    }
 
     #[test]
     fn defaults_are_jpeg_to_h264() {
