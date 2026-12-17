@@ -49,6 +49,8 @@ pub struct SrtConnection {
     /// Last ACK / NAK send times.
     pub(super) last_ack_time: Instant,
     pub(super) last_nak_time: Instant,
+    /// Throttles the O(buffer) loss-gap scan in maintenance (≤ nak interval).
+    pub(super) last_loss_scan: Instant,
     /// Packets accepted since the last ACK.
     pub(super) pkts_since_ack: u32,
     /// Monotonic ACK sequence (starts at 1).

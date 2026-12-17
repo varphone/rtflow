@@ -653,6 +653,7 @@ impl SrtServer {
                 last_keepalive_time: now,
                 last_ack_time: now,
                 last_nak_time: now,
+                last_loss_scan: now,
                 pkts_since_ack: 0,
                 ack_seq: 0,
                 last_ack_sent: None,

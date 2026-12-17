@@ -87,41 +87,48 @@ impl SrtServer {
             // changed loss set is reported at the configured cadence; repeats
             // for the same unchanged set back off exponentially instead of
             // re-sending identical NAKs every interval (NAK storms).
-            let losses = conn.tsbpd.detect_losses();
-            if losses.is_empty() {
-                conn.last_nak_losses.clear();
-                conn.nak_repeats = 0;
-            } else {
-                let changed = losses != conn.last_nak_losses;
-                let interval = if changed {
-                    Duration::from_millis(self.config.nak_interval_ms.max(1))
+            // detect_losses() walks the whole reorder buffer, so throttle it
+            // to at most the NAK cadence (capped at 20ms) instead of every
+            // 10ms maintenance tick.
+            let scan_interval = Duration::from_millis(self.config.nak_interval_ms.clamp(1, 20));
+            if now.duration_since(conn.last_loss_scan) >= scan_interval {
+                conn.last_loss_scan = now;
+                let losses = conn.tsbpd.detect_losses();
+                if losses.is_empty() {
+                    conn.last_nak_losses.clear();
+                    conn.nak_repeats = 0;
                 } else {
-                    crate::connection::nak_retry_interval(
-                        self.config.nak_interval_ms,
-                        conn.nak_repeats,
-                    )
-                };
-                if now.duration_since(conn.last_nak_time) >= interval {
-                    debug!(peer = %peer, ranges = losses.len(), first = losses[0].0, last = losses[0].1, changed, "SRT: sending NAK");
-                    let nak = nak_packet(&losses, conn.peer_socket_id, timestamp);
-                    self.send_control(&nak, *peer).await;
-                    conn.last_nak_losses = losses.clone();
-                    conn.last_nak_time = now;
-                    if changed {
-                        conn.nak_repeats = 0;
-                        #[cfg(feature = "metrics")]
-                        if let Some(metrics) = &self.config.metrics {
-                            use std::sync::atomic::Ordering;
-                            let total: u64 = losses
-                                .iter()
-                                .map(|(start, end)| {
-                                    u64::from(tsbpd::seq_distance(*start, *end).wrapping_add(1))
-                                })
-                                .sum();
-                            metrics.srt_loss_packets.fetch_add(total, Ordering::Relaxed);
-                        }
+                    let changed = losses != conn.last_nak_losses;
+                    let interval = if changed {
+                        Duration::from_millis(self.config.nak_interval_ms.max(1))
                     } else {
-                        conn.nak_repeats = conn.nak_repeats.saturating_add(1).min(6);
+                        crate::connection::nak_retry_interval(
+                            self.config.nak_interval_ms,
+                            conn.nak_repeats,
+                        )
+                    };
+                    if now.duration_since(conn.last_nak_time) >= interval {
+                        debug!(peer = %peer, ranges = losses.len(), first = losses[0].0, last = losses[0].1, changed, "SRT: sending NAK");
+                        let nak = nak_packet(&losses, conn.peer_socket_id, timestamp);
+                        self.send_control(&nak, *peer).await;
+                        conn.last_nak_losses = losses.clone();
+                        conn.last_nak_time = now;
+                        if changed {
+                            conn.nak_repeats = 0;
+                            #[cfg(feature = "metrics")]
+                            if let Some(metrics) = &self.config.metrics {
+                                use std::sync::atomic::Ordering;
+                                let total: u64 = losses
+                                    .iter()
+                                    .map(|(start, end)| {
+                                        u64::from(tsbpd::seq_distance(*start, *end).wrapping_add(1))
+                                    })
+                                    .sum();
+                                metrics.srt_loss_packets.fetch_add(total, Ordering::Relaxed);
+                            }
+                        } else {
+                            conn.nak_repeats = conn.nak_repeats.saturating_add(1).min(6);
+                        }
                     }
                 }
             }

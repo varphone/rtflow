@@ -29,6 +29,7 @@
 - Proxy 描述磁盘缓存写入改为 `spawn_blocking`，避免 `run_describe` 异步任务中同步文件 I/O 阻塞 runtime（注册时读取缓存仍为同步 API）。
 - SRT caller/sender 统计补齐：caller 记录已发送控制字节、重传包与不可解密包计数；两者握手后填充对端 `srt_version`，不再恒为 0。
 - 修复 SRT 服务端 `srt_skipped_packets` 指标按累计值重复累加导致过计数的问题，改为只累加本次新增的跳过数。
+- SRT listener 的 `detect_losses()` 全缓冲扫描按 NAK 周期节流（上限 20ms），不再每 10ms 维护 tick 都扫描一次。
 - `Mount` 新增 `publishers_notify`：publisher 获取/释放时通知；RTSP 会话清理动态挂载点等待该通知而非 50 次 10ms 轮询（仍保留 500ms 上限）；新增 `publisher_release_notifies_waiters` 回归测试。
 - RTCP `CompoundPacket` 内部记录 reduced 状态；`try_encode()` 对普通复合包强制首包为 SR/RR（防止直接改 `pub packets` 绕过），reduced 包保持 RFC 5506 语义。
 - `CompoundPacket` 增加私有 `reduced` 字段（外部无法再按字段字面量构造；请使用 `new`/`new_reduced`/`parse`/`parse_reduced`）。
