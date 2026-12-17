@@ -195,3 +195,24 @@ mod tests {
             .unwrap();
     }
 }
+
+#[tokio::test]
+async fn publisher_release_notifies_waiters() {
+    let registry = MountRegistry::new(4);
+    let handle = registry
+        .register(
+            "/live/release".into(),
+            MountConfig::Local {
+                description: MediaDescription::new("release", Vec::new()),
+            },
+        )
+        .unwrap();
+    let publisher = handle.publisher().unwrap();
+    let notified = handle.mount().publishers_notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    drop(publisher);
+    tokio::time::timeout(std::time::Duration::from_secs(1), notified)
+        .await
+        .expect("publisher release must wake waiters");
+}

@@ -27,7 +27,7 @@
 - Proxy 描述磁盘缓存写入改为 `spawn_blocking`，避免 `run_describe` 异步任务中同步文件 I/O 阻塞 runtime（注册时读取缓存仍为同步 API）。
 - SRT caller/sender 统计补齐：caller 记录已发送控制字节、重传包与不可解密包计数；两者握手后填充对端 `srt_version`，不再恒为 0。
 - 修复 SRT 服务端 `srt_skipped_packets` 指标按累计值重复累加导致过计数的问题，改为只累加本次新增的跳过数。
-- `Mount` 新增 `publishers_notify`：publisher 获取/释放时通知；RTSP 会话清理动态挂载点等待该通知而非 50 次 10ms 轮询（仍保留 500ms 上限）。
+- `Mount` 新增 `publishers_notify`：publisher 获取/释放时通知；RTSP 会话清理动态挂载点等待该通知而非 50 次 10ms 轮询（仍保留 500ms 上限）；新增 `publisher_release_notifies_waiters` 回归测试。
 - RTCP `CompoundPacket` 内部记录 reduced 状态；`try_encode()` 对普通复合包强制首包为 SR/RR（防止直接改 `pub packets` 绕过），reduced 包保持 RFC 5506 语义。
 - `CompoundPacket` 增加私有 `reduced` 字段（外部无法再按字段字面量构造；请使用 `new`/`new_reduced`/`parse`/`parse_reduced`）。
 - 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`；仓库内唯一调用点为单测，已迁移。
@@ -595,6 +595,3 @@
 
 - 点播 HLS 默认生成 MPEG-TS（fMP4 不可用时回退），修复 Firefox MSE
   `bufferAppendError`；兼容 Edge/Chrome。
-
-- HLS/VOD 转换跳过连续 Annex-B 起始码产生的空 NAL，避免 fMP4 样本写入 0 长度，
-  修复 RTSP 录制点播 `bufferAppendError`/“不支持的视频格式”。
