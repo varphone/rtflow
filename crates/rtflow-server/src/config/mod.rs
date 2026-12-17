@@ -5,10 +5,17 @@
 //! instead of silently disabling a feature.
 use serde::{Deserialize, Serialize};
 
+mod env;
+mod paths;
 mod proxy;
 mod srt;
 mod storage;
 mod testing;
+pub use env::expand_env;
+pub use paths::DiscoverySection;
+pub use paths::PathRule;
+pub use paths::glob_match;
+use paths::{EMPTY_RULE, specificity, validate_path_pattern};
 pub use proxy::{
     ProxyMode, ProxyMount, ProxyOutputs, ProxySchedule, ProxySection, ProxyTransport,
     ProxyUpstream, ScheduleDay,
@@ -520,48 +527,6 @@ impl Default for AuditSection {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct DiscoverySection {
-    pub public: bool,
-    pub token: Option<String>,
-    pub compat_mediamtx: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct PathRule {
-    pub enabled: bool,
-    pub publish: bool,
-    pub read: bool,
-    pub record: bool,
-    pub hls: bool,
-    pub dash: bool,
-    pub flv: bool,
-    pub webrtc: bool,
-    pub max_readers: usize,
-    pub tenant: Option<String>,
-    pub labels: BTreeMap<String, String>,
-}
-
-impl Default for PathRule {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            publish: true,
-            read: true,
-            record: false,
-            hls: true,
-            dash: true,
-            flv: true,
-            webrtc: true,
-            max_readers: 0,
-            tenant: None,
-            labels: BTreeMap::new(),
-        }
-    }
-}
-
 impl Config {
     /// Parse and validate a TOML file. `${ENV}` references are expanded first.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
@@ -817,122 +782,6 @@ impl Config {
                     .unwrap_or_else(|| ("", &EMPTY_RULE))
             })
     }
-}
-
-static EMPTY_RULE: PathRule = PathRule {
-    enabled: false,
-    publish: false,
-    read: false,
-    record: false,
-    hls: false,
-    dash: false,
-    flv: false,
-    webrtc: false,
-    max_readers: 0,
-    tenant: None,
-    labels: BTreeMap::new(),
-};
-
-fn validate_path_pattern(pattern: &str) -> Result<(), ConfigError> {
-    if pattern.trim().is_empty() {
-        return Err(ConfigError::Invalid("paths: empty pattern".into()));
-    }
-    if pattern.starts_with('/') || pattern.contains("..") {
-        return Err(ConfigError::Invalid(format!(
-            "paths: invalid pattern {pattern:?}"
-        )));
-    }
-    Ok(())
-}
-
-/// Glob match over `/`-separated path segments: `*` matches one segment,
-/// `**` matches zero or more.
-pub fn glob_match(pattern: &str, path: &str) -> bool {
-    fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
-        match pattern.split_first() {
-            None => path.is_empty(),
-            Some((segment, rest)) if *segment == "**" => {
-                if segments_match(rest, path) {
-                    return true;
-                }
-                if let Some((_, tail)) = path.split_first() {
-                    return segments_match(pattern, tail);
-                }
-                false
-            }
-            Some((segment, rest)) => match path.split_first() {
-                Some((candidate, tail)) => {
-                    (segment == candidate || *segment == "*") && segments_match(rest, tail)
-                }
-                None => false,
-            },
-        }
-    }
-    let pattern: Vec<&str> = pattern.trim_matches('/').split('/').collect();
-    let path: Vec<&str> = path.trim_matches('/').split('/').collect();
-    segments_match(&pattern, &path)
-}
-
-fn specificity(pattern: &str) -> (usize, usize) {
-    let wildcards = pattern.matches('*').count();
-    (pattern.len().saturating_sub(wildcards), wildcards)
-}
-
-/// Expand `${NAME}` references. A missing variable is a configuration error:
-/// silently substituting an empty secret would be worse than failing.
-pub fn expand_env(text: &str) -> Result<String, ConfigError> {
-    let mut output = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        let (code, comment) = split_toml_comment(line);
-        output.push_str(&expand_env_fragment(code)?);
-        output.push_str(comment);
-    }
-    Ok(output)
-}
-
-/// Split a TOML line at the first `#` outside a quoted string. This is not a
-/// full TOML parser, but it keeps `${ENV}` in comments from being expanded
-/// (the common way examples document optional secrets).
-fn split_toml_comment(line: &str) -> (&str, &str) {
-    let mut in_basic = false;
-    let mut in_literal = false;
-    let mut escaped = false;
-    for (index, ch) in line.char_indices() {
-        match ch {
-            '\\' if in_basic && !escaped => {
-                escaped = true;
-                continue;
-            }
-            '"' if !in_literal && !escaped => in_basic = !in_basic,
-            '\'' if !in_basic => in_literal = !in_literal,
-            '#' if !in_basic && !in_literal => return (&line[..index], &line[index..]),
-            _ => {}
-        }
-        escaped = false;
-    }
-    (line, "")
-}
-
-fn expand_env_fragment(text: &str) -> Result<String, ConfigError> {
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("${") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find('}') else {
-            return Err(ConfigError::Invalid("unterminated ${...}".into()));
-        };
-        let name = &after[..end];
-        if name.is_empty() {
-            return Err(ConfigError::Invalid("empty ${...}".into()));
-        }
-        let value = std::env::var(name)
-            .map_err(|_| ConfigError::Invalid(format!("environment variable {name} is not set")))?;
-        output.push_str(&value);
-        rest = &after[end + 1..];
-    }
-    output.push_str(rest);
-    Ok(output)
 }
 
 #[derive(Debug, thiserror::Error)]

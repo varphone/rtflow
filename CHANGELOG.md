@@ -16,7 +16,7 @@
 - proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`，去掉两处重复逻辑。
 - 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试。
 - 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满。
-- 拆分 admin API testing 处理器、DASH MPD 测试与 HLS 协议测试文件；基线超大文件由 7 个降至 4 个。
+- 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
 
@@ -673,7 +673,3 @@
 - 用户菜单增加“键盘快捷键”入口。
 
 - 用户菜单增加“保存当前视图”“管理视图”入口。
-
-- 保存视图支持导入/导出 JSON（校验名称与 hash，去重后最多 12 个）。
-
-- 修复管理视图嵌套模板导致 app.js 在浏览器中解析失败、界面空白的问题。

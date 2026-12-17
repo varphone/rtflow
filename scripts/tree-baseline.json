@@ -1,11 +1,6 @@
 {
   "path_attributes": [],
-  "oversized_files": [
-    "crates/rtflow-hls/src/ll.rs (873 lines)",
-    "crates/rtflow-server/src/api/mod.rs (831 lines)",
-    "crates/rtflow-server/src/config/mod.rs (951 lines)",
-    "crates/rtflow-server/src/server.rs (899 lines)"
-  ],
+  "oversized_files": [],
   "root_entries": [
     ".cargo",
     ".editorconfig",
