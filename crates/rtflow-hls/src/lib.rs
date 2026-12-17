@@ -296,11 +296,22 @@ fn create_hls_handlers_inner(
             // 这里等最多 2 s 再出列表，别把空播放列表发给播放器（hls.js 会报 levelEmptyError
             // 并在恢复后进入 bufferStalled 的怪状态）。C 版 hls_wait_first() 是同一个思路。
             if r.is_empty() {
-                for _ in 0..40 {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+                loop {
                     if !r.is_empty() {
                         break;
                     }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    let notified = r.notified();
+                    tokio::pin!(notified);
+                    let _ = notified.as_mut().enable();
+                    if !r.is_empty() {
+                        break;
+                    }
+                    let _ = tokio::time::timeout(left, notified).await;
                 }
             }
             // EXT-X-MAP 的 URI 必须随“换 init 段”变化：hls.js 按 URL 缓存 map，
