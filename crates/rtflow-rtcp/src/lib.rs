@@ -42,7 +42,10 @@ mod tests {
             Packet::Bye { ssrc: 8 },
         ];
         for packet in packets {
-            assert_eq!(Packet::parse(packet.encode()).unwrap(), vec![packet]);
+            assert_eq!(
+                Packet::parse(packet.try_encode().unwrap()).unwrap(),
+                vec![packet]
+            );
         }
     }
 

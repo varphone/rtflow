@@ -99,10 +99,8 @@ pub enum Packet {
 }
 
 impl Packet {
-    pub fn encode(&self) -> Bytes {
-        self.try_encode().unwrap_or_default()
-    }
-
+    /// Encode the packet, returning an error instead of silently producing an
+    /// empty buffer for invalid input.
     pub fn try_encode(&self) -> Result<Bytes> {
         let (count, packet_type, body) = match self {
             Self::SenderReport {

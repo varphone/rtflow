@@ -27,6 +27,7 @@
 - SRT caller/sender 统计补齐：caller 记录已发送控制字节与重传包计数；两者握手后填充对端 `srt_version`，不再恒为 0。
 - RTCP `CompoundPacket` 内部记录 reduced 状态；`try_encode()` 对普通复合包强制首包为 SR/RR（防止直接改 `pub packets` 绕过），reduced 包保持 RFC 5506 语义。
 - `CompoundPacket` 增加私有 `reduced` 字段（外部无法再按字段字面量构造；请使用 `new`/`new_reduced`/`parse`/`parse_reduced`）。
+- 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`；仓库内唯一调用点为单测，已迁移。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -636,11 +637,3 @@
 - 密钥列表/详情吊销按钮增加加载态并防重复。
 
 - SRT 列表与详情的启停/删除按钮增加加载态并防重复。
-
-- 代理重启/探测按钮增加加载态并禁用防重复。
-
-- 录制详情开始/停止按钮提交期间禁用并显示 spinner。
-
-- SRT 详情支持“复制端点”，名称与 mount 预填 -copy。
-
-- 代理详情支持“复制代理”，预填 `/path-copy` 并以 POST 创建。
