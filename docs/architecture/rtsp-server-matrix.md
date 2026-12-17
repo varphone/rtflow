@@ -48,6 +48,12 @@
 省略 `unicast`/`multicast` 的 Transport 按 unicast 处理（兼容部分客户端）；
 单端口但不带 `rtcp-mux` → 461；interleaved 通道冲突 → 461。
 
+RTSP over HTTP 隧道不支持：该映射没有 RFC 标准，常见实现是 QuickTime 风格双连接
+（GET 响应流 + POST 请求流，带 `x-sessioncookie` / `application/x-rtsp-tunnelled`）
+或等价的长连接流式 HTTP 适配，需要额外的流式请求体端点与客户端隧道传输，且不同
+客户端/NVR 行为不统一。需要穿防火墙时建议用 RTSPS（TLS）或 TCP interleaved 经
+L4 反向代理透传；浏览器/公网分发用 WHEP、HLS/LL-HLS 或 HTTP-FLV。
+
 ## 3. SDP
 
 服务端生成的 SDP 覆盖：`v/o/s/t/m`、`c=`（IPv4/IPv6/组播 TTL）、`a=control`
@@ -102,6 +108,12 @@ UDP 接收缓冲 4 MiB/socket（rtcp-mux 与普通路径一致）、启动回放
 （`startup_replay = true`，窗口 `startup_window = 500ms`）。
 `ServerConfigBuilder::low_latency()` / `[rtsp] startup_replay = false` 关闭
 启动回放以换取最低起播延时（见 docs/audits/2026-12-rtsp-latency.md）。
+
+当前不默认引入“先等短视频窗口看是否有响应 PLI/FIR 的新 IDR，再回退缓存回放”的混合
+启动策略：源是否响应关键帧请求没有挂载点能力标记，固定等待窗口会让不响应源的默认
+6.9 ms 缓存启动变慢；立即回放并抢占则会给 RTP 时间线/音视频同步/去重带来额外状态。
+需要“缓存快启且尽量贴近 live”时，可显式配置 `startup_replay = false`（配合会响应
+关键帧请求的源），或后续以 opt-in 配置实现等待回退策略。
 
 `ServerConfig::embedded`：UDP 256 KiB、32 会话、8 track/会话、64 帧队列、
 启动缓存 512 KiB/mount。

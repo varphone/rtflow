@@ -94,7 +94,7 @@
 | 项 | 说明 |
 |---|---|
 | RTSP 2.0（RFC 7826） | 不支持 |
-| RTSP over HTTP | 不支持 |
+| RTSP over HTTP | 不支持（无 RFC 标准映射；常见 QuickTime 风格双连接隧道与流式 POST 需要独立 HTTP 适配层。穿防火墙优先用 RTSPS/TCP interleaved 经 L4 代理，浏览器/公网场景用 WHEP、HLS 或 HTTP-FLV） |
 | `Range: clock=` / `smpte` | 客户端只发 `npt`（服务端支持 clock） |
 | 服务器发起的 REDIRECT | 回 200 并以 Error::Redirect 上报，不自动跟随 |
 | 组播 SRTCP 报告 | 仅 RR |

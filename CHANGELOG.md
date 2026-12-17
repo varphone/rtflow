@@ -47,6 +47,8 @@
 - RTSP UDP 客户端 RTP/RTCP 接收同样改用 `recv_buf_from` slab，去掉每包 `Bytes::copy_from_slice`（SRTP 解密前直接借用该 Bytes）。
 - RTSP 客户端质量统计从全局 `Mutex<HashMap<u8, RtcpSession>>` 改为按 track id 索引的 `QualityTracker`（每轨独立 Mutex），去掉每包全局锁与 HashMap 查找；补充按轨独立快照单元测试。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
+- HLS/DASH fMP4 segmenter 的 AVCC 快速路径改为校验完整 4 字节长度前缀链：支持多 NAL AVCC，并避免首长度前缀含 `00 00 01` 时被误当 Annex-B；补参数集剥离、空 NAL、多 NAL AVCC 回归测试。保留每 segmenter 每帧转换一次的设计（不与 FLV 缓存合并）。
+- 文档明确 RTSP 启动策略继续保留 `startup_replay` 两档、不默认引入混合策略；RTSP over HTTP 继续不支持并列出 RTSPS/L4 代理与 WHEP/HLS/HTTP-FLV 替代方案。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
 
@@ -575,5 +577,3 @@
   由持久化段保证；不再用滑动窗口冒充 VOD。
 
 ### Fixed
-
-- LL-HLS：修复 hls.js 播放失败——H.264/H.265 TrackSpec 使用 SPS 尺寸（不再写 0x0 init）、限制滑动窗口、完成段后移除对应 part、`_HLS_*` 阻塞查询不再透传到媒体 URI、首个 playlist 等待媒体就绪。

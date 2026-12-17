@@ -18,12 +18,39 @@ pub(super) fn composition_offset_ticks(pts: Duration, dts: Duration, timescale: 
     };
     ticks.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
+/// True when the whole buffer is a chain of 4-byte big-endian length-prefixed
+/// NAL units (AVCC/HVCC), with at least one NAL. Checking the entire chain
+/// avoids misreading a multi-NAL AVCC buffer whose first length happens to
+/// contain an Annex-B start-code byte pattern (e.g. length 256 = 00 00 01 00).
+fn is_length_prefixed_nals(data: &[u8]) -> bool {
+    let mut offset = 0usize;
+    let mut count = 0usize;
+    while offset < data.len() {
+        if data.len() - offset < 4 {
+            return false;
+        }
+        let length = u32::from_be_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]) as usize;
+        if length == 0 || length > data.len() - offset - 4 {
+            return false;
+        }
+        offset += 4 + length;
+        count += 1;
+    }
+    count > 0
+}
+
 pub(super) fn annex_b_to_length_prefixed(codec: Codec, data: &Bytes) -> Bytes {
-    // Fast path: already length-prefixed (RTMP ingest delivers AVCC/HVCC).
-    // Reference-count clone only; no full-frame scan or rebuild.
-    if data.len() >= 4
-        && u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize == data.len() - 4
-    {
+    // Fast path: already length-prefixed (RTMP ingest delivers AVCC/HVCC, and
+    // captured/file sources can hand us the same wire form). Reference-count
+    // clone only; no full-frame scan or rebuild. Validate the whole chain so
+    // multi-NAL AVCC is not mistaken for Annex-B when a length prefix contains
+    // 00 00 01 bytes.
+    if is_length_prefixed_nals(data) {
         return data.clone();
     }
     let nals = rtflow_media::bitstream::annex_b_nals(data);
@@ -144,5 +171,40 @@ mod tests {
         let output = annex_b_to_length_prefixed(Codec::H264, &data);
         assert_eq!(&output[..4], &[0, 0, 0, 3]);
         assert_eq!(&output[4..], &[0x65, 0x88, 0x84]);
+    }
+
+    #[test]
+    fn strips_parameter_sets_from_annex_b_video() {
+        let data = Bytes::from_static(&[
+            0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, // SPS
+            0, 0, 0, 1, 0x68, 0xce, 0x38, 0x80, // PPS
+            0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00, // IDR
+        ]);
+        let output = annex_b_to_length_prefixed(Codec::H264, &data);
+        // Only the IDR slice remains, length-prefixed.
+        assert_eq!(&output[..4], &[0, 0, 0, 4]);
+        assert_eq!(&output[4..], &[0x65, 0x88, 0x84, 0x00]);
+    }
+
+    #[test]
+    fn keeps_multi_nal_avcc_with_start_code_bytes_in_length_prefix() {
+        // First NAL length 256 encodes as 00 00 01 00, which contains a
+        // 3-byte Annex-B start code. The full AVCC chain must still be
+        // recognized as already length-prefixed and passed through untouched.
+        let mut data = Vec::new();
+        data.extend_from_slice(&256u32.to_be_bytes());
+        data.push(0x65);
+        data.extend(std::iter::repeat_n(0xAA, 255));
+        data.extend_from_slice(&4u32.to_be_bytes());
+        data.extend_from_slice(&[0x41, 0x01, 0x02, 0x03]);
+        let data = Bytes::from(data);
+        let output = annex_b_to_length_prefixed(Codec::H264, &data);
+        assert_eq!(output, data);
+    }
+
+    #[test]
+    fn keeps_single_nal_avcc_unchanged() {
+        let data = Bytes::from_static(&[0, 0, 0, 0, 0, 0, 0, 5, 0x65, 1, 2, 3, 4]);
+        assert_eq!(annex_b_to_length_prefixed(Codec::H264, &data), data);
     }
 }
