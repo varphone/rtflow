@@ -36,7 +36,7 @@
 - `rtflow_srtp::from_sdp_crypto()` 改用 `SdpCrypto::decode_key_material()` 解码 `inline:` 密钥，统一 SDP crypto 解析路径；新增媒体侧参数内 `inline:` 解码测试。
 - RTSP 客户端控制通道与发布控制通道各去掉一处重复的 551 Option Not Supported 判断。
 - HTTP 接入防护的 429/503 拒绝响应补充 `Retry-After: 1`、`Cache-Control: no-store` 与 `Connection: close`；RTSP 接入防护 503 补充 `Retry-After: 1` 与 `Connection: close`。
-- RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本。
+- RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本；新增首行拆包 RTSP/2.0 的 conformance 用例。
 - HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；与阻塞播放列表重载保持一致。
 - RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求；多播 SETUP/PLAY 集成用例新增关键帧请求断言。
 - SRT sender 复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；`packet::encode_data_header()` 与 `encode_data_packet()` 共享头部逻辑。
@@ -586,5 +586,3 @@
 - 移动端命令面板按钮不再被 `span` 隐藏规则清空，放大镜图标正常显示。
 
 - 全局 `[hidden] { display:none !important }`，修复重置/重试/新事件按钮在无内容时仍显示的问题。
-
-- 未知 hash 路由回退到概览并规范化为 `#/overview`。

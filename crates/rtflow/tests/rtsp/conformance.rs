@@ -17,13 +17,11 @@ use tokio::{
     net::TcpStream,
 };
 
-async fn request(stream: &mut TcpStream, wire: &str) -> Response {
-    stream.write_all(wire.as_bytes()).await.unwrap();
-    let mut input = BytesMut::new();
+async fn read_response(stream: &mut TcpStream, input: &mut BytesMut) -> Response {
     let mut buffer = [0u8; 4096];
     loop {
         if let Some(Message::Response(response)) =
-            wire_rtsp::parse(&mut input, 16 * 1024, 64 * 1024).unwrap()
+            wire_rtsp::parse(input, 16 * 1024, 64 * 1024).unwrap()
         {
             return response;
         }
@@ -31,6 +29,11 @@ async fn request(stream: &mut TcpStream, wire: &str) -> Response {
         assert!(size > 0, "connection closed before a response arrived");
         input.extend_from_slice(&buffer[..size]);
     }
+}
+
+async fn request(stream: &mut TcpStream, wire: &str) -> Response {
+    stream.write_all(wire.as_bytes()).await.unwrap();
+    read_response(stream, &mut BytesMut::new()).await
 }
 
 async fn server_with(codecs: &[Codec]) -> RtspServer {
@@ -158,6 +161,24 @@ async fn unsupported_rtsp_version_gets_505() {
         response.status, 505,
         "a non-1.0 RTSP version must be answered with 505"
     );
+}
+
+#[tokio::test]
+async fn fragmented_rtsp2_request_still_gets_505() {
+    let server = server_with(&[Codec::H264]).await;
+    let base = format!("rtsp://{}/conf", server.local_addr());
+    let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+    // Split inside the request line: the version probe must look at the
+    // framer's accumulated bytes, not only the latest socket read.
+    stream.write_all(b"OPTIONS ").await.unwrap();
+    stream.flush().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    stream
+        .write_all(format!("{base} RTSP/2.0\r\nCSeq: 1\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let response = read_response(&mut stream, &mut BytesMut::new()).await;
+    assert_eq!(response.status, 505);
 }
 
 #[tokio::test]
