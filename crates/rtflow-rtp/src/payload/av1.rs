@@ -88,11 +88,11 @@ pub(crate) fn split_obus(data: &[u8]) -> Result<Vec<Obu>> {
     Ok(out)
 }
 
-fn element_bytes(obu: &Obu) -> Vec<u8> {
+fn element_bytes(obu: &Obu) -> Bytes {
     let mut out = Vec::with_capacity(obu.header.len() + obu.payload.len());
     out.extend_from_slice(&obu.header);
     out.extend_from_slice(&obu.payload);
-    out
+    Bytes::from(out)
 }
 
 /// Packetize one AV1 temporal unit into RTP payloads (without RTP headers).
@@ -111,15 +111,15 @@ pub(crate) fn packetize(
     if obus.is_empty() {
         return Err(Error::Media("AV1 access unit has no OBU".into()));
     }
-    let elements: Vec<Vec<u8>> = obus.iter().map(element_bytes).collect();
+    let elements: Vec<Bytes> = obus.iter().map(element_bytes).collect();
     let mut out = Vec::new();
     let mut index = 0usize;
     while index < elements.len() {
-        let mut group: Vec<Vec<u8>> = Vec::new();
+        let mut group_count = 0usize;
         let mut used = 1usize;
-        while index < elements.len() && group.len() < 3 {
-            let element = &elements[index];
-            let prefix = if group.is_empty() {
+        while index + group_count < elements.len() && group_count < 3 {
+            let element = &elements[index + group_count];
+            let prefix = if group_count == 0 {
                 0
             } else {
                 leb_size(element.len())
@@ -128,10 +128,9 @@ pub(crate) fn packetize(
                 break;
             }
             used += prefix + element.len();
-            group.push(element.clone());
-            index += 1;
+            group_count += 1;
         }
-        if group.is_empty() {
+        if group_count == 0 {
             // Fragment one OBU element across packets.
             let element = &elements[index];
             let chunk = max_payload - 1;
@@ -157,23 +156,23 @@ pub(crate) fn packetize(
             index += 1;
             continue;
         }
-        let count = group.len() as u8;
-        let mut body = Vec::new();
-        for (position, element) in group.iter().enumerate() {
-            if position + 1 < group.len() {
-                put_leb(&mut body, element.len());
-            }
-            body.extend_from_slice(element);
-        }
+        let count = group_count as u8;
         let mut header = count << 4;
         if out.is_empty() && !*sequence_sent && keyframe {
             header |= 0x08;
             *sequence_sent = true;
         }
-        let marker = index == elements.len();
-        let mut payload = Vec::with_capacity(1 + body.len());
+        let mut payload = Vec::with_capacity(used);
         payload.push(header);
-        payload.extend_from_slice(&body);
+        for position in 0..group_count {
+            let element = &elements[index + position];
+            if position + 1 < group_count {
+                put_leb(&mut payload, element.len());
+            }
+            payload.extend_from_slice(element);
+        }
+        index += group_count;
+        let marker = index == elements.len();
         out.push((Bytes::from(payload), marker));
     }
     Ok(out)

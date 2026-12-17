@@ -19,6 +19,7 @@
 - 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
 - 托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false），并补回归测试。
 - SRT sender 重传缓冲改用 `Bytes` 共享负载，避免每次入队/重传复制整包。
+- AV1 RTP 打包不再克隆每个 OBU/分组，直接拼装到最终 payload；GStreamer Transcoder 将 JPEG `Bytes` 移入 Buffer，去掉多余复制。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -662,9 +663,3 @@
 - 系统页安全区改为 4 项状态卡片（Cookie/CSRF/模式/传输），移动端单列。
 
 - 320px 趋势面板标题、指标/窗口切换与速率分行，避免挤压换行。
-
-- 视图导入增加名称去重与路由校验；播放器状态改为“正在播放”，引擎信息放入 title。
-
-- 系统页控制台路径、HLS 前缀支持一键复制。
-
-- 登录页增加“登录后按 ? 查看快捷键”提示。

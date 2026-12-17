@@ -341,7 +341,7 @@ fn run_worker(
             }
             Err(mpsc::TryRecvError::Disconnected) => break,
         };
-        let mut buffer = gst::Buffer::from_slice(unit.data.clone());
+        let mut buffer = gst::Buffer::from_slice(unit.data);
         let pts = gst::ClockTime::from_nseconds(unit.pts.as_nanos() as u64);
         if let Some(buffer) = buffer.get_mut() {
             buffer.set_pts(Some(pts));
