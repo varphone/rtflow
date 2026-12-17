@@ -472,14 +472,14 @@ fn observe_quality(
     }
     let session = slot.as_mut().expect("session initialized above");
     if session.on_rtp(packet, now).is_err() {
-        *session = Box::new(RtcpSession::new(
+        **session = RtcpSession::new(
             local_ssrc,
             packet.header.ssrc,
             clock_rate,
             client_cname(local_ssrc),
             report_interval,
             now,
-        )?);
+        )?;
         session.on_rtp(packet, now)?;
     }
     Ok(())
