@@ -17,6 +17,7 @@
 - 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试。
 - 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满。
 - 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
+- 托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false），并补回归测试。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
 
@@ -671,5 +672,3 @@
 - 移除重复的 prefers-reduced-motion 规则。
 
 - 用户菜单增加“键盘快捷键”入口。
-
-- 用户菜单增加“保存当前视图”“管理视图”入口。

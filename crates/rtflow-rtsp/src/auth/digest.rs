@@ -197,24 +197,23 @@ impl ManagedDigestAuthenticator {
 impl Authenticator for ManagedDigestAuthenticator {
     fn authorize<'a>(&'a self, request: AuthRequest<'a>) -> BoxFuture<'a, AuthDecision> {
         Box::pin(async move {
-            let allowed = request.authorization.is_some_and(|header| {
-                verify_digest_managed(
+            let status = request.authorization.and_then(|header| {
+                verify_digest_managed_status(
                     header,
                     request.method,
                     &self.credentials,
                     &self.realm,
                     &self.nonces,
                 )
-                .unwrap_or(false)
+                .ok()
             });
-            if allowed {
-                AuthDecision::Allow
-            } else {
-                AuthDecision::DigestChallenge {
-                    stale: false,
+            match status {
+                Some(DigestStatus::Valid) => AuthDecision::Allow,
+                other => AuthDecision::DigestChallenge {
+                    stale: other == Some(DigestStatus::StaleNonce),
                     realm: self.realm.clone(),
                     nonce: self.nonces.issue(),
-                }
+                },
             }
         })
     }

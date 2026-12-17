@@ -298,3 +298,32 @@ fn digest_nonce_count_advances_with_a_random_cnonce() {
     assert_eq!(nc(&other), "00000001");
     assert!(verify_digest_managed(&other, Method::Describe, &credentials, "r", &manager).unwrap());
 }
+
+#[test]
+fn managed_digest_authenticator_reports_stale_nonce() {
+    let authenticator =
+        ManagedDigestAuthenticator::new(credentials(), "r", vec![7u8; 32], Duration::from_secs(30))
+            .unwrap();
+    let manager = authenticator.nonce_manager();
+    let nonce = manager.issue_at(0);
+    let challenge = format!("Digest realm=\"r\", nonce=\"{nonce}\", algorithm=MD5, qop=\"auth\"");
+    let header = authorization_from_challenge(
+        &challenge,
+        Method::Options,
+        "rtsp://localhost/x",
+        &credentials(),
+    )
+    .unwrap();
+    let request = AuthRequest {
+        method: Method::Options,
+        path: "rtsp://localhost/x",
+        peer_addr: "127.0.0.1:1234".parse().unwrap(),
+        role: AccessRole::Read,
+        authorization: Some(&header),
+        token: None,
+    };
+    match futures::executor::block_on(authenticator.authorize(request)) {
+        AuthDecision::DigestChallenge { stale, .. } => assert!(stale),
+        other => panic!("expected stale Digest challenge, got {other:?}"),
+    }
+}
