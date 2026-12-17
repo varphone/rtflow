@@ -28,6 +28,7 @@
 - RTCP `CompoundPacket` 内部记录 reduced 状态；`try_encode()` 对普通复合包强制首包为 SR/RR（防止直接改 `pub packets` 绕过），reduced 包保持 RFC 5506 语义。
 - `CompoundPacket` 增加私有 `reduced` 字段（外部无法再按字段字面量构造；请使用 `new`/`new_reduced`/`parse`/`parse_reduced`）。
 - 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`；仓库内唯一调用点为单测，已迁移。
+- `rtflow_srtp::from_sdp_crypto()` 改用 `SdpCrypto::decode_key_material()` 解码 `inline:` 密钥，统一 SDP crypto 解析路径；新增媒体侧参数内 `inline:` 解码测试。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -631,9 +632,3 @@
 - 点播批量刷新缓存提交期间按钮显示 spinner 并禁用。
 
 - 直播批量断开提交期间禁用按钮并显示 spinner。
-
-- 路径断开/删除按钮增加加载态并防重复。
-
-- 密钥列表/详情吊销按钮增加加载态并防重复。
-
-- SRT 列表与详情的启停/删除按钮增加加载态并防重复。

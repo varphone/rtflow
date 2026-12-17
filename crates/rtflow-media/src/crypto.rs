@@ -53,3 +53,19 @@ mod tests {
         assert!(!rendered.contains("SECRET"));
     }
 }
+
+#[cfg(test)]
+mod key_material_tests {
+    use super::*;
+
+    #[test]
+    fn decode_key_material_accepts_inline_inside_key_params() {
+        let crypto = SdpCrypto {
+            tag: 1,
+            crypto_suite: "AES_128_CM_HMAC_SHA1_80".into(),
+            key_params: "foo=bar;inline:QUJD".into(),
+            session_params: None,
+        };
+        assert_eq!(crypto.decode_key_material().unwrap(), b"ABC");
+    }
+}

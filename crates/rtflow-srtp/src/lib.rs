@@ -390,7 +390,6 @@ impl SrtpContext {
 pub fn from_sdp_crypto(
     crypto: &rtflow_media::crypto::SdpCrypto,
 ) -> crate::Result<(SrtpContext, SrtcpContext)> {
-    use base64::Engine as _;
     if !crypto
         .crypto_suite
         .eq_ignore_ascii_case("AES_128_CM_HMAC_SHA1_80")
@@ -400,13 +399,7 @@ pub fn from_sdp_crypto(
             crypto.crypto_suite
         )));
     }
-    let encoded = crypto
-        .key_params
-        .strip_prefix("inline:")
-        .ok_or_else(|| rtflow_core::error::Error::Unsupported("SRTP key is not inline".into()))?;
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded.trim())
-        .map_err(|_| rtflow_core::error::Error::Media("invalid SRTP inline key".into()))?;
+    let decoded = crypto.decode_key_material()?;
     if decoded.len() < 30 {
         return Err(rtflow_core::error::Error::Media(
             "SRTP master key is too short".into(),
