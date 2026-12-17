@@ -25,7 +25,7 @@
 - RTSP UDP 客户端在协商 `rtcp-mux` 时改用 `UdpPair::bind_mux` 单 socket，不再额外绑定相邻 RTP/RTCP 端口对；新增单 socket 绑定回归测试。
 - RTCP 新增 `CompoundPacket::parse_reduced()`（RFC 5506 无前导 SR/RR）；SRTCP 发送索引统一先掩码到 31 位后再用于字段与加密 IV，修复索引越过 2^31 后收发端加解密不一致；`SdpExtras` 文档明确媒体级 `a=source-filter` 暂不支持。
 - Proxy 描述磁盘缓存写入改为 `spawn_blocking`，避免 `run_describe` 异步任务中同步文件 I/O 阻塞 runtime（注册时读取缓存仍为同步 API）。
-- SRT caller/sender 统计补齐：caller 记录已发送控制字节与重传包计数；两者握手后填充对端 `srt_version`，不再恒为 0。
+- SRT caller/sender 统计补齐：caller 记录已发送控制字节、重传包与不可解密包计数；两者握手后填充对端 `srt_version`，不再恒为 0。
 - RTCP `CompoundPacket` 内部记录 reduced 状态；`try_encode()` 对普通复合包强制首包为 SR/RR（防止直接改 `pub packets` 绕过），reduced 包保持 RFC 5506 语义。
 - `CompoundPacket` 增加私有 `reduced` 字段（外部无法再按字段字面量构造；请使用 `new`/`new_reduced`/`parse`/`parse_reduced`）。
 - 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`；仓库内唯一调用点为单测，已迁移。
@@ -599,6 +599,3 @@
 
 - 录制状态接口实时返回分段数与字节数（已落盘段 + 当前段），录制页面每 2 秒
   刷新，不再在录制期间始终显示 0。
-
-- 断开直播流现在同时取消 mount 并关闭发布连接：RTMP/RTSP 会话监听 mount
-  取消令牌，SRT 维护循环清理已取消 mount 的连接，不再只从列表移除。

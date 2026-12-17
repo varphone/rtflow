@@ -86,6 +86,7 @@ pub struct SrtCaller {
     bytes_received: u64,
     bytes_sent: u64,
     retransmitted: u64,
+    undecryptable: u64,
     rtt_us: u32,
     rtt_var_us: u32,
     last_recv: Instant,
@@ -334,6 +335,7 @@ impl SrtCaller {
             bytes_received: 0,
             bytes_sent: 0,
             retransmitted: 0,
+            undecryptable: 0,
             rtt_us: 0,
             rtt_var_us: 0,
             last_recv: now,
@@ -377,7 +379,7 @@ impl SrtCaller {
             skipped: stats.skipped,
             loss_events: stats.loss_events,
             retransmitted: self.retransmitted,
-            undecryptable: 0,
+            undecryptable: self.undecryptable,
             duration_secs: self.started.elapsed().as_secs(),
             srt_version: self.srt_version,
         }
@@ -497,6 +499,7 @@ impl SrtCaller {
         if let Some(crypto) = &self.crypto {
             if packet.key_flags & 0x03 == 0 {
                 debug!("SRT caller: cleartext packet on an encrypted link");
+                self.undecryptable += 1;
                 return Ok(());
             }
             if !crypto.decrypt(packet.sequence, packet.key_flags, &mut payload) {
@@ -504,10 +507,12 @@ impl SrtCaller {
                     sequence = packet.sequence,
                     "SRT caller: undecryptable packet"
                 );
+                self.undecryptable += 1;
                 return Ok(());
             }
         } else if packet.key_flags & 0x03 != 0 {
             debug!("SRT caller: encrypted packet without key");
+            self.undecryptable += 1;
             return Ok(());
         }
         self.packets_received += 1;
