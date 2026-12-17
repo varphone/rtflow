@@ -8,11 +8,6 @@ use super::depacketizer::MAX_ASSEMBLY_BYTES;
 use bytes::Bytes;
 use rtflow_core::error::{Error, Result};
 
-pub(crate) struct Obu {
-    pub header: Vec<u8>,
-    pub payload: Bytes,
-}
-
 fn leb(data: &[u8]) -> Result<(u32, usize)> {
     let mut value = 0u32;
     for (index, byte) in data.iter().take(8).enumerate() {
@@ -40,7 +35,7 @@ fn put_leb(out: &mut Vec<u8>, mut value: usize) {
 
 /// Split an AV1 temporal unit into OBU elements; temporal delimiters and
 /// padding OBUs are dropped as required by the payload format.
-pub(crate) fn split_obus(data: &[u8]) -> Result<Vec<Obu>> {
+pub(crate) fn split_obus(data: &[u8]) -> Result<Vec<Bytes>> {
     let mut offset = 0usize;
     let mut out = Vec::new();
     while offset < data.len() {
@@ -71,28 +66,20 @@ pub(crate) fn split_obus(data: &[u8]) -> Result<Vec<Obu>> {
         if offset + size > data.len() {
             return Err(Error::Media("short AV1 OBU payload".into()));
         }
-        let payload = data[offset..offset + size].to_vec();
+        let payload = &data[offset..offset + size];
         offset += size;
         if obu_type == 15 {
             continue;
         }
-        let mut element_header = vec![header & !0x02];
+        let mut element = Vec::with_capacity(1 + usize::from(extension_byte.is_some()) + size);
+        element.push(header & !0x02);
         if let Some(byte) = extension_byte {
-            element_header.push(byte);
+            element.push(byte);
         }
-        out.push(Obu {
-            header: element_header,
-            payload: Bytes::from(payload),
-        });
+        element.extend_from_slice(payload);
+        out.push(Bytes::from(element));
     }
     Ok(out)
-}
-
-fn element_bytes(obu: &Obu) -> Bytes {
-    let mut out = Vec::with_capacity(obu.header.len() + obu.payload.len());
-    out.extend_from_slice(&obu.header);
-    out.extend_from_slice(&obu.payload);
-    Bytes::from(out)
 }
 
 /// Packetize one AV1 temporal unit into RTP payloads (without RTP headers).
@@ -111,7 +98,7 @@ pub(crate) fn packetize(
     if obus.is_empty() {
         return Err(Error::Media("AV1 access unit has no OBU".into()));
     }
-    let elements: Vec<Bytes> = obus.iter().map(element_bytes).collect();
+    let elements = obus;
     let mut out = Vec::new();
     let mut index = 0usize;
     while index < elements.len() {

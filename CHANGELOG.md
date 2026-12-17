@@ -22,7 +22,7 @@
 - 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
 - 托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false），并补回归测试。
 - SRT sender 重传缓冲改用 `Bytes` 共享负载，避免每次入队/重传复制整包。
-- AV1 RTP 打包不再克隆每个 OBU/分组，直接拼装到最终 payload；GStreamer Transcoder 将 JPEG `Bytes` 移入 Buffer，去掉多余复制。
+- AV1 RTP 打包不再克隆每个 OBU/分组，直接拼装到最终 payload；`split_obus()` 直接构造元素 `Bytes`，去掉 header/payload 中间对象与一次整 OBU 拷贝；GStreamer Transcoder 将 JPEG `Bytes` 移入 Buffer，去掉多余复制。
 - RTMP 播放侧增加每挂载点完整 FLV video tag 缓存（`Mount::derived_flv_tags`），多个播放器复用同一 tag 分配，减少重复的头部+payload 拷贝。
 - RTSP UDP 客户端在协商 `rtcp-mux` 时改用 `UdpPair::bind_mux` 单 socket，不再额外绑定相邻 RTP/RTCP 端口对；新增单 socket 绑定回归测试。
 - RTCP 新增 `CompoundPacket::parse_reduced()`（RFC 5506 无前导 SR/RR）；SRTCP 发送索引统一先掩码到 31 位后再用于字段与加密 IV，修复索引越过 2^31 后收发端加解密不一致；`SdpExtras` 文档明确媒体级 `a=source-filter` 暂不支持。
@@ -584,5 +584,3 @@
 - 增加启动失败兜底页，脚本初始化异常时显示错误与重新加载按钮，避免白屏。
 
 - 移动端命令面板按钮不再被 `span` 隐藏规则清空，放大镜图标正常显示。
-
-- 全局 `[hidden] { display:none !important }`，修复重置/重试/新事件按钮在无内容时仍显示的问题。
