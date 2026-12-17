@@ -85,6 +85,7 @@ pub struct SrtSender {
     /// to reveal the gap through a NAK.
     last_ack_progress: Instant,
     tail_backoff: Duration,
+    srt_version: u32,
 }
 
 const MAX_SEND_BUFFER: usize = 8192;
@@ -127,6 +128,7 @@ impl SrtSender {
             max_inflight: config.flow_window.clamp(64, 8192) as usize,
             key_refresh_packets: config.key_refresh_packets,
             key_packets: 0,
+            srt_version: outcome.srt_version,
             pending_key_refresh: None,
             last_ack_progress: now,
             tail_backoff: Duration::from_millis(100),
@@ -483,7 +485,7 @@ impl SrtSender {
             retransmitted: self.retransmits,
             undecryptable: 0,
             duration_secs: self.started.elapsed().as_secs(),
-            srt_version: 0,
+            srt_version: self.srt_version,
         }
     }
 

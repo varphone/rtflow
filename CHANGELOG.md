@@ -24,6 +24,7 @@
 - RTSP UDP 客户端在协商 `rtcp-mux` 时改用 `UdpPair::bind_mux` 单 socket，不再额外绑定相邻 RTP/RTCP 端口对；新增单 socket 绑定回归测试。
 - RTCP 新增 `CompoundPacket::parse_reduced()`（RFC 5506 无前导 SR/RR）；SRTCP 发送索引统一先掩码到 31 位后再用于字段与加密 IV，修复索引越过 2^31 后收发端加解密不一致；`SdpExtras` 文档明确媒体级 `a=source-filter` 暂不支持。
 - Proxy 描述磁盘缓存写入改为 `spawn_blocking`，避免 `run_describe` 异步任务中同步文件 I/O 阻塞 runtime（注册时读取缓存仍为同步 API）。
+- SRT caller/sender 统计补齐：caller 记录已发送控制字节与重传包计数；两者握手后填充对端 `srt_version`，不再恒为 0。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -645,7 +646,3 @@
 - 路径详情支持“复制路径”，预填 `name-copy` 并以 POST 创建副本。
 
 - 路径启停、录制开始/停止行内操作增加 spinner/禁用，防止重复提交。
-
-- 密钥详情支持重新签发，预填原名称副本、角色、协议、路径与最大连接数。
-
-- 视图导入限制文件大小 256 KB。

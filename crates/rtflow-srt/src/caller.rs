@@ -84,6 +84,8 @@ pub struct SrtCaller {
     ack_pending: bool,
     packets_received: u64,
     bytes_received: u64,
+    bytes_sent: u64,
+    retransmitted: u64,
     rtt_us: u32,
     rtt_var_us: u32,
     last_recv: Instant,
@@ -94,6 +96,7 @@ pub struct SrtCaller {
     peer_idle_timeout: Duration,
     last_skipped: u64,
     stream_id: Option<String>,
+    srt_version: u32,
 }
 
 /// Result of the HSv5 caller handshake, shared by the receiver (caller) and
@@ -108,6 +111,7 @@ pub(crate) struct HandshakeOutcome {
     pub(crate) timestamp: u32,
     pub(crate) initial_sequence: u32,
     pub(crate) stream_id: Option<String>,
+    pub(crate) srt_version: u32,
 }
 
 /// Perform the HSv5 caller handshake (induction + conclusion).
@@ -207,7 +211,7 @@ pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<Handsh
         extensions,
     };
     let packet = control(&conclusion, 0, 1000);
-    let (peer_id, latency_ms, timestamp) = 'conclusion: loop {
+    let (peer_id, latency_ms, timestamp, srt_version) = 'conclusion: loop {
         send_control(&socket, &packet, config.remote).await?;
         let retry_deadline = (Instant::now() + Duration::from_millis(250)).min(deadline);
         loop {
@@ -249,7 +253,7 @@ pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<Handsh
                             if let Some(caps) = handshake.hs_ext() {
                                 latency = latency.max(u32::from(caps.send_latency_ms));
                             }
-                            break 'conclusion (peer, latency, timestamp);
+                            break 'conclusion (peer, latency, timestamp, handshake.version);
                         }
                         HandshakeType::Rejection(code) => {
                             return Err(Error::Srt(format!(
@@ -275,6 +279,7 @@ pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<Handsh
         timestamp,
         initial_sequence: conclusion.initial_sequence,
         stream_id: config.stream_id.clone(),
+        srt_version,
     })
 }
 
@@ -292,6 +297,7 @@ impl SrtCaller {
             timestamp,
             initial_sequence,
             stream_id,
+            srt_version,
         } = outcome;
         let _ = timestamp;
         let mut tsbpd = TsbpdBuffer::new(latency_ms, config.tsbpd_max_buffered);
@@ -326,6 +332,8 @@ impl SrtCaller {
             ack_pending: false,
             packets_received: 0,
             bytes_received: 0,
+            bytes_sent: 0,
+            retransmitted: 0,
             rtt_us: 0,
             rtt_var_us: 0,
             last_recv: now,
@@ -336,6 +344,7 @@ impl SrtCaller {
             peer_idle_timeout: config.peer_idle_timeout,
             last_skipped: 0,
             stream_id,
+            srt_version,
         })
     }
 
@@ -363,14 +372,14 @@ impl SrtCaller {
             rtt_us: self.rtt_us,
             packets_received: self.packets_received,
             bytes_received: self.bytes_received,
-            bytes_sent: 0,
+            bytes_sent: self.bytes_sent,
             delivered: stats.delivered,
             skipped: stats.skipped,
             loss_events: stats.loss_events,
-            retransmitted: 0,
+            retransmitted: self.retransmitted,
             undecryptable: 0,
             duration_secs: self.started.elapsed().as_secs(),
-            srt_version: 0,
+            srt_version: self.srt_version,
         }
     }
 
@@ -503,6 +512,9 @@ impl SrtCaller {
         }
         self.packets_received += 1;
         self.bytes_received += payload.len() as u64;
+        if packet.retransmitted {
+            self.retransmitted += 1;
+        }
         if self.tsbpd.push(
             packet.sequence,
             bytes::Bytes::from(payload),
@@ -602,6 +614,7 @@ impl SrtCaller {
         let encoded = encode_control_packet(packet);
         if self.socket.send_to(&encoded, self.remote).await.is_ok() {
             self.last_sent = Instant::now();
+            self.bytes_sent = self.bytes_sent.saturating_add(encoded.len() as u64);
         }
     }
 
