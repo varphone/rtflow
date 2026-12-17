@@ -341,7 +341,7 @@ pub(super) async fn connect_udp(
     let (tx, rx) =
         crate::queue::FrameReceiver::new(options.output_queue_capacity, options.max_output_bytes);
     let cancel = CancellationToken::new();
-    let quality = Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let quality = Arc::new(super::QualityTracker::new());
     let mut tasks = Vec::new();
     for spec in receivers {
         let ReceiverSpec {

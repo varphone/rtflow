@@ -1,9 +1,11 @@
 //! RTCP handling for the client's shared interleaved control connection.
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use tokio::{io::AsyncWriteExt, sync::Mutex as TokioMutex};
 
-use rtflow_rtcp::{Packet as RtcpPacket, RtcpSession};
+use rtflow_rtcp::Packet as RtcpPacket;
+
+use super::QualityTracker;
 use rtflow_rtsp::transport::InterleavedFrame;
 use rtflow_runtime::io::ControlWriteHalf;
 
@@ -14,7 +16,7 @@ use rtflow_runtime::io::ControlWriteHalf;
 pub(super) async fn handle_rtcp(
     frame: &InterleavedFrame,
     #[cfg(feature = "srtp")] srtcp: Option<&mut rtflow_srtp::SrtcpContext>,
-    quality: &Arc<std::sync::Mutex<HashMap<u8, RtcpSession>>>,
+    quality: &Arc<QualityTracker>,
     track_id: u8,
     clock_rate: u32,
     local_ssrc: u32,

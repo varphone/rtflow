@@ -74,7 +74,7 @@ pub struct PlaySession {
     playing: bool,
     cancel: CancellationToken,
     tasks: Vec<JoinHandle<()>>,
-    quality: Arc<std::sync::Mutex<HashMap<u8, RtcpSession>>>,
+    quality: Arc<crate::setup::QualityTracker>,
     keyframe_tx: Option<broadcast::Sender<u8>>,
 }
 
@@ -95,7 +95,7 @@ pub(super) struct SessionParts {
     pub(super) request_timeout: Duration,
     pub(super) cancel: CancellationToken,
     pub(super) tasks: Vec<JoinHandle<()>>,
-    pub(super) quality: Arc<std::sync::Mutex<HashMap<u8, RtcpSession>>>,
+    pub(super) quality: Arc<crate::setup::QualityTracker>,
     pub(super) keyframe_tx: Option<broadcast::Sender<u8>>,
 }
 
@@ -238,20 +238,13 @@ impl PlaySession {
     }
 
     pub async fn quality_snapshot(&self) -> ClientQualitySnapshot {
-        let quality = self
-            .quality
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        ClientQualitySnapshot {
-            tracks: quality
-                .iter()
-                .map(|(track, session)| (*track, session.snapshot()))
-                .collect(),
-            feedback: quality
-                .iter()
-                .map(|(track, session)| (*track, session.feedback()))
-                .collect(),
+        let mut tracks = BTreeMap::new();
+        let mut feedback = BTreeMap::new();
+        for (track, snapshot, fb) in self.quality.snapshot() {
+            tracks.insert(track, snapshot);
+            feedback.insert(track, fb);
         }
+        ClientQualitySnapshot { tracks, feedback }
     }
 }
 impl Drop for PlaySession {

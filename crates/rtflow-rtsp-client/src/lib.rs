@@ -9,7 +9,7 @@ use rtflow_core::{
     observe::{ClientEvent, EventSink, FrameworkEvent},
 };
 use rtflow_media::{AccessUnit, MediaDescription};
-use rtflow_rtcp::{ReceptionSnapshot, RtcpSession};
+use rtflow_rtcp::ReceptionSnapshot;
 use rtflow_rtp::{Depacketizer, JitterBuffer, JitterBufferConfig, RtpPacket};
 use rtflow_rtsp::auth::{Credentials, authorization_from_challenge, basic_authorization};
 use rtflow_rtsp::range::NptRange;
@@ -21,7 +21,7 @@ use rtflow_runtime::io::{ControlConnection, ControlWriteHalf};
 #[cfg(feature = "tls")]
 use rtflow_security::TlsClientConfig;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     str::FromStr,
     sync::Arc,
     sync::atomic::{AtomicU64, Ordering},

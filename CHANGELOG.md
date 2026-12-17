@@ -44,6 +44,7 @@
 - RTSP UDP publisher 的活跃时间戳最多每 100ms 更新一次，避免每个收包都调用 `SystemTime::now()`（看门狗为秒级粒度）；TCP interleaved 发布会话同样按 100ms 节流 `publisher_activity` 更新。
 - RTSP UDP publisher 收包改用 `recv_buf_from` + `BytesMut::split_to().freeze()`，从 64 KiB/2 KiB slab 直接交付下游，去掉每包 `Bytes::copy_from_slice`；保留按最大 datagram 大小预留。
 - RTSP UDP 客户端 RTP/RTCP 接收同样改用 `recv_buf_from` slab，去掉每包 `Bytes::copy_from_slice`（SRTP 解密前直接借用该 Bytes）。
+- RTSP 客户端质量统计从全局 `Mutex<HashMap<u8, RtcpSession>>` 改为按 track id 索引的 `QualityTracker`（每轨独立 Mutex），去掉每包全局锁与 HashMap 查找。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -579,5 +580,3 @@
 - 修复 RTSP 拉流在缓存 SDP 或重启后常连模式不再重连：缓存注册沿用 always，重启使用新的取消令牌与代理状态，旧运行时不会覆盖新实例。
 
 - 录制器识别代理 `streaming` 状态，拉流 mount 不再因为 `publisher_connected=false` 而跳过录制。
-
-- 剪贴板 API 不可用或拒绝时回退 execCommand，局域网 HTTP 管理端也可复制。

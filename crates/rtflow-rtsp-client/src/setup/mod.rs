@@ -410,8 +410,45 @@ fn client_cname(local_ssrc: u32) -> bytes::Bytes {
     bytes::Bytes::from(format!("rtflow@{local_ssrc:08x}"))
 }
 
+/// Per-track RTCP quality sessions, indexed by track id (no HashMap lookup
+/// or cross-track lock contention on every media packet).
+pub(super) struct QualityTracker {
+    slots: Vec<std::sync::Mutex<Option<Box<RtcpSession>>>>,
+}
+
+impl QualityTracker {
+    pub(super) fn new() -> Self {
+        Self {
+            slots: (0..=u8::MAX).map(|_| std::sync::Mutex::new(None)).collect(),
+        }
+    }
+
+    fn slot(&self, track_id: u8) -> &std::sync::Mutex<Option<Box<RtcpSession>>> {
+        &self.slots[usize::from(track_id)]
+    }
+
+    pub(super) fn snapshot(
+        &self,
+    ) -> Vec<(
+        u8,
+        rtflow_rtcp::ReceptionSnapshot,
+        rtflow_rtcp::FeedbackSnapshot,
+    )> {
+        let mut out = Vec::new();
+        for (index, slot) in self.slots.iter().enumerate() {
+            let guard = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(session) = guard.as_deref() {
+                out.push((index as u8, session.snapshot(), session.feedback()));
+            }
+        }
+        out
+    }
+}
+
 fn observe_quality(
-    quality: &std::sync::Mutex<HashMap<u8, RtcpSession>>,
+    quality: &QualityTracker,
     track_id: u8,
     clock_rate: u32,
     local_ssrc: u32,
@@ -419,36 +456,37 @@ fn observe_quality(
     report_interval: std::time::Duration,
 ) -> Result<()> {
     let now = tokio::time::Instant::now();
-    let mut quality = quality
+    let mut slot = quality
+        .slot(track_id)
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let session = match quality.entry(track_id) {
-        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-        std::collections::hash_map::Entry::Vacant(entry) => entry.insert(RtcpSession::new(
+    if slot.is_none() {
+        *slot = Some(Box::new(RtcpSession::new(
             local_ssrc,
             packet.header.ssrc,
             clock_rate,
             client_cname(local_ssrc),
             report_interval,
             now,
-        )?),
-    };
+        )?));
+    }
+    let session = slot.as_mut().expect("session initialized above");
     if session.on_rtp(packet, now).is_err() {
-        *session = RtcpSession::new(
+        *session = Box::new(RtcpSession::new(
             local_ssrc,
             packet.header.ssrc,
             clock_rate,
             client_cname(local_ssrc),
             report_interval,
             now,
-        )?;
+        )?);
         session.on_rtp(packet, now)?;
     }
     Ok(())
 }
 
 fn quality_report(
-    quality: &std::sync::Mutex<HashMap<u8, RtcpSession>>,
+    quality: &QualityTracker,
     track_id: u8,
     clock_rate: u32,
     local_ssrc: u32,
@@ -456,29 +494,27 @@ fn quality_report(
     report_interval: std::time::Duration,
 ) -> Result<Option<rtflow_rtcp::CompoundPacket>> {
     let now = tokio::time::Instant::now();
-    let mut quality = quality
+    let mut slot = quality
+        .slot(track_id)
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !quality.contains_key(&track_id)
+    if slot.is_none()
         && let Some(remote_ssrc) = packets.iter().find_map(|packet| match packet {
             RtcpPacket::SenderReport { ssrc, .. }
             | RtcpPacket::SenderReportWithReports { ssrc, .. } => Some(*ssrc),
             _ => None,
         })
     {
-        quality.insert(
-            track_id,
-            RtcpSession::new(
-                local_ssrc,
-                remote_ssrc,
-                clock_rate,
-                client_cname(local_ssrc),
-                report_interval,
-                now,
-            )?,
-        );
+        *slot = Some(Box::new(RtcpSession::new(
+            local_ssrc,
+            remote_ssrc,
+            clock_rate,
+            client_cname(local_ssrc),
+            report_interval,
+            now,
+        )?));
     }
-    let Some(session) = quality.get_mut(&track_id) else {
+    let Some(session) = slot.as_mut() else {
         return Ok(None);
     };
     for packet in packets {

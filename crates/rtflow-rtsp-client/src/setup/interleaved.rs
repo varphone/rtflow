@@ -265,7 +265,7 @@ pub(super) async fn connect_interleaved(
     let (response_tx, response_rx) = mpsc::channel(8);
     let cancel = CancellationToken::new();
     let reader_cancel = cancel.clone();
-    let quality = Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let quality = Arc::new(super::QualityTracker::new());
     let reader_quality = quality.clone();
     let reader_keyframe_tx = keyframe_tx.clone();
     // RFC 5576 a=ssrc pre-anchors the sender SSRC per RTP channel.
