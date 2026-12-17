@@ -243,9 +243,13 @@ pub(super) async fn serve_connection(
         if n == 0 {
             break;
         }
+        last_activity = tokio::time::Instant::now();
+        publisher_activity.store(epoch_millis(), Ordering::Relaxed);
+        framer.push(&scratch[..n]);
         // RTSP/2.0 clients get 505 instead of a parse error and a dropped
-        // connection (RFC 2326 §12.36).
-        if !version_checked && let Some(version) = rtsp::message::peek_version(&scratch[..n]) {
+        // connection (RFC 2326 §12.36). Peek through the framer so a first
+        // line split across socket reads is still recognized.
+        if !version_checked && let Some(version) = framer.peek_version() {
             version_checked = true;
             if version != "RTSP/1.0" {
                 writer
@@ -260,9 +264,6 @@ pub(super) async fn serve_connection(
                 break;
             }
         }
-        last_activity = tokio::time::Instant::now();
-        publisher_activity.store(epoch_millis(), Ordering::Relaxed);
-        framer.push(&scratch[..n]);
         loop {
             let frame = match framer.next_frame() {
                 Ok(Some(frame)) => frame,

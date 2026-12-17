@@ -26,6 +26,13 @@ impl ConnectionFramer {
         self.buffer.extend_from_slice(data)
     }
 
+    /// Peek the RTSP version token from the first complete line in the
+    /// framer's buffer. Works across chunk boundaries, unlike peeking at the
+    /// latest socket read.
+    pub fn peek_version(&self) -> Option<String> {
+        rtsp::message::peek_version(&self.buffer)
+    }
+
     /// Bytes buffered but not yet consumed as a complete frame.
     ///
     /// Used by the RTSP server to implement the slowloris guard: a peer that
@@ -45,6 +52,15 @@ impl ConnectionFramer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn peek_version_waits_for_a_complete_line() {
+        let mut f = ConnectionFramer::new(1024, 1024, 1024);
+        f.push(b"RTS");
+        assert_eq!(f.peek_version(), None);
+        f.push(b"P/2.0 OPTIONS rtsp://example/x RTSP/2.0\r\nCSeq: 1\r\n\r\n");
+        assert_eq!(f.peek_version().as_deref(), Some("RTSP/2.0"));
+    }
+
     #[test]
     fn mixed_frames() {
         let mut f = ConnectionFramer::new(1024, 1024, 1024);

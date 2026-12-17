@@ -31,6 +31,7 @@
 - `rtflow_srtp::from_sdp_crypto()` 改用 `SdpCrypto::decode_key_material()` 解码 `inline:` 密钥，统一 SDP crypto 解析路径；新增媒体侧参数内 `inline:` 解码测试。
 - RTSP 客户端控制通道与发布控制通道各去掉一处重复的 551 Option Not Supported 判断。
 - HTTP 接入防护的 429/503 拒绝响应补充 `Retry-After: 1`、`Cache-Control: no-store` 与 `Connection: close`；RTSP 接入防护 503 补充 `Retry-After: 1` 与 `Connection: close`。
+- RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -622,7 +623,3 @@
 - 系统页说明数据库备份范围与低峰执行建议。
 
 - 命令面板列出可用分页命令（上一页/下一页）。
-
-- 命令面板动态列出当前页排序字段，点击切换排序。
-
-- 命令面板动态列出当前页面筛选按钮（全部/启用/停用等），可直接切换。
