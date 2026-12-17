@@ -66,6 +66,9 @@ pub struct SdpExtras {
     /// Media sections (track ids) advertising a=rtcp-mux.
     pub rtcp_mux_tracks: HashSet<u8>,
     /// Session-level a=source-filter (RFC 4570).
+    ///
+    /// Media-level `a=source-filter` is currently not represented by the media
+    /// model and is ignored; only the session-level filter is exposed here.
     pub source_filters: Vec<SourceFilter>,
     /// Per-track a=ssrc attributes.
     pub ssrc_attributes: HashMap<u8, Vec<SsrcAttribute>>,

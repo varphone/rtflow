@@ -302,6 +302,12 @@ impl CompoundPacket {
     pub fn parse(data: Bytes) -> Result<Self> {
         Self::new(Packet::parse(data)?)
     }
+
+    /// Parse a reduced-size RTCP packet (RFC 5506) that may not start with
+    /// an SR/RR report.
+    pub fn parse_reduced(data: Bytes) -> Result<Self> {
+        Self::new_reduced(Packet::parse(data)?)
+    }
 }
 
 fn sender_body(ssrc: u32, ntp: u64, timestamp: u32, packets: u32, octets: u32) -> BytesMut {

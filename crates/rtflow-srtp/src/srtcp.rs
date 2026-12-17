@@ -55,11 +55,13 @@ impl SrtcpContext {
             packet[ssrc_start + 3],
         ]);
 
-        let index = self.send_index;
-        self.send_index = self.send_index.wrapping_add(1);
+        // RFC 3711 SRTCP index is 31 bits; mask before using it both in the
+        // wire field and as the cipher IV (must match unprotect, which masks).
+        let index = self.send_index & 0x7FFF_FFFF;
+        self.send_index = index.wrapping_add(1) & 0x7FFF_FFFF;
 
         // E flag (encryption) = 1, combined with 31-bit index.
-        let srtcp_index = 0x8000_0000 | (index & 0x7FFF_FFFF);
+        let srtcp_index = 0x8000_0000 | index;
 
         // Build output: header + encrypted payload + SRTCP index. The payload
         // is encrypted in place inside `output` (one allocation per packet,
@@ -71,7 +73,7 @@ impl SrtcpContext {
         output.extend_from_slice(&packet[header_len..]);
         if encrypted_start < output.len() {
             self.cipher
-                .apply(ssrc, index as u64, &mut output[encrypted_start..]);
+                .apply(ssrc, u64::from(index), &mut output[encrypted_start..]);
         }
 
         // Append SRTCP index.
@@ -205,6 +207,31 @@ mod tests {
         let mut receiver = SrtcpContext::new(&cipher_key, &auth_key, &salt);
         assert!(receiver.unprotect(&[0u8; 20]).is_err());
     }
+    #[test]
+    fn send_index_masks_to_31_bits_for_cipher_and_field() {
+        let cipher_key = [0x01u8; 16];
+        let auth_key = [0x02u8; 20];
+        let salt = [0x03u8; 14];
+        let rtcp = vec![
+            0x80u8, 0xC8, 0x00, 0x06, 0x00, 0x00, 0x00, 0x01, 0xD4, 0x35, 0x12, 0x84, 0x6A, 0x86,
+            0x98, 0x5E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let mut sender = SrtcpContext::new(&cipher_key, &auth_key, &salt);
+        sender.send_index = 0x8000_0000;
+        let protected = sender.protect(&rtcp).unwrap();
+        let index_offset = protected.len() - 14;
+        let index = u32::from_be_bytes([
+            protected[index_offset],
+            protected[index_offset + 1],
+            protected[index_offset + 2],
+            protected[index_offset + 3],
+        ]);
+        assert_eq!(index, 0x8000_0000, "E flag plus 31-bit index 0");
+        let mut receiver = SrtcpContext::new(&cipher_key, &auth_key, &salt);
+        assert_eq!(receiver.unprotect(&protected).unwrap(), rtcp);
+        assert_eq!(sender.send_index, 1);
+    }
+
     #[test]
     fn rejects_replayed_srtcp_packet() {
         let cipher_key = [0x01u8; 16];

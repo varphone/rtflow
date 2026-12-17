@@ -401,7 +401,8 @@ mod tests {
         .unwrap();
         let compound = CompoundPacket::new_reduced(vec![nack]).unwrap();
         let encoded = compound.try_encode().unwrap();
-        assert_eq!(Packet::parse(encoded).unwrap().len(), 1);
+        assert_eq!(Packet::parse(encoded.clone()).unwrap().len(), 1);
+        assert_eq!(CompoundPacket::parse_reduced(encoded).unwrap(), compound);
 
         let rttr = XrBlock::rttr(0x0102_0304_0506_0708);
         assert_eq!(rttr.rttr_timestamp(), Some(0x0102_0304_0506_0708));
