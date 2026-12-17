@@ -216,6 +216,31 @@ pub async fn handle_whip_post(
 /// The ingest loop: for every remote track (arriving via the PC event
 /// handler), read RTP packets, depacketize into access units and push
 /// them to the mount publisher.
+/// Wait until at least one remote track is available, or cancellation.
+///
+/// `fetch` is checked first on every wake; `Notify` stores a permit so a track
+/// that arrived between the check and the wait is not missed.
+async fn wait_for_tracks<F, Fut, T>(
+    notify: &tokio::sync::Notify,
+    cancel: &tokio_util::sync::CancellationToken,
+    mut fetch: F,
+) -> Option<Vec<T>>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Vec<T>>,
+{
+    loop {
+        let found = fetch().await;
+        if !found.is_empty() {
+            return Some(found);
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => return None,
+            _ = notify.notified() => {}
+        }
+    }
+}
+
 async fn spawn_ingest_task(
     session: &Arc<RwLock<super::session::WebrtcSession>>,
     pc: Arc<dyn PeerConnection>,
@@ -232,19 +257,19 @@ async fn spawn_ingest_task(
         // per track from the negotiated codec parameters. `on_track` wakes
         // this loop through a Notify (with a stored permit, so a track that
         // arrives before we wait is not missed) instead of polling every 20ms.
-        let tracks = loop {
-            let receivers = pc.get_receivers().await;
-            let mut found = Vec::new();
-            for receiver in &receivers {
-                found.push(receiver.track().clone());
+        let Some(tracks) = wait_for_tracks(&pc_state.track_notify, &cancel, || {
+            let pc = &pc;
+            async move {
+                let receivers = pc.get_receivers().await;
+                receivers
+                    .iter()
+                    .map(|receiver| receiver.track().clone())
+                    .collect()
             }
-            if !found.is_empty() {
-                break found;
-            }
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                _ = pc_state.track_notify.notified() => {}
-            }
+        })
+        .await
+        else {
+            return;
         };
 
         let limit = if max_tracks == 0 {
@@ -565,4 +590,33 @@ async fn respond_plain(
         .write_body(status, "text/plain", msg.as_bytes())
         .await?;
     Ok(writer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wait_for_tracks;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn track_wait_consumes_early_notify_permit() {
+        let notify = tokio::sync::Notify::new();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let calls = AtomicUsize::new(0);
+        let notify_ref = &notify;
+        let result = wait_for_tracks(&notify, &cancel, || {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if call == 0 {
+                    // Arrives between the fetch and the wait: Notify must store it.
+                    notify_ref.notify_one();
+                    Vec::new()
+                } else {
+                    vec![42u32]
+                }
+            }
+        })
+        .await;
+        assert_eq!(result, Some(vec![42]));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
 }
