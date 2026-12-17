@@ -504,6 +504,196 @@ async fn rtmp_play_receives_flv_tags() {
 }
 
 #[tokio::test]
+async fn rtmp_play_receives_aac_and_g711_audio_tags() {
+    use rtflow::media::{AccessUnit, Codec, MediaDescription, MediaKind, TrackDescription};
+    use rtflow::mount::MountConfig;
+
+    fn audio_description(codec: Codec) -> MediaDescription {
+        MediaDescription {
+            session_name: Arc::from("audio-play-test"),
+            tracks: vec![TrackDescription {
+                id: 0,
+                kind: MediaKind::Audio,
+                codec,
+                clock_rate: 48_000,
+                channels: Some(2),
+                payload_type: 97,
+                fmtp: None,
+                control: Arc::from("trackID=0"),
+                crypto: None,
+                width: None,
+                height: None,
+                frame_rate: None,
+                direction: None,
+                ptime: None,
+                rtcp: None,
+                bandwidth_as: None,
+                rtx: None,
+            }],
+            connection: None,
+        }
+    }
+
+    async fn play_audio(
+        addr: std::net::SocketAddr,
+        path: &str,
+        stream_name: &str,
+        codec: Codec,
+        expected_format: u8,
+        data: &'static [u8],
+        publisher: &rtflow::mount::LocalPublisher,
+    ) {
+        let mut stream = connect_client(addr).await;
+        let chunker = Chunker::new();
+        let mut dechunker = Dechunker::new();
+        send_command(
+            &mut stream,
+            &chunker,
+            3,
+            &[
+                AmfValue::Str("connect".into()),
+                AmfValue::Number(1.0),
+                AmfValue::Object(vec![("app".into(), AmfValue::Str("live".into()))]),
+            ],
+        )
+        .await;
+        let msgs = read_messages(&mut stream, &mut dechunker, 2000).await;
+        assert!(find_command(&msgs, "_result").is_some());
+        send_command(
+            &mut stream,
+            &chunker,
+            3,
+            &[
+                AmfValue::Str("createStream".into()),
+                AmfValue::Number(2.0),
+                AmfValue::Null,
+            ],
+        )
+        .await;
+        let msgs = read_messages(&mut stream, &mut dechunker, 2000).await;
+        assert!(find_command(&msgs, "_result").is_some());
+        send_command(
+            &mut stream,
+            &chunker,
+            3,
+            &[
+                AmfValue::Str("play".into()),
+                AmfValue::Number(3.0),
+                AmfValue::Null,
+                AmfValue::Str(stream_name.into()),
+                AmfValue::Number(-1.0),
+            ],
+        )
+        .await;
+        let msgs = read_messages(&mut stream, &mut dechunker, 2000).await;
+        assert!(
+            find_command(&msgs, "onStatus").is_some(),
+            "play status for {path}"
+        );
+
+        publisher
+            .push(AccessUnit {
+                nal_offsets: None,
+                track_id: 0,
+                codec,
+                pts: Duration::from_millis(0),
+                dts: None,
+                rtp_timestamp: 0,
+                is_keyframe: false,
+                data: Bytes::from_static(data),
+            })
+            .unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let mut buf = vec![0u8; 8192];
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                panic!("no audio FLV tag received for {path}");
+            }
+            match tokio::time::timeout(Duration::from_millis(200), stream.read(&mut buf)).await {
+                Ok(Ok(0)) => break,
+                Ok(Ok(n)) => {
+                    dechunker.feed(&buf[..n]);
+                    for msg in dechunker.poll_messages() {
+                        if msg.msg_type == MessageType::Audio as u8 {
+                            assert_eq!(msg.payload[0] >> 4, expected_format);
+                            if codec == Codec::Aac {
+                                assert_eq!(msg.payload[1], 1, "AAC raw tag");
+                                assert_eq!(&msg.payload[2..], data);
+                            } else {
+                                assert_eq!(&msg.payload[1..], data);
+                            }
+                            return;
+                        }
+                    }
+                }
+                Ok(Err(_)) | Err(_) => continue,
+            }
+        }
+    }
+
+    let mounts = Arc::new(MountRegistry::new(10));
+    for (path, codec) in [
+        ("/live/aac_play", Codec::Aac),
+        ("/live/alaw_play", Codec::Pcma),
+        ("/live/ulaw_play", Codec::Pcmu),
+    ] {
+        mounts
+            .register(
+                Arc::from(path),
+                MountConfig::Local {
+                    description: audio_description(codec),
+                },
+            )
+            .unwrap();
+    }
+    let server = RtmpServer::bind("127.0.0.1:0", mounts.clone())
+        .await
+        .unwrap();
+    let addr = server.local_addr().unwrap();
+    let cancel = server.cancellation_token();
+    tokio::spawn(server.run());
+
+    let aac = mounts.get_handle("/live/aac_play").unwrap();
+    play_audio(
+        addr,
+        "/live/aac_play",
+        "aac_play",
+        Codec::Aac,
+        10,
+        &[0x21, 0x10, 0x04, 0x60],
+        &aac.publisher().unwrap(),
+    )
+    .await;
+
+    let alaw = mounts.get_handle("/live/alaw_play").unwrap();
+    play_audio(
+        addr,
+        "/live/alaw_play",
+        "alaw_play",
+        Codec::Pcma,
+        7,
+        &[0xD5, 0x55, 0xAA],
+        &alaw.publisher().unwrap(),
+    )
+    .await;
+
+    let ulaw = mounts.get_handle("/live/ulaw_play").unwrap();
+    play_audio(
+        addr,
+        "/live/ulaw_play",
+        "ulaw_play",
+        Codec::Pcmu,
+        8,
+        &[0xFF, 0x7F, 0x00],
+        &ulaw.publisher().unwrap(),
+    )
+    .await;
+
+    cancel.cancel();
+}
+
+#[tokio::test]
 async fn rtmp_idle_timeout_disconnects() {
     let mounts = Arc::new(MountRegistry::new(10));
     let server = RtmpServer::bind("127.0.0.1:0", mounts.clone())
