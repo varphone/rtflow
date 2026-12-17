@@ -255,6 +255,8 @@ impl Packet {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CompoundPacket {
     pub packets: Vec<Packet>,
+    /// RFC 5506 reduced-size form: no leading SR/RR requirement.
+    reduced: bool,
 }
 
 impl CompoundPacket {
@@ -275,7 +277,10 @@ impl CompoundPacket {
                 "RTCP compound packet must start with SR or RR".into(),
             ));
         }
-        Ok(Self { packets })
+        Ok(Self {
+            packets,
+            reduced: false,
+        })
     }
 
     /// RFC 5506 reduced-size RTCP: feedback/XR may be sent without an
@@ -285,12 +290,30 @@ impl CompoundPacket {
         if packets.is_empty() {
             return Err(Error::Media("empty reduced-size RTCP packet".into()));
         }
-        Ok(Self { packets })
+        Ok(Self {
+            packets,
+            reduced: true,
+        })
     }
 
     pub fn try_encode(&self) -> Result<Bytes> {
         if self.packets.is_empty() {
             return Err(Error::Media("empty RTCP compound packet".into()));
+        }
+        if !self.reduced
+            && !matches!(
+                self.packets.first(),
+                Some(
+                    Packet::SenderReport { .. }
+                        | Packet::SenderReportWithReports { .. }
+                        | Packet::ReceiverReport { .. }
+                        | Packet::ReceiverReportWithReports { .. }
+                )
+            )
+        {
+            return Err(Error::Media(
+                "RTCP compound packet must start with SR or RR".into(),
+            ));
         }
         let mut output = BytesMut::new();
         for packet in &self.packets {

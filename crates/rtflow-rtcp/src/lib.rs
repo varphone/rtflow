@@ -82,6 +82,13 @@ mod tests {
     #[test]
     fn compound_requires_report_first() {
         assert!(CompoundPacket::new(vec![Packet::Bye { ssrc: 1 }]).is_err());
+        let mut bypass = CompoundPacket::default();
+        bypass.packets.push(Packet::Bye { ssrc: 1 });
+        assert!(
+            bypass.try_encode().is_err(),
+            "pub field bypass must not encode"
+        );
+        assert!(bypass.try_encode().is_err());
         let compound = CompoundPacket::new(vec![
             Packet::ReceiverReport { ssrc: 1 },
             Packet::SourceDescription {
