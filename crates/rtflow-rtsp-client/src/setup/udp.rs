@@ -61,9 +61,24 @@ pub(super) async fn connect_udp(
             std::net::IpAddr::V4(_) => std::net::Ipv4Addr::UNSPECIFIED.into(),
             std::net::IpAddr::V6(_) => std::net::Ipv6Addr::UNSPECIFIED.into(),
         };
-        let bind_result = match options.udp_recv_buffer {
-            Some(recv_buffer) => UdpPair::bind_with_recv_buffer(bind_ip, None, recv_buffer).await,
-            None => UdpPair::bind(bind_ip, None).await,
+        let request_mux = options.rtcp_mux == Some(true);
+        let bind_result = if request_mux {
+            // RTCP-mux uses a single socket; binding a separate adjacent RTP/RTCP
+            // pair here would waste a port and could fail where only one port is
+            // available even though the negotiated transport needs just one.
+            UdpPair::bind_mux(
+                bind_ip,
+                None,
+                options.udp_recv_buffer.unwrap_or(4 * 1024 * 1024),
+            )
+            .await
+        } else {
+            match options.udp_recv_buffer {
+                Some(recv_buffer) => {
+                    UdpPair::bind_with_recv_buffer(bind_ip, None, recv_buffer).await
+                }
+                None => UdpPair::bind(bind_ip, None).await,
+            }
         };
         let pair = match bind_result {
             Ok(pair) => pair,
@@ -98,7 +113,6 @@ pub(super) async fn connect_udp(
                 }));
             }
         };
-        let request_mux = options.rtcp_mux == Some(true);
         #[cfg(feature = "srtp")]
         let secure = track.crypto.is_some();
         #[cfg(not(feature = "srtp"))]

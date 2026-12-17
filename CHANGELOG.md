@@ -21,6 +21,7 @@
 - SRT sender 重传缓冲改用 `Bytes` 共享负载，避免每次入队/重传复制整包。
 - AV1 RTP 打包不再克隆每个 OBU/分组，直接拼装到最终 payload；GStreamer Transcoder 将 JPEG `Bytes` 移入 Buffer，去掉多余复制。
 - RTMP 播放侧增加每挂载点完整 FLV video tag 缓存（`Mount::derived_flv_tags`），多个播放器复用同一 tag 分配，减少重复的头部+payload 拷贝。
+- RTSP UDP 客户端在协商 `rtcp-mux` 时改用 `UdpPair::bind_mux` 单 socket，不再额外绑定相邻 RTP/RTCP 端口对；新增单 socket 绑定回归测试。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -658,7 +659,3 @@
 - 系统页每 15 秒同步在线流数量与运行时长，不重绘整页。
 
 - SRT 表支持名称/远端/连接状态/流量排序，sort/dir 写入 hash。
-
-- 系统页运行时长每 15 秒原地更新，离开页面清理定时器。
-
-- 系统页安全区改为 4 项状态卡片（Cookie/CSRF/模式/传输），移动端单列。

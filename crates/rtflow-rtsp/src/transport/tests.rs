@@ -216,3 +216,22 @@ fn equal_interleaved_channels_are_rtcp_mux() {
         other => panic!("expected interleaved transport, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn bind_mux_shares_one_socket() {
+    let pair = UdpPair::bind_mux(
+        std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+        None,
+        4 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    assert!(
+        Arc::ptr_eq(&pair.rtp, &pair.rtcp),
+        "rtcp-mux must share the RTP socket"
+    );
+    assert_eq!(
+        pair.rtp.local_addr().unwrap().port(),
+        pair.rtcp.local_addr().unwrap().port()
+    );
+}
