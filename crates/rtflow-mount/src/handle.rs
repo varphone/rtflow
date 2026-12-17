@@ -81,6 +81,9 @@ pub struct Mount {
     /// Payloads derived once per frame and shared by every subscriber of this
     /// mount (e.g. Annex-B → AVCC for HTTP-FLV).
     pub derived_payloads: crate::derived::DerivedPayloadCache,
+    /// Per-mount cache of full RTMP video tags (header + AVCC payload) shared
+    /// between all RTMP players.
+    pub derived_flv_tags: crate::derived::DerivedPayloadCache,
 }
 
 /// Build the fixed codec lookup table from a media description.

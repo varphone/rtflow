@@ -462,6 +462,32 @@ pub fn build_video_tag_cached(
     }
 }
 
+/// Build a video tag, reusing both the shared AVCC payload and a per-mount
+/// cache of complete FLV video tags (so N RTMP players do not each copy the
+/// same header+payload into a fresh buffer).
+pub fn build_video_tag_shared(
+    unit: &std::sync::Arc<AccessUnit>,
+    is_sequence_header: bool,
+    payload_cache: &rtflow_mount::derived::DerivedPayloadCache,
+    tag_cache: &rtflow_mount::derived::DerivedPayloadCache,
+) -> Bytes {
+    if is_sequence_header {
+        return build_video_tag(unit, true);
+    }
+    if !matches!(unit.codec, Codec::H264 | Codec::H265) {
+        return build_video_tag(unit, false);
+    }
+    let Some(payload) = video_payload_cached(unit, payload_cache) else {
+        return build_video_tag(unit, false);
+    };
+    match tag_cache.get_or_insert(unit, |frame| {
+        Some(build_video_tag_with_payload(frame, false, &payload))
+    }) {
+        Some(tag) => tag.as_ref().clone(),
+        None => build_video_tag(unit, false),
+    }
+}
+
 pub fn build_video_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
     let payload = video_payload_for_flv(unit, is_sequence_header);
     build_video_tag_with_payload(unit, is_sequence_header, &payload)

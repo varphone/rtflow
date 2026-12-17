@@ -444,10 +444,11 @@ pub(super) async fn handle_command(
                     let (msg_type, payload) = if unit.kind() == MediaKind::Video {
                         (
                             MessageType::Video as u8,
-                            flv::build_video_tag_cached(
+                            flv::build_video_tag_shared(
                                 unit,
                                 false,
                                 &handle.mount().derived_payloads,
+                                &handle.mount().derived_flv_tags,
                             ),
                         )
                     } else {
@@ -503,10 +504,11 @@ pub(super) async fn handle_command(
                                     let (msg_type, payload) = if unit.kind() == MediaKind::Video {
                                         (
                                             MessageType::Video as u8,
-                                            flv::build_video_tag_cached(
+                                            flv::build_video_tag_shared(
                                                 &unit,
                                                 false,
                                                 &handle.mount().derived_payloads,
+                                                &handle.mount().derived_flv_tags,
                                             ),
                                         )
                                     } else {

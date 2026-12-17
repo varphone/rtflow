@@ -333,6 +333,7 @@ impl MountRegistry {
             // Two frames: enough for the frame currently being fanned out
             // plus one in flight, without pinning a visible amount of memory.
             derived_payloads: crate::derived::DerivedPayloadCache::new(2),
+            derived_flv_tags: crate::derived::DerivedPayloadCache::new(2),
         });
         self.insert(path.clone(), mount.clone())?;
         Ok(MountHandle {

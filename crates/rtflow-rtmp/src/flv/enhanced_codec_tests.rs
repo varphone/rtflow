@@ -54,3 +54,29 @@ fn cached_video_payload_is_shared_between_players() {
         "the cached path must produce the same tag"
     );
 }
+
+#[test]
+fn cached_video_tags_are_shared_between_players() {
+    use std::sync::Arc;
+    let payload_cache = rtflow_mount::derived::DerivedPayloadCache::new(2);
+    let tag_cache = rtflow_mount::derived::DerivedPayloadCache::new(2);
+    let unit = Arc::new(AccessUnit {
+        nal_offsets: None,
+        track_id: 0,
+        codec: Codec::H264,
+        pts: std::time::Duration::ZERO,
+        dts: None,
+        rtp_timestamp: 1,
+        is_keyframe: true,
+        data: Bytes::from_static(&[0, 0, 0, 1, 0x65, 1, 2, 3]),
+    });
+    let first = build_video_tag_shared(&unit, false, &payload_cache, &tag_cache);
+    let second = build_video_tag_shared(&unit, false, &payload_cache, &tag_cache);
+    assert_eq!(first, build_video_tag(&unit, false));
+    assert_eq!(
+        first.as_ptr(),
+        second.as_ptr(),
+        "tag allocation must be shared"
+    );
+    assert_eq!(tag_cache.len(), 1);
+}
