@@ -61,20 +61,22 @@ impl SrtServer {
             if !ready.is_empty() {
                 conn.ack_pending = true;
             }
-            let skipped = conn.tsbpd.skipped_count() > skipped_before;
+            let skipped_delta = conn.tsbpd.skipped_count().saturating_sub(skipped_before);
             if !ready.is_empty() {
                 for pkt in ready {
                     conn.demuxer.push(&pkt.payload);
                 }
                 self.deliver_units(conn, *peer).await;
             }
-            if skipped {
+            if skipped_delta > 0 {
                 #[cfg(feature = "metrics")]
                 if let Some(metrics) = &self.config.metrics {
                     use std::sync::atomic::Ordering;
+                    // skipped_count() is cumulative: count only the new skips
+                    // so the process metric is not repeatedly over-counted.
                     metrics
                         .srt_skipped_packets
-                        .fetch_add(conn.tsbpd.skipped_count(), Ordering::Relaxed);
+                        .fetch_add(skipped_delta, Ordering::Relaxed);
                 }
                 // Fake ACK: tell the sender we moved past the gap so it can
                 // release its retransmission buffer.
