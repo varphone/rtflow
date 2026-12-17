@@ -5,50 +5,54 @@
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-17（事件驱动收尾、RTSP/SRT 性能与 RTCP/API 收口）
+
+### Breaking / API
+
+- `rtflow_rtcp::CompoundPacket` 增加私有 `reduced` 字段，外部不能再按字段字面量构造；请使用 `new` / `new_reduced` / `parse` / `parse_reduced`。普通复合包 `try_encode()` 现在强制首包为 SR/RR（防止直接改 `pub packets` 绕过构造器），reduced 包保持 RFC 5506 语义。
+- 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`。
+- `Mount` 新增公开字段 `derived_flv_tags`、`publishers_notify`；仓库外若直接按字段字面量构造 `Mount` 需要补字段（通过 `MountRegistry` 创建不受影响）。`publishers_notify` 由 `LocalPublisher` 获取/释放时自动通知。
+- WHEP 客户端接收队列满时丢弃最新帧（不再阻塞 depacketizer/收包任务），并在 `Drop` 中尽力异步 DELETE 会话 URL 与关闭 PeerConnection；`max_queued_units` 语义明确为“满时丢最新帧”。
+
+### Added
+
+- `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器；`CompoundPacket::parse_reduced()`（RFC 5506 无前导 SR/RR）；`ConnectionFramer::peek_version()`；`rtflow_rtmp::flv::build_video_tag_shared()`；`rtflow_srt::packet::encode_data_header()`。
+- RTMP 播放侧增加每挂载点完整 FLV video tag 缓存（`Mount::derived_flv_tags`），多个播放器复用同一 tag 分配，减少重复的头部+payload 拷贝。
+- capture 的摄像头/麦克风 PTS 统一走共享 origin 的 `clock::pts_since()`，并新增 `tests/shared_origin.rs` 设备级用例（ignored，需真实 V4L2/ALSA，通过旧 origin 验证音视频 PTS 偏移）。
+- CI 新增 `arm64` job：安装 `gcc-aarch64-linux-gnu` 后执行 `cargo check --workspace --exclude rtflow-gst --target aarch64-unknown-linux-gnu`。
+- 新增回归/集成用例：DASH/LL-DASH/HLS live 热重配；WHIP 远端轨等待（`wait_for_tracks()`，含 Notify 提前到达/许可保留）；RTMP AAC/G.711 A-law/μ-law FLV audio tag 播放；RTSP 播放器 PLI/FIR 转发；多播 PLAY 关键帧请求；WHEP 队列满丢弃；publisher 释放通知（`publisher_release_notifies_waiters`）；RTSP/2.0 首行拆包 505；HLS 多 NAL AVCC 探测与参数集剥离；RTSP 客户端按轨质量快照。
+
 ### Changed
 
-- GStreamer `Transcoder` 改为事件驱动：worker 在 `Condvar` 上等待输入/停止，output 由
-  appsink `new_sample` 回调直接写入输出队列，移除 10ms `recv_timeout` 与 `try_pull_sample` 轮询。
-- WHEP 客户端接收队列满时丢弃最新帧（不再阻塞 depacketizer 任务），并在 `Drop` 中尽力异步
-  DELETE 会话 URL 与关闭 PeerConnection；补充 `authorization` 请求头的端到端测试与队列满
-  丢最新帧的单元测试（`enqueue_unit()`）。
-- RTMP 活跃 publisher/player 指标改为与 `SessionState` 生命周期一致的 RAII guard（修复计数
-  在命令处理结束后立即被减掉的问题）。
-- proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`，去掉两处重复逻辑。
-- 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试，以及 DASH/LL-DASH/HLS live 热重配集成测试；WHIP 远端轨等待抽成 `wait_for_tracks()` 并新增 Notify 提前到达/许可保留回归测试；RTMP 播放补 AAC/G.711 A-law/μ-law FLV audio tag 集成用例；RTSP 播放端 PLI/FIR 到 `mount.request_keyframe` 的转发补集成断言。
-- capture 的摄像头/麦克风 PTS 统一走共享 origin 的 `clock::pts_since()`，并补单元测试；新增 `tests/shared_origin.rs` 设备级用例（ignored，需真实 V4L2/ALSA，通过旧 origin 验证音视频 PTS 偏移）。
-- GStreamer Transcoder 输出 PTS→90 kHz 映射抽成 `map_output_pts()`，补 None-PTS 单调递增、时间戳换算与迟到 PTS 回退测试。
-- CI 新增 `arm64` job：`cargo check --workspace --exclude rtflow-gst --target aarch64-unknown-linux-gnu`。
-- 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满。
-- 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
-- 托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false），并补回归测试。
-- SRT sender 重传缓冲改用 `Bytes` 共享负载，避免每次入队/重传复制整包。
-- AV1 RTP 打包不再克隆每个 OBU/分组，直接拼装到最终 payload；`split_obus()` 直接构造元素 `Bytes`，去掉 header/payload 中间对象与一次整 OBU 拷贝；GStreamer Transcoder 将 JPEG `Bytes` 移入 Buffer，去掉多余复制。
-- RTMP 播放侧增加每挂载点完整 FLV video tag 缓存（`Mount::derived_flv_tags`），多个播放器复用同一 tag 分配，减少重复的头部+payload 拷贝。
-- RTSP UDP 客户端在协商 `rtcp-mux` 时改用 `UdpPair::bind_mux` 单 socket，不再额外绑定相邻 RTP/RTCP 端口对；新增单 socket 绑定回归测试。
-- RTCP 新增 `CompoundPacket::parse_reduced()`（RFC 5506 无前导 SR/RR）；SRTCP 发送索引统一先掩码到 31 位后再用于字段与加密 IV，修复索引越过 2^31 后收发端加解密不一致；`SdpExtras` 文档明确媒体级 `a=source-filter` 暂不支持。
+- GStreamer `Transcoder` 改为事件驱动：worker 在 `Condvar` 上等待输入/停止，output 由 appsink `new_sample` 回调直接写入输出队列，移除 10ms `recv_timeout` 与 `try_pull_sample` 轮询；输出 PTS→90 kHz 映射抽成 `map_output_pts()`（含 None-PTS/迟到 PTS 测试）；JPEG 输入 `Bytes` 移入 Buffer 去掉多余 clone。
+- RTMP 活跃 publisher/player 指标改为与 `SessionState` 生命周期一致的 RAII guard（修复计数在命令处理结束后立即被减掉的问题）；proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`。
 - Proxy 描述磁盘缓存写入改为 `spawn_blocking`，避免 `run_describe` 异步任务中同步文件 I/O 阻塞 runtime（注册时读取缓存仍为同步 API）。
-- SRT caller/sender 统计补齐：caller 记录已发送控制字节、重传包与不可解密包计数；两者握手后填充对端 `srt_version`，不再恒为 0。
-- 修复 SRT 服务端 `srt_skipped_packets` 指标按累计值重复累加导致过计数的问题，改为只累加本次新增的跳过数。
-- SRT listener 的 `detect_losses()` 全缓冲扫描按 NAK 周期节流（上限 20ms），不再每 10ms 维护 tick 都扫描一次。
-- `Mount` 新增 `publishers_notify`：publisher 获取/释放时通知；RTSP 会话清理动态挂载点等待该通知而非 50 次 10ms 轮询（仍保留 500ms 上限）；新增 `publisher_release_notifies_waiters` 回归测试。
-- RTCP `CompoundPacket` 内部记录 reduced 状态；`try_encode()` 对普通复合包强制首包为 SR/RR（防止直接改 `pub packets` 绕过），reduced 包保持 RFC 5506 语义。
-- `CompoundPacket` 增加私有 `reduced` 字段（外部无法再按字段字面量构造；请使用 `new`/`new_reduced`/`parse`/`parse_reduced`）。
-- 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`；仓库内唯一调用点为单测，已迁移。
-- `rtflow_srtp::from_sdp_crypto()` 改用 `SdpCrypto::decode_key_material()` 解码 `inline:` 密钥，统一 SDP crypto 解析路径；新增媒体侧参数内 `inline:` 解码测试。
-- RTSP 客户端控制通道与发布控制通道各去掉一处重复的 551 Option Not Supported 判断。
+- SRT sender 重传缓冲改用 `Bytes` 共享负载，发送路径复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；caller/sender 统计补齐（控制字节、重传包、不可解密包、对端协商 `srt_version`）；listener 的 `detect_losses()` 全缓冲扫描按 NAK 周期节流（上限 20ms）。
+- RTSP UDP 客户端协商 `rtcp-mux` 时改用 `UdpPair::bind_mux` 单 socket，不再绑定相邻 RTP/RTCP 端口对；UDP 客户端/服务端接收改用 `recv_buf_from` + `BytesMut::split_to().freeze()` slab，去掉每包 `Bytes::copy_from_slice`。
+- RTSP UDP publisher 与 TCP interleaved 发布会话的活跃时间戳按 100ms 节流，避免每个收包/媒体帧调用 `SystemTime::now()`；`Mount::publishers_notify` 使动态挂载点清理等待通知而非 50 次 10ms 轮询（保留 500ms 上限）。
+- RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本；RTSP PLAY 对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`）。
+- RTSP 客户端质量统计从全局 `Mutex<HashMap<u8, RtcpSession>>` 改为按 track id 索引的 `QualityTracker`（每轨独立 Mutex），去掉每包全局锁与 HashMap 查找；控制通道与发布控制通道各去掉一处重复的 551 Option Not Supported 判断。
 - HTTP 接入防护的 429/503 拒绝响应补充 `Retry-After: 1`、`Cache-Control: no-store` 与 `Connection: close`；RTSP 接入防护 503 补充 `Retry-After: 1` 与 `Connection: close`。
-- RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本；新增首行拆包 RTSP/2.0 的 conformance 用例。
-- HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；与阻塞播放列表重载保持一致。
-- RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求；多播 SETUP/PLAY 集成用例新增关键帧请求断言。
-- SRT sender 复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；`packet::encode_data_header()` 与 `encode_data_packet()` 共享头部逻辑。
-- RTSP UDP publisher 的活跃时间戳最多每 100ms 更新一次，避免每个收包都调用 `SystemTime::now()`（看门狗为秒级粒度）；TCP interleaved 发布会话同样按 100ms 节流 `publisher_activity` 更新。
-- RTSP UDP publisher 收包改用 `recv_buf_from` + `BytesMut::split_to().freeze()`，从 64 KiB/2 KiB slab 直接交付下游，去掉每包 `Bytes::copy_from_slice`；保留按最大 datagram 大小预留。
-- RTSP UDP 客户端 RTP/RTCP 接收同样改用 `recv_buf_from` slab，去掉每包 `Bytes::copy_from_slice`（SRTP 解密前直接借用该 Bytes）。
-- RTSP 客户端质量统计从全局 `Mutex<HashMap<u8, RtcpSession>>` 改为按 track id 索引的 `QualityTracker`（每轨独立 Mutex），去掉每包全局锁与 HashMap 查找；补充按轨独立快照单元测试。
-- `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
-- HLS/DASH fMP4 segmenter 的 AVCC 快速路径改为校验完整 4 字节长度前缀链：支持多 NAL AVCC，并避免首长度前缀含 `00 00 01` 时被误当 Annex-B；补参数集剥离、空 NAL、多 NAL AVCC 回归测试。保留每 segmenter 每帧转换一次的设计（不与 FLV 缓存合并）。
+- RTCP 新增 `CompoundPacket::parse_reduced()`；SRTCP 发送索引统一先掩码到 31 位后再用于字段与加密 IV，修复索引越过 2^31 后收发端加解密不一致；`SdpExtras` 文档明确媒体级 `a=source-filter` 暂不支持；`rtflow_srtp::from_sdp_crypto()` 改用 `SdpCrypto::decode_key_material()` 统一 SDP crypto 解析。
+- AV1 RTP 打包不再克隆每个 OBU/分组，直接拼装到最终 payload；`split_obus()` 直接构造元素 `Bytes`，去掉 header/payload 中间对象与一次整 OBU 拷贝。
+- HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；HLS/DASH fMP4 segmenter 的 AVCC 快速路径改为校验完整 4 字节长度前缀链，支持多 NAL AVCC，并避免首长度前缀含 `00 00 01` 时被误当 Annex-B。
+- 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；`tree-baseline` 超大文件清零。
 - 文档明确 RTSP 启动策略继续保留 `startup_replay` 两档、不默认引入混合策略；RTSP over HTTP 继续不支持并列出 RTSPS/L4 代理与 WHEP/HLS/HTTP-FLV 替代方案。
+
+### Fixed
+
+- 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满；补 `Transcoder` 输出 PTS 在 None/迟到场景的单调性测试。
+- 修复 SRT 服务端 `srt_skipped_packets` 指标按累计值重复累加导致过计数的问题，改为只累加本次新增的跳过数。
+- 修复 HLS/DASH fMP4 多 NAL AVCC 首长度前缀含 `00 00 01` 时被误判 Annex-B 的问题。
+- 修复 RTCP 复合包通过直接修改 `pub packets` 绕过首包 SR/RR 校验的问题；修复 SRTCP 发送索引越过 2^31 后加密/解密不一致的问题。
+- 修复 RTSP 2.0 拆包首行漏判 505 的问题；托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false）。
+
+### Known issues
+
+- HLS/DASH segmenter 的 Annex-B→长度前缀转换按“每 segmenter 每帧一次”保留，未与 FLV 缓存合并；HLS/DASH fMP4 会从样本中剥离参数集。
+- RTSP 混合启动策略未实现（保留 `startup_replay` 两档，审计文档留待评估）；RTSP over HTTP 仍不支持。
+- ARM 交叉编译已由 CI 覆盖，但 ARM 运行时、真实浏览器、跨机 WAN/TURN 自动化尚无 CI 环境；capture 共享 origin 设备级用例为 ignored（需真实 V4L2/ALSA）。
+- 明确留待后续版本：RTSP 2.0（RFC 7826）、SRT rendezvous、WebRTC simulcast、RTMP 客户端等。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
 
@@ -553,27 +557,3 @@
 - 打印页脚显示 rtflow 与页码（counter(page)/counter(pages)）。
 
 - toast 悬停暂停消失、移出后 1.2 秒关闭，点击立即关闭。
-
-- 系统页支持下载诊断信息为带时间戳的文本文件。
-
-- 系统页增加“复制诊断信息”，汇总版本/运行时长/存储/地址/UA。
-
-- 打印表格跨页重复表头，行不跨页拆分。
-
-- 打印时隐藏表格最后一列操作列，避免空白列。
-
-- 打印样式设置 12mm 页边距并加大页眉间距。
-
-- 审计/录制表格悬停或聚焦时暂停自动刷新，离开后恢复。
-
-- 页面错误条与表单错误增加 role=alert，屏幕阅读器立即播报。
-
-- 打印页眉显示 rtflow、页面名称与打印时间。
-
-- `Mount` 的描述可动态更新（sequence headers/metadata）；`MountHandle::description()`
-  返回当前快照，旧的 `description` 字段保留为初始快照。
-
-- HLS VOD playlist 的 segment URI 与 VOD 目录一致，`EXT-X-ENDLIST` 语义
-  由持久化段保证；不再用滑动窗口冒充 VOD。
-
-### Fixed

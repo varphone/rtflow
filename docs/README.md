@@ -1,6 +1,6 @@
 # rtflow 文档索引
 
-> 适用版本：0.11.x。文档与代码同仓维护，所有命令默认在仓库根目录执行。
+> 适用版本：0.12.x。文档与代码同仓维护，所有命令默认在仓库根目录执行。
 
 ## 阅读路径
 
@@ -10,7 +10,7 @@
 | 部署 `rtflow-server` | [guides/server.md](guides/server.md) → [guides/admin.md](guides/admin.md) → [guides/logging.md](guides/logging.md) |
 | 接入摄像头 / 做拉流代理 | [guides/camera.md](guides/camera.md) → [guides/proxy.md](guides/proxy.md) → [guides/embedded.md](guides/embedded.md) |
 | 改协议 / 加模块 | [architecture/overview.md](architecture/overview.md) → [architecture/decisions/0003-layering-rules.md](architecture/decisions/0003-layering-rules.md) → [guides/testing.md](guides/testing.md) |
-| 升级版本 | 对应版本的 [guides/migration/](guides/migration/0.10-to-0.11.md) |
+| 升级版本 | 对应版本的 [guides/migration/](guides/migration/0.11-to-0.12.md) |
 | 发版 | [guides/release.md](guides/release.md) |
 
 ## 架构与能力矩阵
@@ -66,6 +66,7 @@
 | [0.8 → 0.9](guides/migration/0.8-to-0.9.md) | SRT 边界/重连、RTSP Digest/Auto/发布 PAUSE、统一时钟、WHEP 鉴权、RTP 边界 |
 | [0.9 → 0.10](guides/migration/0.9-to-0.10.md) | SRT NAK/尾丢包/密钥刷新、RTP 描述符与 MP3/H.263、RTMP 增强、HLS 热重配/过滤、SRTP SSRC 边界 |
 | [0.10 → 0.11](guides/migration/0.10-to-0.11.md) | DASH/LL-DASH 热重配与缓存 token、WHIP/file 事件等待、SRT 31 位序号 |
+| [0.11 → 0.12](guides/migration/0.11-to-0.12.md) | 事件驱动收尾、RTSP/SRT 性能与正确性、RTCP/API 收口 |
 
 ## 路线图
 
