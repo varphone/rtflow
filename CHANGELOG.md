@@ -14,10 +14,12 @@
 - RTMP 活跃 publisher/player 指标改为与 `SessionState` 生命周期一致的 RAII guard（修复计数
   在命令处理结束后立即被减掉的问题）。
 - proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`，去掉两处重复逻辑。
-- 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试。
+- 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试，以及 LL-DASH 热重配集成测试。
 - 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满。
 - 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
 - 托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false），并补回归测试。
+- SRT sender 重传缓冲改用 `Bytes` 共享负载，避免每次入队/重传复制整包。
+- `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
 
@@ -666,9 +668,3 @@
 - 系统页控制台路径、HLS 前缀支持一键复制。
 
 - 登录页增加“登录后按 ? 查看快捷键”提示。
-
-- 移动端表格行操作改为 2×2 网格，路径行高由约 150px 降至 73px。
-
-- 移除重复的 prefers-reduced-motion 规则。
-
-- 用户菜单增加“键盘快捷键”入口。

@@ -48,7 +48,7 @@ struct SentPacket {
     timestamp: u32,
     position: u8,
     message_number: u32,
-    payload: Vec<u8>,
+    payload: Bytes,
 }
 
 /// SRT sender connected to a listener.
@@ -175,7 +175,7 @@ impl SrtSender {
                 timestamp,
                 position,
                 message_number,
-                payload: chunk.to_vec(),
+                payload: Bytes::copy_from_slice(chunk),
             });
             self.trim_buffer();
             self.key_packets = self.key_packets.wrapping_add(1);
@@ -511,7 +511,7 @@ mod tests {
             timestamp: 0,
             position: 3,
             message_number: 1,
-            payload: vec![0; 4],
+            payload: Bytes::from_static(&[0, 0, 0, 0]),
         }
     }
 

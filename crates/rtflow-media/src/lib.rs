@@ -457,6 +457,16 @@ impl TrackDescription {
         Self::video_track(id, Codec::Av1, width, height)
     }
 
+    /// VP8 video track (90 kHz clock, dynamic payload type).
+    pub fn vp8_video(id: TrackId, width: u32, height: u32) -> Self {
+        Self::video_track(id, Codec::Vp8, width, height)
+    }
+
+    /// VP9 video track (90 kHz clock, dynamic payload type).
+    pub fn vp9_video(id: TrackId, width: u32, height: u32) -> Self {
+        Self::video_track(id, Codec::Vp9, width, height)
+    }
+
     /// Motion JPEG video track (90 kHz clock, dynamic payload type).
     pub fn jpeg_video(id: TrackId, width: u32, height: u32) -> Self {
         Self::video_track(id, Codec::Jpeg, width, height)

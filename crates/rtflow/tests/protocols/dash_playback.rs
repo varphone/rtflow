@@ -6,6 +6,7 @@
 //! by publishing frames directly to a mount and querying via HTTP.
 
 use bytes::Bytes;
+use rtflow::dash::ll::{LlDashConfig, create_ll_dash_handlers};
 use rtflow::dash::{DashConfig, create_dash_handlers};
 use rtflow::http::{HttpConfig, HttpServer, Method};
 use rtflow::media::{AccessUnit, Codec, MediaDescription, MediaKind, TrackDescription};
@@ -39,6 +40,14 @@ fn h264_description() -> MediaDescription {
         }],
         connection: None,
     }
+}
+
+fn ll_h264_description() -> MediaDescription {
+    let mut description = h264_description();
+    description.tracks[0].fmtp = Some(Arc::from(
+        "packetization-mode=1; sprop-parameter-sets=Z0IAHqtAUA==,aM44gA==",
+    ));
+    description
 }
 
 fn h264_keyframe(seq: u32) -> AccessUnit {
@@ -473,6 +482,98 @@ async fn dash_hot_reconfigure_rewrites_manifest_urls() {
     assert!(
         after.contains("640"),
         "MPD should advertise new width: {after}"
+    );
+    http.shutdown();
+}
+
+#[tokio::test]
+async fn ll_dash_hot_reconfigure_updates_manifest() {
+    let mounts = Arc::new(MountRegistry::new(10));
+    let mount = mounts
+        .register(
+            Arc::from("/live/ll"),
+            rtflow::mount::MountConfig::Publisher {
+                description: ll_h264_description(),
+                allow_replace_after_disconnect: true,
+            },
+        )
+        .unwrap();
+    let handlers = create_ll_dash_handlers(
+        LlDashConfig {
+            segment_duration: Duration::from_millis(400),
+            chunk_duration: Duration::from_millis(100),
+            time_shift: Duration::from_secs(2),
+            ..Default::default()
+        },
+        &mount,
+    );
+    let mut http = HttpServer::bind(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
+    let addr = http.local_addr();
+    http.add_route(Method::Get, "/live/ll/manifest.mpd", handlers.manifest)
+        .await;
+    http.add_route(Method::Get, "/live/ll/video-0-init.mp4", handlers.init)
+        .await;
+    http.add_route(Method::Get, "/live/ll/video-0-1.m4s", handlers.segment)
+        .await;
+    http.run().await.unwrap();
+
+    let publisher = mount.publisher().unwrap();
+    for i in 0..40 {
+        let frame = if i % 10 == 0 {
+            h264_keyframe(i)
+        } else {
+            h264_interframe(i)
+        };
+        let _ = publisher.push(frame);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mut before = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while tokio::time::Instant::now() < deadline {
+        let (status, body) = http_get(addr, "/live/ll/manifest.mpd").await;
+        if status == 200 {
+            before = body;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        before.contains("SegmentTemplate"),
+        "LL-DASH manifest missing: {before}"
+    );
+
+    let mut reconfigured = ll_h264_description();
+    reconfigured.tracks[0].width = Some(640);
+    reconfigured.tracks[0].height = Some(360);
+    mount.update_description(reconfigured).unwrap();
+    for i in 100..140 {
+        let frame = if i % 10 == 0 {
+            h264_keyframe(i)
+        } else {
+            h264_interframe(i)
+        };
+        let _ = publisher.push(frame);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mut after = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while tokio::time::Instant::now() < deadline {
+        let (status, body) = http_get(addr, "/live/ll/manifest.mpd").await;
+        if status == 200 && body.contains("g=1") {
+            after = body;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        after.contains("g=1"),
+        "LL-DASH reconfig token missing: {after}"
+    );
+    assert!(
+        after.contains("width=\"640\""),
+        "LL-DASH manifest should advertise new width: {after}"
     );
     http.shutdown();
 }
