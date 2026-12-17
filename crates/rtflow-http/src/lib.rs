@@ -132,6 +132,26 @@ impl Drop for ActiveConn {
     }
 }
 
+/// Admission-control rejection with explicit retry semantics. The normal
+/// `write_body` path is for routed responses; connection-level rejections need
+/// a short `Retry-After` so well-behaved clients back off instead of spinning.
+async fn reject_connection(mut stream: tokio::net::TcpStream, status: u16, body: &'static str) {
+    let length = body.len().to_string();
+    let headers = [
+        ("Content-Type", "text/plain"),
+        ("Content-Length", length.as_str()),
+        ("Cache-Control", "no-store"),
+        ("Connection", "close"),
+        ("Retry-After", "1"),
+        ("Access-Control-Allow-Origin", "*"),
+    ];
+    let mut writer = ResponseWriter::new(&mut stream);
+    if writer.write_headers(status, &headers).await.is_ok() {
+        let _ = writer.write_raw(body.as_bytes()).await;
+        let _ = writer.flush().await;
+    }
+}
+
 /// 当前活跃的 HTTP 连接数（供 /api/status 的 guard.http 字段使用）。
 pub fn active_connections() -> usize {
     ACTIVE_CONNS.load(std::sync::atomic::Ordering::Relaxed)
@@ -311,33 +331,22 @@ impl HttpServer {
                             tracing::warn!(peer = %addr, "HTTP connection rejected by rate limit");
                             // Reply 429 so clients can distinguish rate
                             // limiting from a network failure.
-                            tokio::spawn(async move {
-                                let mut writer = ResponseWriter::new(stream);
-                                let _ = writer
-                                    .write_body(429, "text/plain", b"Too Many Requests")
-                                    .await;
-                            });
+                            tokio::spawn(reject_connection(stream, 429, "Too Many Requests"));
                             continue;
                         }
                         let Some(ip_lease) = per_ip.clone().acquire(addr.ip()) else {
                             tracing::warn!(peer = %addr, "HTTP connection rejected: per-IP limit");
-                            tokio::spawn(async move {
-                                let mut writer = ResponseWriter::new(stream);
-                                let _ = writer
-                                    .write_body(503, "text/plain", b"Too Many Connections")
-                                    .await;
-                            });
+                            tokio::spawn(reject_connection(
+                                stream,
+                                503,
+                                "Too Many Connections",
+                            ));
                             continue;
                         };
                         let Ok(permit) = connections.clone().try_acquire_owned() else {
                             // Connection capacity exhausted: same 429
                             // semantics as rate limiting.
-                            tokio::spawn(async move {
-                                let mut writer = ResponseWriter::new(stream);
-                                let _ = writer
-                                    .write_body(429, "text/plain", b"Too Many Requests")
-                                    .await;
-                            });
+                            tokio::spawn(reject_connection(stream, 429, "Too Many Requests"));
                             continue;
                         };
                         let router = router.clone();

@@ -295,7 +295,7 @@ impl RtspServer {
                                     use tokio::io::AsyncWriteExt as _;
                                     let mut rejected = stream;
                                     let reply = format!(
-                                        "RTSP/1.0 503 Service Unavailable\r\nReason: {reason}\r\nContent-Length: 0\r\n\r\n"
+                                        "RTSP/1.0 503 Service Unavailable\r\nReason: {reason}\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
                                     );
                                     let _ = rejected.write_all(reply.as_bytes()).await;
                                     let _ = rejected.shutdown().await;

@@ -30,6 +30,7 @@
 - 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`；仓库内唯一调用点为单测，已迁移。
 - `rtflow_srtp::from_sdp_crypto()` 改用 `SdpCrypto::decode_key_material()` 解码 `inline:` 密钥，统一 SDP crypto 解析路径；新增媒体侧参数内 `inline:` 解码测试。
 - RTSP 客户端控制通道与发布控制通道各去掉一处重复的 551 Option Not Supported 判断。
+- HTTP 接入防护的 429/503 拒绝响应补充 `Retry-After: 1`、`Cache-Control: no-store` 与 `Connection: close`；RTSP 接入防护 503 补充 `Retry-After: 1` 与 `Connection: close`。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -625,7 +626,3 @@
 - 命令面板动态列出当前页排序字段，点击切换排序。
 
 - 命令面板动态列出当前页面筛选按钮（全部/启用/停用等），可直接切换。
-
-- 命令面板新增“清除当前筛选”，复用页面重置逻辑。
-
-- 系统页新增 sqlite3 PRAGMA integrity_check 校验命令与复制。
