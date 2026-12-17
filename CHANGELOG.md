@@ -29,6 +29,7 @@
 - `CompoundPacket` 增加私有 `reduced` 字段（外部无法再按字段字面量构造；请使用 `new`/`new_reduced`/`parse`/`parse_reduced`）。
 - 移除 `rtflow_rtcp::Packet::encode()`（错误时静默返回空 `Bytes`），统一使用 `try_encode()`；仓库内唯一调用点为单测，已迁移。
 - `rtflow_srtp::from_sdp_crypto()` 改用 `SdpCrypto::decode_key_material()` 解码 `inline:` 密钥，统一 SDP crypto 解析路径；新增媒体侧参数内 `inline:` 解码测试。
+- RTSP 客户端控制通道与发布控制通道各去掉一处重复的 551 Option Not Supported 判断。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -628,7 +629,3 @@
 - 命令面板新增“清除当前筛选”，复用页面重置逻辑。
 
 - 系统页新增 sqlite3 PRAGMA integrity_check 校验命令与复制。
-
-- 点播批量刷新缓存提交期间按钮显示 spinner 并禁用。
-
-- 直播批量断开提交期间禁用按钮并显示 spinner。
