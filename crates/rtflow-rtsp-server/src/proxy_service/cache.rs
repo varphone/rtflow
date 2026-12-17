@@ -11,28 +11,37 @@ impl ProxyService {
         rtflow_rtsp::sdp::parse(&contents).ok()
     }
 
-    pub(super) fn store_cached(&self, path: &str, description: &rtflow_media::MediaDescription) {
+    pub(super) async fn store_cached(
+        &self,
+        path: &str,
+        description: &rtflow_media::MediaDescription,
+    ) {
         let Some(path) = self.cache_path(path) else {
             return;
         };
-        let Some(directory) = path.parent() else {
-            return;
-        };
-        if std::fs::create_dir_all(directory).is_err() {
-            return;
-        }
         let text = rtflow_rtsp::sdp::encode(description);
-        let mut options = std::fs::OpenOptions::new();
-        options.create(true).truncate(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        if let Ok(mut file) = options.open(&path) {
-            use std::io::Write as _;
-            let _ = file.write_all(text.as_bytes());
-        }
+        // The describe worker is async; keep filesystem I/O off the runtime.
+        let _ = tokio::task::spawn_blocking(move || write_cache_file(&path, &text)).await;
+    }
+}
+
+fn write_cache_file(path: &std::path::Path, text: &str) {
+    let Some(directory) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(directory).is_err() {
+        return;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    if let Ok(mut file) = options.open(path) {
+        use std::io::Write as _;
+        let _ = file.write_all(text.as_bytes());
     }
 }
 

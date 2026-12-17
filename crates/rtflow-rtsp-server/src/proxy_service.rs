@@ -329,7 +329,7 @@ impl ProxyService {
             drop(slot);
             match described {
                 Ok(description) => {
-                    self.store_cached(&path, &description);
+                    self.store_cached(&path, &description).await;
                     upstream.cached_description = Some(std::sync::Arc::new(description.clone()));
                     let existing = {
                         let guard = entry
