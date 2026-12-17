@@ -185,7 +185,6 @@ fn run_capture(
     let mut mono: Vec<i16> = Vec::with_capacity(frames_per_packet);
     let mut encoded: Vec<u8> = Vec::with_capacity(frames_per_packet);
     let mut rtp_timestamp: u32 = 0;
-    let start = origin;
 
     while !cancel.load(Ordering::Relaxed) {
         let read = match input.readi(&mut samples) {
@@ -218,7 +217,7 @@ fn run_capture(
         let unit = AccessUnit {
             track_id: config.track_id,
             codec: config.codec.codec(),
-            pts: start.elapsed(),
+            pts: crate::clock::pts_since(origin, std::time::Instant::now()),
             dts: None,
             rtp_timestamp,
             is_keyframe: true,

@@ -15,6 +15,7 @@
   在命令处理结束后立即被减掉的问题）。
 - proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`，去掉两处重复逻辑。
 - 新增 `LocalPublisher::wait_for_subscriber()` 的唤醒回归测试，以及 LL-DASH 热重配集成测试；WHIP 远端轨等待抽成 `wait_for_tracks()` 并新增 Notify 提前到达/许可保留回归测试。
+- capture 的摄像头/麦克风 PTS 统一走共享 origin 的 `clock::pts_since()`，并补单元测试（设备级仍依赖真实 V4L2/ALSA）。
 - 修复 GStreamer `Transcoder::encode()` 辅助入口未唤醒事件驱动 worker 导致的输入队列满。
 - 拆分全部 7 个基线超大文件（admin API testing、DASH MPD 测试、HLS 协议测试、HLS LL handler、server/config、server/api、server/server、ServerHandle）；tree-baseline 超大文件清零。
 - 托管 Digest 认证器在凭据正确但 nonce 过期时返回 `stale=true` 的 401 challenge（此前恒为 false），并补回归测试。
@@ -609,7 +610,3 @@
 - RTMP chunk 解析器在 payload 未完整时提前提交 timestamp delta，TCP 分段会重复
   累加，导致音频时间戳/录像时长膨胀（10s 录成 14.5s）。改为整块到齐后再提交，
   并补充逐字节 feed 回归测试。
-
-- 修复路由导航中局部变量遮蔽 `content()` 导致内容区不渲染的问题。
-
-- 增加深/浅色 theme-color，移动端浏览器界面与主题匹配。

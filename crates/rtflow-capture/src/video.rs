@@ -324,7 +324,6 @@ fn run_capture(
         "camera capture started"
     );
 
-    let start = origin;
     let mut consecutive_errors = 0u32;
     while !cancel.load(Ordering::Relaxed) {
         let (buffer, meta) = match stream.next() {
@@ -353,7 +352,7 @@ fn run_capture(
         if used == 0 {
             continue;
         }
-        let pts = start.elapsed();
+        let pts = crate::clock::pts_since(origin, std::time::Instant::now());
         let rtp_timestamp = rtp_timestamp(pts);
         let frame = VideoFrame {
             data: &buffer[..used],
