@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 /// Presentation timestamp for a capture event, measured from the shared
 /// session origin passed to `CameraSource::spawn_with_origin` and
 /// `MicrophoneSource::spawn_with_origin`.
+#[cfg_attr(
+    not(all(target_os = "linux", any(feature = "camera", feature = "microphone"))),
+    allow(dead_code)
+)]
 pub(crate) fn pts_since(origin: Instant, at: Instant) -> Duration {
     at.saturating_duration_since(origin)
 }
