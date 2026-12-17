@@ -613,6 +613,45 @@ mod tests {
         assert_eq!(bytes[1], 205); // RTCP RTPFB
     }
     #[test]
+    fn quality_tracker_snapshots_each_track_independently() {
+        let tracker = QualityTracker::new();
+        let packet = |sequence: u16| RtpPacket {
+            header: rtflow_rtp::RtpHeader {
+                marker: true,
+                payload_type: 96,
+                sequence,
+                timestamp: 0,
+                ssrc: 0x1234,
+            },
+            payload: bytes::Bytes::from_static(&[1, 2, 3]),
+        };
+        observe_quality(
+            &tracker,
+            0,
+            90_000,
+            7,
+            &packet(1),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        observe_quality(
+            &tracker,
+            1,
+            90_000,
+            8,
+            &packet(1),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        let snapshot = tracker.snapshot();
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[0].0, 0);
+        assert_eq!(snapshot[1].0, 1);
+        assert_eq!(snapshot[0].1.packets_received, 1);
+        assert_eq!(snapshot[1].1.packets_received, 1);
+    }
+
+    #[test]
     fn client_ssrc_is_deterministic_and_distinct_per_track() {
         let session = rtflow_core::identity::SessionId::new(7);
         for track_id in 0..=255u8 {
