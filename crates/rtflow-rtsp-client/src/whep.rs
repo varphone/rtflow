@@ -472,16 +472,8 @@ impl PeerConnectionEventHandler for ClientHandler {
                         };
                         if let Ok(units) = depacketizer.push(rtp) {
                             for unit in units {
-                                match sender.try_send(unit) {
-                                    Ok(()) => {}
-                                    Err(mpsc::error::TrySendError::Full(_)) => {
-                                        // Live semantics: drop the newest unit rather than
-                                        // blocking the depacketizer/RTP receive task.
-                                        tracing::debug!(
-                                            "WHEP client receive queue full; dropping frame"
-                                        );
-                                    }
-                                    Err(mpsc::error::TrySendError::Closed(_)) => return,
+                                if enqueue_unit(&sender, unit) == EnqueueOutcome::Closed {
+                                    return;
                                 }
                             }
                         }
@@ -491,6 +483,27 @@ impl PeerConnectionEventHandler for ClientHandler {
                 }
             }
         });
+    }
+}
+
+/// Outcome of handing a depacketized unit to the bounded receive queue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EnqueueOutcome {
+    Sent,
+    DroppedNewest,
+    Closed,
+}
+
+/// Live semantics: never block the depacketizer/RTP receive task; when the
+/// consumer is too slow, drop the newest unit instead of stalling the socket.
+fn enqueue_unit(sender: &mpsc::Sender<AccessUnit>, unit: AccessUnit) -> EnqueueOutcome {
+    match sender.try_send(unit) {
+        Ok(()) => EnqueueOutcome::Sent,
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            tracing::debug!("WHEP client receive queue full; dropping frame");
+            EnqueueOutcome::DroppedNewest
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => EnqueueOutcome::Closed,
     }
 }
 
@@ -516,5 +529,33 @@ fn map_codec(mime: &str) -> Option<Codec> {
         Some(Codec::Aac)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(rtp_timestamp: u32) -> AccessUnit {
+        AccessUnit {
+            nal_offsets: None,
+            track_id: 0,
+            codec: Codec::H264,
+            pts: Duration::from_millis(u64::from(rtp_timestamp)),
+            dts: None,
+            rtp_timestamp,
+            is_keyframe: true,
+            data: bytes::Bytes::from_static(&[0, 0, 0, 1, 0x65]),
+        }
+    }
+
+    #[tokio::test]
+    async fn queue_full_drops_newest_without_stalling() {
+        let (tx, mut rx) = mpsc::channel(1);
+        assert_eq!(enqueue_unit(&tx, unit(1)), EnqueueOutcome::Sent);
+        assert_eq!(enqueue_unit(&tx, unit(2)), EnqueueOutcome::DroppedNewest);
+        assert_eq!(rx.recv().await.unwrap().rtp_timestamp, 1);
+        drop(rx);
+        assert_eq!(enqueue_unit(&tx, unit(3)), EnqueueOutcome::Closed);
     }
 }

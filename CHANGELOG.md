@@ -10,7 +10,8 @@
 - GStreamer `Transcoder` 改为事件驱动：worker 在 `Condvar` 上等待输入/停止，output 由
   appsink `new_sample` 回调直接写入输出队列，移除 10ms `recv_timeout` 与 `try_pull_sample` 轮询。
 - WHEP 客户端接收队列满时丢弃最新帧（不再阻塞 depacketizer 任务），并在 `Drop` 中尽力异步
-  DELETE 会话 URL 与关闭 PeerConnection；补充 `authorization` 请求头的端到端测试。
+  DELETE 会话 URL 与关闭 PeerConnection；补充 `authorization` 请求头的端到端测试与队列满
+  丢最新帧的单元测试（`enqueue_unit()`）。
 - RTMP 活跃 publisher/player 指标改为与 `SessionState` 生命周期一致的 RAII guard（修复计数
   在命令处理结束后立即被减掉的问题）。
 - proxy runtime 的 BackingOff 状态/事件/取消等待抽成共享 `proxy_backoff()`，去掉两处重复逻辑。
