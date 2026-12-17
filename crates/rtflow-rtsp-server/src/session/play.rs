@@ -294,6 +294,11 @@ pub(super) async fn handle_play(
                 mount.request_keyframe(track.id);
             }
         }
+        for (mount, track) in multicast_tracks {
+            if track.kind == rtflow_media::MediaKind::Video {
+                mount.request_keyframe(track.id);
+            }
+        }
         *phase = ConnectionPhase::Playing;
         tracing::info!(
             session = %session_id,

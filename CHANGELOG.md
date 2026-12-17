@@ -33,6 +33,7 @@
 - HTTP 接入防护的 429/503 拒绝响应补充 `Retry-After: 1`、`Cache-Control: no-store` 与 `Connection: close`；RTSP 接入防护 503 补充 `Retry-After: 1` 与 `Connection: close`。
 - RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本。
 - HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；与阻塞播放列表重载保持一致。
+- RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求。
 - `TrackDescription` 新增 `vp8_video()`/`vp9_video()` 构造器。
 
 ## [0.11.0] — 2026-12（DASH 热重配、事件驱动等待与 SRT 31 位序号）
@@ -616,7 +617,3 @@
 - 增加内联 SVG favicon（蓝底 R），无需额外静态资源。
 
 - 增加打印样式，隐藏导航/工具栏/行操作并使用白底。
-
-- 路径/代理/SRT 复制时自动避让已有名称（-copy、-copy-2…）。
-
-- 路径/代理/SRT 复制表单增加名称/路径冲突提示。
