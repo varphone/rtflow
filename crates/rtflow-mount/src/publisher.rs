@@ -142,6 +142,7 @@ impl LocalPublisher {
     fn release(&mut self) {
         if self.active {
             self.inner.publishers.fetch_sub(1, Ordering::AcqRel);
+            self.inner.publishers_notify.notify_waiters();
             self.active = false;
             tracing::debug!(
                 mount = %self.inner.id,

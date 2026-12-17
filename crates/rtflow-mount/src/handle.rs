@@ -63,6 +63,9 @@ pub struct Mount {
     /// Signalled when `active_sessions` changes; lets file playback wait for a
     /// subscriber without polling every 20ms.
     pub subscribers_notify: tokio::sync::Notify,
+    /// Signalled when the active publisher count changes (e.g. dynamic mount
+    /// cleanup waits for an aborted publisher task to release its lease).
+    pub publishers_notify: tokio::sync::Notify,
     /// Receivers that include an audio track. A video-only WHEP/RTSP viewer
     /// must not keep the Opus encoder running (on Hi3516CV610 the SDK Opus
     /// ADP costs ~22-28% of one A7 core). Track-specific subscriptions only

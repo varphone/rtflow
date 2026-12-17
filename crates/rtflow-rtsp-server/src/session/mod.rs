@@ -560,12 +560,20 @@ async fn cleanup_session(
     resources.cleanup();
     for handle in resources.dynamic_mounts.drain(..) {
         // Aborted receive tasks release their publisher lease asynchronously;
-        // give them a short grace period before deciding the mount is idle.
-        for _ in 0..50 {
+        // wait for the mount notification instead of polling every 10ms.
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_millis(500);
+        while handle.snapshot().publisher_connected {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let notified = handle.mount().publishers_notify.notified();
+            tokio::pin!(notified);
+            let _ = notified.as_mut().enable();
             if !handle.snapshot().publisher_connected {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let _ = tokio::time::timeout(left, notified).await;
         }
         let snapshot = handle.snapshot();
         if !snapshot.publisher_connected
