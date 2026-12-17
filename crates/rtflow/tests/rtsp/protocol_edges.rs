@@ -209,10 +209,11 @@ async fn multicast_setup_advertises_group_and_plays() {
         ttl: Some(1),
         port: Some(5004),
     });
-    server
+    let mount = server
         .register_mount(Arc::from("/mc"), MountConfig::Local { description: media })
         .await
         .unwrap();
+    let mut keyframe_requests = mount.mount().keyframe_requests.subscribe();
     let base = format!("rtsp://{}/mc", server.local_addr());
     let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
     let describe = request(
@@ -244,6 +245,11 @@ async fn multicast_setup_advertises_group_and_plays() {
     )
     .await;
     assert_eq!(play.status, 200, "{:?}", play.headers);
+    assert_eq!(
+        keyframe_requests.try_recv().ok(),
+        Some(0),
+        "multicast PLAY must request a video keyframe"
+    );
     server.shutdown().await.unwrap();
 }
 

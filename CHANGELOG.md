@@ -36,7 +36,7 @@
 - HTTP 接入防护的 429/503 拒绝响应补充 `Retry-After: 1`、`Cache-Control: no-store` 与 `Connection: close`；RTSP 接入防护 503 补充 `Retry-After: 1` 与 `Connection: close`。
 - RTSP 505 版本探测改走 `ConnectionFramer::peek_version()`（基于 framer 缓冲），首行跨多次 socket 读取时也能正确识别非 1.0 版本。
 - HLS live 首分片等待改用 `SegmentRing::notified()`（带 2 秒超时），不再每 50ms 轮询；与阻塞播放列表重载保持一致。
-- RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求。
+- RTSP PLAY 启动时对 multicast 视频轨同样请求关键帧（`mount.request_keyframe`），补齐多播路径的起播 IDR 请求；多播 SETUP/PLAY 集成用例新增关键帧请求断言。
 - SRT sender 复用 `wire` `BytesMut` 直接编码「头部+payload」并原地加密，去掉每包 `data` Vec、`DataPacket` 与编码缓冲分配；`packet::encode_data_header()` 与 `encode_data_packet()` 共享头部逻辑。
 - RTSP UDP publisher 的活跃时间戳最多每 100ms 更新一次，避免每个收包都调用 `SystemTime::now()`（看门狗为秒级粒度）。
 - RTSP UDP publisher 收包改用 `recv_buf_from` + `BytesMut::split_to().freeze()`，从 64 KiB/2 KiB slab 直接交付下游，去掉每包 `Bytes::copy_from_slice`；保留按最大 datagram 大小预留。
