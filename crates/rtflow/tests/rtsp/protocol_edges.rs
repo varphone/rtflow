@@ -545,3 +545,45 @@ async fn setup_echoes_destination_source_and_mode() {
     assert!(transport.contains(";ssrc="), "{transport}");
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn player_rtcp_pli_and_fir_forward_to_mount() {
+    use rtflow::client::{ClientOptions, RtspClient};
+
+    let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
+    let mount = server
+        .register_mount(
+            Arc::from("/pli"),
+            MountConfig::Local {
+                description: description("pli", &[Codec::H264]),
+            },
+        )
+        .await
+        .unwrap();
+    let mut keyframes = mount.mount().keyframe_requests.subscribe();
+    let url = format!("rtsp://{}/pli", server.local_addr());
+    let session = RtspClient::connect(
+        &url,
+        ClientOptions::builder()
+            .transport(rtflow::transport::UpstreamTransport::Udp)
+            .build()
+            .unwrap(),
+    )
+    .await
+    .expect("connect");
+    // PLAY itself asks for an IDR; drain that before testing player feedback.
+    while keyframes.try_recv().is_ok() {}
+
+    assert!(session.request_keyframe(0));
+    for expected in ["PLI", "FIR"] {
+        let track = tokio::time::timeout(Duration::from_secs(2), keyframes.recv())
+            .await
+            .unwrap_or_else(|_| panic!("server did not forward {expected}"))
+            .expect("keyframe channel closed");
+        assert_eq!(track, 0);
+    }
+    session.teardown().await.unwrap();
+    server.shutdown().await.unwrap();
+}
