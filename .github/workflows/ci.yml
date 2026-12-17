@@ -92,6 +92,10 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
+      - name: Install ARM64 cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Cross-check workspace for aarch64 Linux
         run: cargo check --workspace --exclude rtflow-gst --target aarch64-unknown-linux-gnu
 
