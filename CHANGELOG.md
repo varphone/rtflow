@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-24（WebRTC DataChannel 控制面、客户端预协商/重协商与 ICE restart）
+
 ### Breaking / API
 
 - `DataChannelEventKind::Error` / `WhepDataChannelEventKind::Error` 改为携带结构化错误

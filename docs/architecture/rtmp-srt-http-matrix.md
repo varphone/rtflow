@@ -1,6 +1,6 @@
-# RTMP / SRT / HTTP 输出能力矩阵（0.12）
+# RTMP / SRT / HTTP 输出能力矩阵（0.13）
 
-本文是 rtflow-rtmp、rtflow-srt 与 HTTP 系输出（HLS/DASH/HTTP-FLV/WS-FLV）在 0.7 的能力口径清单，并在 0.12.0 更新；来源为 2026-12 全面审核（docs/audits/2026-12-full-protocol-performance-audit.md）。RTSP 见 rtsp-server-matrix.md / rtsp-client-matrix.md，WebRTC 见 webrtc-matrix.md。
+本文是 rtflow-rtmp、rtflow-srt 与 HTTP 系输出（HLS/DASH/HTTP-FLV/WS-FLV）在 0.7 的能力口径清单，并在 0.13.0 更新；来源为 2026-12 全面审核（docs/audits/2026-12-full-protocol-performance-audit.md）。RTSP 见 rtsp-server-matrix.md / rtsp-client-matrix.md，WebRTC 见 webrtc-matrix.md。
 
 ## 1. RTMP（rtflow-rtmp，仅服务端）
 

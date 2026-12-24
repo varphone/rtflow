@@ -17,14 +17,14 @@ WebRTC（WHIP/WHEP）、HLS/LL-HLS、DASH、HTTP-FLV/WS-FLV，以及开箱即用
 - **嵌入式同样一等公民**：`embedded-gateway` profile、HiMPP 示例、可裁剪 feature；
   Linux 与 Windows 均有预编译 `rtflow-server`。
 
-当前版本 **0.12.0**（MSRV 1.95）。完整文档入口：[docs/README.md](docs/README.md)。
+当前版本 **0.13.0**（MSRV 1.95）。完整文档入口：[docs/README.md](docs/README.md)。
 
 ## 能力总览
 
 | 层 | 能力 |
 |---|---|
 | **本地设备** | 本机摄像头（V4L2：MJPEG 直通 RTSP/JPEG，NV12/YUYV 交给应用编码器）与麦克风（ALSA → G.711）；默认 640x480@30；`cargo run --example camera_live` 一键开播 |
-| **协议接入** | RTSP 1.0 服务端/客户端（RFC 2326，含 `Range: clock`、505、`Require`、REDIRECT、RTP-Info）；RTMP 推拉流；SRT ingest；WebRTC WHIP 发布 / WHEP 播放；ONVIF 发现；MP4/MKV/TS/WAV 文件源与内置测试源 |
+| **协议接入** | RTSP 1.0 服务端/客户端（RFC 2326，含 `Range: clock`、505、`Require`、REDIRECT、RTP-Info）；RTMP 推拉流；SRT ingest；WebRTC WHIP 发布 / WHEP 播放（含 DataChannel）；ONVIF 发现；MP4/MKV/TS/WAV 文件源与内置测试源 |
 | **媒体分发** | HLS（MPEG-TS live、fMP4 VOD、LL-HLS CMAF parts）、DASH、HTTP-FLV、WS-FLV；录制（崩溃安全分段 + 恢复索引）与 VOD（每会话独立 NPT 游标）；RTSP 组播与 SRTP |
 | **服务端能力** | mount 注册与 `dynamic_publishers` 动态发布、按需拉流代理（故障转移/描述缓存/`idle_grace`/热更新）、多协议 gateway 编排、鉴权（Basic/Digest/token/ACL）、连接与字节限流 |
 | **运行时** | `Bytes` 零拷贝广播、Element DAG 管线、有界队列与溢出策略、慢消费者隔离、任务监督与有期限 shutdown、可配置 jitter buffer、RTCP NACK 重传缓存、PLI/FIR 关键帧请求 |
@@ -244,7 +244,7 @@ cargo build --examples
 
 ## 状态与许可
 
-- 版本：`0.12.0`（0.x 语义：破坏性变更集中在 minor，迁移指南随版本提供）。
+- 版本：`0.13.0`（0.x 语义：破坏性变更集中在 minor，迁移指南随版本提供）。
 - 平台：Linux 为主要目标；Windows 提供 `rtflow-server` 预编译二进制；嵌入式 Linux/Yocto
   使用 `embedded-gateway` profile。
 - 许可：[MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。
