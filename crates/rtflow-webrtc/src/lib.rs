@@ -34,7 +34,8 @@ pub mod whep;
 pub mod whip;
 
 pub use data_channel::{
-    DataChannelConfig, DataChannelEvent, DataChannelEventKind, DataChannelMessage, DataChannelSpec,
+    DataChannelConfig, DataChannelError, DataChannelErrorKind, DataChannelEvent,
+    DataChannelEventKind, DataChannelInfo, DataChannelMessage, DataChannelSpec, DataChannelState,
 };
 use rtflow_http::Handler;
 use rtflow_mount::MountRegistry;

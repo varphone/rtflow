@@ -3,6 +3,8 @@
 //! Tracks active WHIP/WHEP sessions with their peer connection, ICE state
 //! and media tasks.
 
+mod data_channel_api;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,8 +17,10 @@ use tracing::{info, warn};
 use webrtc::peer_connection::PeerConnection;
 
 use super::transport::PcState;
-use crate::data_channel::{DataChannelConfig, DataChannelEvent, SessionDataChannels};
-use rtflow_core::error::Result;
+use crate::data_channel::{
+    DataChannelConfig, DataChannelEvent, DataChannelInfo, DataChannelSpec, SessionDataChannels,
+};
+use rtflow_core::error::{Error, Result};
 
 /// WebRTC session type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -161,6 +165,107 @@ impl WebrtcSession {
         self.data_channels.send_binary(label, data).await
     }
 
+    /// Snapshot metadata of all negotiated data channels on this session.
+    pub async fn data_channels(&self) -> Vec<DataChannelInfo> {
+        self.data_channels.channels().await
+    }
+
+    /// Send a text message to a data channel addressed by its handle.
+    pub async fn send_data_channel_text_by_id(&self, channel_id: usize, text: &str) -> Result<()> {
+        self.data_channels.send_text_by_id(channel_id, text).await
+    }
+
+    /// Send a binary message to a data channel addressed by its handle.
+    pub async fn send_data_channel_binary_by_id(
+        &self,
+        channel_id: usize,
+        data: &[u8],
+    ) -> Result<()> {
+        self.data_channels.send_binary_by_id(channel_id, data).await
+    }
+
+    /// Send text without waiting when the per-channel send buffer is full.
+    pub async fn try_send_data_channel_text(&self, label: &str, text: &str) -> Result<()> {
+        self.data_channels.try_send_text(label, text).await
+    }
+
+    /// Send text by channel handle without waiting for send-buffer capacity.
+    pub async fn try_send_data_channel_text_by_id(
+        &self,
+        channel_id: usize,
+        text: &str,
+    ) -> Result<()> {
+        self.data_channels
+            .try_send_text_by_id(channel_id, text)
+            .await
+    }
+
+    /// Send binary without waiting when the per-channel send buffer is full.
+    pub async fn try_send_data_channel_binary(&self, label: &str, data: &[u8]) -> Result<()> {
+        self.data_channels.try_send_binary(label, data).await
+    }
+
+    /// Send binary by channel handle without waiting for send-buffer capacity.
+    pub async fn try_send_data_channel_binary_by_id(
+        &self,
+        channel_id: usize,
+        data: &[u8],
+    ) -> Result<()> {
+        self.data_channels
+            .try_send_binary_by_id(channel_id, data)
+            .await
+    }
+
+    /// Close a single data channel by handle.
+    pub async fn close_data_channel(&self, channel_id: usize) -> Result<()> {
+        self.data_channels.close_channel(channel_id).await
+    }
+
+    /// Set the low-water threshold for a channel send buffer.
+    pub async fn set_data_channel_buffered_amount_low_threshold(
+        &self,
+        channel_id: usize,
+        threshold: u32,
+    ) -> Result<()> {
+        self.data_channels
+            .set_buffered_low_threshold(channel_id, threshold)
+            .await
+    }
+
+    /// Set the high-water threshold for a channel send buffer.
+    pub async fn set_data_channel_buffered_amount_high_threshold(
+        &self,
+        channel_id: usize,
+        threshold: u32,
+    ) -> Result<()> {
+        self.data_channels
+            .set_buffered_high_threshold(channel_id, threshold)
+            .await
+    }
+
+    /// Bytes handed to the channel send pipeline but not yet released by SCTP.
+    pub async fn data_channel_outstanding_bytes(&self, channel_id: usize) -> Result<usize> {
+        self.data_channels.outstanding_bytes(channel_id).await
+    }
+
+    /// Create a new locally initiated data channel on an established session.
+    ///
+    /// Requires an already negotiated SCTP association (the remote offer had to
+    /// carry a data-channel section; configure at least one channel beforehand
+    /// or use PATCH renegotiation from the remote peer).
+    pub async fn create_data_channel(&self, spec: DataChannelSpec) -> Result<usize> {
+        let pc = self
+            .pc
+            .clone()
+            .ok_or_else(|| Error::Unsupported("WebRTC session has no peer connection".into()))?;
+        if pc.sctp().await.is_none() {
+            return Err(Error::Unsupported(
+                "WebRTC data channels require an SCTP data channel section".into(),
+            ));
+        }
+        self.data_channels.create_local_channel(&pc, &spec).await
+    }
+
     /// Check if session has timed out.
     ///
     /// Active sessions are not reaped by the idle sweep — media flowing
@@ -297,6 +402,7 @@ impl SessionRegistry {
         session_type: SessionType,
         mount_path: String,
     ) -> Result<Arc<RwLock<WebrtcSession>>> {
+        self.data_channel_config.validate()?;
         // 计数与插入必须在同一把写锁里：先读锁计数、释放后再写锁插入的话，
         // 两个并发 POST 会同时通过上限检查，实际超限一倍（每挂载 16 会变成 32）。
         let mut sessions = self.sessions.write().await;
@@ -333,6 +439,10 @@ impl SessionRegistry {
             self.data_channel_events.clone(),
             inner.cancel.clone(),
         );
+        #[cfg(feature = "metrics")]
+        if let Some(metrics) = &self.metrics {
+            inner.data_channels.set_metrics(metrics.clone());
+        }
         let session = Arc::new(RwLock::new(inner));
         sessions.insert(id.clone(), session.clone());
         drop(sessions);
@@ -354,49 +464,6 @@ impl SessionRegistry {
     /// Get a session by ID.
     pub async fn get_session(&self, id: &str) -> Option<Arc<RwLock<WebrtcSession>>> {
         self.sessions.read().await.get(id).cloned()
-    }
-
-    /// Send a text message on a named data channel of a live session.
-    pub async fn send_data_channel_text(
-        &self,
-        session_id: &str,
-        label: &str,
-        text: &str,
-    ) -> Result<()> {
-        let runtime = {
-            let sessions = self.sessions.read().await;
-            let session = sessions.get(session_id).ok_or_else(|| {
-                rtflow_core::error::Error::NotFound(format!("WebRTC session {session_id}"))
-            })?;
-            let session = session.read().await;
-            session.data_channels.clone()
-        };
-        runtime.send_text(label, text).await
-    }
-
-    /// Send a binary message on a named data channel of a live session.
-    pub async fn send_data_channel_binary(
-        &self,
-        session_id: &str,
-        label: &str,
-        data: &[u8],
-    ) -> Result<()> {
-        let runtime = {
-            let sessions = self.sessions.read().await;
-            let session = sessions.get(session_id).ok_or_else(|| {
-                rtflow_core::error::Error::NotFound(format!("WebRTC session {session_id}"))
-            })?;
-            let session = session.read().await;
-            session.data_channels.clone()
-        };
-        runtime.send_binary(label, data).await
-    }
-
-    /// Labels of active data channels on a session (`None` if the session is gone).
-    pub async fn data_channel_labels(&self, session_id: &str) -> Option<Vec<String>> {
-        let sessions = self.sessions.read().await;
-        let session = sessions.get(session_id)?.read().await;
-        Some(session.data_channels.labels())
     }
 
     /// Remove a session.
@@ -558,5 +625,25 @@ mod tests {
         assert_eq!(session.state, SessionState::Active);
         session.on_ice_state(&S::Failed);
         assert_eq!(session.state, SessionState::Closed);
+    }
+
+    #[tokio::test]
+    async fn invalid_data_channel_config_rejects_session_creation() {
+        let registry = SessionRegistry::new(Duration::from_secs(60))
+            .unwrap()
+            .with_data_channels(DataChannelConfig {
+                server_channels: vec![
+                    DataChannelSpec::new("a").with_negotiated(2),
+                    DataChannelSpec::new("b").with_negotiated(2),
+                ],
+                ..DataChannelConfig::default()
+            });
+        let error = registry
+            .create_session(SessionType::Play, "/live/stream".to_string())
+            .await
+            .err()
+            .expect("invalid data channel config must fail session creation");
+        assert!(matches!(error, Error::InvalidConfig(_)));
+        assert_eq!(registry.session_count().await, 0);
     }
 }

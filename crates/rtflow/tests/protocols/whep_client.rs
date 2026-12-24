@@ -20,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 
-fn description() -> MediaDescription {
+pub(crate) fn description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("whep-client"),
         tracks: vec![TrackDescription {
@@ -179,7 +179,7 @@ async fn whep_client_sends_authorization_header() {
     );
 }
 
-async fn wait_server_event(
+pub(crate) async fn wait_server_event(
     rx: &mut broadcast::Receiver<DataChannelEvent>,
     seen: &mut Vec<DataChannelEvent>,
     mut matches: impl FnMut(&DataChannelEvent) -> bool,
@@ -206,7 +206,7 @@ async fn wait_server_event(
     }
 }
 
-async fn wait_client_event(
+pub(crate) async fn wait_client_event(
     session: &mut WhepClientSession,
     seen: &mut Vec<WhepDataChannelEvent>,
     mut matches: impl FnMut(&WhepDataChannelEvent) -> bool,

@@ -3,36 +3,31 @@
 //! Data channels travel on an SCTP association negotiated through an
 //! `m=application ... UDP/DTLS/SCTP webrtc-datachannel` section. The server
 //! accepts browser-created channels (`on_data_channel`) and can also open
-//! configured server-initiated channels when the offer carries that section.
+//! configured or dynamically created channels.
 //!
-//! Applications interact through [`SessionRegistry`]:
+//! Applications interact through [`SessionRegistry`](crate::session::SessionRegistry):
 //!
-//! - `subscribe_data_channels` receives open/message/close/error events as a
-//!   bounded broadcast stream (lagged subscribers skip old events).
-//! - `send_data_channel_text` and `send_data_channel_binary` write to a named
-//!   channel of a live session.
+//! - `subscribe_data_channels` receives open/message/close/error/buffered events
+//!   as a bounded broadcast stream (lagged subscribers skip old events).
+//! - `send_data_channel_text` / `send_data_channel_binary` write to a named
+//!   channel; `*_by_id` variants address a channel unambiguously, and
+//!   `try_send_*` variants fail fast when the per-channel send buffer is full.
+//! - `data_channels` lists negotiated channel metadata and `close_data_channel`
+//!   closes a single channel.
 //!
 //! Inbound payloads are bounded by [`DataChannelConfig::max_message_bytes`];
 //! channels per session are bounded by
 //! [`DataChannelConfig::max_channels_per_session`]. Outbound sends use the
 //! upstream send-buffer limit (`send_buffer_limit`) for back-pressure.
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
-
-use bytes::{Bytes, BytesMut};
-use tokio::sync::broadcast;
-use tokio_util::sync::CancellationToken;
-use webrtc::data_channel::{
-    DataChannel, DataChannelEvent as UpstreamEvent, RTCDataChannelInit, RTCDataChannelState,
-};
-use webrtc::peer_connection::PeerConnection;
-
+use bytes::Bytes;
 use rtflow_core::error::{Error, Result};
+use webrtc::data_channel::RTCDataChannelInit;
 
 use crate::session::SessionType;
+
+mod runtime;
+pub(crate) use runtime::SessionDataChannels;
 
 /// WebRTC data channel configuration.
 #[derive(Clone, Debug)]
@@ -68,7 +63,40 @@ impl Default for DataChannelConfig {
     }
 }
 
-/// Definition of a server-created data channel.
+impl DataChannelConfig {
+    /// Validate static data-channel configuration.
+    ///
+    /// Checks every configured channel spec, rejects duplicate out-of-band
+    /// negotiated stream identifiers, and ensures the configured channel list
+    /// fits the per-session channel limit.
+    pub fn validate(&self) -> Result<()> {
+        let mut negotiated_ids = std::collections::BTreeSet::new();
+        for (index, spec) in self.server_channels.iter().enumerate() {
+            spec.validate().map_err(|error| {
+                Error::InvalidConfig(format!("data_channels.server_channels[{index}]: {error}"))
+            })?;
+            if let Some(stream_id) = spec.negotiated
+                && !negotiated_ids.insert(stream_id)
+            {
+                return Err(Error::InvalidConfig(format!(
+                    "data_channels.server_channels[{index}]: duplicate negotiated stream id {stream_id}"
+                )));
+            }
+        }
+        if self.max_channels_per_session > 0
+            && self.server_channels.len() > self.max_channels_per_session
+        {
+            return Err(Error::InvalidConfig(format!(
+                "data_channels: server_channels ({}) exceed max_channels_per_session ({})",
+                self.server_channels.len(),
+                self.max_channels_per_session
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Definition of a locally created data channel.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DataChannelSpec {
     /// Channel label (not required to be unique by the WebRTC spec).
@@ -83,6 +111,11 @@ pub struct DataChannelSpec {
     /// Limit the time in milliseconds to transmit/retransmit (mutually exclusive
     /// with `max_retransmits`).
     pub max_packet_life_time: Option<u16>,
+    /// Out-of-band negotiated SCTP stream identifier (`None` = in-band DCEP).
+    ///
+    /// When set, the peer must create a matching channel with the same stream id;
+    /// no DCEP OPEN is exchanged.
+    pub negotiated: Option<u16>,
 }
 
 impl DataChannelSpec {
@@ -94,6 +127,7 @@ impl DataChannelSpec {
             ordered: true,
             max_retransmits: None,
             max_packet_life_time: None,
+            negotiated: None,
         }
     }
 
@@ -109,13 +143,39 @@ impl DataChannelSpec {
         self
     }
 
-    fn init(&self) -> RTCDataChannelInit {
+    /// Negotiate the channel out-of-band with a fixed SCTP stream id.
+    pub fn with_negotiated(mut self, stream_id: u16) -> Self {
+        self.negotiated = Some(stream_id);
+        self
+    }
+
+    /// Validate WebRTC dictionary constraints before creating the channel.
+    pub fn validate(&self) -> Result<()> {
+        if self.label.len() > 65_535 {
+            return Err(Error::InvalidConfig(
+                "data channel label exceeds 65535 bytes".into(),
+            ));
+        }
+        if self.protocol.len() > 65_535 {
+            return Err(Error::InvalidConfig(
+                "data channel protocol exceeds 65535 bytes".into(),
+            ));
+        }
+        if self.max_retransmits.is_some() && self.max_packet_life_time.is_some() {
+            return Err(Error::InvalidConfig(
+                "max_retransmits and max_packet_life_time are mutually exclusive".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn init(&self) -> RTCDataChannelInit {
         RTCDataChannelInit {
             ordered: self.ordered,
             max_packet_life_time: self.max_packet_life_time,
             max_retransmits: self.max_retransmits,
             protocol: self.protocol.clone(),
-            negotiated: None,
+            negotiated: self.negotiated,
         }
     }
 }
@@ -140,7 +200,7 @@ impl DataChannelMessage {
     }
 }
 
-/// Data channel lifecycle or payload event for a WebRTC session.
+/// Data channel lifecycle, payload or buffer event for a WebRTC session.
 #[derive(Clone, Debug)]
 pub struct DataChannelEvent {
     /// Session that owns the channel.
@@ -149,7 +209,7 @@ pub struct DataChannelEvent {
     pub mount: String,
     /// Publish (WHIP) or Play (WHEP).
     pub session_type: SessionType,
-    /// Upstream channel identifier.
+    /// Upstream channel handle (0 when a configured channel failed before creation).
     pub channel_id: usize,
     /// Channel label.
     pub label: String,
@@ -168,381 +228,91 @@ pub enum DataChannelEventKind {
     },
     /// A message arrived from the remote peer.
     Message(DataChannelMessage),
+    /// Channel is closing (DCEP close started).
+    Closing,
     /// Channel closed (by either side, shutdown or failure).
     Closed,
-    /// Channel reported an error or an oversized message was dropped.
-    Error(String),
+    /// Channel error, rejected creation or an oversized message was dropped.
+    Error(DataChannelError),
+    /// Outstanding send bytes dropped to or below the low threshold.
+    BufferedAmountLow {
+        /// Current outstanding bytes on the channel.
+        outstanding_bytes: usize,
+    },
+    /// Outstanding send bytes reached or exceeded the high threshold.
+    BufferedAmountHigh {
+        /// Current outstanding bytes on the channel.
+        outstanding_bytes: usize,
+    },
 }
 
-struct ChannelEntry {
-    id: usize,
-    label: String,
-    channel: Arc<dyn DataChannel>,
-    open: bool,
-    closed: bool,
+/// Structured data-channel error carried by [`DataChannelEventKind::Error`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DataChannelError {
+    /// Machine-readable error category.
+    pub kind: DataChannelErrorKind,
+    /// Human-readable description.
+    pub message: String,
 }
 
-/// Per-session data channel state shared by the peer-connection handler and the
-/// session registry.
-pub(crate) struct SessionDataChannels {
-    session_id: String,
-    mount_path: String,
-    session_type: SessionType,
-    config: DataChannelConfig,
-    events: broadcast::Sender<DataChannelEvent>,
-    channels: Mutex<Vec<ChannelEntry>>,
-    cancel: CancellationToken,
-    server_channels_created: AtomicBool,
-}
-
-impl SessionDataChannels {
-    pub(crate) fn new(
-        session_id: String,
-        mount_path: String,
-        session_type: SessionType,
-        config: DataChannelConfig,
-        events: broadcast::Sender<DataChannelEvent>,
-        cancel: CancellationToken,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            session_id,
-            mount_path,
-            session_type,
-            config,
-            events,
-            channels: Mutex::new(Vec::new()),
-            cancel,
-            server_channels_created: AtomicBool::new(false),
-        })
-    }
-
-    pub(crate) fn labels(&self) -> Vec<String> {
-        let channels = self
-            .channels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        channels
-            .iter()
-            .filter(|entry| !entry.closed)
-            .map(|entry| entry.label.clone())
-            .collect()
-    }
-
-    /// Accept a remote-created channel and start pumping its events.
-    pub(crate) async fn accept(self: &Arc<Self>, channel: Arc<dyn DataChannel>) {
-        if !self.config.enabled || self.cancel.is_cancelled() {
-            let _ = channel.close().await;
-            return;
-        }
-        let label = tokio::select! {
-            _ = self.cancel.cancelled() => {
-                let _ = channel.close().await;
-                return;
-            }
-            label = channel.label() => match label {
-                Ok(label) => label,
-                Err(error) => {
-                    tracing::debug!(%error, "WebRTC: remote data channel closed before label");
-                    return;
-                }
-            },
-        };
-        let protocol = channel.protocol().await.unwrap_or_default();
-        if !self.register(channel, label, protocol).await {
-            tracing::debug!("WebRTC: remote data channel rejected by limits");
-        }
-    }
-
-    /// Create server-configured channels before answering when the remote offer
-    /// advertises a data-channel section. Safe to call on renegotiation.
-    pub(crate) async fn create_server_channels(
-        self: &Arc<Self>,
-        pc: &Arc<dyn PeerConnection>,
-        offer_sdp: &str,
-    ) {
-        if !self.config.enabled
-            || self.config.server_channels.is_empty()
-            || self.cancel.is_cancelled()
-            || !offer_has_data_channel(offer_sdp)
-        {
-            return;
-        }
-        if self.server_channels_created.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        for spec in self.config.server_channels.clone() {
-            match pc.create_data_channel(&spec.label, Some(spec.init())).await {
-                Ok(channel) => {
-                    let label = spec.label.clone();
-                    let protocol = spec.protocol.clone();
-                    let _ = self.register(channel, label, protocol).await;
-                }
-                Err(error) => {
-                    tracing::warn!(label = %spec.label, %error, "WebRTC: create data channel failed");
-                }
-            }
-        }
-    }
-
-    async fn register(
-        self: &Arc<Self>,
-        channel: Arc<dyn DataChannel>,
-        label: String,
-        protocol: String,
-    ) -> bool {
-        if self.cancel.is_cancelled() {
-            let _ = channel.close().await;
-            return false;
-        }
-        let id = channel.id();
-        let ready = channel
-            .ready_state()
-            .await
-            .unwrap_or(RTCDataChannelState::Connecting);
-        let open = ready == RTCDataChannelState::Open;
-        let limit_reached = {
-            let mut channels = self
-                .channels
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if self.config.max_channels_per_session > 0
-                && channels.len() >= self.config.max_channels_per_session
-            {
-                true
-            } else {
-                channels.push(ChannelEntry {
-                    id,
-                    label: label.clone(),
-                    channel: channel.clone(),
-                    open,
-                    closed: false,
-                });
-                false
-            }
-        };
-        if limit_reached {
-            self.emit(
-                id,
-                label.clone(),
-                DataChannelEventKind::Error(format!(
-                    "data channel limit reached ({})",
-                    self.config.max_channels_per_session
-                )),
-            );
-            let _ = channel.close().await;
-            return false;
-        }
-        tracing::debug!(
-            session = %self.session_id,
-            channel_id = id,
-            %label,
-            open,
-            "WebRTC: data channel registered"
-        );
-        let runtime = self.clone();
-        tokio::spawn(async move {
-            runtime
-                .poll_channel(channel, id, label, protocol, open)
-                .await;
-        });
-        true
-    }
-
-    async fn poll_channel(
-        &self,
-        channel: Arc<dyn DataChannel>,
-        id: usize,
-        label: String,
-        protocol: String,
-        already_open: bool,
-    ) {
-        let mut open_emitted = false;
-        if already_open {
-            open_emitted = true;
-            self.emit(
-                id,
-                label.clone(),
-                DataChannelEventKind::Open {
-                    protocol: protocol.clone(),
-                },
-            );
-        }
-        loop {
-            let event = tokio::select! {
-                _ = self.cancel.cancelled() => break,
-                event = channel.poll() => event,
-            };
-            match event {
-                Some(UpstreamEvent::OnOpen) => {
-                    {
-                        let mut channels = self
-                            .channels
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if let Some(entry) = channels.iter_mut().find(|entry| entry.id == id) {
-                            entry.open = true;
-                        }
-                    }
-                    if !open_emitted {
-                        open_emitted = true;
-                        self.emit(
-                            id,
-                            label.clone(),
-                            DataChannelEventKind::Open {
-                                protocol: protocol.clone(),
-                            },
-                        );
-                    }
-                }
-                Some(UpstreamEvent::OnMessage(message)) => {
-                    if message.data.len() > self.config.max_message_bytes {
-                        self.emit(
-                            id,
-                            label.clone(),
-                            DataChannelEventKind::Error(format!(
-                                "inbound message ({} bytes) exceeds max_message_bytes ({})",
-                                message.data.len(),
-                                self.config.max_message_bytes
-                            )),
-                        );
-                        continue;
-                    }
-                    self.emit(
-                        id,
-                        label.clone(),
-                        DataChannelEventKind::Message(DataChannelMessage {
-                            is_string: message.is_string,
-                            data: Bytes::from(message.data),
-                        }),
-                    );
-                }
-                Some(UpstreamEvent::OnError) => {
-                    self.emit(
-                        id,
-                        label.clone(),
-                        DataChannelEventKind::Error("data channel error".into()),
-                    );
-                }
-                Some(UpstreamEvent::OnClosing) => {}
-                Some(UpstreamEvent::OnClose) => {
-                    if !self.cancel.is_cancelled() {
-                        self.remove(id);
-                        self.emit(id, label.clone(), DataChannelEventKind::Closed);
-                    } else {
-                        self.remove(id);
-                    }
-                    break;
-                }
-                Some(_) => {}
-                None => {
-                    self.remove(id);
-                    if !self.cancel.is_cancelled() {
-                        self.emit(id, label.clone(), DataChannelEventKind::Closed);
-                    }
-                    break;
-                }
-            }
-        }
-        self.remove(id);
-    }
-
-    fn remove(&self, id: usize) {
-        let mut channels = self
-            .channels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(index) = channels.iter().position(|entry| entry.id == id) {
-            channels.remove(index);
-        }
-    }
-
-    fn emit(&self, channel_id: usize, label: String, kind: DataChannelEventKind) {
-        let event = DataChannelEvent {
-            session_id: self.session_id.clone(),
-            mount: self.mount_path.clone(),
-            session_type: self.session_type,
-            channel_id,
-            label,
+impl DataChannelError {
+    /// Construct a structured data-channel error.
+    pub fn new(kind: DataChannelErrorKind, message: impl Into<String>) -> Self {
+        Self {
             kind,
-        };
-        let _ = self.events.send(event);
+            message: message.into(),
+        }
     }
+}
 
-    async fn find_channel(&self, label: &str) -> Result<Arc<dyn DataChannel>> {
-        if !self.config.enabled {
-            return Err(Error::Unsupported(
-                "WebRTC data channels are disabled".into(),
-            ));
-        }
-        let candidate = {
-            let channels = self
-                .channels
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut selected: Option<(Arc<dyn DataChannel>, bool)> = None;
-            for entry in channels.iter() {
-                if entry.closed || entry.label != label {
-                    continue;
-                }
-                if entry.open {
-                    selected = Some((entry.channel.clone(), true));
-                    break;
-                }
-                if selected.is_none() {
-                    selected = Some((entry.channel.clone(), false));
-                }
-            }
-            selected
-        };
-        let Some((channel, known_open)) = candidate else {
-            return Err(Error::NotFound(format!("WebRTC data channel {label}")));
-        };
-        if known_open {
-            return Ok(channel);
-        }
-        match channel.ready_state().await {
-            Ok(RTCDataChannelState::Open) => {
-                let mut channels = self
-                    .channels
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for entry in channels.iter_mut() {
-                    if entry.label == label && entry.channel.id() == channel.id() {
-                        entry.open = true;
-                    }
-                }
-                Ok(channel)
-            }
-            Ok(state) => Err(Error::Webrtc(format!(
-                "data channel {label} is not open (state {state})"
-            ))),
-            Err(error) => Err(Error::Webrtc(format!(
-                "data channel {label} is closed: {error}"
-            ))),
-        }
-    }
+/// Category of a [`DataChannelError`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum DataChannelErrorKind {
+    /// Inbound or outbound message exceeds `max_message_bytes`.
+    MessageTooLarge,
+    /// Per-session channel limit was reached.
+    ChannelLimit,
+    /// Channel spec validation or creation failed.
+    ChannelCreate,
+    /// Underlying data channel transport reported an error.
+    Transport,
+    /// Other data channel error.
+    Other,
+}
 
-    pub(crate) async fn send_text(&self, label: &str, text: &str) -> Result<()> {
-        if text.len() > self.config.max_message_bytes {
-            return Err(Error::Limit("WebRTC data channel message"));
-        }
-        let channel = self.find_channel(label).await?;
-        channel
-            .send_text(text)
-            .await
-            .map_err(|error| Error::Webrtc(format!("data channel {label} send: {error}")))
-    }
+/// Negotiated state of a data channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DataChannelState {
+    /// Channel is connecting.
+    Connecting,
+    /// Channel is open and can send/receive.
+    Open,
+    /// Channel is closing.
+    Closing,
+    /// Channel is closed.
+    Closed,
+}
 
-    pub(crate) async fn send_binary(&self, label: &str, data: &[u8]) -> Result<()> {
-        if data.len() > self.config.max_message_bytes {
-            return Err(Error::Limit("WebRTC data channel message"));
-        }
-        let channel = self.find_channel(label).await?;
-        channel
-            .send(BytesMut::from(data))
-            .await
-            .map_err(|error| Error::Webrtc(format!("data channel {label} send: {error}")))
-    }
+/// Snapshot of metadata for one negotiated data channel.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DataChannelInfo {
+    /// Upstream channel handle.
+    pub channel_id: usize,
+    /// Channel label.
+    pub label: String,
+    /// Negotiated sub-protocol name (may be empty).
+    pub protocol: String,
+    /// Guarantees in-order delivery.
+    pub ordered: bool,
+    /// Maximum retransmissions, or `None` for a reliable channel.
+    pub max_retransmits: Option<u16>,
+    /// Maximum packet lifetime in milliseconds, or `None` for a reliable channel.
+    pub max_packet_life_time: Option<u16>,
+    /// True when negotiated out-of-band.
+    pub negotiated: bool,
+    /// Current channel state.
+    pub state: DataChannelState,
 }
 
 /// Whether an SDP offer carries a data channel (`m=application ... SCTP`).
@@ -575,19 +345,57 @@ mod tests {
         assert!(config.max_message_bytes > 0);
         assert!(config.event_queue_capacity > 0);
         assert!(config.server_channels.is_empty());
+        config.validate().unwrap();
     }
 
     #[test]
-    fn spec_builder_sets_protocol_and_ordering() {
+    fn spec_builder_sets_protocol_ordering_and_negotiated() {
         let spec = DataChannelSpec::new("control")
             .with_protocol("rtflow.control")
-            .unordered();
+            .unordered()
+            .with_negotiated(4);
         assert_eq!(spec.label, "control");
         assert_eq!(spec.protocol, "rtflow.control");
         assert!(!spec.ordered);
+        assert_eq!(spec.negotiated, Some(4));
         let init = spec.init();
         assert!(!init.ordered);
         assert_eq!(init.protocol, "rtflow.control");
+        assert_eq!(init.negotiated, Some(4));
+        spec.validate().unwrap();
+    }
+
+    #[test]
+    fn spec_validation_rejects_conflicting_reliability_and_long_fields() {
+        let mut spec = DataChannelSpec::new("bad");
+        spec.max_retransmits = Some(1);
+        spec.max_packet_life_time = Some(10);
+        assert!(matches!(spec.validate(), Err(Error::InvalidConfig(_))));
+
+        let spec = DataChannelSpec::new("x".repeat(65_536));
+        assert!(matches!(spec.validate(), Err(Error::InvalidConfig(_))));
+
+        let spec = DataChannelSpec::new("bad").with_protocol("p".repeat(65_536));
+        assert!(matches!(spec.validate(), Err(Error::InvalidConfig(_))));
+    }
+
+    #[test]
+    fn config_validation_rejects_duplicate_negotiated_ids_and_excess_channels() {
+        let config = DataChannelConfig {
+            server_channels: vec![
+                DataChannelSpec::new("a").with_negotiated(2),
+                DataChannelSpec::new("b").with_negotiated(2),
+            ],
+            ..DataChannelConfig::default()
+        };
+        assert!(matches!(config.validate(), Err(Error::InvalidConfig(_))));
+
+        let config = DataChannelConfig {
+            max_channels_per_session: 1,
+            server_channels: vec![DataChannelSpec::new("a"), DataChannelSpec::new("b")],
+            ..DataChannelConfig::default()
+        };
+        assert!(matches!(config.validate(), Err(Error::InvalidConfig(_))));
     }
 
     #[test]
@@ -604,36 +412,10 @@ mod tests {
         assert_eq!(binary.text(), None);
     }
 
-    #[tokio::test]
-    async fn send_reports_missing_and_disabled_channel() {
-        let (events, _) = broadcast::channel(1);
-        let enabled = SessionDataChannels::new(
-            "session".into(),
-            "/live/test".into(),
-            SessionType::Play,
-            DataChannelConfig::default(),
-            events.clone(),
-            CancellationToken::new(),
-        );
-        assert!(matches!(
-            enabled.send_text("missing", "hi").await,
-            Err(Error::NotFound(_))
-        ));
-        let disabled = SessionDataChannels::new(
-            "session".into(),
-            "/live/test".into(),
-            SessionType::Play,
-            DataChannelConfig {
-                enabled: false,
-                ..DataChannelConfig::default()
-            },
-            events,
-            CancellationToken::new(),
-        );
-        assert!(matches!(
-            disabled.send_binary("control", &[1, 2]).await,
-            Err(Error::Unsupported(_))
-        ));
-        assert!(disabled.labels().is_empty());
+    #[test]
+    fn structured_errors_expose_kind_and_message() {
+        let error = DataChannelError::new(DataChannelErrorKind::ChannelLimit, "limit");
+        assert_eq!(error.kind, DataChannelErrorKind::ChannelLimit);
+        assert_eq!(error.message, "limit");
     }
 }

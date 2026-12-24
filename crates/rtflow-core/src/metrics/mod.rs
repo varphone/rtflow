@@ -112,6 +112,13 @@ pub struct MetricsRegistry {
     // Protocol-level: WebRTC
     pub webrtc_sessions_total: CachePadded<AtomicU64>,
     pub webrtc_sessions_active: CachePadded<AtomicI64>,
+    pub webrtc_data_channels_active: CachePadded<AtomicI64>,
+    pub webrtc_data_channel_messages_sent: CachePadded<AtomicU64>,
+    pub webrtc_data_channel_bytes_sent: CachePadded<AtomicU64>,
+    pub webrtc_data_channel_messages_received: CachePadded<AtomicU64>,
+    pub webrtc_data_channel_bytes_received: CachePadded<AtomicU64>,
+    pub webrtc_data_channel_messages_dropped: CachePadded<AtomicU64>,
+    pub webrtc_data_channel_errors_total: CachePadded<AtomicU64>,
 
     // Protocol-level: HTTP
     pub http_requests_total: CachePadded<AtomicU64>,
@@ -162,6 +169,13 @@ impl MetricsRegistry {
             srt_handshake_failures: CachePadded::new(AtomicU64::new(0)),
             webrtc_sessions_total: CachePadded::new(AtomicU64::new(0)),
             webrtc_sessions_active: CachePadded::new(AtomicI64::new(0)),
+            webrtc_data_channels_active: CachePadded::new(AtomicI64::new(0)),
+            webrtc_data_channel_messages_sent: CachePadded::new(AtomicU64::new(0)),
+            webrtc_data_channel_bytes_sent: CachePadded::new(AtomicU64::new(0)),
+            webrtc_data_channel_messages_received: CachePadded::new(AtomicU64::new(0)),
+            webrtc_data_channel_bytes_received: CachePadded::new(AtomicU64::new(0)),
+            webrtc_data_channel_messages_dropped: CachePadded::new(AtomicU64::new(0)),
+            webrtc_data_channel_errors_total: CachePadded::new(AtomicU64::new(0)),
             http_requests_total: CachePadded::new(AtomicU64::new(0)),
             hls_segments_served: CachePadded::new(AtomicU64::new(0)),
             dash_segments_served: CachePadded::new(AtomicU64::new(0)),

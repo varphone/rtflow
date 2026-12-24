@@ -265,6 +265,60 @@ fn metrics_response(registry: &MetricsRegistry) -> String {
         "Active WebRTC sessions",
         registry.webrtc_sessions_active.load(Ordering::Relaxed),
     );
+    write_gauge(
+        &mut out,
+        "rtflow_webrtc_data_channels_active",
+        "Active WebRTC data channels",
+        registry.webrtc_data_channels_active.load(Ordering::Relaxed),
+    );
+    write_counter(
+        &mut out,
+        "rtflow_webrtc_data_channel_messages_sent_total",
+        "WebRTC data channel messages sent",
+        registry
+            .webrtc_data_channel_messages_sent
+            .load(Ordering::Relaxed),
+    );
+    write_counter(
+        &mut out,
+        "rtflow_webrtc_data_channel_bytes_sent_total",
+        "WebRTC data channel bytes sent",
+        registry
+            .webrtc_data_channel_bytes_sent
+            .load(Ordering::Relaxed),
+    );
+    write_counter(
+        &mut out,
+        "rtflow_webrtc_data_channel_messages_received_total",
+        "WebRTC data channel messages received",
+        registry
+            .webrtc_data_channel_messages_received
+            .load(Ordering::Relaxed),
+    );
+    write_counter(
+        &mut out,
+        "rtflow_webrtc_data_channel_bytes_received_total",
+        "WebRTC data channel bytes received",
+        registry
+            .webrtc_data_channel_bytes_received
+            .load(Ordering::Relaxed),
+    );
+    write_counter(
+        &mut out,
+        "rtflow_webrtc_data_channel_messages_dropped_total",
+        "WebRTC data channel messages dropped",
+        registry
+            .webrtc_data_channel_messages_dropped
+            .load(Ordering::Relaxed),
+    );
+    write_counter(
+        &mut out,
+        "rtflow_webrtc_data_channel_errors_total",
+        "WebRTC data channel errors",
+        registry
+            .webrtc_data_channel_errors_total
+            .load(Ordering::Relaxed),
+    );
     write_counter(
         &mut out,
         "rtflow_http_requests_total",
@@ -515,6 +569,46 @@ fn build_stats_json(registry: &MetricsRegistry, mounts: &rtflow_mount::MountRegi
         registry.webrtc_sessions_active.load(Ordering::Relaxed)
     ));
     out.push_str(&format!(
+        "\"webrtc_data_channels_active\":{},",
+        registry.webrtc_data_channels_active.load(Ordering::Relaxed)
+    ));
+    out.push_str(&format!(
+        "\"webrtc_data_channel_messages_sent\":{},",
+        registry
+            .webrtc_data_channel_messages_sent
+            .load(Ordering::Relaxed)
+    ));
+    out.push_str(&format!(
+        "\"webrtc_data_channel_bytes_sent\":{},",
+        registry
+            .webrtc_data_channel_bytes_sent
+            .load(Ordering::Relaxed)
+    ));
+    out.push_str(&format!(
+        "\"webrtc_data_channel_messages_received\":{},",
+        registry
+            .webrtc_data_channel_messages_received
+            .load(Ordering::Relaxed)
+    ));
+    out.push_str(&format!(
+        "\"webrtc_data_channel_bytes_received\":{},",
+        registry
+            .webrtc_data_channel_bytes_received
+            .load(Ordering::Relaxed)
+    ));
+    out.push_str(&format!(
+        "\"webrtc_data_channel_messages_dropped\":{},",
+        registry
+            .webrtc_data_channel_messages_dropped
+            .load(Ordering::Relaxed)
+    ));
+    out.push_str(&format!(
+        "\"webrtc_data_channel_errors_total\":{},",
+        registry
+            .webrtc_data_channel_errors_total
+            .load(Ordering::Relaxed)
+    ));
+    out.push_str(&format!(
         "\"hls_segments_served\":{},",
         registry.hls_segments_served.load(Ordering::Relaxed)
     ));
@@ -562,4 +656,68 @@ fn write_histogram(out: &mut String, name: &str, help: &str, histogram: &Histogr
     }
     let _ = writeln!(out, "{name}_sum {}", histogram.sum());
     let _ = writeln!(out, "{name}_count {}", histogram.count());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webrtc_data_channel_metrics_are_exported() {
+        let registry = MetricsRegistry::new();
+        registry
+            .webrtc_data_channels_active
+            .store(2, Ordering::Relaxed);
+        registry
+            .webrtc_data_channel_messages_sent
+            .store(3, Ordering::Relaxed);
+        registry
+            .webrtc_data_channel_bytes_sent
+            .store(30, Ordering::Relaxed);
+        registry
+            .webrtc_data_channel_messages_received
+            .store(4, Ordering::Relaxed);
+        registry
+            .webrtc_data_channel_bytes_received
+            .store(40, Ordering::Relaxed);
+        registry
+            .webrtc_data_channel_messages_dropped
+            .store(1, Ordering::Relaxed);
+        registry
+            .webrtc_data_channel_errors_total
+            .store(5, Ordering::Relaxed);
+
+        let text = render_prometheus(&registry);
+        for (name, value) in [
+            ("rtflow_webrtc_data_channels_active", 2),
+            ("rtflow_webrtc_data_channel_messages_sent_total", 3),
+            ("rtflow_webrtc_data_channel_bytes_sent_total", 30),
+            ("rtflow_webrtc_data_channel_messages_received_total", 4),
+            ("rtflow_webrtc_data_channel_bytes_received_total", 40),
+            ("rtflow_webrtc_data_channel_messages_dropped_total", 1),
+            ("rtflow_webrtc_data_channel_errors_total", 5),
+        ] {
+            assert!(
+                text.contains(&format!("{name} {value}")),
+                "missing metric {name} in:\n{text}"
+            );
+        }
+
+        let mounts = rtflow_mount::MountRegistry::new(1);
+        let json = build_stats_json(&registry, &mounts);
+        for field in [
+            "\"webrtc_data_channels_active\":2",
+            "\"webrtc_data_channel_messages_sent\":3",
+            "\"webrtc_data_channel_bytes_sent\":30",
+            "\"webrtc_data_channel_messages_received\":4",
+            "\"webrtc_data_channel_bytes_received\":40",
+            "\"webrtc_data_channel_messages_dropped\":1",
+            "\"webrtc_data_channel_errors_total\":5",
+        ] {
+            assert!(
+                json.contains(field),
+                "missing JSON field {field} in:\n{json}"
+            );
+        }
+    }
 }

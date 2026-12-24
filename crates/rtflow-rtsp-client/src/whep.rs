@@ -11,9 +11,11 @@
 #![cfg(feature = "webrtc")]
 
 mod data_channel;
+mod data_channel_api;
 
 pub use data_channel::{
-    WhepDataChannelEvent, WhepDataChannelEventKind, WhepDataChannelMessage, WhepDataChannelSpec,
+    WhepDataChannelError, WhepDataChannelErrorKind, WhepDataChannelEvent, WhepDataChannelEventKind,
+    WhepDataChannelInfo, WhepDataChannelMessage, WhepDataChannelSpec, WhepDataChannelState,
 };
 
 use std::sync::Arc;
@@ -60,8 +62,19 @@ pub struct WhepClientOptions {
     /// includes the SCTP `m=application` section; remote server-created
     /// channels are accepted through `on_data_channel`.
     pub data_channels: Vec<WhepDataChannelSpec>,
-    /// Maximum buffered data channel events before new events are dropped.
+    /// Maximum buffered message/error/buffer events; `Open`/`Closed` lifecycle
+    /// events are always queued, and overflow drops the oldest buffered event
+    /// and reports a `Lagged` marker.
     pub max_queued_data_channel_events: usize,
+    /// Maximum accepted/created data channels per session (0 = unlimited).
+    pub max_data_channels: usize,
+    /// Maximum data channel message size in bytes; oversized inbound messages
+    /// are dropped with an `Error` event and oversized outbound sends fail.
+    pub max_data_channel_message_bytes: usize,
+    /// Per-channel send-buffer limit in bytes (0 = upstream default, unbounded).
+    pub data_channel_send_buffer_limit: usize,
+    /// Whether channels created by the server via `on_data_channel` are accepted.
+    pub accept_remote_data_channels: bool,
 }
 
 impl Default for WhepClientOptions {
@@ -77,14 +90,24 @@ impl Default for WhepClientOptions {
             authorization: None,
             data_channels: Vec::new(),
             max_queued_data_channel_events: 64,
+            max_data_channels: 8,
+            max_data_channel_message_bytes: 64 * 1024,
+            data_channel_send_buffer_limit: 1024 * 1024,
+            accept_remote_data_channels: true,
         }
+    }
+}
+
+impl WhepClientOptions {
+    /// Validate data-channel specs and per-session channel limits.
+    pub fn validate(&self) -> Result<()> {
+        data_channel::validate_specs(&self.data_channels, self.max_data_channels)
     }
 }
 
 /// A connected WHEP session.
 pub struct WhepClientSession {
     receiver: mpsc::Receiver<AccessUnit>,
-    data_events: mpsc::Receiver<WhepDataChannelEvent>,
     data_channels: Arc<data_channel::ClientDataChannels>,
     pc: Arc<dyn PeerConnection>,
     http: reqwest::Client,
@@ -115,42 +138,6 @@ impl WhepClientSession {
     pub async fn close(mut self) -> Result<()> {
         self.shutdown().await;
         Ok(())
-    }
-
-    /// Next data channel event (open/message/closed/error), or `None` once the
-    /// session is closed and buffered events are drained.
-    pub async fn next_data_channel_event(&mut self) -> Option<WhepDataChannelEvent> {
-        self.data_events.recv().await
-    }
-
-    /// Next data channel event within `timeout`; `None` on timeout or close.
-    pub async fn next_data_channel_event_timeout(
-        &mut self,
-        timeout: Duration,
-    ) -> Option<WhepDataChannelEvent> {
-        tokio::time::timeout(timeout, self.data_events.recv())
-            .await
-            .unwrap_or_default()
-    }
-
-    /// Labels of current data channels (client-created and server-created).
-    pub fn data_channel_labels(&self) -> Vec<String> {
-        self.data_channels.labels()
-    }
-
-    /// Wait until a named data channel is open.
-    pub async fn wait_data_channel_open(&self, label: &str, timeout: Duration) -> Result<()> {
-        self.data_channels.wait_open(label, timeout).await
-    }
-
-    /// Send a UTF-8 text message on a named data channel.
-    pub async fn send_data_channel_text(&self, label: &str, text: &str) -> Result<()> {
-        self.data_channels.send_text(label, text).await
-    }
-
-    /// Send a binary message on a named data channel.
-    pub async fn send_data_channel_binary(&self, label: &str, data: &[u8]) -> Result<()> {
-        self.data_channels.send_binary(label, data).await
     }
 
     async fn shutdown(&mut self) {
@@ -225,6 +212,7 @@ impl WhepClient {
         options: WhepClientOptions,
     ) -> Result<WhepClientSession> {
         let url = url.into();
+        options.validate()?;
         // reqwest is built with `rustls-no-provider`: install the process-wide
         // ring provider once (idempotent).
         // ring is the workspace TLS backend; the deprecation only names its
@@ -237,9 +225,15 @@ impl WhepClient {
             .map_err(|error| Error::InvalidConfig(format!("WHEP HTTP client: {error}")))?;
 
         let cancel = CancellationToken::new();
-        let (data_events_tx, data_events_rx) =
-            mpsc::channel(options.max_queued_data_channel_events.max(1));
-        let data_channels = data_channel::ClientDataChannels::new(data_events_tx, cancel);
+        let data_channels = data_channel::ClientDataChannels::new(
+            data_channel::ClientDataChannelConfig {
+                max_channels: options.max_data_channels,
+                max_message_bytes: options.max_data_channel_message_bytes,
+                max_queued_events: options.max_queued_data_channel_events,
+                accept_remote: options.accept_remote_data_channels,
+            },
+            cancel,
+        );
         let mut setup_guard = SetupCloseGuard {
             runtime: data_channels.clone(),
             armed: true,
@@ -267,12 +261,17 @@ impl WhepClient {
             .with_ice_servers(ice_servers)
             .with_ice_transport_policy(ice_policy)
             .build();
+        let mut builder = PeerConnectionBuilder::new()
+            .with_configuration(config)
+            .with_media_engine(media_engine)
+            .with_handler(handler.clone())
+            .with_udp_addrs(vec!["0.0.0.0:0".to_string()]);
+        if options.data_channel_send_buffer_limit > 0 {
+            builder =
+                builder.with_data_channel_send_buffer_limit(options.data_channel_send_buffer_limit);
+        }
         let pc: Arc<dyn PeerConnection> = Arc::new(
-            PeerConnectionBuilder::new()
-                .with_configuration(config)
-                .with_media_engine(media_engine)
-                .with_handler(handler.clone())
-                .with_udp_addrs(vec!["0.0.0.0:0".to_string()])
+            builder
                 .build()
                 .await
                 .map_err(|error| Error::Media(format!("WHEP peer connection: {error}")))?,
@@ -282,13 +281,7 @@ impl WhepClient {
         // SCTP application m-line; the server can then open its own channels
         // in the answer as well.
         for spec in &options.data_channels {
-            let channel = pc
-                .create_data_channel(&spec.label, Some(spec.init()))
-                .await
-                .map_err(|error| Error::Media(format!("WHEP data channel: {error}")))?;
-            data_channels
-                .register_local(channel, spec.label.clone(), spec.protocol.clone())
-                .await;
+            data_channels.create_local_channel(&pc, spec).await?;
         }
 
         for kind in [RtpCodecKind::Video, RtpCodecKind::Audio] {
@@ -384,7 +377,6 @@ impl WhepClient {
                 .await
                 .take()
                 .ok_or_else(|| Error::Media("WHEP session already consumed".into()))?,
-            data_events: data_events_rx,
             data_channels,
             pc,
             http,
@@ -531,13 +523,30 @@ impl PeerConnectionEventHandler for ClientHandler {
         }
     }
 
-    async fn on_ice_connection_state_change(&self, _state: RTCIceConnectionState) {}
+    async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
+        if matches!(
+            state,
+            RTCIceConnectionState::Disconnected
+                | RTCIceConnectionState::Failed
+                | RTCIceConnectionState::Closed
+        ) {
+            self.data_channels.on_transport_closed();
+        }
+    }
 
     async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
         if state == RTCPeerConnectionState::Connected {
             self.connected_flag
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.connected.notify_waiters();
+        }
+        if matches!(
+            state,
+            RTCPeerConnectionState::Disconnected
+                | RTCPeerConnectionState::Failed
+                | RTCPeerConnectionState::Closed
+        ) {
+            self.data_channels.on_transport_closed();
         }
     }
 

@@ -40,11 +40,16 @@
 - 起播：默认不回放缓存的旧帧（`HI_IPC_WHEP_STARTUP_MS` 可调），先请求 IDR。
 - WHIP 接收：RTP → 共享 depacketizer → mount；帧大小受 `max_frame_bytes` 限制。
 - 语音对讲：answer 回 recvonly 音频 m-line，`on_track` → PCM 出口（`talkback::set_sink`）。
- - DataChannel（SCTP/DCEP）：offer 带 `m=application ... UDP/DTLS/SCTP` 时 answer 接受；
-   支持浏览器创建的通道和配置的服务端通道（`server_channels`，同样要求 offer 已含
-   SCTP 段）。每会话通道数、消息大小、发送缓冲与事件队列均有上限；
-   `SessionRegistry::subscribe_data_channels()` / `send_data_channel_text()` /
-   `send_data_channel_binary()` / `data_channel_labels()` 提供应用接口。
+- DataChannel（SCTP/DCEP）：offer 带 `m=application ... UDP/DTLS/SCTP` 时 answer 接受；
+  支持浏览器创建的通道、配置的服务端通道（`server_channels`）以及已协商 SCTP 后的动态创建
+  （`create_data_channel`）。每会话通道数、消息大小、发送缓冲与事件队列均有上限；
+  `SessionRegistry::subscribe_data_channels()` / `send_data_channel_text()` /
+  `send_data_channel_binary()` / `send_data_channel_text_by_id()` / `send_data_channel_binary_by_id()` /
+  `try_send_data_channel_text/binary[_by_id]()` / `close_data_channel()` /
+  `data_channels()`（`DataChannelInfo` 元数据）/ `data_channel_labels()` /
+  `set_data_channel_buffered_amount_low/high_threshold()` / `data_channel_outstanding_bytes()`。
+  事件包含 `Open`/`Message`/`Closing`/`Closed`/`Error(DataChannelError)`/`BufferedAmountLow/High`；
+  支持 `with_negotiated` out-of-band 通道，配置在创建会话前校验。
 
 ## 4. 客户端（WHEP）
 
@@ -56,13 +61,21 @@
   `AccessUnit`（H264/H265/VP8/VP9/AV1/Opus/PCMA/PCMU/AAC）。
 - `close()`：DELETE 会话 URL 并关闭 peer connection。
 - 选项：`request_timeout`、`connect_timeout`、`ice_servers`/`ice_username`/`ice_credential`、
-  `ice_transport_policy`（`all`/`relay`）、`max_queued_units`、`data_channels`（`Vec<WhepDataChannelSpec>`）、
-  `max_queued_data_channel_events`。
+  `ice_transport_policy`（`all`/`relay`）、`max_queued_units`、`data_channels`（`Vec<WhepDataChannelSpec>`，
+  含 `negotiated`）、`max_queued_data_channel_events`、`max_data_channels`、
+  `max_data_channel_message_bytes`、`data_channel_send_buffer_limit`、`accept_remote_data_channels`；
+  `WhepClientOptions::validate()` 在连接前校验配置。
 - 限制：不做 trickle PATCH（offer 内联候选）；无 jitter buffer 与 NACK 重传（依赖 DTLS/SRTP 层的
   完整性，直播丢包由上层容忍）。
-- Data channel：`WhepClientOptions::data_channels`（`WhepDataChannelSpec`）创建本地通道，
-  `WhepClientSession::next_data_channel_event[_timeout]()` 收事件，`send_data_channel_text/binary()`
-  发送，`wait_data_channel_open()` / `data_channel_labels()` 查询；服务端创建的通道自动接收。
+- Data channel：`WhepClientOptions::data_channels`（`WhepDataChannelSpec`）创建本地通道；
+  `WhepClientSession::next_data_channel_event[_timeout]()` 收事件（`Open`/`Message`/`Closing`/`Closed`/
+  `Error(WhepDataChannelError)`/`BufferedAmountLow/High`/`Lagged`），连接关闭后排空并返回 `None`；
+  `data_channel_stream_closed()` 区分超时与结束；`send_data_channel_text/binary[_by_id]()`、
+  `try_send_data_channel_text/binary[_by_id]()`、`close_data_channel()`、`wait_data_channel_open()`、
+  `data_channel_labels()`、`data_channels()`（`WhepDataChannelInfo` 元数据）、
+  `set_data_channel_buffered_amount_low/high_threshold()`、`data_channel_outstanding_bytes()`；
+  服务端创建的通道按 `accept_remote_data_channels` 与上限自动接收/拒绝；已协商 SCTP 后可用
+  `create_data_channel()` 动态创建。
 
 ## 5. 已知边界
 
@@ -73,7 +86,8 @@
 | ICE-TCP / `ice-lite` | 不支持 |
 | 服务端 trickle | 不支持（answer 内联候选） |
 | WHIP 自动建 mount | 不支持，目标 mount 必须已配置为 Publisher |
-| DataChannel | WHIP/WHEP 服务端与 WHEP Rust 客户端均支持 SCTP/DCEP；服务端默认启用，客户端需在 `WhepClientOptions::data_channels` 配置本地通道 |
+| DataChannel | WHIP/WHEP 服务端与 WHEP Rust 客户端均支持 SCTP/DCEP；支持元数据/按 id 寻址、单通道关闭、try_send 与缓冲水位、结构化错误、协商/动态创建（需已有 SCTP）、远端接受策略与资源上限 |
+| DataChannel 初始协商 | 客户端动态创建需初始 offer 已带 SCTP；无 SCTP 时 Rust 客户端需重新连接并预先配置通道，浏览器可发完整 SDP PATCH offer 重协商 |
 | 浏览器实机 | CI 用 `webrtc` crate 客户端 + GStreamer 替代；浏览器手测见下 |
 
 ## 6. 验证入口
@@ -89,7 +103,8 @@ cargo test -p rtflow --features webrtc --test protocols webrtc_e2e
 - `webrtc_e2e`：真实 ICE/DTLS/SRTP 的 H.264 播放、H.264 发布、PCMA 音频。
 - `webrtc_data_channel`：真实 ICE/DTLS/SCTP 的 WHIP/WHEP data channel（双向文本/二进制、
   服务端创建通道、消息上限拒绝）。
-- `whep_client`：WHEP 客户端媒体与 data channel 双向消息（含服务端创建通道）。
+- `whep_client` / `whep_client_data_channel`：WHEP 客户端媒体与 data channel 双向消息、消息/通道上限、
+  远端接受策略、按 id 控制、动态创建、协商流与事件流结束语义。
 
 浏览器手测清单：Chrome/Firefox 打开 WHEP 页面播放 H.264 挂载点；断网重连（ICE restart）；
 TURN-only 环境（`ice_transport_policy=relay`）。

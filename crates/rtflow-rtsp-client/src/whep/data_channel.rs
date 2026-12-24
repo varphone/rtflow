@@ -3,18 +3,27 @@
 //! A WHEP client that wants data channels must create them before the offer is
 //! sent ([`WhepDataChannelSpec`] in [`super::WhepClientOptions::data_channels`]);
 //! the offer then carries the SCTP `m=application` section. Remote channels
-//! created by the server are accepted through `on_data_channel`.
+//! created by the server are accepted through `on_data_channel` when
+//! [`super::WhepClientOptions::accept_remote_data_channels`] is enabled.
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use rtflow_core::error::{Error, Result};
-use tokio::sync::{Notify, mpsc};
-use tokio_util::sync::CancellationToken;
-use webrtc::data_channel::{
-    DataChannel, DataChannelEvent as UpstreamEvent, RTCDataChannelInit, RTCDataChannelState,
-};
+use webrtc::data_channel::RTCDataChannelInit;
+
+mod queue;
+mod runtime;
+
+pub(crate) use queue::EventQueue;
+pub(crate) use runtime::ClientDataChannels;
+
+/// Internal resource bounds for one WHEP client data-channel runtime.
+#[derive(Clone, Debug)]
+pub(crate) struct ClientDataChannelConfig {
+    pub(crate) max_channels: usize,
+    pub(crate) max_message_bytes: usize,
+    pub(crate) max_queued_events: usize,
+    pub(crate) accept_remote: bool,
+}
 
 /// A data channel to create before the WHEP offer.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,6 +40,11 @@ pub struct WhepDataChannelSpec {
     /// Limit the time in milliseconds to transmit/retransmit (mutually exclusive
     /// with `max_retransmits`).
     pub max_packet_life_time: Option<u16>,
+    /// Out-of-band negotiated SCTP stream identifier (`None` = in-band DCEP).
+    ///
+    /// When set, the server must create a matching channel with the same stream id;
+    /// no DCEP OPEN is exchanged.
+    pub negotiated: Option<u16>,
 }
 
 impl WhepDataChannelSpec {
@@ -42,6 +56,7 @@ impl WhepDataChannelSpec {
             ordered: true,
             max_retransmits: None,
             max_packet_life_time: None,
+            negotiated: None,
         }
     }
 
@@ -57,13 +72,40 @@ impl WhepDataChannelSpec {
         self
     }
 
+    /// Negotiate the channel out-of-band with a fixed SCTP stream id.
+    pub fn with_negotiated(mut self, stream_id: u16) -> Self {
+        self.negotiated = Some(stream_id);
+        self
+    }
+
+    /// Validate WebRTC dictionary constraints before connecting.
+    pub fn validate(&self) -> Result<()> {
+        if self.label.len() > 65_535 {
+            return Err(Error::InvalidConfig(
+                "WHEP data channel label exceeds 65535 bytes".into(),
+            ));
+        }
+        if self.protocol.len() > 65_535 {
+            return Err(Error::InvalidConfig(
+                "WHEP data channel protocol exceeds 65535 bytes".into(),
+            ));
+        }
+        if self.max_retransmits.is_some() && self.max_packet_life_time.is_some() {
+            return Err(Error::InvalidConfig(
+                "WHEP data channel max_retransmits and max_packet_life_time are mutually exclusive"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn init(&self) -> RTCDataChannelInit {
         RTCDataChannelInit {
             ordered: self.ordered,
             max_packet_life_time: self.max_packet_life_time,
             max_retransmits: self.max_retransmits,
             protocol: self.protocol.clone(),
-            negotiated: None,
+            negotiated: self.negotiated,
         }
     }
 }
@@ -88,7 +130,7 @@ impl WhepDataChannelMessage {
     }
 }
 
-/// Data channel lifecycle or payload event on a WHEP session.
+/// Data channel lifecycle, payload, buffer or overflow event on a WHEP session.
 #[derive(Clone, Debug)]
 pub struct WhepDataChannelEvent {
     /// Upstream channel identifier.
@@ -110,336 +152,118 @@ pub enum WhepDataChannelEventKind {
     },
     /// A message arrived from the server.
     Message(WhepDataChannelMessage),
+    /// Channel is closing (DCEP close started).
+    Closing,
     /// Channel closed (by either side or after disconnect).
     Closed,
-    /// Channel reported an error.
-    Error(String),
+    /// Channel reported an error or a message was dropped.
+    Error(WhepDataChannelError),
+    /// Outstanding send bytes dropped to or below the low threshold.
+    BufferedAmountLow {
+        /// Current outstanding bytes on the channel.
+        outstanding_bytes: usize,
+    },
+    /// Outstanding send bytes reached or exceeded the high threshold.
+    BufferedAmountHigh {
+        /// Current outstanding bytes on the channel.
+        outstanding_bytes: usize,
+    },
+    /// Message/buffer events were dropped because the event queue was full.
+    Lagged {
+        /// Number of dropped events since the previous delivered event.
+        skipped: usize,
+    },
 }
 
-struct ChannelEntry {
-    id: usize,
-    label: String,
-    channel: Arc<dyn DataChannel>,
-    open: bool,
-    closed: bool,
+/// Structured data-channel error carried by [`WhepDataChannelEventKind::Error`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WhepDataChannelError {
+    /// Machine-readable error category.
+    pub kind: WhepDataChannelErrorKind,
+    /// Human-readable description.
+    pub message: String,
 }
 
-/// Shared data channel state for one WHEP client connection.
-pub(crate) struct ClientDataChannels {
-    channels: Mutex<Vec<ChannelEntry>>,
-    events: mpsc::Sender<WhepDataChannelEvent>,
-    open_notify: Notify,
-    cancel: CancellationToken,
-}
-
-impl ClientDataChannels {
-    pub(crate) fn new(
-        events: mpsc::Sender<WhepDataChannelEvent>,
-        cancel: CancellationToken,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            channels: Mutex::new(Vec::new()),
-            events,
-            open_notify: Notify::new(),
-            cancel,
-        })
-    }
-
-    pub(crate) fn close(&self) {
-        self.cancel.cancel();
-        self.open_notify.notify_waiters();
-    }
-
-    pub(crate) fn labels(&self) -> Vec<String> {
-        let channels = self
-            .channels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        channels
-            .iter()
-            .filter(|entry| !entry.closed)
-            .map(|entry| entry.label.clone())
-            .collect()
-    }
-
-    /// Register a channel created by this client before the offer.
-    pub(crate) async fn register_local(
-        self: &Arc<Self>,
-        channel: Arc<dyn DataChannel>,
-        label: String,
-        protocol: String,
-    ) {
-        self.register(channel, label, protocol).await;
-    }
-
-    /// Accept a channel created by the server.
-    pub(crate) async fn accept_remote(self: &Arc<Self>, channel: Arc<dyn DataChannel>) {
-        if self.cancel.is_cancelled() {
-            let _ = channel.close().await;
-            return;
+impl WhepDataChannelError {
+    /// Construct a structured data-channel error.
+    pub fn new(kind: WhepDataChannelErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
         }
-        let label = tokio::select! {
-            _ = self.cancel.cancelled() => {
-                let _ = channel.close().await;
-                return;
-            }
-            label = channel.label() => match label {
-                Ok(label) => label,
-                Err(error) => {
-                    tracing::debug!(%error, "WHEP client: remote data channel closed before label");
-                    return;
-                }
-            },
-        };
-        let protocol = channel.protocol().await.unwrap_or_default();
-        self.register(channel, label, protocol).await;
     }
+}
 
-    async fn register(
-        self: &Arc<Self>,
-        channel: Arc<dyn DataChannel>,
-        label: String,
-        protocol: String,
-    ) {
-        if self.cancel.is_cancelled() {
-            let _ = channel.close().await;
-            return;
-        }
-        let id = channel.id();
-        let ready = channel
-            .ready_state()
-            .await
-            .unwrap_or(RTCDataChannelState::Connecting);
-        let open = ready == RTCDataChannelState::Open;
+/// Category of a [`WhepDataChannelError`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum WhepDataChannelErrorKind {
+    /// Inbound or outbound message exceeds the configured byte limit.
+    MessageTooLarge,
+    /// Per-session channel limit was reached.
+    ChannelLimit,
+    /// Underlying data channel transport reported an error.
+    Transport,
+    /// Other data channel error.
+    Other,
+}
+
+/// Negotiated state of a data channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WhepDataChannelState {
+    /// Channel is connecting.
+    Connecting,
+    /// Channel is open and can send/receive.
+    Open,
+    /// Channel is closing.
+    Closing,
+    /// Channel is closed.
+    Closed,
+}
+
+/// Snapshot of metadata for one negotiated data channel.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WhepDataChannelInfo {
+    /// Upstream channel handle.
+    pub channel_id: usize,
+    /// Channel label.
+    pub label: String,
+    /// Negotiated sub-protocol name (may be empty).
+    pub protocol: String,
+    /// Guarantees in-order delivery.
+    pub ordered: bool,
+    /// Maximum retransmissions, or `None` for a reliable channel.
+    pub max_retransmits: Option<u16>,
+    /// Maximum packet lifetime in milliseconds, or `None` for a reliable channel.
+    pub max_packet_life_time: Option<u16>,
+    /// True when negotiated out-of-band.
+    pub negotiated: bool,
+    /// Current channel state.
+    pub state: WhepDataChannelState,
+}
+
+/// Validate data-channel option values at connect time.
+pub(crate) fn validate_specs(specs: &[WhepDataChannelSpec], max_channels: usize) -> Result<()> {
+    let mut negotiated_ids = std::collections::BTreeSet::new();
+    for (index, spec) in specs.iter().enumerate() {
+        spec.validate().map_err(|error| {
+            Error::InvalidConfig(format!("WHEP data_channels[{index}]: {error}"))
+        })?;
+        if let Some(stream_id) = spec.negotiated
+            && !negotiated_ids.insert(stream_id)
         {
-            let mut channels = self
-                .channels
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            channels.push(ChannelEntry {
-                id,
-                label: label.clone(),
-                channel: channel.clone(),
-                open,
-                closed: false,
-            });
-        }
-        self.open_notify.notify_waiters();
-        let runtime = self.clone();
-        tokio::spawn(async move {
-            runtime
-                .poll_channel(channel, id, label, protocol, open)
-                .await;
-        });
-    }
-
-    async fn poll_channel(
-        &self,
-        channel: Arc<dyn DataChannel>,
-        id: usize,
-        label: String,
-        protocol: String,
-        already_open: bool,
-    ) {
-        let mut open_emitted = false;
-        if already_open {
-            open_emitted = true;
-            self.emit(WhepDataChannelEvent {
-                channel_id: id,
-                label: label.clone(),
-                kind: WhepDataChannelEventKind::Open {
-                    protocol: protocol.clone(),
-                },
-            });
-        }
-        loop {
-            let event = tokio::select! {
-                _ = self.cancel.cancelled() => break,
-                event = channel.poll() => event,
-            };
-            match event {
-                Some(UpstreamEvent::OnOpen) => {
-                    self.mark_open(id);
-                    self.open_notify.notify_waiters();
-                    if !open_emitted {
-                        open_emitted = true;
-                        self.emit(WhepDataChannelEvent {
-                            channel_id: id,
-                            label: label.clone(),
-                            kind: WhepDataChannelEventKind::Open {
-                                protocol: protocol.clone(),
-                            },
-                        });
-                    }
-                }
-                Some(UpstreamEvent::OnMessage(message)) => {
-                    self.emit(WhepDataChannelEvent {
-                        channel_id: id,
-                        label: label.clone(),
-                        kind: WhepDataChannelEventKind::Message(WhepDataChannelMessage {
-                            is_string: message.is_string,
-                            data: Bytes::from(message.data),
-                        }),
-                    });
-                }
-                Some(UpstreamEvent::OnError) => {
-                    self.emit(WhepDataChannelEvent {
-                        channel_id: id,
-                        label: label.clone(),
-                        kind: WhepDataChannelEventKind::Error("data channel error".into()),
-                    });
-                }
-                Some(UpstreamEvent::OnClosing) => {}
-                Some(UpstreamEvent::OnClose) => {
-                    self.remove(id);
-                    self.open_notify.notify_waiters();
-                    if !self.cancel.is_cancelled() {
-                        self.emit(WhepDataChannelEvent {
-                            channel_id: id,
-                            label: label.clone(),
-                            kind: WhepDataChannelEventKind::Closed,
-                        });
-                    }
-                    break;
-                }
-                Some(_) => {}
-                None => {
-                    self.remove(id);
-                    self.open_notify.notify_waiters();
-                    if !self.cancel.is_cancelled() {
-                        self.emit(WhepDataChannelEvent {
-                            channel_id: id,
-                            label: label.clone(),
-                            kind: WhepDataChannelEventKind::Closed,
-                        });
-                    }
-                    break;
-                }
-            }
-        }
-        self.remove(id);
-    }
-
-    fn mark_open(&self, id: usize) {
-        let mut channels = self
-            .channels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry) = channels.iter_mut().find(|entry| entry.id == id) {
-            entry.open = true;
+            return Err(Error::InvalidConfig(format!(
+                "WHEP data_channels[{index}]: duplicate negotiated stream id {stream_id}"
+            )));
         }
     }
-
-    fn emit(&self, event: WhepDataChannelEvent) {
-        if let Err(error) = self.events.try_send(event) {
-            tracing::debug!(%error, "WHEP client: data channel event queue full or closed");
-        }
+    if max_channels > 0 && specs.len() > max_channels {
+        return Err(Error::InvalidConfig(format!(
+            "WHEP data_channels ({}) exceed max_data_channels ({max_channels})",
+            specs.len()
+        )));
     }
-
-    fn remove(&self, id: usize) {
-        let mut channels = self
-            .channels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(index) = channels.iter().position(|entry| entry.id == id) {
-            channels.remove(index);
-        }
-    }
-
-    fn channel_snapshot(&self, label: &str) -> Option<(Arc<dyn DataChannel>, bool)> {
-        let channels = self
-            .channels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut selected = None;
-        for entry in channels.iter() {
-            if entry.closed || entry.label != label {
-                continue;
-            }
-            if entry.open {
-                return Some((entry.channel.clone(), true));
-            }
-            if selected.is_none() {
-                selected = Some((entry.channel.clone(), false));
-            }
-        }
-        selected
-    }
-
-    async fn find_channel(&self, label: &str) -> Result<Arc<dyn DataChannel>> {
-        let Some((channel, known_open)) = self.channel_snapshot(label) else {
-            return Err(Error::NotFound(format!("WHEP data channel {label}")));
-        };
-        if known_open {
-            return Ok(channel);
-        }
-        match channel.ready_state().await {
-            Ok(RTCDataChannelState::Open) => Ok(channel),
-            Ok(state) => Err(Error::Webrtc(format!(
-                "data channel {label} is not open (state {state})"
-            ))),
-            Err(error) => Err(Error::Webrtc(format!(
-                "data channel {label} is closed: {error}"
-            ))),
-        }
-    }
-
-    pub(crate) async fn send_text(&self, label: &str, text: &str) -> Result<()> {
-        let channel = self.find_channel(label).await?;
-        channel
-            .send_text(text)
-            .await
-            .map_err(|error| Error::Webrtc(format!("data channel {label} send: {error}")))
-    }
-
-    pub(crate) async fn send_binary(&self, label: &str, data: &[u8]) -> Result<()> {
-        let channel = self.find_channel(label).await?;
-        channel
-            .send(BytesMut::from(data))
-            .await
-            .map_err(|error| Error::Webrtc(format!("data channel {label} send: {error}")))
-    }
-
-    pub(crate) async fn wait_open(&self, label: &str, timeout: Duration) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let notified = self.open_notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.cancel.is_cancelled() {
-                return Err(Error::Closed);
-            }
-            if let Some((channel, known_open)) = self.channel_snapshot(label) {
-                if known_open {
-                    return Ok(());
-                }
-                match channel.ready_state().await {
-                    Ok(RTCDataChannelState::Open) => return Ok(()),
-                    Ok(RTCDataChannelState::Closing | RTCDataChannelState::Closed) => {
-                        return Err(Error::Closed);
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        return Err(Error::Webrtc(format!(
-                            "data channel {label} closed: {error}"
-                        )));
-                    }
-                }
-            }
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if left.is_zero() {
-                return Err(Error::Webrtc(format!(
-                    "timed out waiting for data channel {label} to open"
-                )));
-            }
-            let _ = tokio::time::timeout(left, &mut notified).await;
-            if deadline <= tokio::time::Instant::now() {
-                return Err(Error::Webrtc(format!(
-                    "timed out waiting for data channel {label} to open"
-                )));
-            }
-        }
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -447,16 +271,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spec_builder_and_message_helpers() {
+    fn spec_builder_sets_protocol_ordering_and_negotiated() {
         let spec = WhepDataChannelSpec::new("control")
             .with_protocol("rtflow.control")
-            .unordered();
+            .unordered()
+            .with_negotiated(6);
         assert_eq!(spec.label, "control");
         assert_eq!(spec.protocol, "rtflow.control");
         assert!(!spec.ordered);
+        assert_eq!(spec.negotiated, Some(6));
         let init = spec.init();
         assert_eq!(init.protocol, "rtflow.control");
         assert!(!init.ordered);
+        assert_eq!(init.negotiated, Some(6));
+        spec.validate().unwrap();
+    }
+
+    #[test]
+    fn spec_validation_rejects_conflicting_reliability_and_long_fields() {
+        let mut spec = WhepDataChannelSpec::new("bad");
+        spec.max_retransmits = Some(1);
+        spec.max_packet_life_time = Some(10);
+        assert!(matches!(spec.validate(), Err(Error::InvalidConfig(_))));
+
+        let spec = WhepDataChannelSpec::new("x".repeat(65_536));
+        assert!(matches!(spec.validate(), Err(Error::InvalidConfig(_))));
+
+        let spec = WhepDataChannelSpec::new("bad").with_protocol("p".repeat(65_536));
+        assert!(matches!(spec.validate(), Err(Error::InvalidConfig(_))));
+    }
+
+    #[test]
+    fn validate_specs_rejects_duplicate_negotiated_ids_and_excess_channels() {
+        let specs = vec![
+            WhepDataChannelSpec::new("a").with_negotiated(2),
+            WhepDataChannelSpec::new("b").with_negotiated(2),
+        ];
+        assert!(matches!(
+            validate_specs(&specs, 8),
+            Err(Error::InvalidConfig(_))
+        ));
+        let specs = vec![WhepDataChannelSpec::new("a"), WhepDataChannelSpec::new("b")];
+        assert!(matches!(
+            validate_specs(&specs, 1),
+            Err(Error::InvalidConfig(_))
+        ));
+        validate_specs(&specs, 2).unwrap();
+    }
+
+    #[test]
+    fn message_text_only_decodes_string_messages() {
         let text = WhepDataChannelMessage {
             is_string: true,
             data: Bytes::from_static(b"hi"),
@@ -467,5 +331,12 @@ mod tests {
             data: Bytes::from_static(b"hi"),
         };
         assert_eq!(binary.text(), None);
+    }
+
+    #[test]
+    fn structured_errors_expose_kind_and_message() {
+        let error = WhepDataChannelError::new(WhepDataChannelErrorKind::ChannelLimit, "limit");
+        assert_eq!(error.kind, WhepDataChannelErrorKind::ChannelLimit);
+        assert_eq!(error.message, "limit");
     }
 }

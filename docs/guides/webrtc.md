@@ -70,10 +70,10 @@ WHIP/WHEP 会话支持 WebRTC data channel（SDP 中的 `m=application ... UDP/D
 |---|---|---|
 | `enabled` | `true` | 为 `false` 时拒绝远程 data channel（立即关闭），也不创建服务端通道 |
 | `max_channels_per_session` | `8` | 每会话最多接受的通道数（0 = 不限）；超限会关闭新通道并发出 Error 事件 |
-| `max_message_bytes` | `65536` | 单条消息上限：入站超限丢弃并发出 Error 事件，出站超限返回 `Error::Limit` |
-| `send_buffer_limit` | `1048576` | 每个通道的 SCTP 发送缓冲上限（0 = 上游无上限）；超限时 `send` 等待、`try_send` 失败 |
+| `max_message_bytes` | `65536` | 单条消息上限：入站超限丢弃并发出 `Error(DataChannelError)`（`kind=MessageTooLarge`），出站超限返回 `Error::Limit` |
+| `send_buffer_limit` | `1048576` | 每个通道的 SCTP 发送缓冲上限（0 = 上游无上限）；超限时 `send_*` 等待、`try_send_*` 返回 `Error::Limit` |
 | `event_queue_capacity` | `128` | 事件广播队列容量（慢消费者出现 Lagged 时跳过旧事件） |
-| `server_channels` | 空 | 服务端创建的通道列表；仅当 offer 已包含 SCTP `m=application` 段时在 answer 前创建 |
+| `server_channels` | 空 | 服务端创建的通道列表；仅当 offer 已包含 SCTP `m=application` 段时在 answer 前创建；支持 `negotiated` 固定 stream id |
 
 ```rust,ignore
 use rtflow::webrtc::{
@@ -112,6 +112,22 @@ tokio::spawn(async move {
 
 - **发送前提**：目标通道必须处于 Open（等待 `Open` 事件后再发送；发送 API 对未打开/已关闭的通道
   返回错误）。
+- **事件**：`DataChannelEventKind::{Open, Message, Closing, Closed, Error, BufferedAmountLow, BufferedAmountHigh}`，
+  其中 `Error` 携带结构化 `DataChannelError { kind, message }`（`MessageTooLarge`/`ChannelLimit`/`ChannelCreate`/`Transport`/`Other`）。
+  低/高水位事件由上游 `OnBufferedAmountLow/High` 触发，并携带当前 `outstanding_bytes`。
+- **元数据与寻址**：`SessionRegistry::data_channels(session_id)` / `WebrtcSession::data_channels()`
+  返回 `Vec<DataChannelInfo>`（`channel_id`、`label`、`protocol`、`ordered`、可靠性参数、`negotiated`、`state`）。
+  标签在 WebRTC 中允许重复，`*_by_id` 系列用 `channel_id` 唯一寻址；`send_data_channel_text/binary` 保留按 label 便捷调用。
+- **控制与背压**：`try_send_data_channel_text/binary[_by_id]` 非阻塞发送（缓冲满返回 `Error::Limit`）；
+  `close_data_channel(session_id, channel_id)` 单通道关闭；`set_data_channel_buffered_amount_low/high_threshold`
+  设置阈值；`data_channel_outstanding_bytes` 查询在途字节。
+- **动态通道与协商**：`create_data_channel(session_id, DataChannelSpec)` 在已协商 SCTP 的会话上动态创建；
+  `DataChannelSpec::with_negotiated(stream_id)` 创建 out-of-band 通道（对端也必须以相同 stream id 创建）。
+  服务端配置的 `server_channels` 每会话只创建一次；初始 offer 没有 SCTP 段时无法在 answer 新增 application m-line，
+  浏览器可发完整 SDP PATCH offer 重协商，Rust WHEP 客户端需在 `connect` 前配置 data channel。
+- **校验**：`DataChannelSpec::validate()` 拒绝超过 65535 字节的 label/protocol 以及同时设置
+  `max_retransmits` 与 `max_packet_life_time`；`DataChannelConfig::validate()` 检查 `server_channels` 重复 negotiated id
+  与数量上限；`SessionRegistry::create_session` 在创建会话前校验配置并返回明确错误。
 - **服务端创建通道**：`DataChannelSpec::new("control").with_protocol("...").unordered()` 等；
   浏览器必须先在 offer 中提供 SCTP `m=application` 段（即浏览器侧至少创建一个 data channel），
   否则 SDP answer 无法凭空新增 application m-line，服务端通道不会创建。
@@ -133,6 +149,8 @@ let mut options = WhepClientOptions::default();
 options.data_channels = vec![WhepDataChannelSpec::new("control")
     .with_protocol("rtflow.control")
     .unordered()];
+options.max_data_channel_message_bytes = 64 * 1024;
+options.max_data_channels = 8;
 let mut session = WhepClient::connect("http://127.0.0.1:8090/whep/live/cam", options).await?;
 
 while let Some(event) = session.next_data_channel_event_timeout(Duration::from_secs(5)).await {
@@ -143,23 +161,41 @@ while let Some(event) = session.next_data_channel_event_timeout(Duration::from_s
         WhepDataChannelEventKind::Message(msg) => {
             tracing::info!(label = %event.label, text = ?msg.text(), "data channel message");
         }
-        WhepDataChannelEventKind::Closed | WhepDataChannelEventKind::Error(_) => {}
+        WhepDataChannelEventKind::Closing | WhepDataChannelEventKind::Closed => {}
+        WhepDataChannelEventKind::Error(error) => {
+            tracing::warn!(kind = ?error.kind, message = %error.message, "data channel error");
+        }
         _ => {}
     }
 }
 session.close().await?;
 ```
 
-- 选项：`data_channels`（`Vec<WhepDataChannelSpec>`，字段 `label`/`protocol`/`ordered`/
-  `max_retransmits`/`max_packet_life_time`）在连接前建本地通道；`max_queued_data_channel_events`
-  （默认 64）限制事件队列，满时丢弃最新事件。
-- 会话方法：`next_data_channel_event()` / `next_data_channel_event_timeout()`、
-  `wait_data_channel_open(label, timeout)`、`send_data_channel_text()` /
-  `send_data_channel_binary()`、`data_channel_labels()`。
-- 事件类型：`WhepDataChannelEvent` / `WhepDataChannelEventKind::{Open, Message, Closed, Error}`，
-  消息类型 `WhepDataChannelMessage { is_string, data }`（`text()` 解码字符串）。
-- 服务端创建的通道在 `on_data_channel` 中自动注册并进入同一事件流；`Drop`/`close()`
-  会取消通道轮询并异步 DELETE 会话。
+- **选项**：`data_channels`（`Vec<WhepDataChannelSpec>`，字段 `label`/`protocol`/`ordered`/
+  `max_retransmits`/`max_packet_life_time`/`negotiated`）在连接前建本地通道；
+  `max_data_channel_message_bytes`（默认 65536）限制收发消息大小；`max_data_channels`（默认 8，0 = 不限）
+  限制本地+远端通道总数；`data_channel_send_buffer_limit`（默认 1 MiB，0 = 上游无上限）
+  启用发送背压；`accept_remote_data_channels`（默认 `true`）控制是否接收服务端创建的通道；
+  `max_queued_data_channel_events`（默认 64）限制非生命周期事件队列长度。
+- **校验**：`WhepClientOptions::validate()` 在 `connect` 前检查 spec（label/protocol 长度、可靠性参数冲突、
+  重复 negotiated stream id）与本地通道数量上限；非法配置返回 `Error::InvalidConfig`。
+- **事件队列与关闭**：`Open`/`Closing`/`Closed` 生命周期事件始终入队；消息/错误/缓冲事件超过容量时
+  丢弃最旧的缓冲事件，并在下一次读取前产生 `WhepDataChannelEventKind::Lagged { skipped }`。
+  队列空闲时 `next_data_channel_event()` 等待；连接断开/失败或关闭后先排空剩余事件，再返回 `None`。
+  `next_data_channel_event_timeout()` 的 `None` 同时表示超时或结束，可用 `data_channel_stream_closed()` 区分。
+- **会话方法**：`next_data_channel_event[_timeout]()`、`data_channel_stream_closed()`、
+  `wait_data_channel_open(label, timeout)`、`data_channel_labels()`、`data_channels()`（元数据）、
+  `send_data_channel_text/binary()` 与 `*_by_id`、`try_send_data_channel_text/binary[_by_id]`、
+  `close_data_channel(channel_id)`、`set_data_channel_buffered_amount_low/high_threshold()`、
+  `data_channel_outstanding_bytes()`、`create_data_channel(spec)`（需已协商 SCTP）。
+- **事件类型**：`WhepDataChannelEvent` / `WhepDataChannelEventKind::{Open, Message, Closing, Closed, Error,
+  BufferedAmountLow, BufferedAmountHigh, Lagged}`；`Error` 携带结构化 `WhepDataChannelError { kind, message }`
+  （`MessageTooLarge`/`ChannelLimit`/`Transport`/`Other`）；消息类型 `WhepDataChannelMessage { is_string, data }`
+  （`text()` 解码字符串）。
+- **服务端创建的通道**在 `on_data_channel` 中自动注册并进入同一事件流（除非关闭 remote 接收或超限）；
+  `Drop`/`close()` 会取消通道轮询并异步 DELETE 会话。
+- **边界**：动态创建仅在会话已有 SCTP 关联时可用；若初始 offer 未携带 data channel，需重新连接并在
+  连接前配置 data channel（浏览器侧也可由浏览器发完整 SDP PATCH offer 重协商）。
 
 ## 延迟
 
@@ -205,8 +241,12 @@ Live 源含软件 x264 编码；120 帧分位）：
 
 - `rtflow_webrtc_sessions_total`
 - `rtflow_webrtc_sessions_active`
+- `rtflow_webrtc_data_channels_active`
+- `rtflow_webrtc_data_channel_messages_sent_total` / `rtflow_webrtc_data_channel_bytes_sent_total`
+- `rtflow_webrtc_data_channel_messages_received_total` / `rtflow_webrtc_data_channel_bytes_received_total`
+- `rtflow_webrtc_data_channel_messages_dropped_total` / `rtflow_webrtc_data_channel_errors_total`
 
-会话创建/回收时更新，可用于观察 WebRTC 泄漏和容量。
+会话创建/回收时更新；data channel 指标在通道注册/移除、消息收发、超限丢弃与错误事件时更新。
 
 ## 低内存/嵌入式
 
