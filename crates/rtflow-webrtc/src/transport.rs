@@ -130,6 +130,10 @@ impl PeerConnectionEventHandler for PcHandler {
                 .gathered
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.state.gather_done.notify_waiters();
+        } else {
+            self.state
+                .gathered
+                .store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -335,6 +339,42 @@ pub(crate) fn append_candidates(sdp: &str, candidates: &[String]) -> String {
         }
     }
     out
+}
+
+/// Whether two SDPs use different ICE credentials (an ICE restart).
+pub(crate) fn ice_credentials_changed(old_sdp: &str, new_sdp: &str) -> bool {
+    fn credentials(sdp: &str) -> Vec<&'_ str> {
+        sdp.lines()
+            .map(|line| line.trim_end_matches('\r'))
+            .filter(|line| line.starts_with("a=ice-ufrag:") || line.starts_with("a=ice-pwd:"))
+            .collect()
+    }
+    let old = credentials(old_sdp);
+    let new = credentials(new_sdp);
+    !old.is_empty() && old != new
+}
+
+/// Wait until ICE gathering completes (or `timeout` elapses), checking the
+/// flag before sleeping so notifications that arrived before the waiter was
+/// registered do not add an unnecessary timeout wait.
+pub(crate) async fn wait_for_gathering(state: &PcState, timeout: Duration) {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if state.gathered.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        let notified = state.gather_done.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if state.gathered.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let _ = tokio::time::timeout(left.min(Duration::from_millis(50)), &mut notified).await;
+    }
 }
 
 /// Extract ICE candidates from an SDP document, associating each with its

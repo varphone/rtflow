@@ -12,6 +12,7 @@
 
 mod data_channel;
 mod data_channel_api;
+mod renegotiation;
 
 pub use data_channel::{
     WhepDataChannelError, WhepDataChannelErrorKind, WhepDataChannelEvent, WhepDataChannelEventKind,
@@ -116,11 +117,13 @@ impl WhepClientOptions {
 pub struct WhepClientSession {
     receiver: mpsc::Receiver<AccessUnit>,
     data_channels: Arc<data_channel::ClientDataChannels>,
+    handler: Arc<ClientHandler>,
     pc: Arc<dyn PeerConnection>,
     http: reqwest::Client,
     session_url: Option<String>,
     etag: Option<String>,
     authorization: Option<String>,
+    request_timeout: Duration,
     closed: bool,
     _bootstrap_channel: Option<Arc<dyn DataChannel>>,
 }
@@ -422,11 +425,13 @@ impl WhepClient {
                 .take()
                 .ok_or_else(|| Error::Media("WHEP session already consumed".into()))?,
             data_channels,
+            handler: handler.clone(),
             pc,
             http,
             session_url: location,
             etag,
             authorization: options.authorization,
+            request_timeout: options.request_timeout,
             closed: false,
             _bootstrap_channel: bootstrap_channel,
         };
@@ -547,6 +552,12 @@ impl ClientHandler {
             data_channels,
         }
     }
+
+    async fn reset_gathering(&self) {
+        self.candidates.lock().await.clear();
+        self.gathered_flag
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 #[async_trait::async_trait]
@@ -566,17 +577,24 @@ impl PeerConnectionEventHandler for ClientHandler {
             self.gathered_flag
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.gathered.notify_waiters();
+        } else {
+            self.gathered_flag
+                .store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
     async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
-        if matches!(
-            state,
-            RTCIceConnectionState::Disconnected
-                | RTCIceConnectionState::Failed
-                | RTCIceConnectionState::Closed
-        ) {
-            self.data_channels.on_transport_closed();
+        match state {
+            RTCIceConnectionState::Connected | RTCIceConnectionState::Completed => {
+                self.data_channels.on_transport_reconnected();
+            }
+            RTCIceConnectionState::Disconnected => {
+                self.data_channels.on_transport_disconnected();
+            }
+            RTCIceConnectionState::Failed | RTCIceConnectionState::Closed => {
+                self.data_channels.on_transport_closed();
+            }
+            _ => {}
         }
     }
 
@@ -585,14 +603,16 @@ impl PeerConnectionEventHandler for ClientHandler {
             self.connected_flag
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.connected.notify_waiters();
+            self.data_channels.on_transport_reconnected();
         }
-        if matches!(
-            state,
-            RTCPeerConnectionState::Disconnected
-                | RTCPeerConnectionState::Failed
-                | RTCPeerConnectionState::Closed
-        ) {
-            self.data_channels.on_transport_closed();
+        match state {
+            RTCPeerConnectionState::Disconnected => {
+                self.data_channels.on_transport_disconnected();
+            }
+            RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed => {
+                self.data_channels.on_transport_closed();
+            }
+            _ => {}
         }
     }
 

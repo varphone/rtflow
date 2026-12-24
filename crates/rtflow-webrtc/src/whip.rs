@@ -15,7 +15,10 @@ use webrtc::peer_connection::{
 };
 
 use super::session::{SessionRegistry, SessionState, SessionType};
-use super::transport::{GATHER_TIMEOUT, PcHandler, PcState, build_peer_connection};
+use super::transport::{
+    GATHER_TIMEOUT, PcHandler, PcState, build_peer_connection, ice_credentials_changed,
+    wait_for_gathering,
+};
 use rtflow_core::error::{Error, Result};
 use rtflow_http::ResponseWriter;
 use rtflow_media::Codec;
@@ -472,6 +475,19 @@ pub async fn handle_whip_patch(
     }
     let text = String::from_utf8_lossy(body);
     if is_full_sdp {
+        let old_remote = pc
+            .remote_description()
+            .await
+            .map(|description| description.sdp);
+        let ice_restart = old_remote
+            .as_deref()
+            .is_some_and(|old| ice_credentials_changed(old, &text));
+        if ice_restart && let Some(pc_state) = &pc_state {
+            pc_state.candidates.write().await.clear();
+            pc_state
+                .gathered
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         let remote = RTCSessionDescription::offer(text.to_string())
             .map_err(|e| Error::Http(format!("WHIP: PATCH invalid offer: {e}")))?;
         if let Err(e) = pc.set_remote_description(remote).await {
@@ -488,10 +504,8 @@ pub async fn handle_whip_patch(
         if let Err(e) = pc.set_local_description(answer.clone()).await {
             return respond_plain(writer, 500, &format!("set_local_description: {e}")).await;
         }
-        if let Some(pc_state) = &pc_state {
-            tokio::time::timeout(GATHER_TIMEOUT, pc_state.gather_done.notified())
-                .await
-                .ok();
+        if ice_restart && let Some(pc_state) = &pc_state {
+            wait_for_gathering(pc_state, GATHER_TIMEOUT).await;
         }
         let sdp = match &pc_state {
             Some(pc_state) => {

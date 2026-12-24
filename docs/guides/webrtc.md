@@ -185,23 +185,26 @@ session.close().await?;
   重复 negotiated stream id）与本地通道数量上限；非法配置返回 `Error::InvalidConfig`。
 - **事件队列与关闭**：`Open`/`Closing`/`Closed` 生命周期事件始终入队；消息/错误/缓冲事件超过容量时
   丢弃最旧的缓冲事件，并在下一次读取前产生 `WhepDataChannelEventKind::Lagged { skipped }`。
-  队列空闲时 `next_data_channel_event()` 等待；连接断开/失败或关闭后先排空剩余事件，再返回 `None`。
+  队列空闲时 `next_data_channel_event()` 等待；显式关闭、PC Failed/Closed，或传输断开且所有通道关闭后，
+  先排空剩余事件再返回 `None`。短暂 ICE 断连（重连/ICE restart 期间）不会销毁已注册通道。
   `next_data_channel_event_timeout()` 的 `None` 同时表示超时或结束，可用 `data_channel_stream_closed()` 区分。
 - **会话方法**：`next_data_channel_event[_timeout]()`、`data_channel_stream_closed()`、
   `wait_data_channel_open(label, timeout)`、`data_channel_labels()`、`data_channels()`（元数据）、
   `send_data_channel_text/binary()` 与 `*_by_id`、`try_send_data_channel_text/binary[_by_id]`、
   `close_data_channel(channel_id)`、`set_data_channel_buffered_amount_low/high_threshold()`、
   `data_channel_outstanding_bytes()`、`create_data_channel(spec)`（默认由内部 bootstrap 预协商 SCTP；
-  未预协商时返回 `Unsupported`）。
+  未预协商时返回 `Unsupported`）；连接后重协商用 `renegotiate()`，ICE restart 用 `restart_ice()`
+  （均通过 WHEP PATCH 发送新 offer、等待候选并应用 answer，复用 Authorization/If-Match）。
 - **事件类型**：`WhepDataChannelEvent` / `WhepDataChannelEventKind::{Open, Message, Closing, Closed, Error,
   BufferedAmountLow, BufferedAmountHigh, Lagged}`；`Error` 携带结构化 `WhepDataChannelError { kind, message }`
   （`MessageTooLarge`/`ChannelLimit`/`Transport`/`Other`）；消息类型 `WhepDataChannelMessage { is_string, data }`
   （`text()` 解码字符串）。
 - **服务端创建的通道**在 `on_data_channel` 中自动注册并进入同一事件流（除非关闭 remote 接收或超限）；
   `Drop`/`close()` 会取消通道轮询并异步 DELETE 会话。
-- **边界**：不提供连接后的 SDP offer 重协商 API；SCTP 必须在初始 offer 协商（默认由内部 bootstrap 完成）。
-  `pre_negotiate_data_channels=false` 且未配置 `data_channels` 时无法动态建通道；浏览器侧仍可通过完整
-  SDP PATCH offer 重协商新增 data channel。
+- **边界**：连接后的 SDP 重协商和 ICE restart 通过 `renegotiate()` / `restart_ice()` 提供；但 SCTP 必须在
+  初始 offer 协商（默认由内部 bootstrap 完成），不支持在初始协商之后新增 SCTP/data channel。
+  `pre_negotiate_data_channels=false` 且未配置 `data_channels` 时 `create_data_channel()` 返回 `Unsupported`；
+  浏览器侧仍可通过完整 SDP PATCH offer 重协商新增 data channel。
 
 ## 延迟
 
@@ -233,6 +236,8 @@ Live 源含软件 x264 编码；120 帧分位）：
 - Chromium 143 通过 WHEP 播放 H.264（含音轨时也正常）；控制台“预览 WebRTC”可播放；
 - 2026-12-24 通过 Playwright 无头 Chromium 与 Firefox 对本地 WHEP 服务完成 data channel 端到端验证：
   浏览器创建通道文本往返与二进制回显、服务端创建通道文本往返均通过；
+- 2026-12-24 通过 Playwright 无头 Chromium 与 Firefox 完成 VP8 媒体播放（320×240）与浏览器侧 WHEP PATCH
+  ICE restart 验证：新 ICE ufrag 生效，PATCH 后视频帧继续到达；
 - 带 `stun:stun.l.google.com:19302` 时 answer 同时包含 host 和 `typ srflx` candidate；
 - PATCH 完整 SDP offer 可完成 ICE restart/renegotiation；
 - WHEP 侧监听浏览器 PLI/FIR，并转发为源端 IDR 请求（丢包恢复）；

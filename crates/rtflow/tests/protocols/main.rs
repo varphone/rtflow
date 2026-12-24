@@ -21,5 +21,6 @@ mod webrtc_signaling;
 mod whep_client;
 mod whep_client_data_channel;
 mod whep_client_data_channel_bootstrap;
+mod whep_client_renegotiation;
 mod whep_latency;
 mod ws_flv;

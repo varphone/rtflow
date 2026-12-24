@@ -57,6 +57,13 @@
   服务端通道上限、配置校验、事件队列溢出/关闭排空、指标导出与流结束语义；并新增无初始通道的
   动态创建/bootstrap 用例，以及 Playwright 无头 Chromium/Firefox 的浏览器实机 data channel 验证
   （浏览器创建通道文本/二进制往返、服务端创建通道文本往返）。
+- WHEP 客户端新增连接后重协商 API：`WhepClientSession::renegotiate()` 通过 WHEP PATCH 发送完整 SDP
+  offer 并应用 answer；`restart_ice()` 重新收集 ICE 候选、发送新 offer 完成 ICE restart，并刷新远端候选。
+  两者复用 Authorization/If-Match；短暂 ICE 断连不再销毁已注册 data channel，重连后仍可收发。
+- 服务端 WHIP/WHEP 的完整 SDP PATCH 在检测到 ICE 凭据变化时清空旧候选并等待新一轮 gathering 后再应答；
+  非 ICE restart 的重协商保留既有候选。新增 `whep_client_renegotiation` 集成用例验证重协商与 ICE restart
+  后 data channel 双向消息可用。
+
 
 ### Changed
 
@@ -70,6 +77,10 @@
 - 客户端 data channel 事件队列由 mpsc 改为可控队列：`Open`/`Closing`/`Closed` 必达，消息/错误/
   缓冲事件溢出丢最旧并产生 `Lagged`；选项、spec 与服务端配置统一在创建前校验。
   文档同步补充控制面 API、资源上限、动态创建前置条件与指标清单。
+- WHEP 客户端的短暂 ICE/PC Disconnected 不再立即关闭 data channel/事件流：通道保持注册以支持 ICE
+  restart 重连；当传输 Failed/Closed，或断开后所有通道关闭时再排空事件并以 `None` 结束。
+- 浏览器互操作验证补充：Playwright 无头 Chromium/Firefox 通过 VP8 媒体播放及浏览器侧 WHEP PATCH
+  ICE restart 续流验证（新 ICE ufrag 生效，重连后视频帧继续到达）。
 
 ## [0.12.0] — 2026-12-17（事件驱动收尾、RTSP/SRT 性能与 RTCP/API 收口）
 
