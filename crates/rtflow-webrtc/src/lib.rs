@@ -10,6 +10,7 @@
 //! - **DTLS**: DTLS 1.2 via webrtc-dtls with SRTP extension
 //! - **SRTP**: Reuses rtflow's `src/srtp/` module
 //! - **RTP**: Reuses rtflow's `src/rtp/` packetizer/depacketizer
+//! - **Data channels**: SCTP/DCEP via `m=application`; see [`data_channel`]
 //!
 //! # Example
 //!
@@ -25,12 +26,16 @@
 //! // Register handlers with HTTP server router...
 //! # }
 //! ```
+pub mod data_channel;
 pub mod session;
 pub mod talkback;
 pub mod transport;
 pub mod whep;
 pub mod whip;
 
+pub use data_channel::{
+    DataChannelConfig, DataChannelEvent, DataChannelEventKind, DataChannelMessage, DataChannelSpec,
+};
 use rtflow_http::Handler;
 use rtflow_mount::MountRegistry;
 use session::SessionRegistry;
@@ -57,6 +62,8 @@ pub struct WebRtcConfig {
     /// Optional metrics registry for protocol-level counters.
     #[cfg(feature = "metrics")]
     pub metrics: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
+    /// Data channel (SCTP/DCEP) configuration shared by WHIP and WHEP sessions.
+    pub data_channels: DataChannelConfig,
 }
 
 impl Default for WebRtcConfig {
@@ -70,6 +77,7 @@ impl Default for WebRtcConfig {
             session_max_lifetime: Duration::from_secs(12 * 60 * 60),
             #[cfg(feature = "metrics")]
             metrics: None,
+            data_channels: DataChannelConfig::default(),
         }
     }
 }
@@ -119,6 +127,7 @@ pub fn create_webrtc_handlers_with_registry(
         config.session_max_lifetime,
     ) {
         Ok(sessions) => {
+            let sessions = sessions.with_data_channels(config.data_channels.clone());
             #[cfg(feature = "metrics")]
             let sessions = if let Some(metrics) = config.metrics.clone() {
                 sessions.with_metrics(metrics)

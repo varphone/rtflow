@@ -107,7 +107,11 @@ pub async fn handle_whip_post(
     };
 
     let pc_state = PcState::new_with_max(config.max_ice_candidates);
-    let handler = Arc::new(PcHandler::new(pc_state.clone()));
+    let data_channels = session.read().await.data_channels.clone();
+    let handler = Arc::new(PcHandler::with_data_channels(
+        pc_state.clone(),
+        data_channels.clone(),
+    ));
     let ice_servers = config
         .ice_servers
         .iter()
@@ -122,8 +126,15 @@ pub async fn handle_whip_post(
     } else {
         RTCIceTransportPolicy::All
     };
-    let pc =
-        build_peer_connection(config.udp_addrs.clone(), handler, ice_servers, ice_policy).await?;
+    let send_buffer_limit = sessions.data_channel_config().send_buffer_limit;
+    let pc = build_peer_connection(
+        config.udp_addrs.clone(),
+        handler,
+        ice_servers,
+        ice_policy,
+        send_buffer_limit,
+    )
+    .await?;
     {
         let mut s = session.write().await;
         s.attach(pc.clone(), pc_state.clone());
@@ -143,6 +154,9 @@ pub async fn handle_whip_post(
             tracing::debug!("WHIP: add_ice_candidate failed: {e}");
         }
     }
+    // Open configured server data channels before the answer is created so the
+    // answer carries their SCTP application section.
+    data_channels.create_server_channels(&pc, offer).await;
 
     let answer = match pc.create_answer(None).await {
         Ok(a) => a,
@@ -432,12 +446,12 @@ pub async fn handle_whip_patch(
     let Some(session) = sessions.get_session(&id).await else {
         return respond_plain(writer, 404, "session not found").await;
     };
-    let (pc, pc_state) = {
+    let (pc, pc_state, data_channels) = {
         let s = session.read().await;
         let Some(pc) = s.pc.clone() else {
             return respond_plain(writer, 409, "session has no peer connection").await;
         };
-        (pc, s.pc_state.clone())
+        (pc, s.pc_state.clone(), s.data_channels.clone())
     };
     // RFC 8840 trickle sdpfrag bodies also contain `m=` sections, so the
     // Content-Type (not body sniffing) decides between a renegotiation offer
@@ -466,6 +480,7 @@ pub async fn handle_whip_patch(
         for candidate in super::transport::candidates_from_sdp(&text) {
             let _ = pc.add_ice_candidate(candidate).await;
         }
+        data_channels.create_server_channels(&pc, &text).await;
         let answer = match pc.create_answer(None).await {
             Ok(answer) => answer,
             Err(e) => return respond_plain(writer, 500, &format!("create_answer: {e}")).await,

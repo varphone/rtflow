@@ -58,6 +58,68 @@ ice_transport_policy = "all"   # all | relay
 PATCH 也支持携带完整 SDP offer 进行 ICE restart/renegotiation；响应为
 `200 application/sdp`。
 
+## Data Channel（SCTP/DCEP）
+
+WHIP/WHEP 会话支持 WebRTC data channel（SDP 中的 `m=application ... UDP/DTLS/SCTP webrtc-datachannel`
+段）。浏览器创建 data channel 后，offer 自动携带该段；服务端在 answer 中接受，并在通道打开后
+通过 `SessionRegistry` 暴露事件。原有仅媒体 offer 的行为不受影响。
+
+配置项（`WebRtcConfig::data_channels`，类型 `DataChannelConfig`）：
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 为 `false` 时拒绝远程 data channel（立即关闭），也不创建服务端通道 |
+| `max_channels_per_session` | `8` | 每会话最多接受的通道数（0 = 不限）；超限会关闭新通道并发出 Error 事件 |
+| `max_message_bytes` | `65536` | 单条消息上限：入站超限丢弃并发出 Error 事件，出站超限返回 `Error::Limit` |
+| `send_buffer_limit` | `1048576` | 每个通道的 SCTP 发送缓冲上限（0 = 上游无上限）；超限时 `send` 等待、`try_send` 失败 |
+| `event_queue_capacity` | `128` | 事件广播队列容量（慢消费者出现 Lagged 时跳过旧事件） |
+| `server_channels` | 空 | 服务端创建的通道列表；仅当 offer 已包含 SCTP `m=application` 段时在 answer 前创建 |
+
+```rust,ignore
+use rtflow::webrtc::{
+    WebRtcConfig, create_webrtc_router,
+    data_channel::{DataChannelConfig, DataChannelEventKind},
+};
+
+let config = WebRtcConfig {
+    data_channels: DataChannelConfig::default(),
+    ..Default::default()
+};
+let handlers = create_webrtc_router(config, mounts);
+let mut events = handlers.sessions.subscribe_data_channels();
+tokio::spawn(async move {
+    while let Ok(event) = events.recv().await {
+        match event.kind {
+            DataChannelEventKind::Open { .. } => {
+                let _ = handlers.sessions
+                    .send_data_channel_text(&event.session_id, &event.label, "ready")
+                    .await;
+            }
+            DataChannelEventKind::Message(message) => {
+                if let Some(text) = message.text() {
+                    tracing::info!(%text, "data channel message");
+                }
+                let _ = handlers.sessions
+                    .send_data_channel_binary(&event.session_id, &event.label, &[1, 2, 3])
+                    .await;
+            }
+            DataChannelEventKind::Closed | DataChannelEventKind::Error(_) => {}
+            _ => {}
+        }
+    }
+});
+```
+
+- **发送前提**：目标通道必须处于 Open（等待 `Open` 事件后再发送；发送 API 对未打开/已关闭的通道
+  返回错误）。
+- **服务端创建通道**：`DataChannelSpec::new("control").with_protocol("...").unordered()` 等；
+  浏览器必须先在 offer 中提供 SCTP `m=application` 段（即浏览器侧至少创建一个 data channel），
+  否则 SDP answer 无法凭空新增 application m-line，服务端通道不会创建。
+- **浏览器兼容**：Chrome/Firefox/Safari 在页面调用 `pc.createDataChannel` 后会在 offer 中带上
+  `m=application`。PATCH 完整 SDP 重协商同样支持新增 data channel。
+- **边界**：消息按上限拒绝而非分片；不提供跨会话广播；WHEP Rust 客户端
+  （`rtflow::client::whep`）目前仅收发媒体，不暴露 data channel API。
+
 ## 延迟
 
 端到端延迟由 VENC、服务端转发、网络、浏览器 jitter buffer 和解码/显示组成。
@@ -152,6 +214,6 @@ transport policy、连接/请求超时与 `max_queued_units`。实测（1080p30�
 
 ## 限制
 
-- 不做 SFU/多人、simulcast/SVC、DataChannel、转码；
+- 不做 SFU/多人、simulcast/SVC、转码；
 - 不做 TURN 服务器；
 - 拥塞控制（TWCC/REMB 决策）、TURN relay 实测仍在完善中。

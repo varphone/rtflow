@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use rtc::rtp_transceiver::rtp_sender::RTCRtpSendParameters;
 use tokio::sync::{Notify, RwLock};
+use webrtc::data_channel::DataChannel;
 use webrtc::peer_connection::{
     PeerConnection, PeerConnectionEventHandler, RTCIceConnectionState, RTCIceGatheringState,
     RTCPeerConnectionIceEvent, RTCPeerConnectionState,
@@ -85,11 +86,18 @@ impl PcState {
 /// without trickle ICE; state transitions notify the waiting session.
 pub(crate) struct PcHandler {
     pub state: Arc<PcState>,
+    data_channels: Option<Arc<crate::data_channel::SessionDataChannels>>,
 }
 
 impl PcHandler {
-    pub fn new(state: Arc<PcState>) -> Self {
-        Self { state }
+    pub(crate) fn with_data_channels(
+        state: Arc<PcState>,
+        data_channels: Arc<crate::data_channel::SessionDataChannels>,
+    ) -> Self {
+        Self {
+            state,
+            data_channels: Some(data_channels),
+        }
     }
 }
 
@@ -170,6 +178,17 @@ impl PeerConnectionEventHandler for PcHandler {
         });
         tracing::info!("WebRTC: 对端音频轨结束");
     }
+    async fn on_data_channel(&self, data_channel: Arc<dyn DataChannel>) {
+        let Some(runtime) = self.data_channels.clone() else {
+            let _ = data_channel.close().await;
+            return;
+        };
+        // Never block the peer-connection driver polling this channel; the
+        // per-session runtime owns label/protocol discovery and message loop.
+        tokio::spawn(async move {
+            runtime.accept(data_channel).await;
+        });
+    }
     async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
         tracing::debug!(%state, "WebRTC: ICE connection state");
         *self.state.ice_state.write().await = state;
@@ -207,6 +226,7 @@ pub(crate) async fn build_peer_connection<A>(
     handler: Arc<PcHandler>,
     ice_servers: Vec<webrtc::peer_connection::RTCIceServer>,
     ice_transport_policy: webrtc::peer_connection::RTCIceTransportPolicy,
+    data_channel_send_buffer_limit: usize,
 ) -> Result<Arc<dyn PeerConnection>>
 where
     A: ToSocketAddrs + Send + Sync + 'static,
@@ -251,6 +271,11 @@ where
         .with_media_engine(media_engine)
         .with_handler(handler)
         .with_udp_addrs(udp_addrs);
+    let builder = if data_channel_send_buffer_limit > 0 {
+        builder.with_data_channel_send_buffer_limit(data_channel_send_buffer_limit)
+    } else {
+        builder
+    };
 
     let pc: Arc<dyn PeerConnection> = Arc::new(builder.build().await.map_err(|e| {
         rtflow_core::error::Error::Media(format!("WebRTC peer connection build failed: {e}"))

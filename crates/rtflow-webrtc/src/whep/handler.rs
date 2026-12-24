@@ -104,7 +104,11 @@ pub async fn handle_whep_post(
 
     // Build the peer connection with the shared handler.
     let pc_state = PcState::new_with_max(config.max_ice_candidates);
-    let handler = Arc::new(PcHandler::new(pc_state.clone()));
+    let data_channels = session.read().await.data_channels.clone();
+    let handler = Arc::new(PcHandler::with_data_channels(
+        pc_state.clone(),
+        data_channels.clone(),
+    ));
     let ice_servers = config
         .ice_servers
         .iter()
@@ -119,8 +123,15 @@ pub async fn handle_whep_post(
     } else {
         RTCIceTransportPolicy::All
     };
-    let pc =
-        build_peer_connection(config.udp_addrs.clone(), handler, ice_servers, ice_policy).await?;
+    let send_buffer_limit = sessions.data_channel_config().send_buffer_limit;
+    let pc = build_peer_connection(
+        config.udp_addrs.clone(),
+        handler,
+        ice_servers,
+        ice_policy,
+        send_buffer_limit,
+    )
+    .await?;
     {
         let mut s = session.write().await;
         s.attach(pc.clone(), pc_state.clone());
@@ -142,6 +153,7 @@ pub async fn handle_whep_post(
             tracing::debug!("WHEP: add_ice_candidate failed: {e}");
         }
     }
+    data_channels.create_server_channels(&pc, offer).await;
 
     /// offer 里是否有「只发不收」的音频段（语音对讲：浏览器 sendonly，我们要 recvonly 接住）。
     // SDP 的方向默认是 sendrecv（RFC 4566）：没有方向行等于双方都收发。

@@ -8,12 +8,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::RwLock;
+use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use webrtc::peer_connection::PeerConnection;
 
 use super::transport::PcState;
+use crate::data_channel::{DataChannelConfig, DataChannelEvent, SessionDataChannels};
 use rtflow_core::error::Result;
 
 /// WebRTC session type.
@@ -67,6 +69,8 @@ pub struct WebrtcSession {
     media_tasks: Vec<JoinHandle<()>>,
     /// Cancellation token for cleanup.
     pub cancel: CancellationToken,
+    /// Per-session data channel state and event pump.
+    pub(crate) data_channels: Arc<SessionDataChannels>,
     /// Session creation time.
     pub created_at: Instant,
     /// Last activity time.
@@ -77,6 +81,16 @@ impl WebrtcSession {
     /// Create a new session.
     pub fn new(id: String, session_type: SessionType, mount_path: String) -> Self {
         let now = Instant::now();
+        let cancel = CancellationToken::new();
+        let (events, _) = broadcast::channel(1);
+        let data_channels = SessionDataChannels::new(
+            id.clone(),
+            mount_path.clone(),
+            session_type,
+            DataChannelConfig::default(),
+            events,
+            cancel.clone(),
+        );
         Self {
             id,
             session_type,
@@ -86,7 +100,8 @@ impl WebrtcSession {
             pc_state: None,
             h264_profile_level_id: None,
             media_tasks: Vec::new(),
-            cancel: CancellationToken::new(),
+            cancel,
+            data_channels,
             created_at: now,
             last_activity: now,
         }
@@ -129,6 +144,21 @@ impl WebrtcSession {
     /// Update last activity time.
     pub fn touch(&mut self) {
         self.last_activity = Instant::now();
+    }
+
+    /// Labels of currently active data channels on this session.
+    pub fn data_channel_labels(&self) -> Vec<String> {
+        self.data_channels.labels()
+    }
+
+    /// Send a text message on a named data channel (after its Open event).
+    pub async fn send_data_channel_text(&self, label: &str, text: &str) -> Result<()> {
+        self.data_channels.send_text(label, text).await
+    }
+
+    /// Send a binary message on a named data channel (after its Open event).
+    pub async fn send_data_channel_binary(&self, label: &str, data: &[u8]) -> Result<()> {
+        self.data_channels.send_binary(label, data).await
     }
 
     /// Check if session has timed out.
@@ -201,6 +231,8 @@ pub struct SessionRegistry {
     max_sessions: usize,
     max_sessions_per_mount: usize,
     max_lifetime: Duration,
+    data_channel_config: DataChannelConfig,
+    data_channel_events: broadcast::Sender<DataChannelEvent>,
     #[cfg(feature = "metrics")]
     metrics: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
 }
@@ -218,15 +250,38 @@ impl SessionRegistry {
         max_sessions_per_mount: usize,
         max_lifetime: Duration,
     ) -> Result<Self> {
+        let data_channel_config = DataChannelConfig::default();
+        let (data_channel_events, _) =
+            broadcast::channel(data_channel_config.event_queue_capacity.max(1));
         Ok(Self {
             sessions: RwLock::new(HashMap::new()),
             timeout,
             max_sessions,
             max_sessions_per_mount,
             max_lifetime,
+            data_channel_config,
+            data_channel_events,
             #[cfg(feature = "metrics")]
             metrics: None,
         })
+    }
+
+    /// Configure data channels (call before creating sessions or subscribing).
+    pub fn with_data_channels(mut self, config: DataChannelConfig) -> Self {
+        self.data_channel_config = config;
+        let (events, _) = broadcast::channel(self.data_channel_config.event_queue_capacity.max(1));
+        self.data_channel_events = events;
+        self
+    }
+
+    /// Current data channel configuration.
+    pub fn data_channel_config(&self) -> &DataChannelConfig {
+        &self.data_channel_config
+    }
+
+    /// Subscribe to data channel events for all sessions.
+    pub fn subscribe_data_channels(&self) -> broadcast::Receiver<DataChannelEvent> {
+        self.data_channel_events.subscribe()
     }
 
     /// Attach a metrics registry for session counters.
@@ -269,11 +324,16 @@ impl SessionRegistry {
             }
         }
         let id = generate_session_id();
-        let session = Arc::new(RwLock::new(WebrtcSession::new(
+        let mut inner = WebrtcSession::new(id.clone(), session_type, mount_path.clone());
+        inner.data_channels = SessionDataChannels::new(
             id.clone(),
-            session_type,
             mount_path,
-        )));
+            session_type,
+            self.data_channel_config.clone(),
+            self.data_channel_events.clone(),
+            inner.cancel.clone(),
+        );
+        let session = Arc::new(RwLock::new(inner));
         sessions.insert(id.clone(), session.clone());
         drop(sessions);
 
@@ -294,6 +354,49 @@ impl SessionRegistry {
     /// Get a session by ID.
     pub async fn get_session(&self, id: &str) -> Option<Arc<RwLock<WebrtcSession>>> {
         self.sessions.read().await.get(id).cloned()
+    }
+
+    /// Send a text message on a named data channel of a live session.
+    pub async fn send_data_channel_text(
+        &self,
+        session_id: &str,
+        label: &str,
+        text: &str,
+    ) -> Result<()> {
+        let runtime = {
+            let sessions = self.sessions.read().await;
+            let session = sessions.get(session_id).ok_or_else(|| {
+                rtflow_core::error::Error::NotFound(format!("WebRTC session {session_id}"))
+            })?;
+            let session = session.read().await;
+            session.data_channels.clone()
+        };
+        runtime.send_text(label, text).await
+    }
+
+    /// Send a binary message on a named data channel of a live session.
+    pub async fn send_data_channel_binary(
+        &self,
+        session_id: &str,
+        label: &str,
+        data: &[u8],
+    ) -> Result<()> {
+        let runtime = {
+            let sessions = self.sessions.read().await;
+            let session = sessions.get(session_id).ok_or_else(|| {
+                rtflow_core::error::Error::NotFound(format!("WebRTC session {session_id}"))
+            })?;
+            let session = session.read().await;
+            session.data_channels.clone()
+        };
+        runtime.send_binary(label, data).await
+    }
+
+    /// Labels of active data channels on a session (`None` if the session is gone).
+    pub async fn data_channel_labels(&self, session_id: &str) -> Option<Vec<String>> {
+        let sessions = self.sessions.read().await;
+        let session = sessions.get(session_id)?.read().await;
+        Some(session.data_channels.labels())
     }
 
     /// Remove a session.

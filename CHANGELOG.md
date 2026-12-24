@@ -5,6 +5,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- WHIP/WHEP 增加 WebRTC DataChannel（SCTP/DCEP）支持：接受浏览器创建的 data channel，
+  也可通过 `DataChannelConfig::server_channels` 在 offer 携带 SCTP `m=application` 段时创建
+  服务端通道。`WebRtcConfig` 新增 `data_channels` 配置；`rtflow_webrtc` 导出
+  `DataChannelConfig`、`DataChannelSpec`、`DataChannelEvent`、`DataChannelEventKind`、
+  `DataChannelMessage`。
+- `SessionRegistry` / `WebrtcSession` 增加 `subscribe_data_channels()`、
+  `send_data_channel_text()`、`send_data_channel_binary()`、`data_channel_labels()` 以及
+  `with_data_channels()` 配置入口；按会话隔离事件，消息大小、通道数和发送缓冲均有上限。
+- 新增 WHIP/WHEP data channel 端到端集成用例（真实 ICE/DTLS/SCTP，双向文本/二进制、
+  服务端创建通道、超大消息拒绝）与单元测试。
+
+### Changed
+
+- `WebRtcConfig` 新增公开字段 `data_channels: DataChannelConfig`（默认启用、64 KiB 消息上限、
+  每会话 8 个通道、1 MiB 发送缓冲）；仓库外若按字段字面量构造 `WebRtcConfig` 需补该字段或
+  使用 `..Default::default()`。
+- WHIP/WHEP 的 answer 会按 offer 的 `m=application ... SCTP` 段协商 data channel；无该段的
+  原有端点行为不变。
+
 ## [0.12.0] — 2026-12-17（事件驱动收尾、RTSP/SRT 性能与 RTCP/API 收口）
 
 ### Breaking / API

@@ -40,6 +40,11 @@
 - 起播：默认不回放缓存的旧帧（`HI_IPC_WHEP_STARTUP_MS` 可调），先请求 IDR。
 - WHIP 接收：RTP → 共享 depacketizer → mount；帧大小受 `max_frame_bytes` 限制。
 - 语音对讲：answer 回 recvonly 音频 m-line，`on_track` → PCM 出口（`talkback::set_sink`）。
+ - DataChannel（SCTP/DCEP）：offer 带 `m=application ... UDP/DTLS/SCTP` 时 answer 接受；
+   支持浏览器创建的通道和配置的服务端通道（`server_channels`，同样要求 offer 已含
+   SCTP 段）。每会话通道数、消息大小、发送缓冲与事件队列均有上限；
+   `SessionRegistry::subscribe_data_channels()` / `send_data_channel_text()` /
+   `send_data_channel_binary()` / `data_channel_labels()` 提供应用接口。
 
 ## 4. 客户端（WHEP）
 
@@ -53,7 +58,7 @@
 - 选项：`request_timeout`、`connect_timeout`、`ice_servers`/`ice_username`/`ice_credential`、
   `ice_transport_policy`（`all`/`relay`）、`max_queued_units`。
 - 限制：不做 trickle PATCH（offer 内联候选）；无 jitter buffer 与 NACK 重传（依赖 DTLS/SRTP 层的
-  完整性，直播丢包由上层容忍）。
+  完整性，直播丢包由上层容忍）；目前不暴露 data channel API。
 ## 5. 已知边界
 
 | 项 | 现状 |
@@ -63,6 +68,7 @@
 | ICE-TCP / `ice-lite` | 不支持 |
 | 服务端 trickle | 不支持（answer 内联候选） |
 | WHIP 自动建 mount | 不支持，目标 mount 必须已配置为 Publisher |
+| DataChannel | WHIP/WHEP 服务端支持 SCTP/DCEP（默认启用，见 DataChannel 配置）；WHEP Rust 客户端暂不暴露 |
 | 浏览器实机 | CI 用 `webrtc` crate 客户端 + GStreamer 替代；浏览器手测见下 |
 
 ## 6. 验证入口
@@ -76,6 +82,8 @@ cargo test -p rtflow --features webrtc --test protocols webrtc_e2e
 - `webrtc_signaling`：SDP 交换、404/415、H.264 profile-level-id。
 - `webrtc_conformance`：Location/ETag/If-Match、trickle sdpfrag、重协商、ICE restart、TURN Link。
 - `webrtc_e2e`：真实 ICE/DTLS/SRTP 的 H.264 播放、H.264 发布、PCMA 音频。
+ - `webrtc_data_channel`：真实 ICE/DTLS/SCTP 的 WHIP/WHEP data channel（双向文本/二进制、
+   服务端创建通道、消息上限拒绝）。
 
 浏览器手测清单：Chrome/Firefox 打开 WHEP 页面播放 H.264 挂载点；断网重连（ICE restart）；
 TURN-only 环境（`ice_transport_policy=relay`）。

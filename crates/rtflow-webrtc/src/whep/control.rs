@@ -30,12 +30,17 @@ pub async fn handle_whep_patch(
     let Some(session) = sessions.get_session(&id).await else {
         return respond_plain(writer, 404, "session not found").await;
     };
-    let (pc, pc_state, h264_profile_level) = {
+    let (pc, pc_state, h264_profile_level, data_channels) = {
         let s = session.read().await;
         let Some(pc) = s.pc.clone() else {
             return respond_plain(writer, 409, "session has no peer connection").await;
         };
-        (pc, s.pc_state.clone(), s.h264_profile_level_id.clone())
+        (
+            pc,
+            s.pc_state.clone(),
+            s.h264_profile_level_id.clone(),
+            s.data_channels.clone(),
+        )
     };
     // **按 Content-Type 区分**，不能靠"body 里有没有 m="：RFC 8840 的 trickle sdpfrag
     // 本身就带 m= 段，用嗅探会把合法的候选 PATCH 当成完整 offer 送进重协商（缺 v=/o=），
@@ -64,6 +69,7 @@ pub async fn handle_whep_patch(
         for candidate in crate::transport::candidates_from_sdp(&text) {
             let _ = pc.add_ice_candidate(candidate).await;
         }
+        data_channels.create_server_channels(&pc, &text).await;
         let answer = match pc.create_answer(None).await {
             Ok(answer) => answer,
             Err(e) => return respond_plain(writer, 500, &format!("create_answer: {e}")).await,
