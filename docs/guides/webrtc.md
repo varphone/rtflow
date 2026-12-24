@@ -124,7 +124,8 @@ tokio::spawn(async move {
 - **动态通道与协商**：`create_data_channel(session_id, DataChannelSpec)` 在已协商 SCTP 的会话上动态创建；
   `DataChannelSpec::with_negotiated(stream_id)` 创建 out-of-band 通道（对端也必须以相同 stream id 创建）。
   服务端配置的 `server_channels` 每会话只创建一次；初始 offer 没有 SCTP 段时无法在 answer 新增 application m-line，
-  浏览器可发完整 SDP PATCH offer 重协商，Rust WHEP 客户端需在 `connect` 前配置 data channel。
+  浏览器可发完整 SDP PATCH offer 重协商；Rust WHEP 客户端默认通过内部 bootstrap 流在初始 offer 预协商 SCTP，
+  因此无需重协商即可动态创建通道。
 - **校验**：`DataChannelSpec::validate()` 拒绝超过 65535 字节的 label/protocol 以及同时设置
   `max_retransmits` 与 `max_packet_life_time`；`DataChannelConfig::validate()` 检查 `server_channels` 重复 negotiated id
   与数量上限；`SessionRegistry::create_session` 在创建会话前校验配置并返回明确错误。
@@ -176,7 +177,10 @@ session.close().await?;
   `max_data_channel_message_bytes`（默认 65536）限制收发消息大小；`max_data_channels`（默认 8，0 = 不限）
   限制本地+远端通道总数；`data_channel_send_buffer_limit`（默认 1 MiB，0 = 上游无上限）
   启用发送背压；`accept_remote_data_channels`（默认 `true`）控制是否接收服务端创建的通道；
-  `max_queued_data_channel_events`（默认 64）限制非生命周期事件队列长度。
+  `max_queued_data_channel_events`（默认 64）限制非生命周期事件队列长度；
+  `pre_negotiate_data_channels`（默认 `true`）：`data_channels` 为空时在初始 offer 中加入内部 out-of-band
+  bootstrap 流以预先协商 SCTP（不出现在事件/标签中）；关闭后初始 offer 不含 application m-line，
+  之后 `create_data_channel()` 返回 `Unsupported`，需在连接前配置 `data_channels`。
 - **校验**：`WhepClientOptions::validate()` 在 `connect` 前检查 spec（label/protocol 长度、可靠性参数冲突、
   重复 negotiated stream id）与本地通道数量上限；非法配置返回 `Error::InvalidConfig`。
 - **事件队列与关闭**：`Open`/`Closing`/`Closed` 生命周期事件始终入队；消息/错误/缓冲事件超过容量时
@@ -187,15 +191,17 @@ session.close().await?;
   `wait_data_channel_open(label, timeout)`、`data_channel_labels()`、`data_channels()`（元数据）、
   `send_data_channel_text/binary()` 与 `*_by_id`、`try_send_data_channel_text/binary[_by_id]`、
   `close_data_channel(channel_id)`、`set_data_channel_buffered_amount_low/high_threshold()`、
-  `data_channel_outstanding_bytes()`、`create_data_channel(spec)`（需已协商 SCTP）。
+  `data_channel_outstanding_bytes()`、`create_data_channel(spec)`（默认由内部 bootstrap 预协商 SCTP；
+  未预协商时返回 `Unsupported`）。
 - **事件类型**：`WhepDataChannelEvent` / `WhepDataChannelEventKind::{Open, Message, Closing, Closed, Error,
   BufferedAmountLow, BufferedAmountHigh, Lagged}`；`Error` 携带结构化 `WhepDataChannelError { kind, message }`
   （`MessageTooLarge`/`ChannelLimit`/`Transport`/`Other`）；消息类型 `WhepDataChannelMessage { is_string, data }`
   （`text()` 解码字符串）。
 - **服务端创建的通道**在 `on_data_channel` 中自动注册并进入同一事件流（除非关闭 remote 接收或超限）；
   `Drop`/`close()` 会取消通道轮询并异步 DELETE 会话。
-- **边界**：动态创建仅在会话已有 SCTP 关联时可用；若初始 offer 未携带 data channel，需重新连接并在
-  连接前配置 data channel（浏览器侧也可由浏览器发完整 SDP PATCH offer 重协商）。
+- **边界**：不提供连接后的 SDP offer 重协商 API；SCTP 必须在初始 offer 协商（默认由内部 bootstrap 完成）。
+  `pre_negotiate_data_channels=false` 且未配置 `data_channels` 时无法动态建通道；浏览器侧仍可通过完整
+  SDP PATCH offer 重协商新增 data channel。
 
 ## 延迟
 
@@ -225,6 +231,8 @@ Live 源含软件 x264 编码；120 帧分位）：
 ## 已验证项
 
 - Chromium 143 通过 WHEP 播放 H.264（含音轨时也正常）；控制台“预览 WebRTC”可播放；
+- 2026-12-24 通过 Playwright 无头 Chromium 与 Firefox 对本地 WHEP 服务完成 data channel 端到端验证：
+  浏览器创建通道文本往返与二进制回显、服务端创建通道文本往返均通过；
 - 带 `stun:stun.l.google.com:19302` 时 answer 同时包含 host 和 `typ srflx` candidate；
 - PATCH 完整 SDP offer 可完成 ICE restart/renegotiation；
 - WHEP 侧监听浏览器 PLI/FIR，并转发为源端 IDR 请求（丢包恢复）；

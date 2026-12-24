@@ -16,6 +16,11 @@
   （默认 64 KiB）、`data_channel_send_buffer_limit`（默认 1 MiB，0 = 上游无上限）、
   `accept_remote_data_channels`（默认 `true`）。`max_queued_data_channel_events` 仅限制非生命周期事件；
   队列满时丢弃最旧的缓冲事件并在下一次读取前产生 `Lagged`。
+- `WhepClientOptions` 新增 `pre_negotiate_data_channels`（默认 `true`）：当 `data_channels` 为空时，
+  WHEP 客户端在初始 offer 中加入内部 out-of-band bootstrap 流以预协商 SCTP（不出现在事件/标签中）；
+  因此 `create_data_channel()` 可在默认连接上动态创建。该默认行为会让初始 offer 携带 `m=application`
+  SCTP 段；不支持 data channel 的对端可将该选项设为 `false`，此时且未配置 `data_channels` 时初始 offer
+  不包含 SCTP，`create_data_channel()` 返回 `Unsupported`。
 - `WhepClientOptions::validate()` 在 `connect` 前校验数据通道配置；`DataChannelConfig::validate()`
   在创建会话前校验，非法配置会使会话创建失败而不是静默跳过通道。
 
@@ -39,7 +44,8 @@
 - 服务端/客户端 data channel 控制面补齐：单通道关闭、按 `channel_id` 收发、非阻塞
   `try_send_*`、缓冲低/高水位阈值与在途字节查询、`DataChannelInfo` / `WhepDataChannelInfo`
   元数据、`SessionRegistry::create_data_channel` / `WhepClientSession::create_data_channel`
-  动态创建（需已协商 SCTP）以及 `with_negotiated` out-of-band 通道。
+  动态创建以及 `with_negotiated` out-of-band 通道；Rust WHEP 客户端默认通过内部 bootstrap 流预协商
+  SCTP，无需先显式配置 `data_channels`。
 - 服务端 data channel 事件补齐 `Closing`、`BufferedAmountLow/High`，会话关闭时在取消轮询前
   补发 `Closed`；创建/校验失败与通道上限进入结构化 `Error` 事件。客户端新增
   `data_channel_stream_closed()`，连接断开/失败/关闭后事件流先排空再以 `None` 结束；
@@ -48,7 +54,9 @@
   `webrtc_data_channels_active`、`webrtc_data_channel_messages/bytes_{sent,received}`、
   `webrtc_data_channel_messages_dropped`、`webrtc_data_channel_errors_total`。
 - 新增回归用例覆盖 data channel 控制/上限/关闭、远端接受策略、动态创建、negotiated 通道、
-  服务端通道上限、配置校验、事件队列溢出/关闭排空、指标导出与流结束语义。
+  服务端通道上限、配置校验、事件队列溢出/关闭排空、指标导出与流结束语义；并新增无初始通道的
+  动态创建/bootstrap 用例，以及 Playwright 无头 Chromium/Firefox 的浏览器实机 data channel 验证
+  （浏览器创建通道文本/二进制往返、服务端创建通道文本往返）。
 
 ### Changed
 
@@ -56,8 +64,9 @@
   每会话 8 个通道、1 MiB 发送缓冲）；仓库外若按字段字面量构造 `WebRtcConfig` 需补该字段或
   使用 `..Default::default()`。
 - WHIP/WHEP 的 answer 会按 offer 的 `m=application ... SCTP` 段协商 data channel；无该段的
-  原有端点行为不变。WHEP 客户端本地 data channel 需在 `WhepClient::connect` 前通过
-  `WhepClientOptions::data_channels` 配置（offer 生成前创建）。
+  原有端点行为不变。WHEP 客户端本地 data channel 仍可在 `WhepClient::connect` 前通过
+  `WhepClientOptions::data_channels` 配置；未配置时默认由内部 bootstrap 流预协商 SCTP，
+  以便连接后通过 `create_data_channel()` 动态创建。
 - 客户端 data channel 事件队列由 mpsc 改为可控队列：`Open`/`Closing`/`Closed` 必达，消息/错误/
   缓冲事件溢出丢最旧并产生 `Lagged`；选项、spec 与服务端配置统一在创建前校验。
   文档同步补充控制面 API、资源上限、动态创建前置条件与指标清单。

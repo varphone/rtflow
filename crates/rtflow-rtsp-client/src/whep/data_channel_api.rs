@@ -136,15 +136,19 @@ impl WhepClientSession {
 
     /// Create a new locally initiated channel on an established session.
     ///
-    /// Requires an already negotiated SCTP association (at least one local or
-    /// server channel must have been negotiated in the initial WHEP exchange).
+    /// By default the initial WHEP offer pre-negotiates SCTP (via an internal
+    /// bootstrap channel when no `data_channels` were configured), so this opens
+    /// the channel in-band immediately. If `pre_negotiate_data_channels` was
+    /// disabled and no channel was configured at connect time, SCTP is not
+    /// negotiated and this returns [`Error::Unsupported`].
     pub async fn create_data_channel(&self, spec: WhepDataChannelSpec) -> Result<usize> {
         if self.closed {
             return Err(Error::Closed);
         }
+        spec.validate()?;
         if self.pc.sctp().await.is_none() {
             return Err(Error::Unsupported(
-                "WHEP data channels require an SCTP data channel section; configure data_channels before connect"
+                "WHEP data channels require SCTP negotiated in the initial offer; keep pre_negotiate_data_channels enabled or configure data_channels before connect"
                     .into(),
             ));
         }

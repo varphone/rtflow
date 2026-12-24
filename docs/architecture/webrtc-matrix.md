@@ -63,8 +63,8 @@
 - 选项：`request_timeout`、`connect_timeout`、`ice_servers`/`ice_username`/`ice_credential`、
   `ice_transport_policy`（`all`/`relay`）、`max_queued_units`、`data_channels`（`Vec<WhepDataChannelSpec>`，
   含 `negotiated`）、`max_queued_data_channel_events`、`max_data_channels`、
-  `max_data_channel_message_bytes`、`data_channel_send_buffer_limit`、`accept_remote_data_channels`；
-  `WhepClientOptions::validate()` 在连接前校验配置。
+  `max_data_channel_message_bytes`、`data_channel_send_buffer_limit`、`accept_remote_data_channels`、
+  `pre_negotiate_data_channels`；`WhepClientOptions::validate()` 在连接前校验配置。
 - 限制：不做 trickle PATCH（offer 内联候选）；无 jitter buffer 与 NACK 重传（依赖 DTLS/SRTP 层的
   完整性，直播丢包由上层容忍）。
 - Data channel：`WhepClientOptions::data_channels`（`WhepDataChannelSpec`）创建本地通道；
@@ -74,8 +74,9 @@
   `try_send_data_channel_text/binary[_by_id]()`、`close_data_channel()`、`wait_data_channel_open()`、
   `data_channel_labels()`、`data_channels()`（`WhepDataChannelInfo` 元数据）、
   `set_data_channel_buffered_amount_low/high_threshold()`、`data_channel_outstanding_bytes()`；
-  服务端创建的通道按 `accept_remote_data_channels` 与上限自动接收/拒绝；已协商 SCTP 后可用
-  `create_data_channel()` 动态创建。
+  服务端创建的通道按 `accept_remote_data_channels` 与上限自动接收/拒绝；默认 `pre_negotiate_data_channels=true`
+  在 `data_channels` 为空时以内部 out-of-band bootstrap 流预协商 SCTP，之后可用 `create_data_channel()` 动态创建；
+  关闭该选项且未配置 `data_channels` 时动态创建返回 `Unsupported`。
 
 ## 5. 已知边界
 
@@ -86,9 +87,9 @@
 | ICE-TCP / `ice-lite` | 不支持 |
 | 服务端 trickle | 不支持（answer 内联候选） |
 | WHIP 自动建 mount | 不支持，目标 mount 必须已配置为 Publisher |
-| DataChannel | WHIP/WHEP 服务端与 WHEP Rust 客户端均支持 SCTP/DCEP；支持元数据/按 id 寻址、单通道关闭、try_send 与缓冲水位、结构化错误、协商/动态创建（需已有 SCTP）、远端接受策略与资源上限 |
-| DataChannel 初始协商 | 客户端动态创建需初始 offer 已带 SCTP；无 SCTP 时 Rust 客户端需重新连接并预先配置通道，浏览器可发完整 SDP PATCH offer 重协商 |
-| 浏览器实机 | CI 用 `webrtc` crate 客户端 + GStreamer 替代；浏览器手测见下 |
+| DataChannel | WHIP/WHEP 服务端与 WHEP Rust 客户端均支持 SCTP/DCEP；支持元数据/按 id 寻址、单通道关闭、try_send 与缓冲水位、结构化错误、协商/动态创建、远端接受策略与资源上限 |
+| DataChannel 初始协商 | Rust 客户端默认通过内部 bootstrap 流在初始 offer 预协商 SCTP，动态创建无需重协商；关闭 `pre_negotiate_data_channels` 且未配置 `data_channels` 时需预先配置通道；浏览器可发完整 SDP PATCH offer 重协商 |
+| 浏览器实机 | Playwright 无头 Chromium/Firefox 已验证 data channel（浏览器/服务端创建通道、文本/二进制）；媒体播放等仍保留浏览器手测清单 |
 
 ## 6. 验证入口
 
@@ -103,8 +104,8 @@ cargo test -p rtflow --features webrtc --test protocols webrtc_e2e
 - `webrtc_e2e`：真实 ICE/DTLS/SRTP 的 H.264 播放、H.264 发布、PCMA 音频。
 - `webrtc_data_channel`：真实 ICE/DTLS/SCTP 的 WHIP/WHEP data channel（双向文本/二进制、
   服务端创建通道、消息上限拒绝）。
-- `whep_client` / `whep_client_data_channel`：WHEP 客户端媒体与 data channel 双向消息、消息/通道上限、
-  远端接受策略、按 id 控制、动态创建、协商流与事件流结束语义。
+- `whep_client` / `whep_client_data_channel` / `whep_client_data_channel_bootstrap`：WHEP 客户端媒体与
+  data channel 双向消息、消息/通道上限、远端接受策略、按 id 控制、动态创建、预协商 bootstrap、协商流与事件流结束语义。
 
 浏览器手测清单：Chrome/Firefox 打开 WHEP 页面播放 H.264 挂载点；断网重连（ICE restart）；
 TURN-only 环境（`ice_transport_policy=relay`）。

@@ -130,16 +130,47 @@ impl ClientDataChannels {
         pc: &Arc<dyn PeerConnection>,
         spec: &WhepDataChannelSpec,
     ) -> Result<usize> {
+        let channel = self.prepare_local_channel(pc, spec).await?;
+        self.register_local_channel(channel, spec.label.clone(), spec.protocol.clone())
+            .await
+    }
+
+    /// Validate options and create the upstream channel without registering
+    /// it yet (used when the channel must be part of a renegotiation offer).
+    pub(crate) async fn prepare_local_channel(
+        &self,
+        pc: &Arc<dyn PeerConnection>,
+        spec: &WhepDataChannelSpec,
+    ) -> Result<Arc<dyn DataChannel>> {
         if self.cancel.is_cancelled() {
             return Err(Error::Closed);
         }
         spec.validate()?;
-        let channel = pc
-            .create_data_channel(&spec.label, Some(spec.init()))
+        {
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.closing || self.cancel.is_cancelled() {
+                return Err(Error::Closed);
+            }
+            if self.config.max_channels > 0 && state.entries.len() >= self.config.max_channels {
+                return Err(Error::Limit("WHEP data channel limit reached"));
+            }
+        }
+        pc.create_data_channel(&spec.label, Some(spec.init()))
             .await
-            .map_err(|error| Error::Media(format!("WHEP data channel: {error}")))?;
-        self.register(channel, spec.label.clone(), spec.protocol.clone())
-            .await
+            .map_err(|error| Error::Media(format!("WHEP data channel: {error}")))
+    }
+
+    /// Register a previously created local channel for event pumping.
+    pub(crate) async fn register_local_channel(
+        self: &Arc<Self>,
+        channel: Arc<dyn DataChannel>,
+        label: String,
+        protocol: String,
+    ) -> Result<usize> {
+        self.register(channel, label, protocol).await
     }
 
     /// Accept a channel created by the server.

@@ -75,6 +75,12 @@ pub struct WhepClientOptions {
     pub data_channel_send_buffer_limit: usize,
     /// Whether channels created by the server via `on_data_channel` are accepted.
     pub accept_remote_data_channels: bool,
+    /// When `data_channels` is empty, add an internal out-of-band bootstrap
+    /// channel to the initial offer so SCTP is negotiated up front and
+    /// `create_data_channel()` can open channels later without renegotiation.
+    /// Set to false to omit any data-channel section for peers that do not
+    /// support data channels.
+    pub pre_negotiate_data_channels: bool,
 }
 
 impl Default for WhepClientOptions {
@@ -94,6 +100,7 @@ impl Default for WhepClientOptions {
             max_data_channel_message_bytes: 64 * 1024,
             data_channel_send_buffer_limit: 1024 * 1024,
             accept_remote_data_channels: true,
+            pre_negotiate_data_channels: true,
         }
     }
 }
@@ -112,8 +119,10 @@ pub struct WhepClientSession {
     pc: Arc<dyn PeerConnection>,
     http: reqwest::Client,
     session_url: Option<String>,
+    etag: Option<String>,
     authorization: Option<String>,
     closed: bool,
+    _bootstrap_channel: Option<Arc<dyn DataChannel>>,
 }
 
 impl WhepClientSession {
@@ -151,6 +160,9 @@ impl WhepClientSession {
             if let Some(authorization) = &self.authorization {
                 request = request.header("Authorization", authorization);
             }
+            if let Some(etag) = &self.etag {
+                request = request.header("If-Match", etag);
+            }
             let _ = request.send().await;
         }
         let _ = self.pc.close().await;
@@ -170,6 +182,7 @@ impl Drop for WhepClientSession {
         // teardown after runtime shutdown) the server-side expiry handles it.
         let url = self.session_url.take();
         let authorization = self.authorization.clone();
+        let etag = self.etag.clone();
         let http = self.http.clone();
         let pc = self.pc.clone();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -178,6 +191,9 @@ impl Drop for WhepClientSession {
                     let mut request = http.delete(url);
                     if let Some(authorization) = &authorization {
                         request = request.header("Authorization", authorization);
+                    }
+                    if let Some(etag) = &etag {
+                        request = request.header("If-Match", etag);
                     }
                     let _ = request.send().await;
                 }
@@ -283,6 +299,29 @@ impl WhepClient {
         for spec in &options.data_channels {
             data_channels.create_local_channel(&pc, spec).await?;
         }
+        // Peer connection stacks start SCTP when the DTLS handshake completes.
+        // If no application m-line is negotiated in the initial offer, adding
+        // one later through renegotiation cannot start the association. Keep an
+        // internal out-of-band stream (never exposed to callers) so SCTP exists
+        // from the start and dynamic data channels work later.
+        let bootstrap_channel = if options.data_channels.is_empty()
+            && options.pre_negotiate_data_channels
+        {
+            let init = webrtc::data_channel::RTCDataChannelInit {
+                ordered: true,
+                max_packet_life_time: None,
+                max_retransmits: None,
+                protocol: String::new(),
+                negotiated: Some(32766),
+            };
+            let channel = pc
+                .create_data_channel("__rtflow_bootstrap", Some(init))
+                .await
+                .map_err(|error| Error::Media(format!("WHEP data channel bootstrap: {error}")))?;
+            Some(channel)
+        } else {
+            None
+        };
 
         for kind in [RtpCodecKind::Video, RtpCodecKind::Audio] {
             pc.add_transceiver_from_kind(
@@ -339,6 +378,11 @@ impl WhepClient {
             .get("location")
             .and_then(|value| value.to_str().ok())
             .map(|value| resolve_location(&url, value));
+        let etag = response
+            .headers()
+            .get("etag")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let answer_sdp = response
             .text()
             .await
@@ -381,8 +425,10 @@ impl WhepClient {
             pc,
             http,
             session_url: location,
+            etag,
             authorization: options.authorization,
             closed: false,
+            _bootstrap_channel: bootstrap_channel,
         };
         setup_guard.armed = false;
         Ok(session)
