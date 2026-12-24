@@ -3,15 +3,22 @@
 //! WHEP client end-to-end: the client connects to this repository WHEP server
 //! over real ICE/DTLS/SRTP and receives H.264 access units.
 
-use rtflow::client::whep::{WhepClient, WhepClientOptions};
+use rtflow::client::whep::{
+    WhepClient, WhepClientOptions, WhepClientSession, WhepDataChannelEvent,
+    WhepDataChannelEventKind, WhepDataChannelSpec,
+};
 use rtflow::http::{HttpConfig, HttpServer, Method};
 use rtflow::media::{AccessUnit, Codec, MediaDescription, MediaKind, TrackDescription};
 use rtflow::mount::{MountConfig, MountRegistry};
-use rtflow::webrtc::{WebRtcConfig, create_webrtc_handlers};
+use rtflow::webrtc::{
+    WebRtcConfig, create_webrtc_handlers, create_webrtc_router,
+    data_channel::{DataChannelConfig, DataChannelEvent, DataChannelEventKind, DataChannelSpec},
+};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::broadcast;
 
 fn description() -> MediaDescription {
     MediaDescription {
@@ -170,4 +177,191 @@ async fn whep_client_sends_authorization_header() {
         lower.contains("authorization: bearer test-token"),
         "Authorization header missing from WHEP POST: {headers}"
     );
+}
+
+async fn wait_server_event(
+    rx: &mut broadcast::Receiver<DataChannelEvent>,
+    seen: &mut Vec<DataChannelEvent>,
+    mut matches: impl FnMut(&DataChannelEvent) -> bool,
+) -> DataChannelEvent {
+    if let Some(index) = seen.iter().position(&mut matches) {
+        return seen.remove(index);
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !left.is_zero(),
+            "timed out waiting for server data channel event"
+        );
+        match tokio::time::timeout(left, rx.recv())
+            .await
+            .expect("server event timeout")
+        {
+            Ok(event) if matches(&event) => return event,
+            Ok(event) => seen.push(event),
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(error) => panic!("server event stream failed: {error}"),
+        }
+    }
+}
+
+async fn wait_client_event(
+    session: &mut WhepClientSession,
+    seen: &mut Vec<WhepDataChannelEvent>,
+    mut matches: impl FnMut(&WhepDataChannelEvent) -> bool,
+) -> WhepDataChannelEvent {
+    if let Some(index) = seen.iter().position(&mut matches) {
+        return seen.remove(index);
+    }
+    loop {
+        let event = session
+            .next_data_channel_event_timeout(Duration::from_secs(5))
+            .await
+            .expect("client data channel event timeout");
+        if matches(&event) {
+            return event;
+        }
+        seen.push(event);
+    }
+}
+
+#[tokio::test]
+async fn whep_client_exchanges_data_channel_messages() {
+    let mounts = Arc::new(MountRegistry::new(10));
+    mounts
+        .register(
+            Arc::from("/live/dc"),
+            MountConfig::Local {
+                description: description(),
+            },
+        )
+        .unwrap();
+    let config = WebRtcConfig {
+        data_channels: DataChannelConfig {
+            server_channels: vec![DataChannelSpec::new("server").with_protocol("rtflow.test")],
+            ..DataChannelConfig::default()
+        },
+        ..WebRtcConfig::default()
+    };
+    let handlers = create_webrtc_router(config, mounts.clone());
+    let mut server_events = handlers.sessions.subscribe_data_channels();
+    let mut http = HttpServer::bind(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
+    let addr = http.local_addr();
+    for method in [Method::Post, Method::Patch, Method::Delete] {
+        http.add_route(method, "/whep/*", handlers.whep.clone())
+            .await;
+    }
+    http.run().await.unwrap();
+
+    let mut options = WhepClientOptions::default();
+    options.data_channels = vec![WhepDataChannelSpec::new("client").with_protocol("rtflow.client")];
+    let mut session = WhepClient::connect(format!("http://{addr}/whep/live/dc"), options)
+        .await
+        .expect("WHEP connect with data channel");
+
+    let mut client_seen = Vec::new();
+    let mut server_seen = Vec::new();
+    let mut session_id = None;
+    for label in ["client", "server"] {
+        let event = wait_server_event(&mut server_events, &mut server_seen, |event| {
+            event.label == label && matches!(event.kind, DataChannelEventKind::Open { .. })
+        })
+        .await;
+        assert_eq!(event.mount, "/live/dc");
+        session_id = Some(event.session_id.clone());
+    }
+    let session_id = session_id.expect("server session id");
+    for label in ["client", "server"] {
+        wait_client_event(&mut session, &mut client_seen, |event| {
+            event.label == label && matches!(event.kind, WhepDataChannelEventKind::Open { .. })
+        })
+        .await;
+    }
+    let mut labels = session.data_channel_labels();
+    labels.sort();
+    assert_eq!(labels, vec!["client".to_string(), "server".to_string()]);
+    session
+        .wait_data_channel_open("client", Duration::from_secs(5))
+        .await
+        .unwrap();
+    session
+        .wait_data_channel_open("server", Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    // Client-created channel: client -> server and server -> client text.
+    session
+        .send_data_channel_text("client", "hello from client")
+        .await
+        .unwrap();
+    let message = wait_server_event(&mut server_events, &mut server_seen, |event| {
+        event.label == "client" && matches!(event.kind, DataChannelEventKind::Message(_))
+    })
+    .await;
+    match message.kind {
+        DataChannelEventKind::Message(msg) => {
+            assert!(msg.is_string);
+            assert_eq!(msg.text().as_deref(), Some("hello from client"));
+        }
+        other => panic!("unexpected server event: {other:?}"),
+    }
+    handlers
+        .sessions
+        .send_data_channel_text(&session_id, "client", "hello from server")
+        .await
+        .unwrap();
+    let reply = wait_client_event(&mut session, &mut client_seen, |event| {
+        event.label == "client" && matches!(event.kind, WhepDataChannelEventKind::Message(_))
+    })
+    .await;
+    match reply.kind {
+        WhepDataChannelEventKind::Message(msg) => {
+            assert!(msg.is_string);
+            assert_eq!(msg.text().as_deref(), Some("hello from server"));
+        }
+        other => panic!("unexpected client event: {other:?}"),
+    }
+
+    // Server-created channel: server -> client text and client -> server binary.
+    handlers
+        .sessions
+        .send_data_channel_text(&session_id, "server", "from server channel")
+        .await
+        .unwrap();
+    let server_channel_message = wait_client_event(&mut session, &mut client_seen, |event| {
+        event.label == "server" && matches!(event.kind, WhepDataChannelEventKind::Message(_))
+    })
+    .await;
+    match server_channel_message.kind {
+        WhepDataChannelEventKind::Message(msg) => {
+            assert_eq!(msg.text().as_deref(), Some("from server channel"));
+        }
+        other => panic!("unexpected client event: {other:?}"),
+    }
+    session
+        .send_data_channel_binary("server", &[9, 8, 7])
+        .await
+        .unwrap();
+    let binary = wait_server_event(&mut server_events, &mut server_seen, |event| {
+        event.label == "server" && matches!(event.kind, DataChannelEventKind::Message(_))
+    })
+    .await;
+    match binary.kind {
+        DataChannelEventKind::Message(msg) => {
+            assert!(!msg.is_string);
+            assert_eq!(msg.data.as_ref(), &[9, 8, 7]);
+        }
+        other => panic!("unexpected server event: {other:?}"),
+    }
+    assert!(
+        session
+            .send_data_channel_text("missing", "nope")
+            .await
+            .is_err(),
+        "sending to an unknown data channel must fail"
+    );
+    session.close().await.unwrap();
 }

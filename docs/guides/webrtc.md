@@ -117,8 +117,49 @@ tokio::spawn(async move {
   否则 SDP answer 无法凭空新增 application m-line，服务端通道不会创建。
 - **浏览器兼容**：Chrome/Firefox/Safari 在页面调用 `pc.createDataChannel` 后会在 offer 中带上
   `m=application`。PATCH 完整 SDP 重协商同样支持新增 data channel。
-- **边界**：消息按上限拒绝而非分片；不提供跨会话广播；WHEP Rust 客户端
-  （`rtflow::client::whep`）目前仅收发媒体，不暴露 data channel API。
+- **边界**：消息按上限拒绝而非分片；不提供跨会话广播。
+
+### Rust WHEP 客户端
+
+`rtflow::client::whep::{WhepClient, WhepClientOptions}` 同样支持 data channel。
+本地通道必须在 WHEP offer 生成前通过选项配置：
+
+```rust,ignore
+use rtflow::client::whep::{
+    WhepClient, WhepClientOptions, WhepDataChannelEventKind, WhepDataChannelSpec,
+};
+
+let mut options = WhepClientOptions::default();
+options.data_channels = vec![WhepDataChannelSpec::new("control")
+    .with_protocol("rtflow.control")
+    .unordered()];
+let mut session = WhepClient::connect("http://127.0.0.1:8090/whep/live/cam", options).await?;
+
+while let Some(event) = session.next_data_channel_event_timeout(Duration::from_secs(5)).await {
+    match event.kind {
+        WhepDataChannelEventKind::Open { .. } => {
+            session.send_data_channel_text(&event.label, "hello").await?;
+        }
+        WhepDataChannelEventKind::Message(msg) => {
+            tracing::info!(label = %event.label, text = ?msg.text(), "data channel message");
+        }
+        WhepDataChannelEventKind::Closed | WhepDataChannelEventKind::Error(_) => {}
+        _ => {}
+    }
+}
+session.close().await?;
+```
+
+- 选项：`data_channels`（`Vec<WhepDataChannelSpec>`，字段 `label`/`protocol`/`ordered`/
+  `max_retransmits`/`max_packet_life_time`）在连接前建本地通道；`max_queued_data_channel_events`
+  （默认 64）限制事件队列，满时丢弃最新事件。
+- 会话方法：`next_data_channel_event()` / `next_data_channel_event_timeout()`、
+  `wait_data_channel_open(label, timeout)`、`send_data_channel_text()` /
+  `send_data_channel_binary()`、`data_channel_labels()`。
+- 事件类型：`WhepDataChannelEvent` / `WhepDataChannelEventKind::{Open, Message, Closed, Error}`，
+  消息类型 `WhepDataChannelMessage { is_string, data }`（`text()` 解码字符串）。
+- 服务端创建的通道在 `on_data_channel` 中自动注册并进入同一事件流；`Drop`/`close()`
+  会取消通道轮询并异步 DELETE 会话。
 
 ## 延迟
 

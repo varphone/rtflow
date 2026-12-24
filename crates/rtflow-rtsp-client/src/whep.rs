@@ -10,12 +10,20 @@
 //! depacketized by the shared [`rtflow_rtp::Depacketizer`].
 #![cfg(feature = "webrtc")]
 
+mod data_channel;
+
+pub use data_channel::{
+    WhepDataChannelEvent, WhepDataChannelEventKind, WhepDataChannelMessage, WhepDataChannelSpec,
+};
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
 use rtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 use tokio::sync::{Mutex, Notify, mpsc};
+use tokio_util::sync::CancellationToken;
+use webrtc::data_channel::DataChannel;
 use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
@@ -48,6 +56,12 @@ pub struct WhepClientOptions {
     /// Value for the HTTP `Authorization` header on the WHEP POST (and the
     /// DELETE of the session URL), e.g. `Bearer <token>` or `Basic <base64>`.
     pub authorization: Option<String>,
+    /// Data channels to open before the WHEP offer is created. The offer then
+    /// includes the SCTP `m=application` section; remote server-created
+    /// channels are accepted through `on_data_channel`.
+    pub data_channels: Vec<WhepDataChannelSpec>,
+    /// Maximum buffered data channel events before new events are dropped.
+    pub max_queued_data_channel_events: usize,
 }
 
 impl Default for WhepClientOptions {
@@ -61,6 +75,8 @@ impl Default for WhepClientOptions {
             connect_timeout: Duration::from_secs(10),
             max_queued_units: 64,
             authorization: None,
+            data_channels: Vec::new(),
+            max_queued_data_channel_events: 64,
         }
     }
 }
@@ -68,6 +84,8 @@ impl Default for WhepClientOptions {
 /// A connected WHEP session.
 pub struct WhepClientSession {
     receiver: mpsc::Receiver<AccessUnit>,
+    data_events: mpsc::Receiver<WhepDataChannelEvent>,
+    data_channels: Arc<data_channel::ClientDataChannels>,
     pc: Arc<dyn PeerConnection>,
     http: reqwest::Client,
     session_url: Option<String>,
@@ -99,11 +117,48 @@ impl WhepClientSession {
         Ok(())
     }
 
+    /// Next data channel event (open/message/closed/error), or `None` once the
+    /// session is closed and buffered events are drained.
+    pub async fn next_data_channel_event(&mut self) -> Option<WhepDataChannelEvent> {
+        self.data_events.recv().await
+    }
+
+    /// Next data channel event within `timeout`; `None` on timeout or close.
+    pub async fn next_data_channel_event_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Option<WhepDataChannelEvent> {
+        tokio::time::timeout(timeout, self.data_events.recv())
+            .await
+            .unwrap_or_default()
+    }
+
+    /// Labels of current data channels (client-created and server-created).
+    pub fn data_channel_labels(&self) -> Vec<String> {
+        self.data_channels.labels()
+    }
+
+    /// Wait until a named data channel is open.
+    pub async fn wait_data_channel_open(&self, label: &str, timeout: Duration) -> Result<()> {
+        self.data_channels.wait_open(label, timeout).await
+    }
+
+    /// Send a UTF-8 text message on a named data channel.
+    pub async fn send_data_channel_text(&self, label: &str, text: &str) -> Result<()> {
+        self.data_channels.send_text(label, text).await
+    }
+
+    /// Send a binary message on a named data channel.
+    pub async fn send_data_channel_binary(&self, label: &str, data: &[u8]) -> Result<()> {
+        self.data_channels.send_binary(label, data).await
+    }
+
     async fn shutdown(&mut self) {
         if self.closed {
             return;
         }
         self.closed = true;
+        self.data_channels.close();
         if let Some(url) = self.session_url.take() {
             let mut request = self.http.delete(url);
             if let Some(authorization) = &self.authorization {
@@ -121,6 +176,7 @@ impl Drop for WhepClientSession {
             return;
         }
         self.closed = true;
+        self.data_channels.close();
         // Best-effort asynchronous teardown from Drop: DELETE the session URL
         // and close the peer connection so the server does not keep the session
         // until its idle timeout. Without a running Tokio runtime (e.g. test
@@ -147,6 +203,21 @@ impl Drop for WhepClientSession {
 /// WHEP client entry point.
 pub struct WhepClient;
 
+/// Cancels data-channel poll tasks if connection setup fails after the
+/// channels were created (otherwise their tasks would keep the peer alive).
+struct SetupCloseGuard {
+    runtime: Arc<data_channel::ClientDataChannels>,
+    armed: bool,
+}
+
+impl Drop for SetupCloseGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.runtime.close();
+        }
+    }
+}
+
 impl WhepClient {
     /// Connect to a WHEP endpoint (e.g. `http://host/whep/live/cam`).
     pub async fn connect(
@@ -165,7 +236,18 @@ impl WhepClient {
             .build()
             .map_err(|error| Error::InvalidConfig(format!("WHEP HTTP client: {error}")))?;
 
-        let handler = Arc::new(ClientHandler::new(options.max_queued_units));
+        let cancel = CancellationToken::new();
+        let (data_events_tx, data_events_rx) =
+            mpsc::channel(options.max_queued_data_channel_events.max(1));
+        let data_channels = data_channel::ClientDataChannels::new(data_events_tx, cancel);
+        let mut setup_guard = SetupCloseGuard {
+            runtime: data_channels.clone(),
+            armed: true,
+        };
+        let handler = Arc::new(ClientHandler::new(
+            options.max_queued_units,
+            data_channels.clone(),
+        ));
         let media_engine = build_media_engine()?;
         let ice_servers = options
             .ice_servers
@@ -195,6 +277,19 @@ impl WhepClient {
                 .await
                 .map_err(|error| Error::Media(format!("WHEP peer connection: {error}")))?,
         );
+
+        // Data channels must be created before the offer so it carries the
+        // SCTP application m-line; the server can then open its own channels
+        // in the answer as well.
+        for spec in &options.data_channels {
+            let channel = pc
+                .create_data_channel(&spec.label, Some(spec.init()))
+                .await
+                .map_err(|error| Error::Media(format!("WHEP data channel: {error}")))?;
+            data_channels
+                .register_local(channel, spec.label.clone(), spec.protocol.clone())
+                .await;
+        }
 
         for kind in [RtpCodecKind::Video, RtpCodecKind::Audio] {
             pc.add_transceiver_from_kind(
@@ -282,19 +377,23 @@ impl WhepClient {
             return Err(Error::Media("WHEP ICE/DTLS connect timeout".into()));
         }
 
-        Ok(WhepClientSession {
+        let session = WhepClientSession {
             receiver: handler
                 .receiver
                 .lock()
                 .await
                 .take()
                 .ok_or_else(|| Error::Media("WHEP session already consumed".into()))?,
+            data_events: data_events_rx,
+            data_channels,
             pc,
             http,
             session_url: location,
             authorization: options.authorization,
             closed: false,
-        })
+        };
+        setup_guard.armed = false;
+        Ok(session)
     }
 }
 
@@ -392,10 +491,11 @@ struct ClientHandler {
     receiver: Mutex<Option<mpsc::Receiver<AccessUnit>>>,
     sender: mpsc::Sender<AccessUnit>,
     next_track: std::sync::atomic::AtomicU8,
+    data_channels: Arc<data_channel::ClientDataChannels>,
 }
 
 impl ClientHandler {
-    fn new(queue: usize) -> Self {
+    fn new(queue: usize, data_channels: Arc<data_channel::ClientDataChannels>) -> Self {
         let (sender, receiver) = mpsc::channel(queue.max(1));
         Self {
             candidates: Mutex::new(Vec::new()),
@@ -406,6 +506,7 @@ impl ClientHandler {
             receiver: Mutex::new(Some(receiver)),
             sender,
             next_track: std::sync::atomic::AtomicU8::new(0),
+            data_channels,
         }
     }
 }
@@ -438,6 +539,13 @@ impl PeerConnectionEventHandler for ClientHandler {
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.connected.notify_waiters();
         }
+    }
+
+    async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
+        let runtime = self.data_channels.clone();
+        tokio::spawn(async move {
+            runtime.accept_remote(channel).await;
+        });
     }
 
     async fn on_track(&self, track: Arc<dyn TrackRemote>) {

@@ -17,6 +17,11 @@
   `with_data_channels()` 配置入口；按会话隔离事件，消息大小、通道数和发送缓冲均有上限。
 - 新增 WHIP/WHEP data channel 端到端集成用例（真实 ICE/DTLS/SCTP，双向文本/二进制、
   服务端创建通道、超大消息拒绝）与单元测试。
+- WHEP Rust 客户端支持 data channel：`WhepClientOptions::data_channels`（`WhepDataChannelSpec`）
+  建本地通道、`max_queued_data_channel_events` 限队列；`WhepClientSession` 新增
+  `next_data_channel_event()` / `next_data_channel_event_timeout()`、
+  `wait_data_channel_open()`、`send_data_channel_text()` / `send_data_channel_binary()`、
+  `data_channel_labels()`；服务端创建的通道通过 `on_data_channel` 自动接收。
 
 ### Changed
 
@@ -24,7 +29,8 @@
   每会话 8 个通道、1 MiB 发送缓冲）；仓库外若按字段字面量构造 `WebRtcConfig` 需补该字段或
   使用 `..Default::default()`。
 - WHIP/WHEP 的 answer 会按 offer 的 `m=application ... SCTP` 段协商 data channel；无该段的
-  原有端点行为不变。
+  原有端点行为不变。WHEP 客户端本地 data channel 需在 `WhepClient::connect` 前通过
+  `WhepClientOptions::data_channels` 配置（offer 生成前创建）。
 
 ## [0.12.0] — 2026-12-17（事件驱动收尾、RTSP/SRT 性能与 RTCP/API 收口）
 
