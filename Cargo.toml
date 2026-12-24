@@ -72,7 +72,7 @@ gstreamer-app = { version = "0.25" }
 gstreamer-video = { version = "0.25" }
 hmac = "0.13"
 humantime-serde = "1"
-isobmff = { version = "0.1", default-features = false }
+isobmff = { version = "0.2", default-features = false }
 matroska-demuxer = { version = "0.8" }
 md-5 = "0.11"
 mp4box = { version = "0.14", default-features = false }
