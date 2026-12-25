@@ -4,6 +4,7 @@
 //! [`Depacketizer`] reassembles them (per-codec logic in `depacketizer/`).
 mod av1;
 mod depacketizer;
+mod packetize_wire;
 mod packetizer;
 #[cfg(test)]
 mod tests;

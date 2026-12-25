@@ -1,4 +1,6 @@
 use rtflow_core::error::{Error, Result};
+use std::io::IoSlice;
+use std::pin::Pin;
 use std::time::Duration;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -9,6 +11,9 @@ pub struct ResponseWriter<W: AsyncWrite + Unpin> {
     /// Per-write deadline; `None` disables the guard (R22: a frozen peer
     /// must not pin a connection slot forever).
     write_timeout: Option<Duration>,
+    /// Reusable deadline timer reset per write, instead of registering a
+    /// fresh `timeout` future (timer-wheel entry) on every write call.
+    write_sleep: Option<Pin<Box<tokio::time::Sleep>>>,
     /// Bytes written since the last egress flush. The admission guard's
     /// counter is process-wide, so reporting one atomic per write makes every
     /// streaming connection contend on the same cache line.
@@ -36,6 +41,7 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
             headers_written: false,
             connection_close: false,
             write_timeout: None,
+            write_sleep: None,
             egress: 0,
         }
     }
@@ -43,6 +49,9 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
     /// Enforce a per-write deadline (see `crate::HttpConfig::response_timeout`).
     pub fn with_write_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.write_timeout = timeout;
+        if timeout.is_some() {
+            self.write_sleep = Some(Box::pin(tokio::time::sleep(Duration::from_secs(3600))));
+        }
         self
     }
 
@@ -55,15 +64,39 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
 
     /// Write with the configured deadline (R22).
     async fn write_all_with_timeout(&mut self, buf: &[u8]) -> Result<()> {
+        self.write_vectored_with_timeout(&mut [IoSlice::new(buf)], buf.len())
+            .await
+    }
+
+    async fn write_vectored_with_timeout(
+        &mut self,
+        slices: &mut [IoSlice<'_>],
+        total: usize,
+    ) -> Result<()> {
         match self.write_timeout {
-            Some(timeout) => tokio::time::timeout(timeout, self.inner.write_all(buf))
-                .await
-                .map_err(|_| Error::Http("response write timed out".into()))??,
-            None => self.inner.write_all(buf).await?,
+            Some(timeout) => {
+                let sleep = self
+                    .write_sleep
+                    .as_mut()
+                    .expect("write timer installed with the timeout");
+                sleep.as_mut().reset(tokio::time::Instant::now() + timeout);
+                let inner = &mut self.inner;
+                let write_fut = write_all_slices(inner, slices);
+                tokio::pin!(write_fut);
+                let result = tokio::select! {
+                    biased;
+                    result = &mut write_fut => result,
+                    _ = &mut *sleep => {
+                        return Err(Error::Http("response write timed out".into()));
+                    }
+                };
+                result?;
+            }
+            None => write_all_slices(&mut self.inner, slices).await?,
         }
         // 出口码率统计：HLS 分片、HTTP-FLV、网页/API 响应都从这里出去，
         // 统一在这里记账（与 C 版的 guard_note_egress 对齐）。
-        self.record_egress(buf.len());
+        self.record_egress(total);
         Ok(())
     }
 
@@ -157,11 +190,49 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
         if data.is_empty() {
             return Ok(());
         }
-        let header = format!("{:x}\r\n", data.len());
-        self.write_all_with_timeout(header.as_bytes()).await?;
-        self.write_all_with_timeout(data).await?;
-        self.write_all_with_timeout(b"\r\n").await?;
-        Ok(())
+        // Hex length into a stack buffer (no per-chunk String allocation),
+        // then one vectored write under a single deadline.
+        let mut header_buf = [0u8; 24];
+        {
+            let mut digits = [0u8; 16];
+            let mut value = data.len();
+            let mut nd = 0usize;
+            loop {
+                let digit = (value & 0xf) as u8;
+                digits[15 - nd] = if digit < 10 {
+                    b'0' + digit
+                } else {
+                    b'a' + digit - 10
+                };
+                nd += 1;
+                value >>= 4;
+                if value == 0 {
+                    break;
+                }
+            }
+            header_buf[..nd].copy_from_slice(&digits[16 - nd..]);
+            header_buf[nd] = b'\r';
+            header_buf[nd + 1] = b'\n';
+        }
+        let header_len = {
+            let mut len = 0usize;
+            let mut value = data.len();
+            loop {
+                len += 1;
+                value >>= 4;
+                if value == 0 {
+                    break;
+                }
+            }
+            len + 2
+        };
+        let mut slices = [
+            IoSlice::new(&header_buf[..header_len]),
+            IoSlice::new(data),
+            IoSlice::new(b"\r\n"),
+        ];
+        self.write_vectored_with_timeout(&mut slices, header_len + data.len() + 2)
+            .await
     }
 
     /// Write raw bytes directly to the stream (no chunked framing).
@@ -204,6 +275,47 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
         self.flush_egress();
         self.inner
     }
+}
+
+/// Drive `write_vectored` until every slice is written (tokio's
+/// `AsyncWriteExt` has no `write_all_vectored`). Partial writes advance an
+/// (index, skip) cursor; the rebuilt first-slice Vec is only allocated on
+/// the partial-write slow path.
+async fn write_all_slices<W>(inner: &mut W, parts: &mut [IoSlice<'_>]) -> std::io::Result<()>
+where
+    W: AsyncWrite + Unpin,
+{
+    let mut index = 0usize;
+    let mut skip = 0usize;
+    while index < parts.len() {
+        let n = if skip == 0 {
+            inner.write_vectored(&parts[index..]).await?
+        } else {
+            let mut effective: Vec<IoSlice<'_>> = Vec::with_capacity(parts.len() - index);
+            effective.push(IoSlice::new(&parts[index][skip..]));
+            effective.extend_from_slice(&parts[index + 1..]);
+            inner.write_vectored(&effective).await?
+        };
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "failed to write whole buffer",
+            ));
+        }
+        let mut remaining = n;
+        while remaining > 0 && index < parts.len() {
+            let available = parts[index].len() - skip;
+            if remaining < available {
+                skip += remaining;
+                remaining = 0;
+            } else {
+                remaining -= available;
+                index += 1;
+                skip = 0;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn status_reason(status: u16) -> &'static str {

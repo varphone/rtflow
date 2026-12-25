@@ -215,6 +215,7 @@ impl FileSource {
         let mut wall_origin = Instant::now();
         let mut media_origin = Duration::ZERO;
         let mut was_idle = false;
+        let mut pace_sleep = Box::pin(tokio::time::sleep(Duration::from_secs(3600)));
         while let Some(message) = tokio::select! {
             _ = cancel.cancelled() => None,
             message = rx.recv() => message,
@@ -262,9 +263,10 @@ impl FileSource {
             let deadline = wall_origin
                 .checked_add(delay)
                 .ok_or(Error::Limit("file playback deadline"))?;
+            pace_sleep.as_mut().reset(deadline);
             tokio::select! {
                 _ = cancel.cancelled() => break,
-                _ = tokio::time::sleep_until(deadline) => {}
+                _ = &mut pace_sleep => {}
             }
             if target.is_closed() {
                 cancel.cancel();

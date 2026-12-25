@@ -157,7 +157,7 @@ fn create_hls_handlers_inner(
         let mut current_layout = video_layout(&description);
         // Skip broadcast replays of frames the startup snapshot already
         // delivered (duplicate keyframes would corrupt segment timing).
-        let startup_keys = rtflow_mount::startup_dedup_keys(&startup);
+        let mut startup_dedup = rtflow_mount::StartupDedup::new(&startup);
         let mut startup = VecDeque::from(startup);
         let has_video = description
             .tracks
@@ -247,7 +247,7 @@ fn create_hls_handlers_inner(
             }
             // Skip broadcast replays of frames the startup snapshot already
             // delivered (duplicate keyframes would corrupt segment timing).
-            if !from_startup && startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
+            if !from_startup && startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp) {
                 continue;
             }
             segmenter.push((*unit).clone());

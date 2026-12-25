@@ -460,6 +460,8 @@ enum ChunkError {
 /// Chunker: splits messages into chunks for sending.
 pub struct Chunker {
     chunk_size: u32,
+    header_buf: BytesMut,
+    header_ranges: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>,
 }
 
 impl Default for Chunker {
@@ -472,6 +474,8 @@ impl Chunker {
     pub fn new() -> Self {
         Self {
             chunk_size: DEFAULT_CHUNK_SIZE,
+            header_buf: BytesMut::new(),
+            header_ranges: Vec::new(),
         }
     }
 
@@ -494,8 +498,8 @@ impl Chunker {
         while offset < payload.len() {
             if first {
                 // fmt 0 header
-                self.write_basic_header(out, 0, msg.chunk_stream_id);
-                self.write_type0_header(
+                Self::write_basic_header(out, 0, msg.chunk_stream_id);
+                Self::write_type0_header(
                     out,
                     msg.timestamp,
                     payload.len() as u32,
@@ -505,7 +509,7 @@ impl Chunker {
                 first = false;
             } else {
                 // fmt 3 header (continuation)
-                self.write_basic_header(out, 3, msg.chunk_stream_id);
+                Self::write_basic_header(out, 3, msg.chunk_stream_id);
             }
 
             let end = (offset + self.chunk_size as usize).min(payload.len());
@@ -515,9 +519,63 @@ impl Chunker {
 
         // Handle empty payload
         if payload.is_empty() {
-            self.write_basic_header(out, 0, msg.chunk_stream_id);
-            self.write_type0_header(out, msg.timestamp, 0, msg.msg_type, msg.msg_stream_id);
+            Self::write_basic_header(out, 0, msg.chunk_stream_id);
+            Self::write_type0_header(out, msg.timestamp, 0, msg.msg_type, msg.msg_stream_id);
         }
+    }
+
+    /// Build only the per-chunk headers for `msg`, recording
+    /// `(header_range, payload_range)` pairs so the caller can write the
+    /// message vectored (headers from the internal buffer, payload slices
+    /// borrowed from the message) without copying the payload.
+    pub fn prepare(&mut self, msg: &RtmpMessage) {
+        self.header_buf.clear();
+        self.header_ranges.clear();
+        let payload = &msg.payload;
+        if payload.is_empty() {
+            let start = self.header_buf.len();
+            Self::write_basic_header(&mut self.header_buf, 0, msg.chunk_stream_id);
+            Self::write_type0_header(
+                &mut self.header_buf,
+                msg.timestamp,
+                0,
+                msg.msg_type,
+                msg.msg_stream_id,
+            );
+            self.header_ranges
+                .push((start..self.header_buf.len(), 0..0));
+            return;
+        }
+        let mut offset = 0;
+        let mut first = true;
+        while offset < payload.len() {
+            let header_start = self.header_buf.len();
+            if first {
+                Self::write_basic_header(&mut self.header_buf, 0, msg.chunk_stream_id);
+                Self::write_type0_header(
+                    &mut self.header_buf,
+                    msg.timestamp,
+                    payload.len() as u32,
+                    msg.msg_type,
+                    msg.msg_stream_id,
+                );
+                first = false;
+            } else {
+                Self::write_basic_header(&mut self.header_buf, 3, msg.chunk_stream_id);
+            }
+            let end = (offset + self.chunk_size as usize).min(payload.len());
+            self.header_ranges
+                .push((header_start..self.header_buf.len(), offset..end));
+            offset = end;
+        }
+    }
+
+    pub fn header_buf(&self) -> &[u8] {
+        &self.header_buf
+    }
+
+    pub fn header_ranges(&self) -> &[(std::ops::Range<usize>, std::ops::Range<usize>)] {
+        &self.header_ranges
     }
 
     /// Encode a complete message into chunks (allocates a fresh buffer).
@@ -527,7 +585,7 @@ impl Chunker {
         out
     }
 
-    fn write_basic_header(&self, out: &mut BytesMut, fmt: u8, csid: u32) {
+    fn write_basic_header(out: &mut BytesMut, fmt: u8, csid: u32) {
         if csid >= 64 + 256 {
             // 3-byte form
             let csid = csid - 64;
@@ -544,7 +602,6 @@ impl Chunker {
     }
 
     fn write_type0_header(
-        &self,
         out: &mut BytesMut,
         timestamp: u32,
         msg_length: u32,

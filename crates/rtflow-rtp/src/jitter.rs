@@ -43,6 +43,9 @@ pub struct JitterBuffer {
     pending: usize,
     /// Cached (arrival + max_delay, sequence) of the earliest deadline.
     earliest: Option<(Instant, u16)>,
+    /// The cached earliest entry was taken; recompute lazily on demand
+    /// instead of scanning every slot after each in-order packet.
+    earliest_dirty: bool,
     primed: bool,
 }
 impl JitterBuffer {
@@ -55,6 +58,7 @@ impl JitterBuffer {
             mask: capacity - 1,
             pending: 0,
             earliest: None,
+            earliest_dirty: false,
             primed: false,
         }
     }
@@ -83,6 +87,19 @@ impl JitterBuffer {
     }
 
     pub fn push(&mut self, packet: RtpPacket) -> Vec<RtpPacket> {
+        let mut out = Vec::new();
+        self.push_into(packet, &mut out);
+        out
+    }
+
+    /// Append releasable packets to `out` (cleared by the caller between
+    /// calls) and stamp arrival with the caller's clock reading, so a
+    /// receive loop can share one `Instant` across jitter/NACK/quality.
+    pub fn push_into(&mut self, packet: RtpPacket, out: &mut Vec<RtpPacket>) {
+        self.push_at(packet, Instant::now(), out);
+    }
+
+    pub fn push_at(&mut self, packet: RtpPacket, arrival: Instant, out: &mut Vec<RtpPacket>) {
         let sequence = packet.header.sequence;
         // RTP-Info is a hint, not a hard drop rule: if the first packet does
         // not use the announced sequence (stale cache, restarted sender),
@@ -96,11 +113,10 @@ impl JitterBuffer {
         let expected = *self.next.get_or_insert(sequence);
         let distance = sequence.wrapping_sub(expected);
         if distance >= 0x8000 || self.contains(sequence) {
-            return Vec::new();
+            return;
         }
-        let arrival = Instant::now();
         let deadline = arrival + self.config.max_delay;
-        if self.earliest.is_none_or(|(current, _)| deadline < current) {
+        if !self.earliest_dirty && self.earliest.is_none_or(|(current, _)| deadline < current) {
             self.earliest = Some((deadline, sequence));
         }
         let index = self.index(sequence);
@@ -120,19 +136,25 @@ impl JitterBuffer {
         {
             self.advance_to_nearest();
         }
-        self.drain_contiguous()
+        self.drain_contiguous_into(out)
     }
 
     /// Releases packets after `max_delay` even when no newer RTP packet arrives.
     /// Callers should invoke this from a timer while a stream is active.
     pub fn drain_expired(&mut self) -> Vec<RtpPacket> {
+        let mut out = Vec::new();
+        self.drain_expired_into(&mut out);
+        out
+    }
+
+    pub fn drain_expired_into(&mut self, out: &mut Vec<RtpPacket>) {
         let Some(expected) = self.next else {
-            return Vec::new();
+            return;
         };
         if !self.contains(expected) && self.is_expired() {
             self.advance_to_nearest();
         }
-        self.drain_contiguous()
+        self.drain_contiguous_into(out)
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
@@ -140,7 +162,7 @@ impl JitterBuffer {
         if self.contains(expected) {
             return Some(Instant::now());
         }
-        self.earliest.map(|(deadline, _)| deadline)
+        self.earliest_deadline().map(|(deadline, _)| deadline)
     }
 
     pub fn reset(&mut self) {
@@ -150,20 +172,24 @@ impl JitterBuffer {
         }
         self.pending = 0;
         self.earliest = None;
+        self.earliest_dirty = false;
+    }
+
+    fn earliest_deadline(&self) -> Option<(Instant, u16)> {
+        if self.earliest_dirty {
+            self.slots
+                .iter()
+                .flatten()
+                .map(|pending| (pending.arrival + self.config.max_delay, pending.sequence))
+                .min_by_key(|(deadline, _)| *deadline)
+        } else {
+            self.earliest
+        }
     }
 
     fn is_expired(&self) -> bool {
-        self.earliest
+        self.earliest_deadline()
             .is_some_and(|(deadline, _)| deadline <= Instant::now())
-    }
-
-    fn refresh_earliest(&mut self) {
-        self.earliest = self
-            .slots
-            .iter()
-            .flatten()
-            .map(|pending| (pending.arrival + self.config.max_delay, pending.sequence))
-            .min_by_key(|(deadline, _)| *deadline);
     }
 
     fn advance_to_nearest(&mut self) {
@@ -192,18 +218,17 @@ impl JitterBuffer {
         Some(pending.packet)
     }
 
-    fn drain_contiguous(&mut self) -> Vec<RtpPacket> {
-        let mut ready = Vec::new();
+    fn drain_contiguous_into(&mut self, out: &mut Vec<RtpPacket>) {
         while let Some(next) = self.next {
             let Some(packet) = self.take(next) else {
                 break;
             };
-            if self.earliest.is_some_and(|(_, sequence)| sequence == next) {
-                self.refresh_earliest();
+            if !self.earliest_dirty && self.earliest.is_some_and(|(_, sequence)| sequence == next) {
+                self.earliest = None;
+                self.earliest_dirty = true;
             }
-            ready.push(packet);
+            out.push(packet);
             self.next = Some(next.wrapping_add(1));
         }
-        ready
     }
 }

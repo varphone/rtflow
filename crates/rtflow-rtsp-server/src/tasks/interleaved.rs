@@ -24,7 +24,7 @@ pub(crate) fn spawn_interleaved_sender_from(
         } = input;
         // Frames the startup snapshot already delivered; the broadcast ring
         // will replay the same frames, so skip them.
-        let startup_keys = startup_dedup_keys(&startup);
+        let mut startup_dedup = StartupDedup::new(&startup);
         let mut startup = VecDeque::from(startup);
         // Pace startup frames at their media rate so a burst of cached
         // frames does not slam the receiver all at once; the bounded
@@ -154,7 +154,7 @@ pub(crate) fn spawn_interleaved_sender_from(
                     }
                     result = receiver.recv() => match result {
                         Ok(frame) => {
-                            if startup_keys.contains(&(frame.track_id, frame.rtp_timestamp)) {
+                            if startup_dedup.is_duplicate(frame.track_id, frame.rtp_timestamp) {
                                 continue;
                             }
                             frame
@@ -177,38 +177,42 @@ pub(crate) fn spawn_interleaved_sender_from(
                 continue;
             }
             awaiting_key = false;
-            let mut packets = match packetizer.packetize(&frame) {
-                Ok(packets) => packets,
+            let first_batch = sent_packets == 0;
+            wire_frame.clear();
+            let base = *timestamp_base.get_or_insert(frame.rtp_timestamp);
+            let crypto_active = crypto.is_active();
+            let seq_start = sequence.load(Ordering::Relaxed);
+            let written = match packetizer.packetize_into_wire(
+                &frame,
+                &mut wire_frame,
+                seq_start,
+                base,
+                if crypto_active {
+                    None
+                } else {
+                    Some(rtp_channel)
+                },
+            ) {
+                Ok(written) => written,
                 Err(error) => {
                     mount.stats.add_dropped(1);
                     tracing::warn!(track = track.id, %error, "RTP packetization failed");
                     continue;
                 }
             };
-            let first_batch = sent_packets == 0;
-            if packets.is_empty() {
+            if written.is_empty() {
                 continue;
             }
-            wire_frame.clear();
-            let base = *timestamp_base.get_or_insert(packets[0].header.timestamp);
+            sequence.store(
+                seq_start.wrapping_add(written.len() as u16),
+                Ordering::Relaxed,
+            );
             let mut batch_packets = 0u64;
             let mut batch_octets = 0u64;
-            let crypto_active = crypto.is_active();
             if crypto_active {
-                // SRTP: protect each packet, then frame it into the reused
-                // batch buffer (the protected payload is a new allocation
-                // anyway, so it is copied once into the interleaved stream).
-                for packet in &mut packets {
-                    packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
-                    // Rebase each sender to rtptime=0 (like the C implementation);
-                    // RTP-Info can then describe the first packet exactly.
-                    packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
-                    wire_frame.push_packet(packet);
-                }
                 batch.clear();
                 for (index, plain) in wire_frame.segments().iter().enumerate() {
-                    let packet = &packets[index];
-                    let payload_len = packet.payload.len() as u32;
+                    let (seq, payload_len, ts, marker) = written[index];
                     let payload = match crypto.protect_rtp(plain.clone()) {
                         Ok(payload) => payload,
                         Err(error) => {
@@ -222,13 +226,23 @@ pub(crate) fn spawn_interleaved_sender_from(
                         tracing::warn!(track = track.id, "interleaved frame too large");
                         continue;
                     };
-                    batch.extend_from_slice(&[b'$', rtp_channel]);
+                    batch.extend_from_slice(&[36u8, rtp_channel]);
                     batch.extend_from_slice(&length.to_be_bytes());
                     batch.extend_from_slice(&payload);
-                    nack_cache.insert(packet.header.sequence, payload, Some(packet.clone()));
+                    let plain_packet = RtpPacket {
+                        header: RtpHeader {
+                            marker,
+                            payload_type: track.payload_type,
+                            sequence: seq,
+                            timestamp: ts,
+                            ssrc,
+                        },
+                        payload: plain.slice(12..),
+                    };
+                    nack_cache.insert(seq, payload, Some(plain_packet));
                     sent_packets = sent_packets.wrapping_add(1);
                     sent_octets = sent_octets.wrapping_add(payload_len);
-                    last_rtp_timestamp = packet.header.timestamp;
+                    last_rtp_timestamp = ts;
                     if ntp_clock.is_none() {
                         ntp_clock = RtpNtpClock::new_with_anchor(
                             last_rtp_timestamp,
@@ -244,39 +258,15 @@ pub(crate) fn spawn_interleaved_sender_from(
                     return;
                 }
             } else {
-                // Plain RTP: prefix each packet with its 4-byte interleaved
-                // header inside the same arena, so the whole access unit is one
-                // contiguous Bytes that goes out with a single write_all. The
-                // old path copied every packet a second time into a per-frame
-                // batch buffer and allocated that buffer on every frame.
-                for packet in &mut packets {
-                    packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
-                    packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
-                    let rtp_len = 12 + packet.payload.len();
-                    let Ok(length) = u16::try_from(rtp_len) else {
-                        mount.stats.add_dropped(1);
-                        tracing::warn!(track = track.id, "interleaved frame too large");
-                        continue;
-                    };
-                    wire_frame.push_bytes(&[b'$', rtp_channel, (length >> 8) as u8, length as u8]);
-                    wire_frame.push_packet(packet);
-                }
                 let wire = wire_frame.freeze();
-                let mut offset = 0usize;
-                for packet in &packets {
-                    let rtp_len = 12 + packet.payload.len();
-                    if u16::try_from(rtp_len).is_err() {
-                        continue;
-                    }
-                    offset += 4;
-                    let start = offset;
-                    offset += rtp_len;
-                    let payload = wire.slice(start..offset);
-                    let payload_len = packet.payload.len() as u32;
-                    nack_cache.insert(packet.header.sequence, payload, Some(packet.clone()));
+                for (&(seq, payload_len, ts, _marker), &(range_start, range_end)) in
+                    written.iter().zip(wire_frame.ranges())
+                {
+                    let payload = wire.slice(range_start + 4..range_end);
+                    nack_cache.insert(seq, payload, None);
                     sent_packets = sent_packets.wrapping_add(1);
                     sent_octets = sent_octets.wrapping_add(payload_len);
-                    last_rtp_timestamp = packet.header.timestamp;
+                    last_rtp_timestamp = ts;
                     if ntp_clock.is_none() {
                         ntp_clock = RtpNtpClock::new_with_anchor(
                             last_rtp_timestamp,

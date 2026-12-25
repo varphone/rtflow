@@ -409,6 +409,8 @@ pub(super) async fn connect_udp(
                 depacketizer.set_time_base(rtptime, pts_base);
             }
             let mut buffer = bytes::BytesMut::with_capacity(65_536);
+            let mut ready_packets: Vec<RtpPacket> = Vec::new();
+            let mut ready_units: Vec<AccessUnit> = Vec::new();
             let mut dropped = 0u64;
             let mut jitter_timer = DeadlineTimer::new();
             let mut nack_timer = DeadlineTimer::new();
@@ -475,10 +477,14 @@ pub(super) async fn connect_udp(
                         continue;
                     }
                     _ = jitter_timer.wait() => {
-                        for result in drain_jitter(&mut jitter, &mut depacketizer) {
-                            if !try_deliver(&tx, result, &mut dropped) {
-                                return;
-                            }
+                        if !process_expired_jitter(
+                            &mut jitter,
+                            &mut depacketizer,
+                            &mut ready_packets,
+                            &mut ready_units,
+                            &mut |result| try_deliver(&tx, result, &mut dropped),
+                        ) {
+                            return;
                         }
                         continue;
                     }
@@ -588,24 +594,32 @@ pub(super) async fn connect_udp(
                                 );
                             }
                         }
-                        nack.on_packet(packet.header.sequence, std::time::Instant::now());
-                        if let Err(error) = observe_quality(
+                        let arrival = std::time::Instant::now();
+                        nack.on_packet(packet.header.sequence, arrival);
+                        if let Err(error) = observe_quality_at(
                             &rtp_quality,
                             track_id,
                             clock_rate,
                             local_ssrc,
                             &packet,
                             options.rtcp_report_interval,
+                            tokio::time::Instant::from_std(arrival),
                         ) {
                             if !try_deliver(&tx, Err(error), &mut dropped) {
                                 return;
                             }
                             continue;
                         }
-                        for result in receive_rtp_packet(packet, &mut jitter, &mut depacketizer) {
-                            if !try_deliver(&tx, result, &mut dropped) {
-                                return;
-                            }
+                        if !process_rtp_packet_at(
+                            packet,
+                            arrival,
+                            &mut jitter,
+                            &mut depacketizer,
+                            &mut ready_packets,
+                            &mut ready_units,
+                            &mut |result| try_deliver(&tx, result, &mut dropped),
+                        ) {
+                            return;
                         }
                     }
                     Err(error) => {

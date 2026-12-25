@@ -57,6 +57,22 @@ impl WireFrame {
         self.ranges.push((start, self.buffer.len()));
     }
 
+    /// Begin a segment at the current buffer end; pair with
+    /// [`Self::append`] for the pieces and [`Self::finish_segment`].
+    pub fn begin_segment(&mut self) -> usize {
+        self.buffer.len()
+    }
+
+    /// Append bytes to the open segment without recording a range yet.
+    pub fn append(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    /// Close the segment started by [`Self::begin_segment`].
+    pub fn finish_segment(&mut self, start: usize) {
+        self.ranges.push((start, self.buffer.len()));
+    }
+
     /// Append raw bytes and record them as one segment (e.g. an interleaved
     /// frame header that shares the write with its RTP packet).
     pub fn push_bytes(&mut self, bytes: &[u8]) {

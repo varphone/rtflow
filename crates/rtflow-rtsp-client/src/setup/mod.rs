@@ -4,8 +4,8 @@ use super::{
     options::ClientOptions,
     session::{PlaySession, SessionParts},
     wire::{
-        drain_jitter, receive_rtp_packet, request, response_session_id, response_session_timeout,
-        unwrap_rtx, unwrap_rtx_config,
+        process_expired_jitter, process_rtp_packet_at, request, response_session_id,
+        response_session_timeout, unwrap_rtx, unwrap_rtx_config,
     },
 };
 use rtflow_core::{
@@ -447,15 +447,15 @@ impl QualityTracker {
     }
 }
 
-fn observe_quality(
+fn observe_quality_at(
     quality: &QualityTracker,
     track_id: u8,
     clock_rate: u32,
     local_ssrc: u32,
     packet: &RtpPacket,
     report_interval: std::time::Duration,
+    now: tokio::time::Instant,
 ) -> Result<()> {
-    let now = tokio::time::Instant::now();
     let mut slot = quality
         .slot(track_id)
         .lock()
@@ -625,22 +625,25 @@ mod tests {
             },
             payload: bytes::Bytes::from_static(&[1, 2, 3]),
         };
-        observe_quality(
+        let now = tokio::time::Instant::now();
+        observe_quality_at(
             &tracker,
             0,
             90_000,
             7,
             &packet(1),
             std::time::Duration::from_secs(1),
+            now,
         )
         .unwrap();
-        observe_quality(
+        observe_quality_at(
             &tracker,
             1,
             90_000,
             8,
             &packet(1),
             std::time::Duration::from_secs(1),
+            now,
         )
         .unwrap();
         let snapshot = tracker.snapshot();

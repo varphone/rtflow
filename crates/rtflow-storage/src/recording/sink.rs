@@ -156,6 +156,7 @@ pub(super) fn run_writer(
 ) {
     let mut segment: Option<SegmentWriter> = None;
     let mut report = RecordingReport::default();
+    let mut segments_since_prune = 0u32;
     loop {
         let command = match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(command) => command,
@@ -182,7 +183,14 @@ pub(super) fn run_writer(
                             report.written_bytes = report.written_bytes.saturating_add(bytes);
                             report.finalized_segments += 1;
                             counters.finish_segment(bytes);
-                            let _ = prune(&config);
+                            // Pruning scans the directory; amortize it over
+                            // several segment rotations instead of paying
+                            // it on every finalized segment.
+                            segments_since_prune += 1;
+                            if segments_since_prune >= 16 {
+                                segments_since_prune = 0;
+                                let _ = prune(&config);
+                            }
                         }
                         Err(_) => report.dropped_units += 1,
                     }
@@ -274,7 +282,7 @@ impl SegmentWriter {
             .write(true)
             .create_new(true)
             .open(&partial)?;
-        let mut writer = BufWriter::new(file);
+        let mut writer = BufWriter::with_capacity(256 * 1024, file);
         if let Err(e) = write_description(&mut writer, description) {
             // Don't leave a partial file behind when the header write fails.
             drop(writer);
@@ -294,19 +302,17 @@ impl SegmentWriter {
     pub(super) fn write_unit(&mut self, unit: &AccessUnit) -> Result<()> {
         let length =
             u32::try_from(unit.data.len()).map_err(|_| Error::Limit("recorded access unit"))?;
-        self.writer.write_all(RECORD_MAGIC)?;
-        self.writer.write_all(&[
-            unit.track_id,
-            codec_id(unit.codec),
-            u8::from(unit.is_keyframe),
-            0,
-        ])?;
-        self.writer
-            .write_all(&duration_us(unit.pts).to_be_bytes())?;
         let dts = unit.dts.map(duration_us).unwrap_or(u64::MAX);
-        self.writer.write_all(&dts.to_be_bytes())?;
-        self.writer.write_all(&unit.rtp_timestamp.to_be_bytes())?;
-        self.writer.write_all(&length.to_be_bytes())?;
+        let mut header = [0u8; 32];
+        header[..RECORD_MAGIC.len()].copy_from_slice(RECORD_MAGIC);
+        header[4] = unit.track_id;
+        header[5] = codec_id(unit.codec);
+        header[6] = u8::from(unit.is_keyframe);
+        header[8..16].copy_from_slice(&duration_us(unit.pts).to_be_bytes());
+        header[16..24].copy_from_slice(&dts.to_be_bytes());
+        header[24..28].copy_from_slice(&unit.rtp_timestamp.to_be_bytes());
+        header[28..32].copy_from_slice(&length.to_be_bytes());
+        self.writer.write_all(&header)?;
         self.writer.write_all(&unit.data)?;
         self.bytes = self.bytes.saturating_add(32 + u64::from(length));
         Ok(())

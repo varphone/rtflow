@@ -1,9 +1,9 @@
 use crate::timed_writer::TimedWriter;
 use bytes::{Bytes, BytesMut};
 use rtflow_media::{MediaKind, TrackDescription};
-use rtflow_mount::{Mount, MountConfig, startup_dedup_keys};
+use rtflow_mount::{Mount, MountConfig, StartupDedup};
 use rtflow_rtcp::{CompoundPacket, Packet as RtcpPacket, RtcpSession, SdesChunk, SdesItem};
-use rtflow_rtp::{Depacketizer, Packetizer, RtpPacket};
+use rtflow_rtp::{Depacketizer, Packetizer, RtpHeader, RtpPacket};
 use rtflow_rtsp::transport::{InterleavedFrame, UdpPair};
 use std::{
     collections::VecDeque,
@@ -85,7 +85,12 @@ impl RetransmitCache {
     }
 
     pub(super) fn get_rtp(&self, sequence: u16) -> Option<RtpPacket> {
-        self.entry(sequence).and_then(|packet| packet.rtp.clone())
+        self.entry(sequence).and_then(|packet| {
+            packet
+                .rtp
+                .clone()
+                .or_else(|| RtpPacket::parse(packet.wire.clone()).ok())
+        })
     }
 }
 

@@ -212,7 +212,7 @@ async fn handle_connection(
                 .collect()
         })
         .unwrap_or_default();
-    let startup_keys = rtflow_mount::startup_dedup_keys(&startup);
+    let mut startup_dedup = rtflow_mount::StartupDedup::new(&startup);
     let mut startup = VecDeque::from(startup);
     let mut awaiting_video_keyframe = video_codec.is_some();
     let mut dropping_h265_cra_leading_pictures = false;
@@ -257,7 +257,7 @@ async fn handle_connection(
             }
         };
         // Skip broadcast replays of frames the startup snapshot delivered.
-        if !in_startup && startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
+        if !in_startup && startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp) {
             continue;
         }
         let is_video = matches!(unit.codec, Codec::H264 | Codec::H265);

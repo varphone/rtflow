@@ -27,6 +27,9 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+mod server;
+pub use server::ServerSection;
+
 pub use storage::StorageSection;
 pub use testing::TestingSection;
 
@@ -55,33 +58,6 @@ pub struct Config {
     pub testing: TestingSection,
     /// Static path rules. Keys are globs (`live/*`, `private/**`).
     pub paths: BTreeMap<String, PathRule>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct ServerSection {
-    pub name: String,
-    #[serde(with = "humantime_serde")]
-    pub shutdown_grace: Duration,
-    pub state_dir: PathBuf,
-    pub public_rtsp: Option<String>,
-    pub public_rtmp: Option<String>,
-    pub public_srt: Option<String>,
-    pub public_http: Option<String>,
-}
-
-impl Default for ServerSection {
-    fn default() -> Self {
-        Self {
-            name: "rtflow".into(),
-            shutdown_grace: Duration::from_secs(10),
-            state_dir: PathBuf::from("./state"),
-            public_rtsp: None,
-            public_rtmp: None,
-            public_srt: None,
-            public_http: None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -633,6 +609,11 @@ impl Config {
         }
         if self.server.shutdown_grace.is_zero() {
             return Err(ConfigError::Invalid("server.shutdown_grace is zero".into()));
+        }
+        if self.server.worker_threads > 256 {
+            return Err(ConfigError::Invalid(
+                "server.worker_threads must be <= 256".into(),
+            ));
         }
         self.storage.validate()?;
         if self.rtsp.enabled && self.rtsp.max_sessions == 0 {

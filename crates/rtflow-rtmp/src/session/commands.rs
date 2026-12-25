@@ -12,7 +12,7 @@ pub(super) async fn handle_command(
     mounts: &Arc<MountRegistry>,
     config: &RtmpSessionConfig,
     msg_stream_id: &mut u32,
-    tx: &mpsc::Sender<RtmpMessage>,
+    tx: &super::RtmpWriterHandle,
     subscriber_task: &mut Option<tokio::task::JoinHandle<()>>,
     cancel: &CancellationToken,
     peer: Option<SocketAddr>,
@@ -370,7 +370,7 @@ pub(super) async fn handle_command(
                 let (mut rx, startup) = handle.subscribe_with_startup();
                 // Skip broadcast replays of frames the startup snapshot
                 // already delivered.
-                let startup_keys = rtflow_mount::startup_dedup_keys(&startup);
+                let mut startup_dedup = rtflow_mount::StartupDedup::new(&startup);
 
                 // Send cached sequence headers (AVC/HEVC/AAC config) before the
                 // GOP so the player can initialize its decoder immediately
@@ -481,7 +481,7 @@ pub(super) async fn handle_command(
                         result = rx.recv() => {
                             match result {
                                 Ok(unit) => {
-                                    if startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
+                                    if startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp) {
                                         continue;
                                     }
                                     if paused_task.load(std::sync::atomic::Ordering::Relaxed) {

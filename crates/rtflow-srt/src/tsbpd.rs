@@ -27,6 +27,10 @@ pub const MAX_DROP_SPAN: u32 = 1 << 16;
 /// of 188B TS) ≈ 2048 packets; raised for higher-bitrate SRT feeds.
 pub const DEFAULT_MAX_BUFFERED: usize = 4096;
 
+/// Default reorder-buffer byte ceiling, in addition to the packet cap:
+/// 4096 packets of large payloads would otherwise pin unbounded memory.
+pub const DEFAULT_MAX_BUFFERED_BYTES: usize = 8 * 1024 * 1024;
+
 /// A buffered SRT data packet awaiting ordered delivery.
 #[derive(Clone, Debug)]
 pub struct BufferedPacket {
@@ -53,6 +57,8 @@ pub struct TsbpdBuffer {
     /// ~delay×packet_rate×188B worst case; excess arrivals are dropped
     /// instead of letting the reorder map grow without bound).
     max_buffered: usize,
+    max_bytes: usize,
+    current_bytes: usize,
     /// Next expected sequence number for in-order delivery.
     next_deliver_seq: u32,
     /// Highest sequence number received (for loss detection).
@@ -87,6 +93,8 @@ impl TsbpdBuffer {
             buffer: BTreeMap::new(),
             delay: Duration::from_millis(delay_ms as u64),
             max_buffered,
+            max_bytes: DEFAULT_MAX_BUFFERED_BYTES,
+            current_bytes: 0,
             next_deliver_seq: 0,
             highest_received: 0,
             initialized: false,
@@ -176,7 +184,9 @@ impl TsbpdBuffer {
         }
 
         // Memory bound: refuse to grow the reorder map beyond the cap.
-        if self.buffer.len() >= self.max_buffered {
+        if self.buffer.len() >= self.max_buffered
+            || self.current_bytes.saturating_add(payload.len()) > self.max_bytes
+        {
             self.dropped_count += 1;
             return false;
         }
@@ -209,6 +219,7 @@ impl TsbpdBuffer {
             base_local + elapsed + self.delay
         };
 
+        self.current_bytes = self.current_bytes.saturating_add(payload.len());
         self.buffer.insert(
             seq,
             BufferedPacket {
@@ -241,6 +252,7 @@ impl TsbpdBuffer {
                 // reached (this absorbs network jitter).
                 if now >= packet.deliver_at {
                     let pkt = self.buffer.remove(&seq).unwrap();
+                    self.current_bytes = self.current_bytes.saturating_sub(pkt.payload.len());
                     self.next_deliver_seq = seq.wrapping_add(1);
                     self.delivered_count += 1;
                     ready.push(pkt);
@@ -261,7 +273,9 @@ impl TsbpdBuffer {
                     if gap > MAX_GAP_SKIP {
                         // Defensive: an anomalous far-jump packet must not
                         // advance the cursor; drop it and keep waiting.
+                        let removed_len = packet.payload.len();
                         self.buffer.remove(&seq);
+                        self.current_bytes = self.current_bytes.saturating_sub(removed_len);
                         self.dropped_count += 1;
                         continue;
                     }
@@ -276,7 +290,9 @@ impl TsbpdBuffer {
                 }
             } else {
                 // seq before next_deliver_seq: shouldn't happen (filtered in push)
+                let removed_len = packet.payload.len();
                 self.buffer.remove(&seq);
+                self.current_bytes = self.current_bytes.saturating_sub(removed_len);
             }
         }
 
@@ -310,6 +326,11 @@ impl TsbpdBuffer {
         self.max_buffered
     }
 
+    /// Payload bytes currently retained in the reorder buffer.
+    pub fn buffered_bytes(&self) -> usize {
+        self.current_bytes
+    }
+
     /// Drop buffered packets in `[first, last]` (DROPREQ).
     ///
     /// Only entries that are actually buffered are visited (the map is bounded
@@ -325,6 +346,11 @@ impl TsbpdBuffer {
         }
         self.buffer
             .retain(|sequence, _| seq_distance(first, *sequence) >= span);
+        self.current_bytes = self
+            .buffer
+            .values()
+            .map(|packet| packet.payload.len())
+            .sum();
         // Only advance when the cursor itself falls inside the dropped range;
         // packets missing before `first` stay governed by TLPKTDROP and the
         // normal loss recovery path.

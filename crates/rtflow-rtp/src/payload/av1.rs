@@ -33,9 +33,23 @@ fn put_leb(out: &mut Vec<u8>, mut value: usize) {
     }
 }
 
-/// Split an AV1 temporal unit into OBU elements; temporal delimiters and
+/// One OBU wired for RTP: header byte with the size bit cleared, the
+/// optional extension byte, and a borrowed payload slice.
+pub(crate) struct ObuRange<'a> {
+    header: u8,
+    extension: Option<u8>,
+    payload: &'a [u8],
+}
+
+impl ObuRange<'_> {
+    fn element_len(&self) -> usize {
+        1 + usize::from(self.extension.is_some()) + self.payload.len()
+    }
+}
+
+/// Split an AV1 temporal unit into OBU ranges; temporal delimiters and
 /// padding OBUs are dropped as required by the payload format.
-pub(crate) fn split_obus(data: &[u8]) -> Result<Vec<Bytes>> {
+pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>> {
     let mut offset = 0usize;
     let mut out = Vec::new();
     while offset < data.len() {
@@ -71,13 +85,11 @@ pub(crate) fn split_obus(data: &[u8]) -> Result<Vec<Bytes>> {
         if obu_type == 15 {
             continue;
         }
-        let mut element = Vec::with_capacity(1 + usize::from(extension_byte.is_some()) + size);
-        element.push(header & !0x02);
-        if let Some(byte) = extension_byte {
-            element.push(byte);
-        }
-        element.extend_from_slice(payload);
-        out.push(Bytes::from(element));
+        out.push(ObuRange {
+            header: header & !0x02,
+            extension: extension_byte,
+            payload,
+        });
     }
     Ok(out)
 }
@@ -94,7 +106,7 @@ pub(crate) fn packetize(
     if max_payload < 3 {
         return Err(Error::Media("MTU too small for AV1".into()));
     }
-    let obus = split_obus(data)?;
+    let obus = split_obus_ranges(data)?;
     if obus.is_empty() {
         return Err(Error::Media("AV1 access unit has no OBU".into()));
     }
@@ -109,34 +121,53 @@ pub(crate) fn packetize(
             let prefix = if group_count == 0 {
                 0
             } else {
-                leb_size(element.len())
+                leb_size(element.element_len())
             };
-            if used + prefix + element.len() > max_payload {
+            if used + prefix + element.element_len() > max_payload {
                 break;
             }
-            used += prefix + element.len();
+            used += prefix + element.element_len();
             group_count += 1;
         }
         if group_count == 0 {
-            // Fragment one OBU element across packets.
+            // Fragment one OBU element across packets, slicing the virtual
+            // element (head bytes + payload) without materializing it.
             let element = &elements[index];
+            let head_len = 1 + usize::from(element.extension.is_some());
+            let total_len = head_len + element.payload.len();
             let chunk = max_payload - 1;
-            let total = element.len().div_ceil(chunk).max(1);
-            for (part_index, part) in element.chunks(chunk).enumerate() {
+            let total = total_len.div_ceil(chunk).max(1);
+            for part_index in 0..total {
                 let mut header = 0x10u8; // W = 1
                 if part_index > 0 {
-                    header |= 0x80; // Z
-                }
+                    header |= 0x80;
+                } // Z
                 if part_index + 1 < total {
-                    header |= 0x40; // Y
-                }
+                    header |= 0x40;
+                } // Y
                 if out.is_empty() && !*sequence_sent && keyframe {
                     header |= 0x08; // N
                     *sequence_sent = true;
                 }
-                let mut payload = Vec::with_capacity(1 + part.len());
+                let start = part_index * chunk;
+                let end = (start + chunk).min(total_len);
+                let mut payload = Vec::with_capacity(1 + (end - start));
                 payload.push(header);
-                payload.extend_from_slice(part);
+                let head_end = end.min(head_len);
+                if start < head_end {
+                    if start == 0 {
+                        payload.push(element.header);
+                    }
+                    if head_len > 1 && start <= 1 && head_end > 1 {
+                        payload.push(element.extension.unwrap());
+                    }
+                }
+                let payload_start = start.max(head_len);
+                if end > payload_start {
+                    payload.extend_from_slice(
+                        &element.payload[payload_start - head_len..end - head_len],
+                    );
+                }
                 let marker = index + 1 == elements.len() && part_index + 1 == total;
                 out.push((Bytes::from(payload), marker));
             }
@@ -154,9 +185,13 @@ pub(crate) fn packetize(
         for position in 0..group_count {
             let element = &elements[index + position];
             if position + 1 < group_count {
-                put_leb(&mut payload, element.len());
+                put_leb(&mut payload, element.element_len());
             }
-            payload.extend_from_slice(element);
+            payload.push(element.header);
+            if let Some(extension) = element.extension {
+                payload.push(extension);
+            }
+            payload.extend_from_slice(element.payload);
         }
         index += group_count;
         let marker = index == elements.len();
@@ -182,26 +217,6 @@ pub(crate) struct Av1State {
     keyframe: bool,
 }
 
-fn restore_element(element: &[u8]) -> Result<Vec<u8>> {
-    let header = *element
-        .first()
-        .ok_or_else(|| Error::Media("empty AV1 OBU element".into()))?;
-    let extension = header & 0x04 != 0;
-    let payload_offset = if extension { 2 } else { 1 };
-    if element.len() < payload_offset {
-        return Err(Error::Media("short AV1 OBU element".into()));
-    }
-    let payload = &element[payload_offset..];
-    let mut out = Vec::with_capacity(element.len() + 5);
-    out.push(header | 0x02); // restore the OBU size field
-    if extension {
-        out.push(element[1]);
-    }
-    put_leb(&mut out, payload.len());
-    out.extend_from_slice(payload);
-    Ok(out)
-}
-
 impl Av1State {
     fn reset(&mut self) {
         self.fragment = None;
@@ -210,18 +225,29 @@ impl Av1State {
     }
 
     fn add_element(&mut self, element: &[u8]) -> Result<()> {
-        let restored = restore_element(element)?;
-        if self.frame.len().saturating_add(restored.len()) > MAX_ASSEMBLY_BYTES {
+        let header = *element
+            .first()
+            .ok_or_else(|| Error::Media("empty AV1 OBU element".into()))?;
+        let extension = header & 0x04 != 0;
+        let payload_offset = if extension { 2 } else { 1 };
+        if element.len() < payload_offset {
+            return Err(Error::Media("short AV1 OBU element".into()));
+        }
+        let payload = &element[payload_offset..];
+        let restored_len = payload_offset + leb_size(payload.len()) + payload.len();
+        if self.frame.len().saturating_add(restored_len) > MAX_ASSEMBLY_BYTES {
             self.reset();
             return Err(Error::Media("AV1 access unit exceeds size limit".into()));
         }
-        if restored.len() >= 2 {
-            let obu_type = (restored[0] >> 3) & 0x0f;
-            if obu_type == 1 {
-                self.keyframe = true;
-            }
+        if ((header >> 3) & 0x0f) == 1 {
+            self.keyframe = true;
         }
-        self.frame.extend_from_slice(&restored);
+        self.frame.push(header | 0x02);
+        if extension {
+            self.frame.push(element[1]);
+        }
+        put_leb(&mut self.frame, payload.len());
+        self.frame.extend_from_slice(payload);
         Ok(())
     }
 

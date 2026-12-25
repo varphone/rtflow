@@ -278,7 +278,7 @@ pub fn create_dash_handlers(
             .map(|(index, track)| (track.id, index))
             .collect();
 
-        let startup_keys = rtflow_mount::startup_dedup_keys(&startup);
+        let mut startup_dedup = rtflow_mount::StartupDedup::new(&startup);
         let mut startup = VecDeque::from(startup);
         let mut awaiting_keyframe = has_video;
         let mut fmtp_applied = false;
@@ -428,7 +428,7 @@ pub fn create_dash_handlers(
                     seen_video = true;
                 }
             }
-            if startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
+            if startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp) {
                 continue;
             }
             if unit.is_keyframe {

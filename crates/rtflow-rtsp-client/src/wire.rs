@@ -58,32 +58,58 @@ pub(super) fn unwrap_rtx_config(
     }
 }
 
-pub(super) fn receive_rtp_packet(
+/// Feed one packet through jitter + depacketizer reusing caller scratch
+/// buffers, delivering each result via `deliver` (false = stop the loop).
+/// `arrival` is the single clock reading shared by jitter, NACK and quality
+/// accounting for this datagram.
+pub(super) fn process_rtp_packet_at(
     packet: RtpPacket,
+    arrival: std::time::Instant,
     jitter: &mut JitterBuffer,
     depacketizer: &mut Depacketizer,
-) -> Vec<Result<AccessUnit>> {
-    depacketize_packets(jitter.push(packet), depacketizer)
+    packets: &mut Vec<RtpPacket>,
+    units: &mut Vec<AccessUnit>,
+    deliver: &mut dyn FnMut(Result<AccessUnit>) -> bool,
+) -> bool {
+    jitter.push_at(packet, arrival, packets);
+    deliver_packets(packets, depacketizer, units, deliver)
 }
 
-pub(super) fn drain_jitter(
+pub(super) fn process_expired_jitter(
     jitter: &mut JitterBuffer,
     depacketizer: &mut Depacketizer,
-) -> Vec<Result<AccessUnit>> {
-    depacketize_packets(jitter.drain_expired(), depacketizer)
+    packets: &mut Vec<RtpPacket>,
+    units: &mut Vec<AccessUnit>,
+    deliver: &mut dyn FnMut(Result<AccessUnit>) -> bool,
+) -> bool {
+    jitter.drain_expired_into(packets);
+    deliver_packets(packets, depacketizer, units, deliver)
 }
 
-pub(super) fn depacketize_packets(
-    packets: Vec<RtpPacket>,
+fn deliver_packets(
+    packets: &mut Vec<RtpPacket>,
     depacketizer: &mut Depacketizer,
-) -> Vec<Result<AccessUnit>> {
-    packets
-        .into_iter()
-        .flat_map(|packet| match depacketizer.push(packet) {
-            Ok(units) => units.into_iter().map(Ok).collect::<Vec<_>>(),
-            Err(error) => vec![Err(error)],
-        })
-        .collect()
+    units: &mut Vec<AccessUnit>,
+    deliver: &mut dyn FnMut(Result<AccessUnit>) -> bool,
+) -> bool {
+    for packet in packets.drain(..) {
+        units.clear();
+        match depacketizer.push_into(packet, units) {
+            Ok(()) => {
+                for unit in units.drain(..) {
+                    if !deliver(Ok(unit)) {
+                        return false;
+                    }
+                }
+            }
+            Err(error) => {
+                if !deliver(Err(error)) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 pub(super) fn response_session_id(response: &Response) -> Result<String> {

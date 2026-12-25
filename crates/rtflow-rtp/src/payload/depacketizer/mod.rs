@@ -177,6 +177,14 @@ impl Depacketizer {
             + std::time::Duration::from_micros(u64::try_from(micros.max(0)).unwrap_or(u64::MAX))
     }
     pub fn push(&mut self, p: RtpPacket) -> Result<Vec<AccessUnit>> {
+        let mut out = Vec::new();
+        self.push_into(p, &mut out)?;
+        Ok(out)
+    }
+
+    /// Append completed access units to `out` (caller reuses and clears it
+    /// between packets) instead of allocating a fresh result Vec per packet.
+    pub fn push_into(&mut self, p: RtpPacket, out: &mut Vec<AccessUnit>) -> Result<()> {
         let timestamp = p.header.timestamp;
         let marker = p.header.marker;
         if self
@@ -209,13 +217,13 @@ impl Depacketizer {
             self.damaged_timestamp = None;
         }
         if matches!(self.codec, Codec::Vp8 | Codec::Vp9) {
-            return self.vp9_depacketize(&p);
+            return self.vp9_depacketize(&p, out);
         }
         if self.codec == Codec::Av1 {
-            return self.av1_depacketize(p);
+            return self.av1_depacketize(p, out);
         }
         if matches!(self.codec, Codec::Jpeg | Codec::H263 | Codec::Mpeg4) {
-            return self.opaque_video(p);
+            return self.opaque_video(p, out);
         }
         if matches!(self.codec, Codec::H264 | Codec::H265) {
             if self.current_timestamp.is_some_and(|v| v != timestamp) {
@@ -233,36 +241,37 @@ impl Depacketizer {
             };
             let Some(keyframe_nal) = completed else {
                 // A fragment of an FU NAL is in flight; the AU is incomplete.
-                return Ok(vec![]);
+                return Ok(());
             };
             // Keyframe classification happens inside h264/h265 while the NAL
             // headers are already being parsed — no second scan.
             self.assembled_is_keyframe |= keyframe_nal;
             if !marker || self.fu_in_flight || self.au.is_empty() {
-                return Ok(vec![]);
+                return Ok(());
             }
             if self.damaged_timestamp == Some(timestamp) {
                 self.reset_au();
                 self.current_timestamp = None;
                 self.damaged_timestamp = None;
-                return Ok(vec![]);
+                return Ok(());
             }
             let is_keyframe = std::mem::take(&mut self.assembled_is_keyframe);
             self.current_timestamp = None;
-            return Ok(vec![self.take_au(timestamp, is_keyframe, true)]);
+            out.push(self.take_au(timestamp, is_keyframe, true));
+            return Ok(());
         }
-        self.audio(p)
+        self.audio(p, out)
     }
 
-    fn av1_depacketize(&mut self, packet: RtpPacket) -> Result<Vec<AccessUnit>> {
+    fn av1_depacketize(&mut self, packet: RtpPacket, out: &mut Vec<AccessUnit>) -> Result<()> {
         let timestamp = packet.header.timestamp;
         let Some((data, keyframe)) = self
             .av1
             .depacketize(&packet.payload, packet.header.marker)?
         else {
-            return Ok(Vec::new());
+            return Ok(());
         };
-        Ok(vec![AccessUnit {
+        out.push(AccessUnit {
             nal_offsets: None,
             track_id: self.track_id,
             codec: Codec::Av1,
@@ -271,10 +280,11 @@ impl Depacketizer {
             rtp_timestamp: timestamp,
             is_keyframe: keyframe,
             data,
-        }])
+        });
+        Ok(())
     }
 
-    fn opaque_video(&mut self, packet: RtpPacket) -> Result<Vec<AccessUnit>> {
+    fn opaque_video(&mut self, packet: RtpPacket, out: &mut Vec<AccessUnit>) -> Result<()> {
         let timestamp = packet.header.timestamp;
         if self
             .current_timestamp
@@ -370,7 +380,7 @@ impl Depacketizer {
             _ => return Err(Error::Media("not an opaque video codec".into())),
         }
         if !packet.header.marker {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let is_keyframe = if self.codec == Codec::Mpeg4 {
             mpeg4_is_keyframe(&self.au)
@@ -380,7 +390,8 @@ impl Depacketizer {
         self.assembled_is_keyframe = false;
         self.current_timestamp = None;
         let unit = self.take_au(timestamp, is_keyframe, false);
-        Ok(vec![unit])
+        out.push(unit);
+        Ok(())
     }
 }
 

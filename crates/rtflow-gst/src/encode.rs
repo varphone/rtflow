@@ -27,7 +27,7 @@ use std::{
         mpsc,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// RTP clock for the encoded video.
@@ -234,12 +234,31 @@ impl Transcoder {
         self.wake.notify();
         let wait = Duration::from_millis(u64::from(1_000 / self.config.fps.max(1)) * 2);
         let mut out = Vec::new();
-        let rx = self
-            .output
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while let Ok(result) = rx.recv_timeout(wait) {
-            out.push(result?);
+        // Poll without holding the output lock across the wait: locking
+        // only per attempt lets pipeline `process()` calls drain encoder
+        // output in between instead of starving behind this blocking helper.
+        let mut last_received = Instant::now();
+        loop {
+            let next = {
+                let rx = self
+                    .output
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                rx.try_recv()
+            };
+            match next {
+                Ok(result) => {
+                    out.push(result?);
+                    last_received = Instant::now();
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    if last_received.elapsed() >= wait {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            }
         }
         Ok(out)
     }

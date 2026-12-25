@@ -12,6 +12,7 @@
 
 mod data_channel;
 mod data_channel_api;
+mod queue;
 mod renegotiation;
 
 pub use data_channel::{
@@ -56,6 +57,10 @@ pub struct WhepClientOptions {
     /// How many access units may be buffered before new frames are dropped
     /// (the producer never blocks on a slow consumer).
     pub max_queued_units: usize,
+    /// Maximum total payload bytes buffered in the receive queue
+    /// (0 = count-only bound). Oversized queued totals drop the newest
+    /// unit, matching the count bound semantics.
+    pub max_queued_data_bytes: usize,
     /// Value for the HTTP `Authorization` header on the WHEP POST (and the
     /// DELETE of the session URL), e.g. `Bearer <token>` or `Basic <base64>`.
     pub authorization: Option<String>,
@@ -94,6 +99,7 @@ impl Default for WhepClientOptions {
             ice_transport_policy: "all".to_string(),
             connect_timeout: Duration::from_secs(10),
             max_queued_units: 64,
+            max_queued_data_bytes: 16 * 1024 * 1024,
             authorization: None,
             data_channels: Vec::new(),
             max_queued_data_channel_events: 64,
@@ -116,6 +122,7 @@ impl WhepClientOptions {
 /// A connected WHEP session.
 pub struct WhepClientSession {
     receiver: mpsc::Receiver<AccessUnit>,
+    queued_bytes: Arc<std::sync::atomic::AtomicUsize>,
     data_channels: Arc<data_channel::ClientDataChannels>,
     handler: Arc<ClientHandler>,
     pc: Arc<dyn PeerConnection>,
@@ -132,15 +139,29 @@ impl WhepClientSession {
     /// Next access unit, or `None` once the session ends.
     pub async fn next(&mut self) -> Result<Option<AccessUnit>> {
         match self.receiver.recv().await {
-            Some(unit) => Ok(Some(unit)),
+            Some(unit) => {
+                self.release_queued_bytes(unit.data.len());
+                Ok(Some(unit))
+            }
             None => Ok(None),
         }
+    }
+
+    fn release_queued_bytes(&self, len: usize) {
+        let _ = self.queued_bytes.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |current| Some(current.saturating_sub(len)),
+        );
     }
 
     /// Next access unit within `timeout`; `None` on timeout.
     pub async fn next_timeout(&mut self, timeout: Duration) -> Result<Option<AccessUnit>> {
         match tokio::time::timeout(timeout, self.receiver.recv()).await {
-            Ok(Some(unit)) => Ok(Some(unit)),
+            Ok(Some(unit)) => {
+                self.release_queued_bytes(unit.data.len());
+                Ok(Some(unit))
+            }
             Ok(None) => Ok(None),
             Err(_) => Ok(None),
         }
@@ -259,6 +280,7 @@ impl WhepClient {
         };
         let handler = Arc::new(ClientHandler::new(
             options.max_queued_units,
+            options.max_queued_data_bytes,
             data_channels.clone(),
         ));
         let media_engine = build_media_engine()?;
@@ -424,6 +446,7 @@ impl WhepClient {
                 .await
                 .take()
                 .ok_or_else(|| Error::Media("WHEP session already consumed".into()))?,
+            queued_bytes: handler.queued_bytes.clone(),
             data_channels,
             handler: handler.clone(),
             pc,
@@ -533,12 +556,18 @@ struct ClientHandler {
     connected_flag: std::sync::atomic::AtomicBool,
     receiver: Mutex<Option<mpsc::Receiver<AccessUnit>>>,
     sender: mpsc::Sender<AccessUnit>,
+    queued_bytes: Arc<std::sync::atomic::AtomicUsize>,
+    max_queued_bytes: usize,
     next_track: std::sync::atomic::AtomicU8,
     data_channels: Arc<data_channel::ClientDataChannels>,
 }
 
 impl ClientHandler {
-    fn new(queue: usize, data_channels: Arc<data_channel::ClientDataChannels>) -> Self {
+    fn new(
+        queue: usize,
+        max_queued_bytes: usize,
+        data_channels: Arc<data_channel::ClientDataChannels>,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel(queue.max(1));
         Self {
             candidates: Mutex::new(Vec::new()),
@@ -548,6 +577,8 @@ impl ClientHandler {
             connected_flag: std::sync::atomic::AtomicBool::new(false),
             receiver: Mutex::new(Some(receiver)),
             sender,
+            queued_bytes: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            max_queued_bytes,
             next_track: std::sync::atomic::AtomicU8::new(0),
             data_channels,
         }
@@ -628,6 +659,8 @@ impl PeerConnectionEventHandler for ClientHandler {
             .next_track
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sender = self.sender.clone();
+        let queued_bytes = self.queued_bytes.clone();
+        let max_queued_bytes = self.max_queued_bytes;
         tokio::spawn(async move {
             let Some(ssrc) = track.ssrcs().await.into_iter().next() else {
                 return;
@@ -655,7 +688,13 @@ impl PeerConnectionEventHandler for ClientHandler {
                         };
                         if let Ok(units) = depacketizer.push(rtp) {
                             for unit in units {
-                                if enqueue_unit(&sender, unit) == EnqueueOutcome::Closed {
+                                if queue::enqueue_unit(
+                                    &sender,
+                                    &queued_bytes,
+                                    max_queued_bytes,
+                                    unit,
+                                ) == queue::EnqueueOutcome::Closed
+                                {
                                     return;
                                 }
                             }
@@ -666,27 +705,6 @@ impl PeerConnectionEventHandler for ClientHandler {
                 }
             }
         });
-    }
-}
-
-/// Outcome of handing a depacketized unit to the bounded receive queue.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EnqueueOutcome {
-    Sent,
-    DroppedNewest,
-    Closed,
-}
-
-/// Live semantics: never block the depacketizer/RTP receive task; when the
-/// consumer is too slow, drop the newest unit instead of stalling the socket.
-fn enqueue_unit(sender: &mpsc::Sender<AccessUnit>, unit: AccessUnit) -> EnqueueOutcome {
-    match sender.try_send(unit) {
-        Ok(()) => EnqueueOutcome::Sent,
-        Err(mpsc::error::TrySendError::Full(_)) => {
-            tracing::debug!("WHEP client receive queue full; dropping frame");
-            EnqueueOutcome::DroppedNewest
-        }
-        Err(mpsc::error::TrySendError::Closed(_)) => EnqueueOutcome::Closed,
     }
 }
 
@@ -712,33 +730,5 @@ fn map_codec(mime: &str) -> Option<Codec> {
         Some(Codec::Aac)
     } else {
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn unit(rtp_timestamp: u32) -> AccessUnit {
-        AccessUnit {
-            nal_offsets: None,
-            track_id: 0,
-            codec: Codec::H264,
-            pts: Duration::from_millis(u64::from(rtp_timestamp)),
-            dts: None,
-            rtp_timestamp,
-            is_keyframe: true,
-            data: bytes::Bytes::from_static(&[0, 0, 0, 1, 0x65]),
-        }
-    }
-
-    #[tokio::test]
-    async fn queue_full_drops_newest_without_stalling() {
-        let (tx, mut rx) = mpsc::channel(1);
-        assert_eq!(enqueue_unit(&tx, unit(1)), EnqueueOutcome::Sent);
-        assert_eq!(enqueue_unit(&tx, unit(2)), EnqueueOutcome::DroppedNewest);
-        assert_eq!(rx.recv().await.unwrap().rtp_timestamp, 1);
-        drop(rx);
-        assert_eq!(enqueue_unit(&tx, unit(3)), EnqueueOutcome::Closed);
     }
 }

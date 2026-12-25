@@ -25,6 +25,10 @@ struct Args {
     /// Override the configured log level.
     #[arg(long)]
     log_level: Option<String>,
+    /// Tokio worker threads (0 = available parallelism; overrides
+    /// `server.worker_threads`).
+    #[arg(long)]
+    worker_threads: Option<usize>,
     /// Print SQLite schema version/size and exit.
     #[arg(long)]
     db_info: bool,
@@ -33,8 +37,7 @@ struct Args {
     db_backup: Option<PathBuf>,
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let args = Args::parse();
     let config_path = args
         .config
@@ -58,7 +61,7 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let config = match load_config(&config_path, args.config.is_some()) {
+    let mut config = match load_config(&config_path, args.config.is_some()) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("configuration error: {error}");
@@ -108,6 +111,35 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if let Some(worker_threads) = args.worker_threads {
+        config.server.worker_threads = worker_threads;
+    }
+
+    let runtime = match build_runtime(config.server.worker_threads) {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("cannot start tokio runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(run_server(args, config, config_path))
+}
+
+fn build_runtime(worker_threads: usize) -> std::io::Result<tokio::runtime::Runtime> {
+    let threads = if worker_threads == 0 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    } else {
+        worker_threads
+    };
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(threads)
+        .enable_all()
+        .build()
+}
+
+async fn run_server(args: Args, config: Config, config_path: PathBuf) -> ExitCode {
     let filter = args
         .log_level
         .clone()
@@ -169,6 +201,8 @@ const DEFAULT_CONFIG: &str = r#"# rtflow-server configuration
 [server]
 name = "rtflow"
 shutdown_grace = "10s"
+# Tokio worker threads (0 = available parallelism).
+worker_threads = 0
 state_dir = "./state"
 
 [log]

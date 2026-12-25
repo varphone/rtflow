@@ -113,6 +113,41 @@ pub fn startup_dedup_keys(startup: &[Arc<AccessUnit>]) -> std::collections::Hash
         .collect()
 }
 
+/// Stateful startup-snapshot dedup with a per-track fast path.
+///
+/// A plain `HashSet::contains` per frame hashes on every live frame for the
+/// lifetime of the task. Duplicates of the snapshot can only appear as a
+/// prefix of each track's delivery order (the ring replays in publish
+/// order), so once a track delivers its first non-duplicate live frame no
+/// later frame for that track can be a snapshot duplicate and the hash
+/// lookup is skipped from then on.
+pub struct StartupDedup {
+    keys: std::collections::HashSet<(u8, u32)>,
+    finished: [bool; 256],
+}
+
+impl StartupDedup {
+    pub fn new(startup: &[Arc<AccessUnit>]) -> Self {
+        Self {
+            keys: startup_dedup_keys(startup),
+            finished: [false; 256],
+        }
+    }
+
+    /// True when this live frame is a replay of a startup snapshot frame.
+    pub fn is_duplicate(&mut self, track_id: u8, rtp_timestamp: u32) -> bool {
+        let track = track_id as usize;
+        if self.finished[track] {
+            return false;
+        }
+        if self.keys.contains(&(track_id, rtp_timestamp)) {
+            return true;
+        }
+        self.finished[track] = true;
+        false
+    }
+}
+
 /// How far back a new subscriber may start relative to the newest cached
 /// frame. Bounding the startup window keeps the on-screen delay close to
 /// the real-time edge instead of replaying the whole cache.

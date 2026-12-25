@@ -16,7 +16,11 @@ impl Depacketizer {
     /// - VP9 (draft-ietf-payload-vp9): octet 0 `I P L F B E V Z`, with
     ///   I=1 followed by a 16-bit picture ID; keyframe when the VP9
     ///   uncompressed-header frame_type bit (byte 0, bit 4) is 0.
-    pub(super) fn vp9_depacketize(&mut self, p: &RtpPacket) -> Result<Vec<AccessUnit>> {
+    pub(super) fn vp9_depacketize(
+        &mut self,
+        p: &RtpPacket,
+        out: &mut Vec<AccessUnit>,
+    ) -> Result<()> {
         let payload = &p.payload;
         if payload.is_empty() {
             return Err(Error::Media("empty VP8/VP9 packet".into()));
@@ -153,7 +157,7 @@ impl Depacketizer {
         } else {
             // Continuation without a start (first fragment lost): drop
             // until the next start fragment.
-            return Ok(vec![]);
+            return Ok(());
         }
         let frame_complete = if self.codec == Codec::Vp8 {
             p.header.marker
@@ -163,7 +167,7 @@ impl Depacketizer {
         };
         if frame_complete && let Some(frame) = self.vp_assembling.take() {
             let is_keyframe = std::mem::take(&mut self.vp_is_keyframe);
-            return Ok(vec![AccessUnit {
+            out.push(AccessUnit {
                 nal_offsets: None,
                 track_id: self.track_id,
                 codec: self.codec,
@@ -172,8 +176,9 @@ impl Depacketizer {
                 rtp_timestamp: p.header.timestamp,
                 is_keyframe,
                 data: frame.freeze(),
-            }]);
+            });
+            return Ok(());
         }
-        Ok(vec![])
+        Ok(())
     }
 }

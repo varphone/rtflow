@@ -303,6 +303,8 @@ pub(super) async fn connect_interleaved(
         rr_tick.tick().await;
         let mut jitter_timer = DeadlineTimer::new();
         let mut nack_timer = DeadlineTimer::new();
+        let mut ready_packets: Vec<RtpPacket> = Vec::new();
+        let mut ready_units: Vec<AccessUnit> = Vec::new();
         loop {
             // Event-driven jitter release (audit RT-17): arm a timer for the
             // earliest buffered deadline instead of polling every 1-10ms.
@@ -430,10 +432,14 @@ pub(super) async fn connect_interleaved(
                 }
                 _ = jitter_timer.wait() => {
                     for (jitter, depacketizer, ..) in tracks.values_mut() {
-                        for result in drain_jitter(jitter, depacketizer) {
-                            if !try_deliver(&tx, result, &mut dropped) {
-                                return;
-                            }
+                        if !process_expired_jitter(
+                            jitter,
+                            depacketizer,
+                            &mut ready_packets,
+                            &mut ready_units,
+                            &mut |result| try_deliver(&tx, result, &mut dropped),
+                        ) {
+                            return;
                         }
                     }
                     continue;
@@ -568,32 +574,37 @@ pub(super) async fn connect_interleaved(
                                         adopted_ssrc.insert(frame.channel);
                                     }
                                     server_ssrc.insert(frame.channel, packet.header.ssrc);
+                                    let arrival = std::time::Instant::now();
                                     nacks
                                         .entry(frame.channel)
                                         .or_insert_with(|| {
                                             super::NackTracker::new(nack_first_delay, nack_retry)
                                         })
-                                        .on_packet(
-                                            packet.header.sequence,
-                                            std::time::Instant::now(),
-                                        );
-                                    if let Err(error) = observe_quality(
+                                        .on_packet(packet.header.sequence, arrival);
+                                    if let Err(error) = observe_quality_at(
                                         &reader_quality,
                                         *track_id,
                                         *clock_rate,
                                         *local_ssrc,
                                         &packet,
                                         options.rtcp_report_interval,
+                                        tokio::time::Instant::from_std(arrival),
                                     ) {
                                         if !try_deliver(&tx, Err(error), &mut dropped) {
                                             return;
                                         }
                                         continue;
                                     }
-                                    for result in receive_rtp_packet(packet, jitter, depacketizer) {
-                                        if !try_deliver(&tx, result, &mut dropped) {
-                                            return;
-                                        }
+                                    if !process_rtp_packet_at(
+                                        packet,
+                                        arrival,
+                                        jitter,
+                                        depacketizer,
+                                        &mut ready_packets,
+                                        &mut ready_units,
+                                        &mut |result| try_deliver(&tx, result, &mut dropped),
+                                    ) {
+                                        return;
                                     }
                                 } else if !secure_channel
                                     && let Some(rtp_channel) = rtcp_channels.get(&frame.channel)

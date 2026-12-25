@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Performance
+
+- 实时性与热路径：启动快照去重改为按轨短路（不再终身 HashSet 查找）；`JitterBuffer` 惰性重算最早截止并新增 `push_at`/`push_into` 可复用缓冲 API，`Depacketizer` 新增 `push_into`，客户端三条接收循环复用 scratch 缓冲并把每包时钟读取收敛为一次。
+- `Packetizer::packetize_into_wire`：VP8/VP9/H264/H265 与音频编解码直写 `WireFrame` 分段，RTSP UDP/交错发送端消除中间 `Vec<RtpPacket>` 与二次拷贝；AV1 打包/解包改为切片范围单遍拷贝。
+- RTMP 写任务改为向量化批写（载荷零拷贝）并复用单个写超时定时器；HTTP `ResponseWriter` 复用写超时定时器、chunked 写改为单次向量化；组播客户端接收改为零拷贝分片。
+- SRT 发送端 NAK 重传由逐序列线性查找改为单遍匹配 + 序号索引；录制写入增大缓冲、帧头单次写、目录清理摊销到每 16 段；文件源播放节奏复用单个 `Sleep`；GST 阻塞助手 `encode()` 不再持输出锁跨等待。
+- 内存字节预算：HLS/DASH 分片环默认 128MiB、LL-DASH 段存储 128MiB/轨、派生载荷缓存默认 32MiB、SRT 接收缓冲 8MiB、SRT 发送窗口 16MiB、RTMP 写队列 4MiB/连接（信号量门控）；`WhepClientOptions` 新增 `max_queued_data_bytes`（默认 16MiB，0 = 仅计数上限，超限仍丢弃最新帧）。
+- `rtflow-server` 新增 `server.worker_threads` 配置与 `--worker-threads` CLI（0 = 可用并行度，校验上限 256）。
+- 新增审计文档 `docs/audits/2026-12-25-performance-audit.md`（含基线、已落地项与评估后不做项）。
+
 ## [0.13.0] — 2026-12-24（WebRTC DataChannel 控制面、客户端预协商/重协商与 ICE restart）
 
 ### Breaking / API

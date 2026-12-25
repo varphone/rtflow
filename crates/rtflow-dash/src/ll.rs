@@ -49,6 +49,10 @@ pub struct LlDashHandlers {
     pub segment: Handler,
 }
 
+/// Retained-bytes ceiling per track, in addition to the segment-count
+/// retention derived from `time_shift`.
+const LL_DASH_MAX_RETAINED_BYTES: usize = 128 * 1024 * 1024;
+
 struct LlTrackState {
     id: u8,
     kind: MediaKind,
@@ -59,6 +63,7 @@ struct LlTrackState {
     /// Next 1-based segment number (the MPD's `startNumber`).
     next_segment: Mutex<u64>,
     retain_segments: u64,
+    max_retained_bytes: usize,
     notify: Notify,
 }
 
@@ -128,6 +133,7 @@ pub fn create_ll_dash_handlers(
                 / config.segment_duration.as_secs_f64().max(0.001))
             .ceil()
             .max(2.0) as u64,
+            max_retained_bytes: LL_DASH_MAX_RETAINED_BYTES,
             notify: Notify::new(),
         });
         tracks.push(state.clone());
@@ -473,6 +479,26 @@ fn store_chunks(track: &LlTrackState, chunks: Vec<Bytes>) {
         let cutoff = last.saturating_sub(track.retain_segments);
         segments.retain(|number, _| *number > cutoff);
         complete.retain(|number| *number > cutoff);
+    }
+    // Byte budget on top of the segment-count retention: evict the oldest
+    // segments (never the newest) while retained bytes exceed the ceiling.
+    let mut total_bytes: usize = segments
+        .values()
+        .flat_map(|chunks| chunks.iter())
+        .map(|chunk| chunk.len())
+        .sum();
+    while total_bytes > track.max_retained_bytes && segments.len() > 1 {
+        let Some((oldest, oldest_bytes)) = segments.iter().next().map(|(number, chunks)| {
+            (
+                *number,
+                chunks.iter().map(|chunk| chunk.len()).sum::<usize>(),
+            )
+        }) else {
+            break;
+        };
+        segments.remove(&oldest);
+        complete.remove(&oldest);
+        total_bytes = total_bytes.saturating_sub(oldest_bytes);
     }
     drop(segments);
     drop(complete);

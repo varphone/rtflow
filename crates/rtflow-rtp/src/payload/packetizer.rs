@@ -12,7 +12,7 @@ pub struct Packetizer {
     pub mtu: usize,
     /// Per-frame picture ID for the VP9 payload descriptor
     /// (draft-ietf-payload-vp9), incremented and wrapped per frame.
-    vp9_picture_id: u16,
+    pub(super) vp9_picture_id: u16,
     width: u16,
     height: u16,
     av1_sequence_sent: bool,
@@ -112,7 +112,7 @@ impl Packetizer {
     /// packet. Without this check an oversized access unit produced a datagram
     /// larger than the negotiated MTU (and could be dropped/truncated on the
     /// path without an error at the sender).
-    fn ensure_single_packet_fits(&self, frame: &AccessUnit) -> Result<()> {
+    pub(super) fn ensure_single_packet_fits(&self, frame: &AccessUnit) -> Result<()> {
         if frame.data.len() + 12 > self.mtu {
             return Err(Error::Media("audio access unit exceeds the RTP MTU".into()));
         }
@@ -481,7 +481,7 @@ impl Packetizer {
     }
 }
 /// 若访问单元自带 NAL 边界，按偏移切片（O(1)，零拷贝）；否则返回 None。
-fn split_by_offsets(f: &AccessUnit) -> Option<Vec<Bytes>> {
+pub(super) fn split_by_offsets(f: &AccessUnit) -> Option<Vec<Bytes>> {
     let offs = f.nal_offsets.as_ref()?;
     if offs.len() < 2 {
         return None;

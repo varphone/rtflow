@@ -14,7 +14,7 @@ use crate::packet::{
 };
 use bytes::{Bytes, BytesMut};
 use rtflow_core::error::{Error, Result};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
@@ -22,22 +22,36 @@ use tracing::{debug, info};
 
 const MAX_NAK_SPAN: u32 = 1 << 20;
 
+/// Retained retransmission-window byte ceiling, in addition to the
+/// packet-count flow window.
+const MAX_SEND_BUFFER_BYTES: usize = 16 * 1024 * 1024;
+
 /// Sentences to retransmit for a NAK range, capped and independent of the
 /// numeric span: the buffer is bounded by the send window, so iterate it
 /// instead of walking `start..=end` (a forged NAK could otherwise stall the
 /// sender for minutes).
 fn nak_sequences(buffer: &VecDeque<SentPacket>, losses: &[(u32, u32)]) -> Vec<u32> {
-    let mut out = Vec::new();
+    let mut ranges = Vec::with_capacity(losses.len());
     for &(start, end) in losses {
         let span = crate::tsbpd::seq_distance(start, end.wrapping_add(1));
         if span == 0 || span > MAX_NAK_SPAN {
             debug!(start, end, span, "SRT sender: ignoring oversized NAK range");
             continue;
         }
-        for packet in buffer {
-            if crate::tsbpd::seq_distance(start, packet.sequence) < span {
-                out.push(packet.sequence);
-            }
+        ranges.push((start, span));
+    }
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    // Single pass over the window: each buffered packet is matched against
+    // the (few) loss ranges once, instead of rescanning per range.
+    let mut out = Vec::new();
+    for packet in buffer {
+        if ranges
+            .iter()
+            .any(|&(start, span)| crate::tsbpd::seq_distance(start, packet.sequence) < span)
+        {
+            out.push(packet.sequence);
         }
     }
     out
@@ -63,6 +77,7 @@ pub struct SrtSender {
     next_sequence: u32,
     next_message: u32,
     buffer: VecDeque<SentPacket>,
+    buffer_bytes: usize,
     last_ack: u32,
     have_ack: bool,
     rtt_us: u32,
@@ -116,6 +131,7 @@ impl SrtSender {
             next_sequence: outcome.initial_sequence,
             next_message: 1,
             buffer: VecDeque::new(),
+            buffer_bytes: 0,
             last_ack: 1,
             have_ack: false,
             rtt_us: 0,
@@ -175,6 +191,7 @@ impl SrtSender {
             self.next_sequence = self.next_sequence.wrapping_add(1) & 0x7FFF_FFFF;
             self.transmit(sequence, timestamp, position, message_number, chunk, false)
                 .await?;
+            self.buffer_bytes = self.buffer_bytes.saturating_add(chunk.len());
             self.buffer.push_back(SentPacket {
                 sequence,
                 timestamp,
@@ -198,17 +215,17 @@ impl SrtSender {
     /// Keep the unacknowledged window bounded so a fast producer cannot
     /// overrun the receiver's flow window.
     async fn wait_for_inflight(&mut self) -> Result<()> {
-        if self.buffer.len() < self.max_inflight {
+        if self.buffer.len() < self.max_inflight && self.buffer_bytes < MAX_SEND_BUFFER_BYTES {
             return Ok(());
         }
         let deadline = Instant::now() + Duration::from_secs(5);
-        while self.buffer.len() >= self.max_inflight {
+        while self.buffer.len() >= self.max_inflight || self.buffer_bytes >= MAX_SEND_BUFFER_BYTES {
             if Instant::now() >= deadline {
                 return Err(Error::Srt("SRT sender: flow window timeout".into()));
             }
             self.poll_inbound().await?;
             self.retransmit_tail_if_due().await?;
-            if self.buffer.len() < self.max_inflight {
+            if self.buffer.len() < self.max_inflight && self.buffer_bytes < MAX_SEND_BUFFER_BYTES {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(2)).await;
@@ -287,14 +304,22 @@ impl SrtSender {
         if self.have_ack {
             while let Some(front) = self.buffer.front() {
                 if seq_before(front.sequence, self.last_ack) {
+                    let removed_len = front.payload.len();
                     self.buffer.pop_front();
+                    self.buffer_bytes = self.buffer_bytes.saturating_sub(removed_len);
                 } else {
                     break;
                 }
             }
             if self.buffer.len() > MAX_SEND_BUFFER {
                 let excess = self.buffer.len() - MAX_SEND_BUFFER;
-                self.buffer.drain(..excess);
+                let removed: usize = self.buffer.drain(..excess).map(|p| p.payload.len()).sum();
+                self.buffer_bytes = self.buffer_bytes.saturating_sub(removed);
+            }
+            while self.buffer_bytes > MAX_SEND_BUFFER_BYTES && self.buffer.len() > 1 {
+                if let Some(evicted) = self.buffer.pop_front() {
+                    self.buffer_bytes = self.buffer_bytes.saturating_sub(evicted.payload.len());
+                }
             }
         }
     }
@@ -353,12 +378,14 @@ impl SrtSender {
             ControlType::Nak => {
                 let losses = parse_nak_loss_list(&ctrl.data);
                 let sequences = nak_sequences(&self.buffer, &losses);
+                let index_by_sequence: HashMap<u32, usize> = self
+                    .buffer
+                    .iter()
+                    .enumerate()
+                    .map(|(index, packet)| (packet.sequence, index))
+                    .collect();
                 for sequence in sequences {
-                    let Some(index) = self
-                        .buffer
-                        .iter()
-                        .position(|packet| packet.sequence == sequence)
-                    else {
+                    let Some(&index) = index_by_sequence.get(&sequence) else {
                         continue;
                     };
                     let packet = &self.buffer[index];

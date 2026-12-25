@@ -77,7 +77,7 @@ pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
         .unwrap_or_default();
     // Skip broadcast replays of frames the (filtered) startup snapshot
     // already delivered.
-    let startup_keys = rtflow_mount::startup_dedup_keys(&startup);
+    let mut startup_dedup = rtflow_mount::StartupDedup::new(&startup);
     let mut startup = VecDeque::from(startup);
     let mut awaiting_video_keyframe = video_codec.is_some();
     // A CRA picture is a valid random-access point, but it can be followed by
@@ -114,7 +114,7 @@ pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
         };
         // Skip broadcast replays of frames the startup snapshot already
         // delivered (duplicate keyframes break FLV timestamp continuity).
-        if !in_startup && startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
+        if !in_startup && startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp) {
             continue;
         }
         let is_video = matches!(unit.codec, Codec::H264 | Codec::H265);

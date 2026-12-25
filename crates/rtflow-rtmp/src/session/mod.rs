@@ -3,13 +3,16 @@
 //! Handles a single RTMP connection through its lifecycle:
 //! Handshake -> Command (connect/createStream) -> Publish or Play.
 mod description;
+mod writer;
+
+pub(crate) use writer::{RTMP_WRITER_BYTE_BUDGET, RtmpWriterHandle};
 mod publish_auth;
 mod state;
 pub use publish_auth::{AsyncPublishAuthenticator, PublishAuthenticator, StreamKeyAuthenticator};
 
 use super::chunk::{
-    Chunker, Dechunker, MessageType, RtmpMessage, set_chunk_size_message,
-    set_peer_bandwidth_message, user_control_message, window_ack_size_message,
+    Dechunker, MessageType, RtmpMessage, set_chunk_size_message, set_peer_bandwidth_message,
+    user_control_message, window_ack_size_message,
 };
 use super::command::{self, RtmpCommand};
 use super::flv::{self, AudioData, VideoData};
@@ -21,7 +24,7 @@ use state::RtmpSessionMetrics;
 use state::{SessionState, expand_aggregate, publish_frame, publish_g711};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -96,41 +99,23 @@ pub async fn serve_rtmp_session(
     let (mut read_half, write_half) = stream.into_split();
 
     // Channel for outgoing messages (command responses + media frames)
-    let (tx, mut rx) = mpsc::channel::<RtmpMessage>(256);
-
-    // Writer task: encodes messages with Chunker and writes to socket
+    let (tx_raw, rx) = mpsc::channel::<RtmpMessage>(256);
+    let writer_permits = Arc::new(tokio::sync::Semaphore::new(RTMP_WRITER_BYTE_BUDGET));
+    let tx = RtmpWriterHandle {
+        tx: tx_raw,
+        permits: writer_permits.clone(),
+        cancel: cancel.clone(),
+    };
+    let writer_permits_task = writer_permits.clone();
     let writer_cancel = cancel.clone();
-    let (writer_done_tx, mut writer_done_rx) = tokio::sync::oneshot::channel::<()>();
-    let writer_task = tokio::spawn(async move {
-        let mut write_stream = write_half;
-        let mut chunker = Chunker::new();
-        chunker.set_chunk_size(config.chunk_size);
-        // Reused output buffer: avoids a fresh allocation + full-frame
-        // copy per message on the playback hot path.
-        let mut out = bytes::BytesMut::new();
-
-        loop {
-            tokio::select! {
-                _ = writer_cancel.cancelled() => break,
-                msg = rx.recv() => {
-                    let Some(msg) = msg else { break };
-                    chunker.encode_into(&msg, &mut out);
-                    let write_result = tokio::time::timeout(
-                        config.write_timeout,
-                        write_stream.write_all(&out),
-                    )
-                    .await;
-                    match write_result {
-                        Ok(Ok(())) => {}
-                        Ok(Err(_)) | Err(_) => break,
-                    }
-                    let _ = write_stream.flush().await;
-                }
-            }
-        }
-        let _ = writer_done_tx.send(());
-    });
-
+    let (writer_task, mut writer_done_rx) = writer::spawn_writer(
+        write_half,
+        config.chunk_size,
+        config.write_timeout,
+        rx,
+        writer_cancel,
+        writer_permits_task,
+    );
     let mut dechunker = Dechunker::new();
     let mut state = SessionState::Init;
     #[cfg(feature = "metrics")]

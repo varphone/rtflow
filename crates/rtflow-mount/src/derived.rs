@@ -12,16 +12,35 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Default retained-bytes ceiling for one derived-payload cache. Two
+/// entries of uncompressed 4K keyframes can otherwise pin tens of MiB per
+/// mount even though the entry cap is only 2.
+pub const DEFAULT_MAX_DERIVED_BYTES: usize = 32 * 1024 * 1024;
+
+struct CacheState {
+    entries: VecDeque<(Arc<AccessUnit>, Arc<Bytes>)>,
+    total_bytes: usize,
+}
+
 pub struct DerivedPayloadCache {
     capacity: usize,
-    entries: Mutex<VecDeque<(Arc<AccessUnit>, Arc<Bytes>)>>,
+    max_bytes: usize,
+    entries: Mutex<CacheState>,
 }
 
 impl DerivedPayloadCache {
     pub fn new(capacity: usize) -> Self {
+        Self::with_byte_budget(capacity, DEFAULT_MAX_DERIVED_BYTES)
+    }
+
+    pub fn with_byte_budget(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity,
-            entries: Mutex::new(VecDeque::new()),
+            max_bytes,
+            entries: Mutex::new(CacheState {
+                entries: VecDeque::new(),
+                total_bytes: 0,
+            }),
         }
     }
 
@@ -35,21 +54,27 @@ impl DerivedPayloadCache {
     where
         F: FnOnce(&AccessUnit) -> Option<Bytes>,
     {
-        let mut entries = self
+        let mut state = self
             .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, payload)) = entries
+        if let Some((_, payload)) = state
+            .entries
             .iter()
             .find(|(cached, _)| Arc::ptr_eq(cached, frame))
         {
             return Some(payload.clone());
         }
         let payload = Arc::new(build(frame)?);
-        entries.push_back((frame.clone(), payload.clone()));
+        state.total_bytes = state.total_bytes.saturating_add(payload.len());
+        state.entries.push_back((frame.clone(), payload.clone()));
         let keep = self.capacity.max(1);
-        while entries.len() > keep {
-            entries.pop_front();
+        while state.entries.len() > 1
+            && (state.entries.len() > keep || state.total_bytes > self.max_bytes)
+        {
+            if let Some((_, evicted)) = state.entries.pop_front() {
+                state.total_bytes = state.total_bytes.saturating_sub(evicted.len());
+            }
         }
         Some(payload)
     }
@@ -59,6 +84,7 @@ impl DerivedPayloadCache {
         self.entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entries
             .len()
     }
 
@@ -67,10 +93,12 @@ impl DerivedPayloadCache {
     }
 
     pub fn clear(&self) {
-        self.entries
+        let mut state = self
+            .entries
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.entries.clear();
+        state.total_bytes = 0;
     }
 }
 
@@ -131,6 +159,33 @@ mod tests {
             .get_or_insert(&first, |_| Some(bytes::Bytes::from_static(b"again")))
             .unwrap();
         assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn byte_budget_evicts_oldest_but_keeps_newest() {
+        let cache = DerivedPayloadCache::with_byte_budget(8, 10);
+        let first = frame(1);
+        let second = frame(2);
+        cache
+            .get_or_insert(&first, |_| Some(vec![0u8; 8].into()))
+            .unwrap();
+        cache
+            .get_or_insert(&second, |_| Some(vec![0u8; 8].into()))
+            .unwrap();
+        assert_eq!(
+            cache.len(),
+            1,
+            "oldest entry must be evicted over the byte budget"
+        );
+        // Newest payload is still served from cache (no rebuild).
+        let mut builds = 0;
+        cache
+            .get_or_insert(&second, |_| {
+                builds += 1;
+                Some(vec![1u8; 8].into())
+            })
+            .unwrap();
+        assert_eq!(builds, 0);
     }
 
     #[test]

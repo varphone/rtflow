@@ -244,7 +244,9 @@ pub(super) async fn connect_multicast(
     let receiver_cancel = cancel.clone();
     let receiver_quality = quality.clone();
     tasks.push(tokio::spawn(async move {
-        let mut buffer = bytes::BytesMut::zeroed(65_536);
+        let mut buffer = bytes::BytesMut::with_capacity(65_536);
+        let mut ready_packets: Vec<RtpPacket> = Vec::new();
+        let mut ready_units: Vec<AccessUnit> = Vec::new();
         let mut rr_tick = tokio::time::interval(options.rtcp_report_interval);
         rr_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut active: HashMap<u8, (JitterBuffer, Depacketizer, u8, u32, u32)> = HashMap::new();
@@ -277,6 +279,7 @@ pub(super) async fn connect_multicast(
             );
         }
         loop {
+            buffer.reserve(65_536);
             let received = tokio::select! {
                 _ = receiver_cancel.cancelled() => return,
                 _ = rr_tick.tick() => {
@@ -304,13 +307,13 @@ pub(super) async fn connect_multicast(
                     }
                     continue;
                 }
-                result = pair.rtp.recv_from(&mut buffer) => result,
+                result = pair.rtp.recv_buf_from(&mut buffer) => result,
             };
             let Ok((size, _source)) = received else {
                 return;
             };
             #[allow(unused_mut)]
-            let mut payload = bytes::Bytes::copy_from_slice(&buffer[..size]);
+            let mut payload = buffer.split_to(size).freeze();
             #[cfg(feature = "srtp")]
             if let Some(payload_type) = payload.get(1).map(|byte| byte & 0x7f)
                 && let Some(context) = srtp_contexts.get_mut(&payload_type)
@@ -330,19 +333,27 @@ pub(super) async fn connect_multicast(
             else {
                 continue;
             };
-            let _ = observe_quality(
+            let arrival = std::time::Instant::now();
+            let _ = observe_quality_at(
                 &receiver_quality,
                 *track_id,
                 *clock_rate,
                 *local_ssrc,
                 &packet,
                 options.rtcp_report_interval,
+                tokio::time::Instant::from_std(arrival),
             );
             let mut dropped = 0u64;
-            for result in receive_rtp_packet(packet, jitter, depacketizer) {
-                if !try_deliver(&tx, result, &mut dropped) {
-                    return;
-                }
+            if !process_rtp_packet_at(
+                packet,
+                arrival,
+                jitter,
+                depacketizer,
+                &mut ready_packets,
+                &mut ready_units,
+                &mut |result| try_deliver(&tx, result, &mut dropped),
+            ) {
+                return;
             }
         }
     }));

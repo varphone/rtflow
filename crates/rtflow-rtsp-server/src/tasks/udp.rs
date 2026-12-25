@@ -74,7 +74,7 @@ pub(crate) fn spawn_udp_sender_from(
         } = input;
         // Frames the startup snapshot already delivered; the broadcast ring
         // will replay the same frames, so skip them.
-        let startup_keys = startup_dedup_keys(&startup);
+        let mut startup_dedup = StartupDedup::new(&startup);
         let mut startup = VecDeque::from(startup);
         // Pace startup frames at their media rate so a burst of cached
         // frames does not slam the receiver all at once; the bounded
@@ -245,7 +245,7 @@ pub(crate) fn spawn_udp_sender_from(
                     // Skip broadcast duplicates of snapshot frames only;
                     // snapshot frames themselves are delivered as replayed.
                     if from_broadcast
-                        && startup_keys.contains(&(frame.track_id, frame.rtp_timestamp))
+                        && startup_dedup.is_duplicate(frame.track_id, frame.rtp_timestamp)
                     {
                         continue;
                     }
@@ -259,39 +259,50 @@ pub(crate) fn spawn_udp_sender_from(
                     }
                     awaiting_key = false;
                     let mut consecutive_send_failures = 0u32;
-                    let mut packets = match packetizer.packetize(&frame) {
-                        Ok(packets) => packets,
+                    {
+                    wire_frame.clear();
+                    meta.clear();
+                    let base = *timestamp_base.get_or_insert(frame.rtp_timestamp);
+                    let seq_start = sequence.load(Ordering::Relaxed);
+                    let written = match packetizer.packetize_into_wire(
+                        &frame, &mut wire_frame, seq_start, base, None,
+                    ) {
+                        Ok(written) => written,
                         Err(error) => {
                             mount.stats.add_dropped(1);
                             tracing::warn!(track = track.id, %error, "RTP packetization failed");
                             continue;
                         }
                     };
-                    if packets.is_empty() {
+                    if written.is_empty() {
                         continue;
                     }
-                    {
-                        // Pack the whole access unit into one buffer. Building
-                        // a fresh `BytesMut` per packet (then `split().freeze()`)
-                        // reallocates on every packet after the first, because a
-                        // split buffer is shared and cannot reuse its tail.
-                        wire_frame.clear();
-                        meta.clear();
-                        let base = *timestamp_base.get_or_insert(packets[0].header.timestamp);
-                        for packet in &mut packets {
-                            packet.header.sequence = sequence.fetch_add(1, Ordering::Relaxed);
-                            // Rebase each sender to rtptime=0 so RTP-Info and
-                            // the first packet agree (C does the same).
-                            packet.header.timestamp = packet.header.timestamp.wrapping_sub(base);
-                        }
-                        for packet in &packets {
-                            meta.push((
-                                packet.header.sequence,
-                                packet.payload.len() as u32,
-                                packet.header.timestamp,
-                            ));
-                            wire_frame.push_packet(packet);
-                        }
+                    sequence.store(seq_start.wrapping_add(written.len() as u16), Ordering::Relaxed);
+                    for (seq, payload_len, ts, _) in &written {
+                        meta.push((*seq, *payload_len, *ts));
+                    }
+                    let crypto_active = crypto.is_active();
+                    let cache_packets: Vec<Option<RtpPacket>> = if crypto_active {
+                        wire_frame
+                            .segments()
+                            .iter()
+                            .zip(&written)
+                            .map(|(segment, (seq, _, ts, marker))| {
+                                Some(RtpPacket {
+                                    header: RtpHeader {
+                                        marker: *marker,
+                                        payload_type: track.payload_type,
+                                        sequence: *seq,
+                                        timestamp: *ts,
+                                        ssrc,
+                                    },
+                                    payload: segment.slice(12..),
+                                })
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                         let batch: &[Bytes] = if crypto.is_active() {
                             protected_frame.clear();
                             let mut failure = None;
@@ -347,7 +358,7 @@ pub(crate) fn spawn_udp_sender_from(
                                 nack_cache.insert(
                                     sequence_number,
                                     batch[index].clone(),
-                                    Some(packets[index].clone()),
+                                    cache_packets.get(index).cloned().flatten(),
                                 );
                             }
                             sent_packets = sent_packets.wrapping_add(1);

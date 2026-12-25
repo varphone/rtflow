@@ -4,7 +4,7 @@ use rtflow_core::error::{Error, Result};
 use rtflow_media::{AccessUnit, Codec};
 
 impl Depacketizer {
-    pub(super) fn audio(&mut self, p: RtpPacket) -> Result<Vec<AccessUnit>> {
+    pub(super) fn audio(&mut self, p: RtpPacket, out: &mut Vec<AccessUnit>) -> Result<()> {
         let timestamp = p.header.timestamp;
         match self.codec {
             Codec::Aac => {
@@ -20,7 +20,6 @@ impl Depacketizer {
                 if p.payload.len() < header_end {
                     return Err(Error::Media("AAC AU headers exceed payload".into()));
                 }
-                let mut units = Vec::with_capacity(au_count);
                 let mut data_offset = header_end;
                 for i in 0..au_count {
                     let ah = u16::from_be_bytes([p.payload[2 + i * 2], p.payload[2 + i * 2 + 1]]);
@@ -29,7 +28,7 @@ impl Depacketizer {
                         return Err(Error::Media("AAC AU-size exceeds payload".into()));
                     }
                     let pts = self.pts_from_timestamp(timestamp);
-                    units.push(AccessUnit {
+                    out.push(AccessUnit {
                         nal_offsets: None,
                         track_id: self.track_id,
                         codec: self.codec,
@@ -41,7 +40,7 @@ impl Depacketizer {
                     });
                     data_offset += size;
                 }
-                Ok(units)
+                Ok(())
             }
             Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {
                 let frame_bytes = match self.codec {
@@ -55,7 +54,7 @@ impl Depacketizer {
                     return Err(Error::Media("invalid G.726 payload length".into()));
                 }
                 let pts = self.pts_from_timestamp(timestamp);
-                Ok(vec![AccessUnit {
+                out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.track_id,
                     codec: self.codec,
@@ -64,7 +63,8 @@ impl Depacketizer {
                     rtp_timestamp: timestamp,
                     is_keyframe: true,
                     data: p.payload,
-                }])
+                });
+                Ok(())
             }
             Codec::Mp3 => {
                 // RFC 2250: 16 bits MBZ followed by a 16-bit fragment offset.
@@ -82,15 +82,15 @@ impl Depacketizer {
                     // Out-of-order or a lost fragment: drop the partial frame
                     // and wait for the next offset 0.
                     self.au.clear();
-                    return Ok(vec![]);
+                    return Ok(());
                 }
                 self.reserve_au(data.len())?;
                 self.au.extend_from_slice(data);
                 if !p.header.marker {
-                    return Ok(vec![]);
+                    return Ok(());
                 }
                 let pts = self.pts_from_timestamp(timestamp);
-                Ok(vec![AccessUnit {
+                out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.track_id,
                     codec: self.codec,
@@ -99,11 +99,12 @@ impl Depacketizer {
                     rtp_timestamp: timestamp,
                     is_keyframe: true,
                     data: std::mem::take(&mut self.au).freeze(),
-                }])
+                });
+                Ok(())
             }
             Codec::Opus | Codec::Pcma | Codec::Pcmu => {
                 let pts = self.pts_from_timestamp(timestamp);
-                Ok(vec![AccessUnit {
+                out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.track_id,
                     codec: self.codec,
@@ -112,7 +113,8 @@ impl Depacketizer {
                     rtp_timestamp: timestamp,
                     is_keyframe: true,
                     data: p.payload,
-                }])
+                });
+                Ok(())
             }
             // Never panic on an unhandled codec: a future SDP/feature
             // extension must fail this session cleanly instead of killing

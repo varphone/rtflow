@@ -129,7 +129,7 @@ impl HlsLiveManager {
             segmenter.set_sequence(next_sequence.load(Ordering::Acquire));
             let mut segments = segmenter.subscribe();
             let (mut receiver, startup) = mount.subscribe_with_startup();
-            let startup_keys = rtflow_mount::startup_dedup_keys(&startup);
+            let mut startup_dedup = rtflow_mount::StartupDedup::new(&startup);
             let mut startup = std::collections::VecDeque::from(startup);
             let has_video = description
                 .tracks
@@ -226,7 +226,7 @@ impl HlsLiveManager {
                         seen_video = true;
                     }
                 }
-                if from_startup || !startup_keys.contains(&(unit.track_id, unit.rtp_timestamp)) {
+                if from_startup || !startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp) {
                     segmenter.push((*unit).clone());
                 }
                 while let Ok(segment) = segments.try_recv() {
