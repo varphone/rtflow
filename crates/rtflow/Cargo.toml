@@ -59,7 +59,7 @@ http-flv = ["http", "dep:rtflow-http-flv"]
 ws-flv = ["http-flv", "rtflow-http-flv/ws"]
 hls = ["http", "mp4", "dep:rtflow-hls"]
 dash = ["hls", "dep:rtflow-dash"]
-rtmp = ["dep:rtflow-rtmp"]
+rtmp = ["dep:rtflow-rtmp", "rtflow-rtmp/tls"]
 srt = ["dep:rtflow-srt"]
 onvif = ["dep:rtflow-onvif"]
 # Low-level RTSP/interleaved framer (exposed for fuzzing and tooling).

@@ -9,6 +9,7 @@ pub(crate) use writer::{RTMP_WRITER_BYTE_BUDGET, RtmpWriterHandle};
 mod publish_auth;
 mod state;
 pub use publish_auth::{AsyncPublishAuthenticator, PublishAuthenticator, StreamKeyAuthenticator};
+pub use state::RtmpSessionConfig;
 
 use super::chunk::{
     Dechunker, MessageType, RtmpMessage, set_chunk_size_message, set_peer_bandwidth_message,
@@ -25,7 +26,6 @@ use state::{SessionState, expand_aggregate, publish_frame, publish_g711};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -34,54 +34,23 @@ use rtflow_core::error::{Error, Result};
 use rtflow_media::{AccessUnit, Codec, MediaDescription, MediaKind};
 use rtflow_mount::{MountConfig, MountHandle, MountRegistry};
 
-/// RTMP session configuration.
-#[derive(Clone, Debug)]
-pub struct RtmpSessionConfig {
-    /// Default application name if not specified in connect.
-    pub default_app: String,
-    /// Chunk size to negotiate (outgoing).
-    pub chunk_size: u32,
-    /// Window acknowledgement size.
-    pub window_ack_size: u32,
-    /// Per-write deadline for the playback path (R21): a frozen peer
-    /// must not pin the writer task forever.
-    pub write_timeout: Duration,
-    /// Optional publish authenticator. If `None`, all publishes are allowed.
-    pub authenticator: Option<Arc<dyn PublishAuthenticator>>,
-    /// Optional HMAC URL token (OBS stream key: `name?token=...`).
-    pub token: Option<rtflow_rtsp::token_auth::TokenConfig>,
-    /// Optional asynchronous policy check (HTTP hooks, key introspection).
-    pub async_authenticator: Option<Arc<dyn AsyncPublishAuthenticator>>,
-}
-
-impl Default for RtmpSessionConfig {
-    fn default() -> Self {
-        Self {
-            default_app: "live".to_string(),
-            chunk_size: 4096,
-            window_ack_size: 2_500_000,
-            write_timeout: Duration::from_secs(30),
-            authenticator: None,
-            token: None,
-            async_authenticator: None,
-        }
-    }
-}
-
 /// Session state.
 ///
 /// Fields not read yet belong to the experimental RTMP session machine
 /// (publish/play wiring is partially implemented); kept so the shape is
 /// complete for the remaining work.
 #[allow(dead_code)]
-pub async fn serve_rtmp_session(
-    mut stream: TcpStream,
+pub async fn serve_rtmp_session<S>(
+    mut stream: S,
+    peer: Option<std::net::SocketAddr>,
     mounts: Arc<MountRegistry>,
     config: RtmpSessionConfig,
     cancel: CancellationToken,
     #[cfg(feature = "metrics")] metrics: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
-) -> Result<()> {
-    let peer = stream.peer_addr().ok();
+) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     debug!(?peer, "RTMP: new connection");
 
     // Handshake with a hard timeout so idle peers cannot hold a
@@ -96,7 +65,7 @@ pub async fn serve_rtmp_session(
     debug!(?peer, "RTMP: handshake complete");
 
     // Split the stream: read half stays here, write half goes to writer task
-    let (mut read_half, write_half) = stream.into_split();
+    let (mut read_half, write_half) = tokio::io::split(stream);
 
     // Channel for outgoing messages (command responses + media frames)
     let (tx_raw, rx) = mpsc::channel::<RtmpMessage>(256);
@@ -649,6 +618,39 @@ pub async fn serve_rtmp_session(
                                     break;
                                 }
                             }
+                            AudioData::Mp3 {
+                                data,
+                                sample_rate,
+                                channels,
+                            } => {
+                                let ok = publish_g711(
+                                    Codec::Mp3,
+                                    data,
+                                    msg.timestamp,
+                                    publisher,
+                                    mount_handle,
+                                    stream_name,
+                                    *video_codec,
+                                    *has_video,
+                                    *width,
+                                    *height,
+                                    *frame_rate,
+                                    audio_seq_header,
+                                    audio_sample_rate,
+                                    audio_channels,
+                                    audio_codec,
+                                    has_audio,
+                                    video_seq_header.as_deref(),
+                                    base_timestamp,
+                                    drop_streak,
+                                    sample_rate,
+                                    channels,
+                                );
+                                if !ok {
+                                    overloaded = true;
+                                    break;
+                                }
+                            }
                             AudioData::Pcma(data) | AudioData::Pcmu(data) => {
                                 let codec = if matches!(msg.payload.first(), Some(first) if (first >> 4) == 7)
                                 {
@@ -676,6 +678,8 @@ pub async fn serve_rtmp_session(
                                     video_seq_header.as_deref(),
                                     base_timestamp,
                                     drop_streak,
+                                    8_000,
+                                    1,
                                 );
                                 if !ok {
                                     overloaded = true;

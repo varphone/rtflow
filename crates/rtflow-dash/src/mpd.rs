@@ -273,10 +273,14 @@ fn push_video_adaptation_set(
             .first()
             .map(|segment| segment.sequence)
             .unwrap_or(0);
-        let codecs = rendition
-            .codec
-            .as_deref()
-            .unwrap_or_else(|| video_codec_string(track.codec));
+        let codecs_owned: String;
+        let codecs = match rendition.codec.as_deref() {
+            Some(codec) => codec,
+            None => {
+                codecs_owned = video_codec_string(track);
+                &codecs_owned
+            }
+        };
         let (width, height) = rendition
             .dimensions
             .map(|(width, height)| (width as u32, height as u32))
@@ -537,14 +541,38 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
     (y, m, d)
 }
 
-fn video_codec_string(codec: rtflow_media::Codec) -> &'static str {
-    match codec {
-        rtflow_media::Codec::H264 => "avc1.42E01E",
+fn fmtp_param<'a>(track: &'a rtflow_media::TrackDescription, key: &str) -> Option<&'a str> {
+    track.fmtp.as_deref().and_then(|fmtp| {
+        fmtp.split(';').find_map(|part| {
+            let (name, value) = part.trim().split_once('=')?;
+            (name.trim() == key).then_some(value.trim())
+        })
+    })
+}
+
+fn video_codec_string(track: &rtflow_media::TrackDescription) -> String {
+    match track.codec {
+        rtflow_media::Codec::H264 => match fmtp_param(track, "profile-level-id") {
+            Some(profile) if profile.len() >= 6 => format!("avc1.{profile}"),
+            _ => "avc1.42E01E".to_string(),
+        },
         // fMP4 sample entry is hvc1 (parameter sets in-band), so the codecs
         // string must match: hev1 would make Chrome/Safari reject the
         // stream as mislabeled.
-        rtflow_media::Codec::H265 => "hvc1.1.6.L93.B0",
-        _ => "avc1.42E01E",
+        rtflow_media::Codec::H265 => "hvc1.1.6.L93.B0".to_string(),
+        rtflow_media::Codec::Vp8 => "vp08.00.00.00".to_string(),
+        rtflow_media::Codec::Vp9 => {
+            let profile = fmtp_param(track, "profile-id").unwrap_or("0");
+            let level = fmtp_param(track, "level-idx").unwrap_or("10");
+            format!("vp09.{profile}.00.{level}.08")
+        }
+        rtflow_media::Codec::Av1 => {
+            let profile = fmtp_param(track, "profile").unwrap_or("0");
+            let tier = fmtp_param(track, "tier").unwrap_or("0");
+            let level = fmtp_param(track, "level-idx").unwrap_or("00");
+            format!("av01.{profile}.{tier}{level}.08")
+        }
+        _ => "avc1.42E01E".to_string(),
     }
 }
 

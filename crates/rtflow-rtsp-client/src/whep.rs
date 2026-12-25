@@ -720,6 +720,8 @@ fn map_codec(mime: &str) -> Option<Codec> {
         Some(Codec::Vp9)
     } else if name.contains("av1") {
         Some(Codec::Av1)
+    } else if name.contains("g722") {
+        Some(Codec::G722)
     } else if name.contains("opus") {
         Some(Codec::Opus)
     } else if name.contains("pcma") || name.contains("alaw") {

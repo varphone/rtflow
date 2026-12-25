@@ -68,7 +68,7 @@ impl Packetizer {
             Codec::H264 => self.h264(frame),
             Codec::H265 => self.h265(frame),
             Codec::Aac => self.aac(frame),
-            Codec::Pcma | Codec::Pcmu | Codec::Opus => {
+            Codec::Pcma | Codec::Pcmu | Codec::Opus | Codec::G722 => {
                 self.ensure_single_packet_fits(frame)?;
                 Ok(vec![self.packet(
                     frame.data.clone(),

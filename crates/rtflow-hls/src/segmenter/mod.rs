@@ -108,7 +108,10 @@ pub fn video_layout(description: &MediaDescription) -> Option<VideoLayout> {
 /// bufferAppendingError——**整条流都放不出来，连视频也不行**（真机踩过）。
 /// 与 LL-HLS 的 track_spec 口径保持一致：解不了的轨道根本不封。
 pub(crate) fn hls_playable(codec: Codec) -> bool {
-    matches!(codec, Codec::H264 | Codec::H265 | Codec::Aac)
+    matches!(
+        codec,
+        Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 | Codec::Av1 | Codec::Aac | Codec::Opus
+    )
 }
 
 /// A completed HLS segment.
@@ -329,10 +332,19 @@ impl Segmenter {
                     return true;
                 }
                 // Regular cut: align with a video random-access point.
-                unit.is_keyframe && matches!(unit.codec, Codec::H264 | Codec::H265)
+                unit.is_keyframe
+                    && matches!(
+                        unit.codec,
+                        Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 | Codec::Av1
+                    )
             })
         };
-        if unit.is_keyframe && matches!(unit.codec, Codec::H264 | Codec::H265) {
+        if unit.is_keyframe
+            && matches!(
+                unit.codec,
+                Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 | Codec::Av1
+            )
+        {
             tracing::debug!(?pts, ?self.current_segment_pts, "HLS video random-access point");
         }
         // Learn the codec configuration *before* a possible cut: the first

@@ -261,7 +261,7 @@ pub async fn handle_whep_post(
             rtflow_media::MediaKind::Audio
                 if matches!(
                     track.codec,
-                    Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::Aac
+                    Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::Aac | Codec::G722
                 ) =>
             {
                 (RtpCodecKind::Audio, track.codec)
@@ -274,9 +274,11 @@ pub async fn handle_whep_post(
                 | Codec::H265
                 | Codec::Vp8
                 | Codec::Vp9
+                | Codec::Av1
                 | Codec::Opus
                 | Codec::Pcma
                 | Codec::Pcmu
+                | Codec::G722
                 | Codec::Aac
         ) {
             tracing::warn!(

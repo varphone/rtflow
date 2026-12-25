@@ -224,12 +224,25 @@ impl ServerApp {
                 async_authenticator: Some(auth.clone()),
                 ..RtmpSessionConfig::default()
             };
+            let rtmp_tls = match &config.rtmp.tls {
+                Some(tls) => {
+                    let certificate = std::fs::read(&tls.certificate)?;
+                    let private_key = std::fs::read(&tls.private_key)?;
+                    tracing::info!(cert = %tls.certificate.display(), "RTMPS enabled");
+                    Some(Arc::new(rtflow::security::TlsServerConfig::from_pem(
+                        &certificate,
+                        &private_key,
+                    )?))
+                }
+                None => None,
+            };
             #[allow(clippy::needless_update)] // `metrics` only exists with the feature
             let rtmp_config = RtmpConfig {
                 bind_addr: config.rtmp.listen,
                 session,
                 max_connections: config.rtmp.max_connections,
                 metrics: Some(metrics.clone()),
+                tls: rtmp_tls,
                 ..RtmpConfig::default()
             };
             let server = RtmpServer::with_config(rtmp_config, mounts.clone()).await?;

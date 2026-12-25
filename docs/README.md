@@ -24,6 +24,7 @@
 | [architecture/rtcp-matrix.md](architecture/rtcp-matrix.md) | RTCP：报文类型、复合包校验、反馈与统计 |
 | [architecture/webrtc-matrix.md](architecture/webrtc-matrix.md) | WebRTC（WHIP/WHEP）：端点/状态码/编解码/媒体面 |
 | [architecture/rtmp-srt-http-matrix.md](architecture/rtmp-srt-http-matrix.md) | RTMP/SRT/HLS/DASH/HTTP-FLV：方向/编解码/加密/限流 |
+| [architecture/protocol-codec-matrix.md](architecture/protocol-codec-matrix.md) | 协议 × 编解码 × 方向总矩阵（单一口径） |
 | [architecture/decisions/](architecture/decisions/README.md) | ADR：单发布 crate、文件=模块、分层规则、兼容策略 |
 
 ## 使用指南

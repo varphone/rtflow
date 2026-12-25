@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- WebRTC AV1 发布/播放补齐：WHIP `negotiated_codec` 与 WHEP 播放门控放行 AV1（fmtp 恒 `profile-id=0`，与上游默认注册一致）；新增 `Codec::G722`（SDP 静态 PT 9 / `rtpmap`、RTP 直通打包/解包、WHIP/WHEP/客户端映射；`Codec` 为 `#[non_exhaustive]` 的加法变更，RTP 时钟 8000 ≠ 采样率 16000）。
+- RTMP/HTTP-FLV MP3 双向：FLV 声音格式 2 的解析与生成，发布侧按标签头声明的采样率/声道建轨（不再一律按 AAC 处理）。
+- HLS/经典 DASH 放行 VP8/VP9/AV1/Opus：分片关键帧切割由 H.264/H.265 泛化到 VP8/VP9/AV1，MPD 补 `vp08`/`vp09`/`av01` 编码串；LL-DASH 仍限 H.264/H.265/AAC（transmux 无 VP9/AV1 配置类型）。
+- 文件解复用新增映射：MP4 增加 `vp08`/`vp09`/`av01`/`Opus`/`.mp3`，Matroska 增加 `V_VP8`/`V_VP9`/`V_AV1`/`A_OPUS`/`A_MPEG/LAYER`。
+- RTMPS：`rtflow-rtmp` 新增 `tls` feature 与 `RtmpConfig.tls`（复用既有 rustls 配置形态），`rtflow-server` 新增 `[rtmp.tls]` 配置段；门面 `rtmp` feature 默认启用 TLS。
+- WHIP simulcast 保护：轨道协商多 SSRC 时仅摄入首层并告警，其余层在进入 depacketizer 前丢弃，避免多层混流损坏帧。
+- 新增单一事实矩阵 `docs/architecture/protocol-codec-matrix.md`（协议 × 编解码 × 方向），并更正既有矩阵中 G.711 与 HLS 的过期声称。
+
 ### Performance
 
 - 实时性与热路径：启动快照去重改为按轨短路（不再终身 HashSet 查找）；`JitterBuffer` 惰性重算最早截止并新增 `push_at`/`push_into` 可复用缓冲 API，`Depacketizer` 新增 `push_into`，客户端三条接收循环复用 scratch 缓冲并把每包时钟读取收敛为一次。

@@ -15,6 +15,7 @@ pub const TAG_TYPE_METADATA: u8 = 0x12;
 pub const FLV_TAG_HEADER_SIZE: usize = 11;
 
 /// FLV sound formats (4 bits of the audio tag body header byte).
+pub const SOUND_FORMAT_MP3: u8 = 2;
 pub const SOUND_FORMAT_ALAW: u8 = 7;
 pub const SOUND_FORMAT_ULAW: u8 = 8;
 pub const SOUND_FORMAT_AAC: u8 = 10;

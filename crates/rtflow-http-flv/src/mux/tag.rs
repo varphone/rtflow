@@ -48,6 +48,22 @@ pub(super) fn write_audio_tag(
     buf.put_u32(tag_total_size as u32);
 }
 
+/// Write an MP3 audio FLV tag (classic sound format 2).
+pub(super) fn write_mp3_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
+    let timestamp = unit.pts.as_millis() as u32;
+    let data_size = unit.data.len() + 1;
+    rtflow_media::flv::write_tag_header(
+        buf,
+        rtflow_media::flv::TAG_TYPE_AUDIO,
+        data_size,
+        timestamp,
+    );
+    buf.put_u8((rtflow_media::flv::SOUND_FORMAT_MP3 << 4) | 0x0F);
+    buf.put_slice(&unit.data);
+    let tag_total_size = rtflow_media::flv::FLV_TAG_HEADER_SIZE + data_size;
+    buf.put_u32(tag_total_size as u32);
+}
+
 /// Write a G.711 audio FLV tag.
 pub(super) fn write_g711_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
     let timestamp = unit.pts.as_millis() as u32;

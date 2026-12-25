@@ -3,8 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
-use tokio::net::tcp::OwnedWriteHalf;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -49,14 +48,17 @@ impl RtmpWriterHandle {
     }
 }
 
-pub(crate) fn spawn_writer(
-    write_half: OwnedWriteHalf,
+pub(crate) fn spawn_writer<W>(
+    write_half: W,
     chunk_size: u32,
     write_timeout: Duration,
     mut rx: mpsc::Receiver<RtmpMessage>,
     cancel: CancellationToken,
     permits: Arc<Semaphore>,
-) -> (JoinHandle<()>, oneshot::Receiver<()>) {
+) -> (JoinHandle<()>, oneshot::Receiver<()>)
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let (done_tx, done_rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         let mut write_stream = write_half;

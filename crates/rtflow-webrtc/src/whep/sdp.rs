@@ -39,6 +39,7 @@ pub(super) fn codec_encoding(codec: Codec) -> String {
         Codec::Pcmu => "PCMU".into(),
         Codec::Aac => "MP4A.40.2".into(),
         Codec::Av1 => "AV1".into(),
+        Codec::G722 => "G722".into(),
         _ => String::new(),
     }
 }
@@ -47,6 +48,13 @@ pub(super) fn codec_fmtp(codec: Codec, source_fmtp: Option<&str>) -> String {
     match codec {
         Codec::H264 => h264_negotiation_fmtp(source_fmtp),
         Codec::Opus => "minptime=10;useinbandfec=1".to_string(),
+        // The media engine registers exactly one AV1 profile (profile-id=0);
+        // a source track with another profile cannot be added and is skipped
+        // by the caller with a warning.
+        Codec::Av1 => match source_fmtp.and_then(|fmtp| fmtp_param(fmtp, "profile-id")) {
+            Some("0") => "profile-id=0".to_string(),
+            _ => "profile-id=0".to_string(),
+        },
         _ => String::new(),
     }
 }
@@ -233,6 +241,7 @@ pub(super) fn mime_for(codec: Codec) -> &'static str {
         Codec::Vp9 => "video/VP9",
         Codec::Opus => "audio/opus",
         Codec::Pcma => "audio/PCMA",
+        Codec::G722 => "audio/G722",
         Codec::Pcmu => "audio/PCMU",
         Codec::Aac => "audio/mp4a.40.2",
         Codec::Mp3 | Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {

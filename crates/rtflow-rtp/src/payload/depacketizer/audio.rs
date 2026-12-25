@@ -102,7 +102,7 @@ impl Depacketizer {
                 });
                 Ok(())
             }
-            Codec::Opus | Codec::Pcma | Codec::Pcmu => {
+            Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::G722 => {
                 let pts = self.pts_from_timestamp(timestamp);
                 out.push(AccessUnit {
                     nal_offsets: None,

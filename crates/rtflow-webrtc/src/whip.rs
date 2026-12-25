@@ -313,7 +313,7 @@ async fn spawn_ingest_task(
                 // (0 = first track, 1 = second, ...), matching the order
                 // receivers were created from the negotiated media sections.
                 let mut track_id: u32 = track_index as u32;
-                let mut track_codec: Option<(Codec, u32)> = negotiated;
+                let mut track_codec: Option<(Codec, u32, u32)> = negotiated;
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => break,
@@ -353,17 +353,23 @@ async fn spawn_ingest_task(
 fn ingest_rtp(
     depacketizer: &mut Option<Depacketizer>,
     track_id: &mut u32,
-    track_codec: &mut Option<(Codec, u32)>,
+    track_codec: &mut Option<(Codec, u32, u32)>,
     publisher: &rtflow_mount::LocalPublisher,
     packet: RtpPacket,
     max_frame_bytes: usize,
 ) {
+    let Some((codec, clock_rate, primary_ssrc)) = *track_codec else {
+        return;
+    };
+    // Simulcast protection: only the primary (first negotiated) SSRC layer
+    // is ingested. Sharing one depacketizer across layers would corrupt
+    // frames, so drop the rest.
+    if packet.header.ssrc != primary_ssrc {
+        return;
+    }
     // Lazily configure the depacketizer from the negotiated track codec.
     if depacketizer.is_none() {
-        let Some((codec, clock_rate)) = track_codec else {
-            return;
-        };
-        *depacketizer = Some(Depacketizer::new(*codec, *track_id as u8, *clock_rate));
+        *depacketizer = Some(Depacketizer::new(codec, *track_id as u8, clock_rate));
     }
 
     let Some(dep) = depacketizer.as_mut() else {
@@ -404,8 +410,14 @@ fn ingest_rtp(
 
 /// Map the negotiated remote-track codec (from the SDP answer) to the
 /// shared [`Codec`] enum.
-async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32)> {
-    let ssrc = track.ssrcs().await.into_iter().next()?;
+async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32, u32)> {
+    let mut ssrcs = track.ssrcs().await.into_iter();
+    let ssrc = ssrcs.next()?;
+    if ssrcs.next().is_some() {
+        tracing::warn!(
+            "WHIP: simulcast track advertises multiple SSRCs; only the first layer is ingested"
+        );
+    }
     let codec = track.codec(ssrc).await?;
     let name = codec.mime_type.to_ascii_lowercase();
     let mapped = if name.contains("h264") {
@@ -416,6 +428,10 @@ async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32)> 
         Some(Codec::Vp8)
     } else if name.contains("vp9") {
         Some(Codec::Vp9)
+    } else if name.contains("av1") {
+        Some(Codec::Av1)
+    } else if name.contains("g722") {
+        Some(Codec::G722)
     } else if name.contains("opus") {
         Some(Codec::Opus)
     } else if name.contains("pcma") || name.ends_with("pcm-a") || name.contains("alaw") {
@@ -428,7 +444,7 @@ async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32)> 
         tracing::warn!(mime = %codec.mime_type, "WHIP: unsupported codec, track skipped");
         None
     };
-    mapped.map(|c| (c, codec.clock_rate.max(1)))
+    mapped.map(|c| (c, codec.clock_rate.max(1), ssrc))
 }
 
 /// Handle WHIP PATCH: add trickled ICE candidates to a session.

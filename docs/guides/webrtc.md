@@ -33,7 +33,7 @@ PATCH 使用 `If-Match`（可选）匹配 ETag。浏览器预检走 OPTIONS。
 | G.711 PCMA/PCMU | 是 | 8 kHz mono，直通 |
 | H.265 | 否 | 非 WebRTC 标准，需显式实验开关 |
 | AAC-LC | 否 | 浏览器支持不一致，需显式实验开关 |
-| AV1 | 否 | 当前 RTP packetizer 不完整 |
+| AV1 | 是 | 播放/发布（`profile-id=0`，与上游默认注册一致） |
 
 不做转码；源 codec 不在浏览器 offer 中时 WHEP 返回 406，而不是添加一个
 浏览器无法接收的 track。

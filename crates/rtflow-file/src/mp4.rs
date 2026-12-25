@@ -105,6 +105,23 @@ impl Mp4Demuxer {
                     None,
                     None,
                 ),
+                "vp09" => (Codec::Vp9, 90_000, None, None, None),
+                "av01" => (Codec::Av1, 90_000, None, None, None),
+                "vp08" => (Codec::Vp8, 90_000, None, None, None),
+                "Opus" => (
+                    Codec::Opus,
+                    samples.timescale,
+                    Some(entry.channel_count.unwrap_or(2) as u8),
+                    None,
+                    None,
+                ),
+                ".mp3" => (
+                    Codec::Mp3,
+                    samples.timescale,
+                    Some(entry.channel_count.unwrap_or(2) as u8),
+                    None,
+                    None,
+                ),
                 _ => continue,
             };
             if samples.timescale == 0 {

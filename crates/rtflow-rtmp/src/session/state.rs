@@ -8,6 +8,41 @@ use std::time::Duration;
 use tracing::debug;
 
 use super::commands;
+use super::publish_auth::{AsyncPublishAuthenticator, PublishAuthenticator};
+
+/// RTMP session configuration.
+#[derive(Clone, Debug)]
+pub struct RtmpSessionConfig {
+    /// Default application name if not specified in connect.
+    pub default_app: String,
+    /// Chunk size to negotiate (outgoing).
+    pub chunk_size: u32,
+    /// Window acknowledgement size.
+    pub window_ack_size: u32,
+    /// Per-write deadline for the playback path (R21): a frozen peer
+    /// must not pin the writer task forever.
+    pub write_timeout: Duration,
+    /// Optional publish authenticator. If `None`, all publishes are allowed.
+    pub authenticator: Option<Arc<dyn PublishAuthenticator>>,
+    /// Optional HMAC URL token (OBS stream key: `name?token=...`).
+    pub token: Option<rtflow_rtsp::token_auth::TokenConfig>,
+    /// Optional asynchronous policy check (HTTP hooks, key introspection).
+    pub async_authenticator: Option<Arc<dyn AsyncPublishAuthenticator>>,
+}
+
+impl Default for RtmpSessionConfig {
+    fn default() -> Self {
+        Self {
+            default_app: "live".to_string(),
+            chunk_size: 4096,
+            window_ack_size: 2_500_000,
+            write_timeout: Duration::from_secs(30),
+            authenticator: None,
+            token: None,
+            async_authenticator: None,
+        }
+    }
+}
 
 #[allow(dead_code)]
 pub(super) enum SessionState {
@@ -144,10 +179,12 @@ pub(super) fn publish_g711(
     video_seq_header: Option<&[u8]>,
     base_timestamp: &mut Option<u32>,
     drop_streak: &mut u32,
+    sample_rate: u32,
+    channels: u8,
 ) -> bool {
     *audio_codec = Some(codec);
-    *audio_sample_rate = Some(8_000);
-    *audio_channels = Some(1);
+    *audio_sample_rate = Some(sample_rate);
+    *audio_channels = Some(channels);
     let first = !*has_audio;
     *has_audio = true;
     if first {
@@ -175,7 +212,7 @@ pub(super) fn publish_g711(
         codec,
         pts: Duration::from_millis(u64::from(ts_ms)),
         dts: None,
-        rtp_timestamp: ((u64::from(ts_ms) * 8_000) / 1_000) as u32,
+        rtp_timestamp: ((u64::from(ts_ms) * u64::from(sample_rate.max(1))) / 1_000) as u32,
         is_keyframe: true,
         data,
     };

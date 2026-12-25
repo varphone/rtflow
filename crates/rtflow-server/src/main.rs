@@ -219,6 +219,10 @@ dynamic_publishers = true
 [rtmp]
 enabled = true
 listen = "0.0.0.0:1935"
+# RTMPS: uncomment to serve TLS instead of plaintext RTMP.
+# [rtmp.tls]
+# certificate = "/path/to/cert.pem"
+# private_key = "/path/to/key.pem"
 
 [srt]
 enabled = true

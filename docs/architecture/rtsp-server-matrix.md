@@ -74,7 +74,7 @@ JPEG/H.263 另带 `a=framesize`）、`b=AS`、方向属性（`a=recvonly` 等）
 | VP8 | RFC 7741 | `VP8/90000` | RTSP |
 | VP9 | draft-ietf-payload-vp9 | `VP9/90000` | RTSP |
 | AAC | RFC 3640（AU-header） | `MPEG4-GENERIC` | RTSP/FLV/HLS/MP4/TS |
-| G.711 A/μ | RFC 3551 | `PCMA`/`PCMU` | RTSP/FLV/HLS/TS |
+| G.711 A/μ | RFC 3551 | `PCMA`/`PCMU` | RTSP/FLV/TS（HLS fMP4 不支持，见 protocol-codec-matrix） |
 | Opus | RFC 7587 透传 | `opus/48000/2` | RTSP/HLS |
 | MP3 | RFC 2250/5219（MPA） | `MPA/90000`、PT 14 | RTSP |
 | G.726 16/24/32/40 | RFC 3551 | `G726-xx/8000` | RTSP |

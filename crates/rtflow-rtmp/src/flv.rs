@@ -32,6 +32,7 @@ const FOURCC_AVC: &[u8; 4] = b"avc1";
 
 /// FLV audio codec IDs
 const FLV_AUDIO_AAC: u8 = 10;
+const FLV_AUDIO_MP3: u8 = 2;
 // FLV sound formats: 7 = A-law, 8 = μ-law.
 const FLV_AUDIO_ALAW: u8 = 7;
 const FLV_AUDIO_ULAW: u8 = 8;
@@ -102,6 +103,13 @@ pub enum AudioData {
     OpusSequenceHeader(Bytes),
     /// Enhanced-RTMP Opus coded frame.
     OpusRaw(Bytes),
+    /// MP3 frame (classic FLV sound format 2) with its header-declared
+    /// sample rate and channel count.
+    Mp3 {
+        data: Bytes,
+        sample_rate: u32,
+        channels: u8,
+    },
 }
 
 /// Parse an RTMP video message payload (FLV video tag body).
@@ -329,6 +337,19 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
                 AAC_RAW => Some(AudioData::AacRaw(body)),
                 _ => None,
             }
+        }
+        FLV_AUDIO_MP3 if data.len() > 1 => {
+            let sample_rate = match (data[0] >> 2) & 0x03 {
+                0 => 5_510,
+                1 => 11_025,
+                2 => 22_050,
+                _ => 44_100,
+            };
+            Some(AudioData::Mp3 {
+                data: data.slice(1..),
+                sample_rate,
+                channels: if data[0] & 0x01 == 1 { 2 } else { 1 },
+            })
         }
         // G.711 has no sequence header or second header byte; the payload
         // starts right after the one-byte FLV audio tag header.
@@ -571,6 +592,7 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
         // FLV sound formats 7 (A-law) and 8 (μ-law), one byte of payload
         // header: rate bits 0x0F keep ffmpeg's demuxer happy (it rejects a
         // zero rate, same convention as the HTTP-FLV muxer).
+        Codec::Mp3 => buf.put_u8((FLV_AUDIO_MP3 << 4) | 0x0F),
         Codec::Pcma => buf.put_u8((FLV_AUDIO_ALAW << 4) | 0x0F),
         Codec::Pcmu => buf.put_u8((FLV_AUDIO_ULAW << 4) | 0x0F),
         Codec::Opus => {
@@ -585,7 +607,6 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
         | Codec::Vp9
         | Codec::H264
         | Codec::H265
-        | Codec::Mp3
         | Codec::G726_16
         | Codec::G726_24
         | Codec::G726_32

@@ -138,6 +138,8 @@ pub struct RtmpSection {
     pub enabled: bool,
     pub listen: SocketAddr,
     pub max_connections: usize,
+    /// When set, serve RTMPS (TLS) instead of plaintext RTMP.
+    pub tls: Option<TlsFiles>,
 }
 
 impl Default for RtmpSection {
@@ -146,6 +148,7 @@ impl Default for RtmpSection {
             enabled: true,
             listen: "0.0.0.0:1935".parse().expect("valid default"),
             max_connections: 1024,
+            tls: None,
         }
     }
 }

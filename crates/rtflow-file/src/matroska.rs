@@ -72,6 +72,37 @@ impl MatroskaDemuxer {
                     let config = hvcc_config(private)?;
                     Some((Codec::H265, 90_000, None, config.fmtp.clone(), Some(config)))
                 }
+                "V_VP8" => Some((Codec::Vp8, 90_000, None, None, None)),
+                "V_VP9" => Some((Codec::Vp9, 90_000, None, None, None)),
+                "V_AV1" => Some((Codec::Av1, 90_000, None, None, None)),
+                "A_OPUS" => Some((
+                    Codec::Opus,
+                    48_000,
+                    Some(
+                        source
+                            .audio()
+                            .map(|audio| audio.channels().get() as u8)
+                            .unwrap_or(2),
+                    ),
+                    None,
+                    None,
+                )),
+                "A_MPEG/LAYER" => Some((
+                    Codec::Mp3,
+                    source
+                        .audio()
+                        .map(|audio| audio.sampling_frequency() as u32)
+                        .filter(|rate| *rate > 0)
+                        .unwrap_or(44_100),
+                    Some(
+                        source
+                            .audio()
+                            .map(|audio| audio.channels().get() as u8)
+                            .unwrap_or(2),
+                    ),
+                    None,
+                    None,
+                )),
                 "A_AAC" => {
                     let private = source.codec_private().ok_or_else(|| {
                         Error::Media("Matroska AAC track has no AudioSpecificConfig".into())
@@ -114,7 +145,7 @@ impl MatroskaDemuxer {
         }
         if tracks.is_empty() {
             return Err(Error::Media(
-                "Matroska/WebM has no supported H264, H265, AAC, or G.711 tracks".into(),
+                "Matroska/WebM has no supported H264, H265, VP8, VP9, AV1, AAC, Opus, MP3, or G.711 tracks".into(),
             ));
         }
         Ok(Self {

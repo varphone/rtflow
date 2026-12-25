@@ -113,7 +113,13 @@ fn live_description(mount: &rtflow_mount::MountHandle) -> MediaDescription {
     description.tracks.retain(|track| {
         matches!(
             track.codec,
-            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::Aac
+            rtflow_media::Codec::H264
+                | rtflow_media::Codec::H265
+                | rtflow_media::Codec::Vp8
+                | rtflow_media::Codec::Vp9
+                | rtflow_media::Codec::Av1
+                | rtflow_media::Codec::Aac
+                | rtflow_media::Codec::Opus
         )
     });
     description
@@ -142,7 +148,13 @@ pub fn create_dash_handlers(
     description.tracks.retain(|track| {
         matches!(
             track.codec,
-            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::Aac
+            rtflow_media::Codec::H264
+                | rtflow_media::Codec::H265
+                | rtflow_media::Codec::Vp8
+                | rtflow_media::Codec::Vp9
+                | rtflow_media::Codec::Av1
+                | rtflow_media::Codec::Aac
+                | rtflow_media::Codec::Opus
         )
     });
     if description.tracks.len() != before {

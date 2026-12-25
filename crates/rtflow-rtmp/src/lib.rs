@@ -55,6 +55,9 @@ pub struct RtmpConfig {
     /// Optional metrics registry for protocol-level counters.
     #[cfg(feature = "metrics")]
     pub metrics: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
+    /// TLS configuration (RTMPS); `None` serves plaintext RTMP.
+    #[cfg(feature = "tls")]
+    pub tls: Option<Arc<rtflow_security::TlsServerConfig>>,
 }
 
 impl Default for RtmpConfig {
@@ -65,6 +68,8 @@ impl Default for RtmpConfig {
             max_connections: 100,
             #[cfg(feature = "metrics")]
             metrics: None,
+            #[cfg(feature = "tls")]
+            tls: None,
         }
     }
 }
@@ -133,6 +138,19 @@ impl RtmpServer {
     /// Run the server accept loop until cancelled.
     pub async fn run(self) -> RtflowResult<()> {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(self.config.max_connections));
+        #[cfg(feature = "tls")]
+        let tls_acceptor = self
+            .config
+            .tls
+            .as_ref()
+            .map(|tls| tokio_rustls::TlsAcceptor::from(tls.config.clone()));
+        #[cfg(feature = "tls")]
+        let tls_timeout = self
+            .config
+            .tls
+            .as_ref()
+            .map(|tls| tls.handshake_timeout)
+            .unwrap_or(std::time::Duration::from_secs(5));
 
         loop {
             tokio::select! {
@@ -166,6 +184,8 @@ impl RtmpServer {
                     #[cfg(feature = "metrics")]
                     let metrics = self.config.metrics.clone();
 
+                    #[cfg(feature = "tls")]
+                    let tls_acceptor = tls_acceptor.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
                         #[cfg(feature = "metrics")]
@@ -173,17 +193,34 @@ impl RtmpServer {
                             use std::sync::atomic::Ordering;
                             m.rtmp_connections_total.fetch_add(1, Ordering::Relaxed);
                         }
-                        #[cfg(feature = "metrics")]
+                        #[cfg(feature = "tls")]
+                        let conn_stream = if let Some(acceptor) = tls_acceptor {
+                            match tokio::time::timeout(tls_timeout, acceptor.accept(stream)).await {
+                                Ok(Ok(tls_stream)) => ConnStream::Tls(Box::new(tls_stream)),
+                                Ok(Err(error)) => {
+                                    debug!("RTMP: TLS handshake failed from {peer}: {error}");
+                                    return;
+                                }
+                                Err(_) => {
+                                    debug!("RTMP: TLS handshake timed out from {peer}");
+                                    return;
+                                }
+                            }
+                        } else {
+                            ConnStream::Plain(stream)
+                        };
+                        #[cfg(not(feature = "tls"))]
+                        let conn_stream = ConnStream::Plain(stream);
                         let result = serve_rtmp_session(
-                            stream,
+                            conn_stream,
+                            Some(peer),
                             mounts,
                             config,
                             cancel,
+                            #[cfg(feature = "metrics")]
                             metrics.clone(),
                         )
                         .await;
-                        #[cfg(not(feature = "metrics"))]
-                        let result = serve_rtmp_session(stream, mounts, config, cancel).await;
                         if let Err(e) = result {
                             debug!("RTMP session error from {peer}: {e}");
                         }
@@ -198,6 +235,62 @@ impl RtmpServer {
     /// Shutdown the server.
     pub fn shutdown(&self) {
         self.cancel.cancel();
+    }
+}
+
+enum ConnStream {
+    Plain(tokio::net::TcpStream),
+    #[cfg(feature = "tls")]
+    Tls(Box<tokio_rustls::server::TlsStream<tokio::net::TcpStream>>),
+}
+
+impl tokio::io::AsyncRead for ConnStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ConnStream::Plain(stream) => std::pin::Pin::new(stream).poll_read(cx, buf),
+            #[cfg(feature = "tls")]
+            ConnStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_read(cx, buf),
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for ConnStream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            ConnStream::Plain(stream) => std::pin::Pin::new(stream).poll_write(cx, buf),
+            #[cfg(feature = "tls")]
+            ConnStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ConnStream::Plain(stream) => std::pin::Pin::new(stream).poll_flush(cx),
+            #[cfg(feature = "tls")]
+            ConnStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ConnStream::Plain(stream) => std::pin::Pin::new(stream).poll_shutdown(cx),
+            #[cfg(feature = "tls")]
+            ConnStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_shutdown(cx),
+        }
     }
 }
 

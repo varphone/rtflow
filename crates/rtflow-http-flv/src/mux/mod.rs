@@ -15,7 +15,7 @@ use self::tag::FLV_HEADER_SIZE;
 use self::{
     h264::{write_h264_video_tag, write_h264_video_tag_inplace},
     h265::{write_h265_video_tag, write_h265_video_tag_inplace},
-    tag::{write_audio_tag, write_g711_audio_tag},
+    tag::{write_audio_tag, write_g711_audio_tag, write_mp3_audio_tag},
 };
 
 type H265Sprop = (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
@@ -280,10 +280,12 @@ impl FlvMuxer {
             Codec::Pcma | Codec::Pcmu => {
                 write_g711_audio_tag(&mut self.tag_buffer, &normalized);
             }
+            Codec::Mp3 => {
+                write_mp3_audio_tag(&mut self.tag_buffer, &normalized);
+            }
             Codec::Opus
             | Codec::Vp8
             | Codec::Vp9
-            | Codec::Mp3
             | Codec::G726_16
             | Codec::G726_24
             | Codec::G726_32

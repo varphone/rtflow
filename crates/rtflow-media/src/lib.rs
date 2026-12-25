@@ -45,6 +45,8 @@ pub enum Codec {
     G726_32,
     /// G.726 at 40 kbit/s.
     G726_40,
+    /// G.722 wideband audio (RFC 3551; RTP clock 8000 Hz).
+    G722,
     /// AV1 video (draft-ietf-payload-av1).
     Av1,
     /// Motion JPEG (RFC 2435).
@@ -131,7 +133,8 @@ impl AccessUnit {
             | Codec::G726_16
             | Codec::G726_24
             | Codec::G726_32
-            | Codec::G726_40 => MediaKind::Audio,
+            | Codec::G726_40
+            | Codec::G722 => MediaKind::Audio,
         }
     }
 
