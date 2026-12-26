@@ -14,6 +14,10 @@ publish = false
 name = "rtflow-server"
 path = "src/main.rs"
 
+[[bin]]
+name = "rtflow-probe"
+path = "src/probe_main.rs"
+
 [features]
 default = []
 # ONVIF device discovery and stream URI resolution (WS-Discovery + SOAP).
@@ -37,6 +41,7 @@ broadcast-core.workspace = true
 # resolution off broadcast-common 15.1+, which breaks broadcast-dash 0.4.
 broadcast-common.workspace = true
 broadcast-dash.workspace = true
+bytes.workspace = true
 chrono.workspace = true
 clap.workspace = true
 futures.workspace = true
