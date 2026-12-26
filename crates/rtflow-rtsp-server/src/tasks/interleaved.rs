@@ -74,9 +74,9 @@ pub(crate) fn spawn_interleaved_sender_from(
         loop {
             let frame = if let Some(frame) = startup.pop_front() {
                 if let Some(clock) = startup_clock {
-                    // 4x media-rate pacing (see udp sender): join-to-live
-                    // lags only a quarter of the startup cache window.
-                    let due = clock + frame.pts.saturating_sub(startup_base_pts) / 4;
+                    // 10x media-rate pacing (see udp sender): join-to-live
+                    // lags only a tenth of the startup cache window.
+                    let due = clock + frame.pts.saturating_sub(startup_base_pts) / 10;
                     tokio::time::sleep_until(due).await;
                 } else {
                     startup_clock = Some(tokio::time::Instant::now());

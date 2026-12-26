@@ -216,12 +216,12 @@ pub(crate) fn spawn_udp_sender_from(
                 received = async {
                     match startup.pop_front() {
                         Some(frame) => {
-                            // Pace startup frames at 4x media rate (see
+                            // Pace startup frames at 10x media rate (see
                             // startup_clock above) so join-to-live-edge
-                            // lags only a quarter of the cache window;
+                            // lags only a tenth of the cache window;
                             // live frames are not paced.
                             if let Some(clock) = startup_clock {
-                                let due = clock + frame.pts.saturating_sub(startup_base_pts) / 4;
+                                let due = clock + frame.pts.saturating_sub(startup_base_pts) / 10;
                                 tokio::time::sleep_until(due).await;
                             } else {
                                 startup_clock = Some(tokio::time::Instant::now());

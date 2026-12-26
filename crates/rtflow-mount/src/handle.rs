@@ -468,7 +468,7 @@ impl Mount {
                         // No keyframe inside the short window (longer GOP).
                         // Keep the whole-GOP snapshot when its age is short
                         // enough that paced replay (senders pace startup at
-                        // 4x media rate) reaches the live edge within about
+                        // 10x media rate) reaches the live edge within about
                         // one window; otherwise drop it and let the sender's
                         // awaiting_key gate wait for the next IDR rather
                         // than leaving the viewer a full GOP behind.
