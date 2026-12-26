@@ -87,6 +87,15 @@ check_stream() {
     if ! has_codec "$codecs" "$c"; then ok=0; fi
   done
   frames=$(decodable_frames "$url" "$WORK/$name.decode.log")
+  if [ "$ok" != 1 ] && [ "$frames" -gt 10 ]; then
+    # Codec probe raced a transient (e.g. proxy renegotiation): the
+    # decode already proved frames flow, so re-probe once before failing.
+    codecs=$(stream_codecs "$url")
+    ok=1
+    for c in "$@"; do
+      if ! has_codec "$codecs" "$c"; then ok=0; fi
+    done
+  fi
   ms=$(( $(now_ms) - t0 ))
   if [ "$ok" = 1 ] && [ "$frames" -gt 10 ]; then
     pass "$name" "codecs=$(printf "%s" "$codecs" | tr "\n" ",") frames=$frames check=${ms}ms"

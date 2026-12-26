@@ -180,8 +180,10 @@ async fn vfr_startup_snapshot_replays_at_pts_spacing() {
         .unwrap();
 
     // Push a VFR window whose last 500ms contains NO keyframe (IDR every
-    // 25 frames; frames 61..63 are 15fps and index 75 is far away): a
-    // joining player must wait for the next IDR, not replay a stale one.
+    // 25 frames; frames 61..63 are 15fps and index 75 is far away): the
+    // snapshot start is chosen for a ~1.3s+ replay span (last keyframe
+    // at-or-before live edge - 1.3s), so the joiner replays from index
+    // 50 immediately instead of waiting for the next IDR.
     for index in 1..64 {
         assert!(publisher.try_push(frame(index)).unwrap() == rtflow::mount::PushResult::Accepted);
     }
@@ -215,8 +217,8 @@ async fn vfr_startup_snapshot_replays_at_pts_spacing() {
     // start, so identify the frame by the index embedded in its payload.
     assert_eq!(
         frame_index(&first),
-        75,
-        "expected the next IDR after the gap"
+        50,
+        "expected the span-selected cached keyframe (index 50)"
     );
     let _ = pusher.await;
 

@@ -217,8 +217,10 @@ impl KeyframeCache {
             return;
         };
         if track.kind == MediaKind::Video && frame.is_keyframe {
-            track.frames.clear();
-            track.bytes = 0;
+            // Keep the previous GOP buffered: snapshot selection picks
+            // its start keyframe, and joining right after an IDR can
+            // then still replay a full GOP of media. The size bounds
+            // below evict oldest frames as needed.
             track.starts_with_keyframe = true;
         }
         if track.kind == MediaKind::Video && !track.starts_with_keyframe {
@@ -288,10 +290,17 @@ impl KeyframeCache {
     }
 
     pub fn snapshot(&self, track_id: u8) -> Vec<Arc<AccessUnit>> {
-        self.tracks
-            .get(&track_id)
-            .map(|track| track.frames.iter().cloned().collect())
-            .unwrap_or_default()
+        let Some(track) = self.tracks.get(&track_id) else {
+            return Vec::new();
+        };
+        // Video snapshots start at a keyframe (decodable from cold) even
+        // when eviction trimmed the buffer mid-GOP.
+        track
+            .frames
+            .iter()
+            .skip_while(|frame| track.kind == MediaKind::Video && !frame.is_keyframe)
+            .cloned()
+            .collect()
     }
 
     pub fn snapshot_all(&self) -> Vec<Arc<AccessUnit>> {

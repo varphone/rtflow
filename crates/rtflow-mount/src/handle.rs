@@ -430,52 +430,66 @@ impl Mount {
                             .load(std::sync::atomic::Ordering::Relaxed),
                     )
                 });
-                let mut cutoff = last.pts.saturating_sub(window);
-                if self.track_is_audio(track_id)
-                    && let Some(video_id) = self
-                        .description
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .tracks
+                if window.is_zero() {
+                    // Zero window disables replay entirely: only a
+                    // keyframe exactly at the live edge may start.
+                    match startup
                         .iter()
-                        .find(|t| t.kind == rtflow_media::MediaKind::Video)
-                        .map(|t| t.id)
-                {
-                    // Align audio start with the video GOP start when the
-                    // video snapshot is kept whole (below), so A/V stay in
-                    // sync during paced replay instead of audio jumping
-                    // ahead to the live edge mid-replay.
-                    let video_frames = cache.snapshot(video_id);
-                    if let (Some(first_video), Some(last_video)) =
-                        (video_frames.first(), video_frames.last())
-                        && last_video.pts.saturating_sub(first_video.pts)
-                            <= window.saturating_mul(4)
-                        && first_video.pts < cutoff
+                        .position(|frame| frame.pts >= last.pts && frame.is_keyframe)
                     {
-                        cutoff = first_video.pts;
-                    }
-                }
-                match startup
-                    .iter()
-                    .position(|frame| frame.pts >= cutoff && frame.is_keyframe)
-                {
-                    Some(cut) => {
-                        // Window contains a keyframe: start playback there
-                        // (decodes immediately, replay ≤ STARTUP_WINDOW).
-                        startup.drain(..cut);
-                    }
-                    None => {
-                        // No keyframe inside the short window (longer GOP).
-                        // Keep the whole-GOP snapshot when its age is short
-                        // enough that paced replay (senders pace startup at
-                        // 10x media rate) reaches the live edge within about
-                        // one window; otherwise drop it and let the sender's
-                        // awaiting_key gate wait for the next IDR rather
-                        // than leaving the viewer a full GOP behind.
-                        let first_pts = startup.first().map(|f| f.pts).unwrap_or(last.pts);
-                        if last.pts.saturating_sub(first_pts) > window.saturating_mul(4) {
-                            startup.clear();
+                        Some(cut) => {
+                            startup.drain(..cut);
                         }
+                        None => startup.clear(),
+                    }
+                } else {
+                    // Replay span target: at least ~1.3s of media when
+                    // available so stream-info probers (ffmpeg) do not
+                    // wait ~1s of live media to estimate fps, while 10x
+                    // paced replay keeps live-edge lag around span/10.
+                    let span_target = window.max(std::time::Duration::from_millis(1300));
+                    let max_span = span_target + window.saturating_mul(4);
+                    let choose_start = |frames: &[Arc<AccessUnit>]| -> Option<usize> {
+                        let last_pts = frames.last()?.pts;
+                        let cutoff = last_pts.saturating_sub(span_target);
+                        frames
+                            .iter()
+                            .rposition(|f| f.is_keyframe && f.pts <= cutoff)
+                            .filter(|&idx| last_pts.saturating_sub(frames[idx].pts) <= max_span)
+                            .or_else(|| {
+                                frames.iter().position(|f| {
+                                    f.is_keyframe && f.pts >= last_pts.saturating_sub(max_span)
+                                })
+                            })
+                            .or_else(|| frames.iter().position(|f| f.is_keyframe))
+                    };
+                    // Audio aligns to the video start when the video
+                    // snapshot spans back before the audio cutoff, so
+                    // A/V stay in sync during paced replay.
+                    let audio_anchor = if self.track_is_audio(track_id) {
+                        self.description
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .tracks
+                            .iter()
+                            .find(|t| t.kind == rtflow_media::MediaKind::Video)
+                            .map(|t| t.id)
+                            .map(|video_id| cache.snapshot(video_id))
+                            .and_then(|video_frames| {
+                                choose_start(&video_frames).map(|idx| video_frames[idx].pts)
+                            })
+                    } else {
+                        None
+                    };
+                    let start = match audio_anchor {
+                        Some(anchor) if anchor < last.pts.saturating_sub(span_target) => startup
+                            .iter()
+                            .position(|f| f.pts >= anchor)
+                            .or_else(|| choose_start(&startup)),
+                        _ => choose_start(&startup),
+                    };
+                    if let Some(start) = start {
+                        startup.drain(..start);
                     }
                 }
             }

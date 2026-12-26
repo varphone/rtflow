@@ -5,7 +5,7 @@
 - 稳态端到端延时（glass 法，含发布编码与拉流解码公共段）：rtflow 与 ZLMediaKit 同级、优于 MediaMTX 的 RTSP 路径；RTMP→FLV 与 ZLM 持平，优于 SRS 约 300ms。
 - 服务端 CPU（4 发布 × 8 拉流、30 秒窗口）：rtflow 1.04s，与 SRS（FLV 拉流口径）同级，低于 ZLM（1.42s）与 MediaMTX（2.03s）。
 - 本轮发现并修复 3 类真实问题：AAC SDP fmtp 参数不全导致 ffmpeg 探测等待约 5 秒、多 AU 聚合包时间戳阶梯冻结、RTMP 来源 H.264 fmtp 硬编码 profile。均已修复并有测试/复测证据。
-- 剩余差距：ffmpeg 探测首帧约 1.2s（ZLM 约 34ms），与 MediaMTX 同级；服务端首包延时均在毫秒级，差异来自客户端探测策略与 GOP 缓存发送方式，非服务端转发延时。
+- 剩余差距：WebRTC 稳态延时落后 MediaMTX 约 52ms（见 WebRTC 节）；服务端首包延时均在毫秒级。
 
 ## 方法
 
@@ -36,7 +36,7 @@
 | 裸 RTP 首包（RTSP 发布） | **1.4ms** | 16–23ms | — | 未测（同量级） |
 | 裸 RTP 首包（RTMP 发布） | 61–71ms | 39ms | — | 未测 |
 
-- 服务端首包都在毫秒级；ffmpeg 首帧差异主要是其 `find_stream_info` 探测策略（读包估帧率/参数），ZLM 全 GOP 突发发送使探测在墙钟毫秒级满足，与 MediaMTX/rtflow 同级（约 1.2s）。增大我方启动窗口可缩短该探测时间，但会增加全部协议的加入滞后，未采纳。
+- 服务端首包都在毫秒级；ffmpeg 首帧差异源于其 `find_stream_info` 需要约 1.2s 媒体跨度的帧来估帧率：ZLM 全 GOP 突发满足，我方在关键帧边界加入时快照跨度近零、只能实时等约 1.2s。已修复（缓存保留上一 GOP + 快照选择保证约 1.3s 回放跨度，10x 节拍下加入滞后仅约跨度十分之一）：ffprobe 探测 1.25s → 0.13s，ffmpeg 首解码帧 RTMP→RTSP 1198ms → 144ms。
 
 ## HLS
 

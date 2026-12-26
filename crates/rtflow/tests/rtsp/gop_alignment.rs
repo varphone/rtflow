@@ -1,9 +1,9 @@
 //! GOP-alignment contract for low-latency startup: a player joining
-//! mid-GOP replays the cached GOP from its keyframe when the GOP is
-//! short enough (age ≤ 4x the startup window) that 4x-paced replay
-//! reaches the live edge within about one window — first frame is
-//! immediate instead of waiting for the next IDR. Longer GOPs still
-//! wait for the next IDR (the sender's awaiting_key gate).
+//! mid-GOP replays from a cached keyframe chosen for a ~1.3s+ replay
+//! span (10x-paced replay reaches the live edge within about a tenth
+//! of the span) — first frame is immediate instead of waiting for the
+//! next IDR. Very long GOPs still wait for the next IDR (the sender's
+//! awaiting_key gate).
 #![allow(dead_code)]
 use rtflow::client::{ClientOptions, RtspClient};
 use rtflow::media::{AccessUnit, Codec, MediaDescription, MediaKind, TrackDescription};
@@ -144,12 +144,14 @@ async fn joining_mid_gop_replays_cached_gop() {
         "first delivered unit must be a keyframe, got keyframe={}",
         first.is_keyframe
     );
-    // It must be the cached GOP's keyframe (index 60), delivered
-    // immediately from the startup snapshot.
+    // The snapshot start is chosen for a ~1.3s+ replay span: the last
+    // keyframe at-or-before (live edge - 1.3s) is index 30 (1.0s), so
+    // playback starts there immediately instead of at the freshest
+    // keyframe (60) or waiting for the next IDR (120).
     assert_eq!(
         frame_index(&first),
-        60,
-        "expected the cached GOP keyframe (index 60), got index {}",
+        30,
+        "expected the span-selected keyframe (index 30), got index {}",
         frame_index(&first)
     );
 
