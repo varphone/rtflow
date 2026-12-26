@@ -1,13 +1,16 @@
 //! Recording supervisor: turns an online publisher mount into segmented
 //! recordings, one directory per publish session.
 use crate::{
-    config::{Config, RecordingSection},
+    config::{Config, RecordingFormatConfig, RecordingSection},
     hooks::{HookClient, HookKind, HookRequest},
     paths::PathStore,
 };
 use rtflow::{
     MountConfig, MountHandle, MountRegistry,
-    storage::{RecordingCatalog, RecordingConfig, RecordingReport, SegmentRecorder},
+    storage::{
+        RecordingCatalog, RecordingConfig, RecordingFormat, RecordingReport, SegmentRecorder,
+        mp4_supported,
+    },
 };
 use serde::Serialize;
 use std::{
@@ -325,7 +328,19 @@ impl RecordingSupervisor {
             .any(|track| track.kind == rtflow::media::MediaKind::Video);
         let started_at = unix_now();
         let directory = recording_directory(&self.policy(), path, unix_millis());
+        let format = match self.policy().format {
+            RecordingFormatConfig::Mp4 if mp4_supported(&description) => RecordingFormat::Mp4,
+            RecordingFormatConfig::Mp4 => {
+                tracing::warn!(
+                    path,
+                    "recording format mp4 unsupported for these codecs; falling back to native"
+                );
+                RecordingFormat::Native
+            }
+            RecordingFormatConfig::Native => RecordingFormat::Native,
+        };
         let recording_config = RecordingConfig {
+            format,
             directory: directory.clone(),
             segment_duration: self.policy().segment_duration,
             max_disk_bytes: self.policy().max_disk_bytes,
@@ -349,12 +364,7 @@ impl RecordingSupervisor {
             let mut started = !has_video;
             for unit in startup {
                 if !started {
-                    if !unit.is_keyframe
-                        || !matches!(
-                            unit.codec,
-                            rtflow::media::Codec::H264 | rtflow::media::Codec::H265
-                        )
-                    {
+                    if unit.kind() != rtflow::media::MediaKind::Video || !unit.is_keyframe {
                         continue;
                     }
                     started = true;
@@ -370,7 +380,7 @@ impl RecordingSupervisor {
                     result = receiver.recv() => match result {
                         Ok(unit) => {
                             if !started {
-                                if !unit.is_keyframe || !matches!(unit.codec, rtflow::media::Codec::H264 | rtflow::media::Codec::H265) {
+                                if unit.kind() != rtflow::media::MediaKind::Video || !unit.is_keyframe {
                                     continue;
                                 }
                                 started = true;

@@ -1,10 +1,44 @@
 use super::reader::SegmentReader;
 use super::*;
 
+pub(super) fn inspect_mp4_segment(
+    path: &Path,
+    max_sample_size: usize,
+) -> Result<(MediaDescription, SegmentInfo)> {
+    let options = rtflow_file::FileSourceOptions {
+        max_sample_size,
+        ..Default::default()
+    };
+    let source = rtflow_file::FileSource::open(path, options)?;
+    let description = source.description().clone();
+    let mut demuxer = source.into_demuxer();
+    let mut start = None;
+    let mut end = Duration::ZERO;
+    let mut units = 0;
+    while let Some(sample) = demuxer.next_sample()? {
+        start.get_or_insert(sample.unit.pts);
+        end = end.max(sample.unit.pts);
+        units += 1;
+    }
+    Ok((
+        description,
+        SegmentInfo {
+            path: path.to_owned(),
+            start: start.unwrap_or_default(),
+            end,
+            bytes: fs::metadata(path)?.len(),
+            units,
+        },
+    ))
+}
+
 pub(super) fn inspect_segment(
     path: &Path,
     max_sample_size: usize,
 ) -> Result<(MediaDescription, SegmentInfo)> {
+    if path.extension().is_some_and(|extension| extension == "mp4") {
+        return inspect_mp4_segment(path, max_sample_size);
+    }
     let (description, mut reader) = SegmentReader::open(path, max_sample_size)?;
     let mut start = None;
     let mut end = Duration::ZERO;
@@ -97,7 +131,7 @@ impl RecordingCatalog {
             .map(|entry| entry.path())
             .filter(|path| {
                 path.extension()
-                    .is_some_and(|extension| extension == "rtspseg")
+                    .is_some_and(|extension| extension == "rtspseg" || extension == "mp4")
             })
             .collect::<Vec<_>>();
         paths.sort();
@@ -118,7 +152,7 @@ impl RecordingCatalog {
             };
             if description
                 .as_ref()
-                .is_some_and(|current| current != &candidate)
+                .is_some_and(|current: &MediaDescription| current.tracks != candidate.tracks)
             {
                 return Err(Error::Media(
                     "recording segments have incompatible descriptions".into(),

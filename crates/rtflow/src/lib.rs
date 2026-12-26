@@ -169,8 +169,9 @@ pub use rtflow_security::{TlsClientConfig, TlsServerConfig};
 pub use rtflow_srtp::{SessionKeys, SrtcpContext, SrtpContext, SrtpProfile};
 #[cfg(feature = "file-storage")]
 pub use rtflow_storage::{
-    RecordOutcome, RecordingCatalog, RecordingConfig, RecordingDemuxer, RecordingReport,
-    RecordingSink, RecordingVodSource, SegmentInfo, SegmentRecorder, VodSource,
+    RecordOutcome, RecordingCatalog, RecordingConfig, RecordingDemuxer, RecordingFormat,
+    RecordingReport, RecordingSink, RecordingVodSource, SegmentInfo, SegmentRecorder, VodSource,
+    mp4_supported,
 };
 
 /// Common imports for applications built on rtflow.

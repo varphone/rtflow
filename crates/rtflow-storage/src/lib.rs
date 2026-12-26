@@ -7,8 +7,8 @@ use rtflow_media::{MediaDescription, demux::Demuxer};
 pub use rtflow_media::vod::VodSource;
 
 pub use recording::{
-    RecordOutcome, RecordingCatalog, RecordingConfig, RecordingDemuxer, RecordingReport,
-    RecordingSink, SegmentInfo, SegmentRecorder,
+    RecordOutcome, RecordingCatalog, RecordingConfig, RecordingDemuxer, RecordingFormat,
+    RecordingReport, RecordingSink, SegmentInfo, SegmentRecorder, mp4_supported,
 };
 
 #[derive(Clone)]

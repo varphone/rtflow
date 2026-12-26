@@ -1,5 +1,6 @@
 use super::catalog::prune;
 use super::format::*;
+use super::mp4::Mp4SegmentWriter;
 use super::*;
 
 pub(super) enum Command {
@@ -173,9 +174,9 @@ pub(super) fn run_writer(
                 let rotate = segment.as_ref().is_some_and(|writer| {
                     // A timestamp wrap (pts < start) must also force a cut,
                     // otherwise time-based rotation stops forever.
-                    unit.pts < writer.start_pts
-                        || unit.pts.saturating_sub(writer.start_pts) >= config.segment_duration
-                        || writer.bytes >= config.max_segment_bytes
+                    unit.pts < writer.start_pts()
+                        || unit.pts.saturating_sub(writer.start_pts()) >= config.segment_duration
+                        || writer.bytes() >= config.max_segment_bytes
                 });
                 if rotate && let Some(writer) = segment.take() {
                     match writer.finalize(config.sync_on_finalize) {
@@ -196,11 +197,11 @@ pub(super) fn run_writer(
                     }
                 }
                 if segment.is_none() {
-                    match SegmentWriter::create(&config.directory, &description, unit.pts) {
+                    match SegmentWriter::create(&config, &description, unit.pts) {
                         Ok(writer) => {
                             counters
                                 .current_bytes
-                                .store(writer.bytes, Ordering::Relaxed);
+                                .store(writer.bytes(), Ordering::Relaxed);
                             segment = Some(writer);
                         }
                         Err(_) => {
@@ -224,7 +225,7 @@ pub(super) fn run_writer(
                 } else if let Some(writer) = segment.as_ref() {
                     counters
                         .current_bytes
-                        .store(writer.bytes, Ordering::Relaxed);
+                        .store(writer.bytes(), Ordering::Relaxed);
                 }
             }
             Command::Shutdown(reply) => {
@@ -253,7 +254,7 @@ pub(super) fn run_writer(
     }
 }
 
-pub(super) struct SegmentWriter {
+pub(super) struct NativeSegmentWriter {
     pub(super) writer: BufWriter<File>,
     pub(super) partial: PathBuf,
     pub(super) final_path: PathBuf,
@@ -261,7 +262,7 @@ pub(super) struct SegmentWriter {
     pub(super) bytes: u64,
 }
 
-impl SegmentWriter {
+impl NativeSegmentWriter {
     pub(super) fn create(
         directory: &Path,
         description: &MediaDescription,
@@ -344,5 +345,68 @@ impl SegmentWriter {
     pub(super) fn abort(self) {
         drop(self.writer);
         let _ = std::fs::remove_file(&self.partial);
+    }
+}
+
+#[allow(clippy::large_enum_variant)]
+pub(super) enum SegmentWriter {
+    Native(NativeSegmentWriter),
+    Mp4(Mp4SegmentWriter),
+}
+
+impl SegmentWriter {
+    pub(super) fn create(
+        config: &RecordingConfig,
+        description: &MediaDescription,
+        start_pts: Duration,
+    ) -> Result<Self> {
+        match config.format {
+            RecordingFormat::Native => Ok(Self::Native(NativeSegmentWriter::create(
+                &config.directory,
+                description,
+                start_pts,
+            )?)),
+            RecordingFormat::Mp4 => Ok(Self::Mp4(Mp4SegmentWriter::create(
+                &config.directory,
+                description,
+                start_pts,
+                config.max_segment_bytes,
+            )?)),
+        }
+    }
+
+    pub(super) fn write_unit(&mut self, unit: &AccessUnit) -> Result<()> {
+        match self {
+            Self::Native(writer) => writer.write_unit(unit),
+            Self::Mp4(writer) => writer.write_unit(unit),
+        }
+    }
+
+    pub(super) fn finalize(self, sync: bool) -> Result<u64> {
+        match self {
+            Self::Native(writer) => writer.finalize(sync),
+            Self::Mp4(writer) => writer.finalize(sync),
+        }
+    }
+
+    pub(super) fn abort(self) {
+        match self {
+            Self::Native(writer) => writer.abort(),
+            Self::Mp4(writer) => writer.abort(),
+        }
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        match self {
+            Self::Native(writer) => writer.bytes,
+            Self::Mp4(writer) => writer.bytes,
+        }
+    }
+
+    pub(super) fn start_pts(&self) -> Duration {
+        match self {
+            Self::Native(writer) => writer.start_pts,
+            Self::Mp4(writer) => writer.start_pts,
+        }
     }
 }

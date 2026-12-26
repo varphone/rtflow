@@ -101,12 +101,40 @@ pub(super) fn normalize_unit(mut unit: AccessUnit, origin: Duration) -> AccessUn
     unit
 }
 
-pub(super) struct SegmentReader {
+pub(super) enum SegmentReader {
+    Native(NativeSegmentReader),
+    Mp4(Box<dyn Demuxer>),
+}
+
+impl SegmentReader {
+    pub(super) fn open(path: &Path, max_sample_size: usize) -> Result<(MediaDescription, Self)> {
+        if path.extension().is_some_and(|extension| extension == "mp4") {
+            let options = rtflow_file::FileSourceOptions {
+                max_sample_size,
+                ..Default::default()
+            };
+            let source = rtflow_file::FileSource::open(path, options)?;
+            let description = source.description().clone();
+            return Ok((description, Self::Mp4(source.into_demuxer())));
+        }
+        let (description, reader) = NativeSegmentReader::open(path, max_sample_size)?;
+        Ok((description, Self::Native(reader)))
+    }
+
+    pub(super) fn next_unit(&mut self) -> Result<Option<AccessUnit>> {
+        match self {
+            Self::Native(reader) => reader.next_unit(),
+            Self::Mp4(demuxer) => Ok(demuxer.next_sample()?.map(|sample| sample.unit)),
+        }
+    }
+}
+
+pub(super) struct NativeSegmentReader {
     pub(super) reader: BufReader<File>,
     pub(super) max_sample_size: usize,
 }
 
-impl SegmentReader {
+impl NativeSegmentReader {
     pub(super) fn open(path: &Path, max_sample_size: usize) -> Result<(MediaDescription, Self)> {
         let mut reader = BufReader::new(File::open(path)?);
         let description = read_description(&mut reader)?;

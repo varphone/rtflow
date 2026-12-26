@@ -371,9 +371,18 @@ impl Default for FlvSection {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingFormatConfig {
+    #[default]
+    Native,
+    Mp4,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct RecordingSection {
+    pub format: RecordingFormatConfig,
     pub enabled: bool,
     pub root: PathBuf,
     #[serde(with = "humantime_serde")]
@@ -387,6 +396,7 @@ pub struct RecordingSection {
 impl Default for RecordingSection {
     fn default() -> Self {
         Self {
+            format: RecordingFormatConfig::Native,
             enabled: false,
             root: PathBuf::from("./recordings"),
             segment_duration: Duration::from_secs(10),

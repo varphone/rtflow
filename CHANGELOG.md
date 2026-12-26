@@ -17,6 +17,7 @@
 - 新增跨工具交叉验证矩阵 `scripts/cross-check/`：以 ffmpeg、GStreamer、MediaMTX 与纯标准库 Python RTMPS 客户端对 RTSP/RTMP/RTMPS/HLS/DASH/HTTP-FLV/WHIP/SRT 逐项做发布—拉流—解码核验（编解码、帧数、耗时），结果如实记录：其中 gst `srtclientsink` 的 SPS/IDR 丢失经 MediaMTX 与 gst 回环对照确认属发送端 libsrt 问题，脚本中标为已知失败。
 - 新增跨服务器基准工具 `scripts/bench/bench.py`（glass 绝对延时 / 裸 RTP 首包 / HLS 加入 / CPU 采样）与对比报告 `docs/audits/2026-12-26-competitor-benchmark.md`：与 SRS、ZLMediaKit、MediaMTX 同机对比，rtflow 稳态延时与 ZLM 同级、CPU 低于 ZLM/MediaMTX。
 - RTSP 启动回放节拍由 1x 提升至 4x，加入直播边缘滞后降至启动窗口的四分之一；SDP 会话级补 `a=control:*` 与 `a=range:npt=now-`。
+- 录制新增标准 fMP4 格式：`[recording] format = "mp4"`（默认 `native` 自有分段格式不变）输出可直接由 ffprobe/VLC/浏览器播放的 `ftyp`+`moov` 初始化段与按关键帧切割的 `moof`/`mdat` 片段，支持 H.264/H.265/AAC/Opus/MP3/G.711，avcC/hvcC 由首关键帧参数集或 SDP sprop 构建；不支持的编解码自动回落 native 并告警。MP4 分段同样经目录扫描与 seekable VOD 读取。
 
 ### Fixed
 
@@ -35,6 +36,7 @@
 - RTMP 来源 H.264 fmtp 规范：补 `packetization-mode=1`，且 `profile-level-id` 由 SPS 实际字节生成（此前硬编码 42e01e）。
 - RTSP 加入延时优化：启动窗口外的 GOP 中段加入者不再清空快照等待下一 IDR（此前首帧可达约 1.2s），改为保留整 GOP 快照（年龄 ≤4×窗口时）并与音频起点对齐，首帧降至毫秒级。
 - ffmpeg 探测首帧优化：启动缓存保留上一 GOP，快照选择保证约 1.3s 回放跨度（ffprobe 探测 1.25s→0.13s），避免关键帧边界加入时实时等待约 1.2s 媒体估帧率。
+- 录制喂料门控泛化：任一视频关键帧即可开始录制（此前限于 H.264/H.265，VP9/AV1 等源永远等不到首帧、录制从不启动）。
 
 ### Performance
 

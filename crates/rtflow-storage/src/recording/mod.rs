@@ -22,6 +22,7 @@ pub(super) const MAX_METADATA: usize = 64 * 1024;
 pub(super) static SEGMENT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 pub struct RecordingConfig {
+    pub format: RecordingFormat,
     pub directory: PathBuf,
     pub segment_duration: Duration,
     pub max_segment_bytes: u64,
@@ -48,6 +49,7 @@ impl RecordingConfig {
 impl Default for RecordingConfig {
     fn default() -> Self {
         Self {
+            format: RecordingFormat::Native,
             directory: PathBuf::from("recordings"),
             segment_duration: Duration::from_secs(10),
             max_segment_bytes: 128 * 1024 * 1024,
@@ -76,10 +78,12 @@ pub struct RecordingReport {
 
 mod catalog;
 mod format;
+mod mp4;
 mod reader;
 mod sink;
 
 pub use catalog::{RecordingCatalog, SegmentInfo};
+pub use mp4::{RecordingFormat, mp4_supported};
 pub use reader::RecordingDemuxer;
 #[allow(unused_imports)]
 pub use sink::{RecordingProgress, RecordingSink, SegmentRecorder};
