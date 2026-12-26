@@ -18,7 +18,7 @@
 | 3 | `rtflow-multicast` | 组播 socket 配置 | — |
 | 3 | `rtflow-security` | IP ACL、连接限流、TLS 配置 | `tls` |
 | 4 | `rtflow-rtsp` | RTSP 消息、SDP、Range、鉴权、Transport | `srtp`, `multicast`, `tls` |
-| 5 | `rtflow-runtime` | 任务监督、控制连接、UDP 批量发送 | — |
+| 5 | `rtflow-runtime` | 任务监督、时钟抽象、控制连接、UDP 批量发送 | — |
 | 6 | `rtflow-framing` | RTSP/interleaved 帧化 | — |
 | 6 | `rtflow-mount` | 流注册表、FrameBus、启动缓存、代理上游状态 | `tls`, `multicast` |
 | 6 | `rtflow-pipeline` | Element DAG 管线 | — |

@@ -1,4 +1,5 @@
 //! Cooperative task supervision with bounded shutdown.
+use crate::clock::{Clock, SystemClock};
 use futures::FutureExt;
 use rtflow_core::{
     error::{Operation, Result},
@@ -76,6 +77,7 @@ struct ActiveTask {
 }
 
 struct Inner {
+    clock: Arc<dyn Clock>,
     cancel: CancellationToken,
     next_id: AtomicU64,
     active: Mutex<HashMap<TaskId, ActiveTask>>,
@@ -97,8 +99,13 @@ impl Default for TaskSupervisor {
 
 impl TaskSupervisor {
     pub fn new(sink: Arc<dyn EventSink>) -> Self {
+        Self::new_with_clock(sink, Arc::new(SystemClock))
+    }
+
+    pub fn new_with_clock(sink: Arc<dyn EventSink>, clock: Arc<dyn Clock>) -> Self {
         Self {
             inner: Arc::new(Inner {
+                clock,
                 cancel: CancellationToken::new(),
                 next_id: AtomicU64::new(1),
                 active: Mutex::new(HashMap::new()),
@@ -203,7 +210,7 @@ impl TaskSupervisor {
     }
 
     pub async fn shutdown_after(&self, grace: Duration) -> ShutdownReport {
-        self.shutdown(Instant::now() + grace).await
+        self.shutdown(self.inner.clock.now() + grace).await
     }
 }
 
