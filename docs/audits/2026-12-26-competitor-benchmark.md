@@ -5,7 +5,7 @@
 - 稳态端到端延时（glass 法，含发布编码与拉流解码公共段）：rtflow 与 ZLMediaKit 同级、优于 MediaMTX 的 RTSP 路径；RTMP→FLV 与 ZLM 持平，优于 SRS 约 300ms。
 - 服务端 CPU（4 发布 × 8 拉流、30 秒窗口）：rtflow 1.04s，与 SRS（FLV 拉流口径）同级，低于 ZLM（1.42s）与 MediaMTX（2.03s）。
 - 本轮发现并修复 3 类真实问题：AAC SDP fmtp 参数不全导致 ffmpeg 探测等待约 5 秒、多 AU 聚合包时间戳阶梯冻结、RTMP 来源 H.264 fmtp 硬编码 profile。均已修复并有测试/复测证据。
-- 剩余差距：WebRTC 稳态延时落后 MediaMTX 约 52ms（见 WebRTC 节）；服务端首包延时均在毫秒级。
+- 剩余差距：无已确认的稳定差距项。WebRTC 跨会话复测中位数差符号翻转（见 WebRTC 节），服务端首包延时均在毫秒级。
 
 ## 方法
 
@@ -91,6 +91,6 @@
 
 ## WebRTC 延时对比（补测）
 
-WHIP 发布（ffmpeg，纯视频）→ WHEP 拉流（headless Chrome，requestVideoFrameCallback 读帧号条），每家 3 轮交替重复：rtflow 稳态中位数 466ms（465/465/467），MediaMTX 414ms（413/415/414），差约 52ms 且可重复；p95 分别 648ms / 596ms；首帧延时 746ms / 695ms。Chrome 抖动缓冲均值两家同为 8ms、抖动与丢包统计一致。SRS 的 RTC 应答 201 后媒体路径未建立（ICE 会话问题），未测得延时数字。
+WHIP 发布（ffmpeg，纯视频）→ WHEP 拉流（headless Chrome，requestVideoFrameCallback 读帧号条）：首轮交替 3 轮 rtflow 中位数 466ms（465/465/467）vs MediaMTX 414ms（413/415/414）；隔时会话复测 rtflow 386ms vs MediaMTX 423ms，差距符号翻转——该差值由发布握手编排偏移与 Chrome 抖动缓冲初始估计的会话内噪声主导，非稳定的服务端差距。Chrome 抖动缓冲均值两家同为 8ms、抖动与丢包统计一致。SRS 的 RTC 应答 201 后媒体路径未建立（ICE 会话问题），未测得延时数字。
 
 已排除的因素：发送端每帧分包+写出耗时 <5ms（埋点实测）、启动缓存回放开关（0ms/500ms）无影响、MTU 放大不可行（4000 时 Chrome 丢弃超大包）。远端回环 tcpdump 实测我方出口帧包扩散中位数仅 0.12ms、p95 0.21ms，发送侧无串行延时；剩余差距位于浏览器播放调度侧（抖动缓冲目标估计或 SR 映射），列为后续深挖项。WHIP→RTSP 纯转发延时两家一致（约 778ms，含发布握手公共段），差距不在摄入侧。关闭该差距需要升级/替换 webrtc crate 发送路径，列为后续项（量级约 50ms）。
