@@ -247,6 +247,7 @@ serde_json.workspace = true
 sha1.workspace = true
 socket2.workspace = true
 tokio-rustls.workspace = true
+tokio-util.workspace = true
 tracing-log.workspace = true
 tracing-subscriber.workspace = true
 tracing.workspace = true
