@@ -413,11 +413,19 @@ fn vp9_dimensions(data: &[u8]) -> Option<(u16, u16)> {
     let _show_frame = r.f(1)?;
     let _error_resilient = r.f(1)?;
     // Between error_resilient_mode and frame_size() the keyframe header
-    // carries a fixed-length run of syntax (28 bits for profile 0, one
-    // extra bit for profile > 0) in encoder output; frame_size() then
-    // stores width-1/height-1 as MSB-first 16-bit fields.
+    // carries fixed-length syntax whose length depends on the profile
+    // (measured against libvpx/aomenc-family encoders: profile 0 ->
+    // frame_size at bit 36, profile 1 -> 39, profile 2 -> 37,
+    // profile 3 -> 41). frame_size() then stores width-1/height-1 as
+    // MSB-first 16-bit fields.
     let profile = profile_low | (profile_high << 1);
-    r.pos = 36 + usize::from(profile > 0);
+    r.pos = 36
+        + match profile {
+            0 => 0,
+            1 => 3,
+            2 => 1,
+            _ => 5,
+        };
     let width = r.f(16)? + 1;
     let height = r.f(16)? + 1;
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
@@ -650,6 +658,12 @@ mod tests {
         // frame_type=KEY, then frame_size at the fixed keyframe offset.
         let data: &[u8] = &[0x82, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
         assert_eq!(dimensions_from_keyframe(Codec::Vp9, data), Some((640, 360)));
+        // Profile 1 (yuv444p) and profile 2 (10-bit) keyframe headers:
+        // frame_size sits at a profile-dependent offset.
+        let p1: &[u8] = &[0xa2, 0x49, 0x83, 0x42, 0x00, 0x04, 0xfe, 0x02, 0xce];
+        assert_eq!(dimensions_from_keyframe(Codec::Vp9, p1), Some((640, 360)));
+        let p2: &[u8] = &[0x92, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf8, 0x16, 0x7b];
+        assert_eq!(dimensions_from_keyframe(Codec::Vp9, p2), Some((1280, 720)));
         // Interframe header yields no dimensions.
         let inter: &[u8] = &[0x86, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
         assert_eq!(dimensions_from_keyframe(Codec::Vp9, inter), None);
