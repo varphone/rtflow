@@ -88,3 +88,9 @@
 | GOP 中段加入首包（裸 RTP） | 1.5ms | 未测 | 1.2ms |
 
 跨主机对 rtflow 的影响仅约 +10ms（两次 LAN 穿越），中段加入在真实网络下依旧首包毫秒级（4x 节拍的 GOP 回放无可观丢包）。ZLM 跨主机 RTMP→RTSP 稳态延时异常升至 3.75s（回环 889ms，单次结果，疑似其 paced 发送与跨主机 TCP 路径的交互），我方无此退化。
+
+## WebRTC 延时对比（补测）
+
+WHIP 发布（ffmpeg，纯视频）→ WHEP 拉流（headless Chrome，requestVideoFrameCallback 读帧号条），每家 3 轮交替重复：rtflow 稳态中位数 466ms（465/465/467），MediaMTX 414ms（413/415/414），差约 52ms 且可重复；p95 分别 648ms / 596ms；首帧延时 746ms / 695ms。Chrome 抖动缓冲均值两家同为 8ms、抖动与丢包统计一致。SRS 的 RTC 应答 201 后媒体路径未建立（ICE 会话问题），未测得延时数字。
+
+已排除的因素：发送端每帧分包+写出耗时 <5ms（埋点实测）、启动缓存回放开关（0ms/500ms）无影响、MTU 放大不可行（4000 时 Chrome 丢弃超大包）。最可能原因是 webrtc-rs 发送路径的每包驱动通道跳转与逐包 await（pion 为直写 socket）。WHIP→RTSP 纯转发延时两家一致（约 778ms，含发布握手公共段），差距不在摄入侧。关闭该差距需要升级/替换 webrtc crate 发送路径，列为后续项（量级约 50ms）。
