@@ -19,6 +19,9 @@
 - RTSP 启动回放节拍由 1x 提升至 4x，加入直播边缘滞后降至启动窗口的四分之一；SDP 会话级补 `a=control:*` 与 `a=range:npt=now-`。
 - 录制新增标准 fMP4 格式：`[recording] format = "mp4"`（默认 `native` 自有分段格式不变）输出可直接由 ffprobe/VLC/浏览器播放的 `ftyp`+`moov` 初始化段与按关键帧切割的 `moof`/`mdat` 片段，支持 H.264/H.265/AAC/Opus/MP3/G.711，avcC/hvcC 由首关键帧参数集或 SDP sprop 构建；不支持的编解码自动回落 native 并告警。MP4 分段同样经目录扫描与 seekable VOD 读取。
 - 新增 live555 参考互通测试 `scripts/rtsp-live555-check/`：以官网 live555 2026.12.26 的 `live555MediaServer` 与 `openRTSP` 为参考，覆盖 rtflow 双向拉推流（容器/编码/TCP/UDP 矩阵）、原始 RTSP 对话探针 86 项断言与 Digest 鉴权，报告见 `docs/audits/2026-12-26-live555-rtsp-conformance.md`。
+- 新增 `rtflow-probe` 探针工具（随 `rtflow-server` crate 构建）：对媒体文件输出解复用计数/PTS 跨度/extradata 长度，对 RTSP URL 输出 OPTIONS+DESCRIBE 协商结果，均为 JSON。
+- 新增输出侧接口 `Muxer`（`rtflow::Muxer`，与 `Demuxer` 对称）及 `Mp4Muxer`/`FlvMuxerAdapter` 适配器；`TrackDescription` 新增 `extradata` 归一化字段，由 SDP/RTMP/文件解复用边界一次性填充标准解码配置记录。
+- 管理 API 新增配置自描述与重载反馈：`GET /admin/api/v1/config/schema` 由默认配置生成字段/类型/默认值，`GET /admin/api/v1/config/reloads` 返回最近一次 SIGHUP 重载的应用清单、需重启清单或失败原因。
 
 ### Fixed
 
