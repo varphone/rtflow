@@ -15,7 +15,8 @@ impl Depacketizer {
     ///   the VP8 frame-header P bit (byte 0 of the frame) is 0.
     /// - VP9 (draft-ietf-payload-vp9): octet 0 `I P L F B E V Z`, with
     ///   I=1 followed by a 16-bit picture ID; keyframe when the VP9
-    ///   uncompressed-header frame_type bit (byte 0, bit 4) is 0.
+    ///   uncompressed-header show_existing_frame and frame_type bits
+    ///   (byte 0, bits 3..2) are both 0.
     pub(super) fn vp9_depacketize(
         &mut self,
         p: &RtpPacket,
@@ -128,9 +129,11 @@ impl Depacketizer {
                 start_bit: first & 0x08 != 0,
                 end_bit: first & 0x04 != 0,
                 data: &payload[offset..],
-                // frame_type bit of the VP9 uncompressed header:
-                // bit 4 of the first byte, 0 = keyframe.
-                keyframe: |data| data.first().is_some_and(|byte| byte & 0x10 == 0),
+                // VP9 uncompressed header (MSB-first): frame_marker(2),
+                // profile_low(1), profile_high(1), show_existing_frame(1),
+                // frame_type(1). Keyframe iff show_existing == 0 and
+                // frame_type == KEY_FRAME(0): bits 3..2 of byte 0 both 0.
+                keyframe: |data| data.first().is_some_and(|byte| byte & 0x0c == 0),
             }
         };
         if start_bit {

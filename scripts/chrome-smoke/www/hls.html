@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset="utf-8"><title>hls-smoke</title><script src="hls.min.js"></script></head><body>
+<video id="v" autoplay muted playsinline width="640" height="360"></video>
+<div id="status">init</div>
+<script>
+const statusEl = document.getElementById("status");
+function setStatus(s){ statusEl.textContent = s; window.__status = s; }
+const src = new URLSearchParams(location.search).get("src");
+const v = document.getElementById("v");
+if (window.Hls && Hls.isSupported()) {
+  const hls = new Hls({liveSyncDurationCount: 2, maxLiveSyncPlaybackRate: 1.5});
+  window.__hls = hls;
+  hls.on(Hls.Events.MANIFEST_PARSED, () => setStatus("manifest-parsed"));
+  hls.on(Hls.Events.ERROR, (e, data) => { setStatus("hls-error:" + data.type + ":" + data.details); window.__hlsError = data; });
+  hls.loadSource(src);
+  hls.attachMedia(v);
+} else {
+  setStatus("no-hls-support");
+}
+(async () => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 40000) {
+    try { await v.play(); } catch (_) {}
+    if (v.videoWidth > 0 && v.currentTime > 0.1) {
+      window.__result = {ok: true, width: v.videoWidth, height: v.videoHeight, time: v.currentTime, readyState: v.readyState};
+      setStatus("playing");
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  window.__result = {ok: false, error: "timeout", width: v.videoWidth, height: v.videoHeight, time: v.currentTime, readyState: v.readyState, status: window.__status, hlsError: window.__hlsError || null};
+})();
+</script></body></html>

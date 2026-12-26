@@ -164,7 +164,11 @@ impl HlsLiveManager {
                 if awaiting_keyframe {
                     let video = matches!(
                         unit.codec,
-                        rtflow_media::Codec::H264 | rtflow_media::Codec::H265
+                        rtflow_media::Codec::H264
+                            | rtflow_media::Codec::H265
+                            | rtflow_media::Codec::Vp8
+                            | rtflow_media::Codec::Vp9
+                            | rtflow_media::Codec::Av1
                     );
                     if video {
                         if !unit.is_keyframe {
@@ -181,7 +185,11 @@ impl HlsLiveManager {
                 }
                 if matches!(
                     unit.codec,
-                    rtflow_media::Codec::H264 | rtflow_media::Codec::H265
+                    rtflow_media::Codec::H264
+                        | rtflow_media::Codec::H265
+                        | rtflow_media::Codec::Vp8
+                        | rtflow_media::Codec::Vp9
+                        | rtflow_media::Codec::Av1
                 ) && unit.is_keyframe
                 {
                     let desc_now = task_mount.description();

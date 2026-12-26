@@ -9,7 +9,7 @@ pub(super) fn build_init_segment(description: &MediaDescription, tracks: &[Track
     let mut buf = BytesMut::with_capacity(1024);
 
     // ftyp box
-    write_ftyp(&mut buf);
+    write_ftyp(&mut buf, description);
 
     // moov box
     write_moov(&mut buf, description, tracks);
@@ -17,8 +17,24 @@ pub(super) fn build_init_segment(description: &MediaDescription, tracks: &[Track
     buf.freeze()
 }
 
-pub(super) fn write_ftyp(buf: &mut BytesMut) {
-    let compatible = [b"iso5".as_ref(), b"iso6".as_ref(), b"mp41".as_ref()];
+pub(super) fn write_ftyp(buf: &mut BytesMut, description: &MediaDescription) {
+    // Compatible brands must name the sample-entry brands present,
+    // otherwise strict MSE parsers reject AV1/VP9/VP8 init segments.
+    let mut compatible: Vec<&[u8]> = vec![b"iso5", b"iso6"];
+    for track in &description.tracks {
+        let brand: &[u8] = match track.codec {
+            Codec::Av1 => b"av01",
+            Codec::Vp9 => b"vp09",
+            Codec::Vp8 => b"vp08",
+            Codec::H265 => b"hvc1",
+            Codec::H264 => b"avc1",
+            _ => continue,
+        };
+        if !compatible.contains(&brand) {
+            compatible.push(brand);
+        }
+    }
+    compatible.push(b"mp41");
     let compatible_len: usize = compatible.iter().map(|b| b.len()).sum();
     let box_size = 8 + 4 + 4 + compatible_len; // header + major + minor + compatible
 
@@ -72,6 +88,7 @@ pub(super) fn write_moov(
             track,
             i as u32,
             tracks.get(i).and_then(|state| state.codec_config.as_ref()),
+            tracks.get(i).and_then(|state| state.dimensions),
         );
     }
 
@@ -130,25 +147,29 @@ pub(super) fn write_trak(
     track: &rtflow_media::TrackDescription,
     track_id: u32,
     codec_config: Option<&Bytes>,
+    learned_dimensions: Option<(u16, u16)>,
 ) {
     let trak_start = buf.len();
     buf.put_u32(0); // placeholder
     buf.put_slice(b"trak");
 
-    // Extract dimensions for video tracks
-    let dimensions = if track.kind == MediaKind::Video {
+    // Extract dimensions for video tracks: dimensions learned from the
+    // first keyframe win (SDP-less AV1/VP9/VP8 sources), then codec
+    // config records, then SDP framesize.
+    let dimensions = learned_dimensions.or_else(|| {
+        if track.kind != MediaKind::Video {
+            return None;
+        }
         match track.codec {
             Codec::H265 => codec_config.and_then(|c| h265_dimensions_from_hvcc(c)),
             Codec::H264 => codec_config.and_then(|c| h264_dimensions_from_avcc(c)),
-            Codec::Vp9 | Codec::Av1 => track
+            Codec::Vp9 | Codec::Av1 | Codec::Vp8 => track
                 .width
                 .zip(track.height)
                 .map(|(width, height)| (width as u16, height as u16)),
             _ => None,
         }
-    } else {
-        None
-    };
+    });
 
     // tkhd box
     write_tkhd(buf, track, track_id, dimensions);
@@ -157,7 +178,7 @@ pub(super) fn write_trak(
     write_edts(buf);
 
     // mdia box
-    write_mdia(buf, track, track_id, codec_config);
+    write_mdia(buf, track, track_id, codec_config, dimensions);
 
     let trak_size = (buf.len() - trak_start) as u32;
     buf[trak_start..trak_start + 4].copy_from_slice(&trak_size.to_be_bytes());
@@ -215,6 +236,7 @@ pub(super) fn write_mdia(
     track: &rtflow_media::TrackDescription,
     track_id: u32,
     codec_config: Option<&Bytes>,
+    dimensions: Option<(u16, u16)>,
 ) {
     let mdia_start = buf.len();
     buf.put_u32(0);
@@ -227,7 +249,7 @@ pub(super) fn write_mdia(
     write_hdlr(buf, track);
 
     // minf box
-    write_minf(buf, track, track_id, codec_config);
+    write_minf(buf, track, track_id, codec_config, dimensions);
 
     let mdia_size = (buf.len() - mdia_start) as u32;
     buf[mdia_start..mdia_start + 4].copy_from_slice(&mdia_size.to_be_bytes());
@@ -270,6 +292,7 @@ pub(super) fn write_minf(
     track: &rtflow_media::TrackDescription,
     track_id: u32,
     codec_config: Option<&Bytes>,
+    dimensions: Option<(u16, u16)>,
 ) {
     let minf_start = buf.len();
     buf.put_u32(0);
@@ -295,7 +318,7 @@ pub(super) fn write_minf(
     write_dinf(buf);
 
     // stbl box
-    write_stbl(buf, track, track_id, codec_config);
+    write_stbl(buf, track, track_id, codec_config, dimensions);
 
     let minf_size = (buf.len() - minf_start) as u32;
     buf[minf_start..minf_start + 4].copy_from_slice(&minf_size.to_be_bytes());
@@ -325,13 +348,14 @@ pub(super) fn write_stbl(
     track: &rtflow_media::TrackDescription,
     track_id: u32,
     codec_config: Option<&Bytes>,
+    dimensions: Option<(u16, u16)>,
 ) {
     let stbl_start = buf.len();
     buf.put_u32(0);
     buf.put_slice(b"stbl");
 
     // stsd box
-    write_stsd(buf, track, track_id, codec_config);
+    write_stsd(buf, track, track_id, codec_config, dimensions);
 
     // stts (time-to-sample) - empty for init segment
     write_empty_full_box(buf, b"stts");
@@ -367,6 +391,7 @@ pub(super) fn write_stsd(
     track: &rtflow_media::TrackDescription,
     _track_id: u32,
     codec_config: Option<&Bytes>,
+    dimensions: Option<(u16, u16)>,
 ) {
     let stsd_start = buf.len();
     buf.put_u32(0); // placeholder
@@ -375,7 +400,7 @@ pub(super) fn write_stsd(
     buf.put_u32(1); // entry count
 
     match track.kind {
-        MediaKind::Video => write_video_entry(buf, track, codec_config),
+        MediaKind::Video => write_video_entry(buf, track, codec_config, dimensions),
         MediaKind::Audio => write_audio_entry(buf, track),
     }
 

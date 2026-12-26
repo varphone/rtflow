@@ -146,7 +146,7 @@ pub(crate) fn packetize(
                     header |= 0x40;
                 } // Y
                 if out.is_empty() && !*sequence_sent && keyframe {
-                    header |= 0x08; // N
+                    header |= 0x08; // N bit: new coded video sequence
                     *sequence_sent = true;
                 }
                 let start = part_index * chunk;
@@ -177,7 +177,7 @@ pub(crate) fn packetize(
         let count = group_count as u8;
         let mut header = count << 4;
         if out.is_empty() && !*sequence_sent && keyframe {
-            header |= 0x08;
+            header |= 0x08; // N bit: new coded video sequence
             *sequence_sent = true;
         }
         let mut payload = Vec::with_capacity(used);
@@ -207,6 +207,17 @@ fn leb_size(mut value: usize) -> usize {
         size += 1;
     }
     size
+}
+
+/// Whether an AV1 frame-header payload starts with a KEY_FRAME:
+/// `show_existing_frame` (1 bit, MSB first) must be 0 and the following
+/// `frame_type` (2 bits) must be 0 (KEY_FRAME). Malformed/short payloads
+/// are simply not keyframes.
+fn av1_frame_header_is_keyframe(payload: &[u8]) -> bool {
+    let Some(&first) = payload.first() else {
+        return false;
+    };
+    first & 0x80 == 0 && (first >> 5) & 0x03 == 0
 }
 
 /// Reassemble AV1 OBU elements from RTP payloads.
@@ -239,7 +250,15 @@ impl Av1State {
             self.reset();
             return Err(Error::Media("AV1 access unit exceeds size limit".into()));
         }
-        if ((header >> 3) & 0x0f) == 1 {
+        let obu_type = (header >> 3) & 0x0f;
+        if obu_type == 1 {
+            // Sequence header OBU: starts a coded video sequence.
+            self.keyframe = true;
+        }
+        if (obu_type == 3 || obu_type == 6) && av1_frame_header_is_keyframe(payload) {
+            // Frame-header / frame OBU whose frame_type is KEY_FRAME.
+            // Later GOP keyframes often repeat neither the sequence
+            // header nor the N bit, so this is the only reliable signal.
             self.keyframe = true;
         }
         self.frame.push(header | 0x02);
@@ -272,50 +291,64 @@ impl Av1State {
         let last_fragment = aggregation & 0x40 != 0;
         let count = (aggregation >> 4) & 0x03;
         if aggregation & 0x08 != 0 {
+            // N bit: first packet of a new coded video sequence
+            // (ffmpeg sets it on keyframe temporal units, agg 0x68).
             self.keyframe = true;
         }
-        if continuation {
-            let Some(fragment) = self.fragment.as_mut() else {
-                return Ok(None);
-            };
-            if fragment.len().saturating_add(body.len()) > MAX_ASSEMBLY_BYTES {
-                self.reset();
-                return Err(Error::Media("AV1 access unit exceeds size limit".into()));
-            }
-            fragment.extend_from_slice(body);
-            if !last_fragment {
-                self.finish_fragment()?;
-            }
-        } else {
+        if !continuation {
+            // A fresh element discards any stale fragment from a
+            // previous, incomplete access unit.
             self.fragment = None;
-            let mut offset = 0usize;
-            let elements = count.max(1) as usize;
-            for index in 0..elements {
-                let length = if count == 0 {
-                    let (length, used) = leb(&body[offset..])?;
-                    offset += used;
-                    length as usize
-                } else if index + 1 == elements {
-                    body.len() - offset
-                } else {
-                    let (length, used) = leb(&body[offset..])?;
-                    offset += used;
-                    length as usize
+        }
+        let elements = count.max(1) as usize;
+        let mut offset = 0usize;
+        for index in 0..elements {
+            let is_first = index == 0;
+            let is_last = index + 1 == elements;
+            // Length fields are present for every element except a
+            // trailing element (whose length runs to the packet end)
+            // and except a lone continuation element. A continuation
+            // element followed by more elements in the same packet
+            // (agg 0xa0-style) does carry a length prefix.
+            let has_length = if is_first && continuation {
+                elements > 1
+            } else {
+                !(is_last && count > 0)
+            };
+            let length = if has_length {
+                let (length, used) = leb(&body[offset..])?;
+                offset += used;
+                length as usize
+            } else {
+                body.len() - offset
+            };
+            if offset + length > body.len() {
+                return Err(Error::Media("short AV1 OBU element".into()));
+            }
+            let element = &body[offset..offset + length];
+            offset += length;
+            if is_first && continuation {
+                let Some(fragment) = self.fragment.as_mut() else {
+                    return Ok(None);
                 };
-                if offset + length > body.len() {
-                    return Err(Error::Media("short AV1 OBU element".into()));
+                if fragment.len().saturating_add(element.len()) > MAX_ASSEMBLY_BYTES {
+                    self.reset();
+                    return Err(Error::Media("AV1 access unit exceeds size limit".into()));
                 }
-                let element = &body[offset..offset + length];
-                offset += length;
-                if index + 1 == elements && last_fragment {
-                    if element.len() > MAX_ASSEMBLY_BYTES {
-                        self.reset();
-                        return Err(Error::Media("AV1 access unit exceeds size limit".into()));
-                    }
-                    self.fragment = Some(element.to_vec());
-                } else {
-                    self.add_element(element)?;
+                fragment.extend_from_slice(element);
+                // The continued OBU ends here unless this element is
+                // also the last one and it fragments again (Y=1).
+                if !is_last || !last_fragment {
+                    self.finish_fragment()?;
                 }
+            } else if is_last && last_fragment {
+                if element.len() > MAX_ASSEMBLY_BYTES {
+                    self.reset();
+                    return Err(Error::Media("AV1 access unit exceeds size limit".into()));
+                }
+                self.fragment = Some(element.to_vec());
+            } else {
+                self.add_element(element)?;
             }
         }
         if !marker {

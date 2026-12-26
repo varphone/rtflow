@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><title>whep-smoke</title></head><body>
+<video id="v" autoplay muted playsinline width="640" height="360"></video>
+<div id="status">init</div>
+<script>
+const statusEl = document.getElementById("status");
+function setStatus(s){ statusEl.textContent = s; window.__status = s; }
+async function run(){
+  try {
+    const pc = new RTCPeerConnection();
+    window.__pc = pc;
+    pc.addTransceiver("video", {direction: "recvonly"});
+    pc.ontrack = (e) => {
+      document.getElementById("v").srcObject = e.streams[0];
+      window.__track = e.track;
+      setStatus("track");
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (pc.iceGatheringState !== "complete") {
+      await new Promise((resolve) => {
+        const h = () => { if (pc.iceGatheringState === "complete") { pc.removeEventListener("icegatheringstatechange", h); resolve(); } };
+        pc.addEventListener("icegatheringstatechange", h);
+        setTimeout(resolve, 5000);
+      });
+    }
+    const resp = await fetch("http://127.0.0.1:3000/whep/live/av1", {method: "POST", headers: {"Content-Type": "application/sdp"}, body: pc.localDescription.sdp});
+    const answer = await resp.text();
+    window.__answerHead = answer.slice(0, 300);
+    await pc.setRemoteDescription({type: "answer", sdp: answer});
+    setStatus("answered:" + resp.status);
+    const v = document.getElementById("v");
+    await v.play().catch(() => {});
+    const t0 = Date.now();
+    let lastT = 0;
+    while (Date.now() - t0 < 25000) {
+      if (v.videoWidth > 0 && v.currentTime > lastT + 0.05 && v.currentTime > 0.1) {
+        window.__result = {ok: true, width: v.videoWidth, height: v.videoHeight, time: v.currentTime, readyState: v.readyState};
+        setStatus("playing");
+        return;
+      }
+      lastT = Math.max(lastT, v.currentTime);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    window.__result = {ok: false, error: "timeout", width: v.videoWidth, height: v.videoHeight, time: v.currentTime, readyState: v.readyState, status: window.__status};
+  } catch (e) { window.__result = {ok: false, error: String(e)}; }
+}
+run();
+</script></body></html>

@@ -188,7 +188,11 @@ fn create_hls_handlers_inner(
             if awaiting_keyframe {
                 let video = matches!(
                     unit.codec,
-                    rtflow_media::Codec::H264 | rtflow_media::Codec::H265
+                    rtflow_media::Codec::H264
+                        | rtflow_media::Codec::H265
+                        | rtflow_media::Codec::Vp8
+                        | rtflow_media::Codec::Vp9
+                        | rtflow_media::Codec::Av1
                 );
                 if video {
                     if !unit.is_keyframe {
@@ -206,7 +210,11 @@ fn create_hls_handlers_inner(
             // 检测在关键帧上做：重建后第一帧就是随机接入点，分片从干净处开始。
             if matches!(
                 unit.codec,
-                rtflow_media::Codec::H264 | rtflow_media::Codec::H265
+                rtflow_media::Codec::H264
+                    | rtflow_media::Codec::H265
+                    | rtflow_media::Codec::Vp8
+                    | rtflow_media::Codec::Vp9
+                    | rtflow_media::Codec::Av1
             ) && unit.is_keyframe
             {
                 let desc_now = task_mount.description();

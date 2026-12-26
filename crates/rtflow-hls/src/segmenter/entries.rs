@@ -7,6 +7,7 @@ pub(super) fn write_video_entry(
     buf: &mut BytesMut,
     track: &rtflow_media::TrackDescription,
     codec_config: Option<&Bytes>,
+    learned_dimensions: Option<(u16, u16)>,
 ) {
     let config_from_fmtp = codec_config_from_fmtp(track);
     let codec_config = codec_config.or(config_from_fmtp.as_ref());
@@ -34,7 +35,7 @@ pub(super) fn write_video_entry(
     buf.put_u32(0);
     buf.put_u32(0);
     buf.put_u32(0);
-    let dimensions = match track.codec {
+    let dimensions = learned_dimensions.or_else(|| match track.codec {
         Codec::H265 => codec_config.and_then(|config| h265_dimensions_from_hvcc(config)),
         Codec::H264 => codec_config.and_then(|config| h264_dimensions_from_avcc(config)),
         Codec::Vp9 | Codec::Av1 | Codec::Vp8 => track
@@ -42,7 +43,7 @@ pub(super) fn write_video_entry(
             .zip(track.height)
             .map(|(width, height)| (width as u16, height as u16)),
         _ => None,
-    };
+    });
     buf.put_u16(dimensions.map_or(0, |(width, _)| width));
     buf.put_u16(dimensions.map_or(0, |(_, height)| height));
     buf.put_u32(0x00480000);
@@ -69,11 +70,30 @@ pub(super) fn write_video_entry(
             _ => buf.put_slice(b"avcC"),
         }
         if let Some(config) = codec_config {
-            buf.put_slice(config);
+            if track.codec == Codec::Vp9 {
+                // Patch the level byte (index 5): hls.js derives the MSE
+                // codec string from it and rejects level 0.
+                let mut patched = BytesMut::from(config.as_ref());
+                if patched.len() > 5 {
+                    let fps = track
+                        .frame_rate
+                        .map_or(30, |(n, d)| u32::checked_div(n + d / 2, d).unwrap_or(30));
+                    let (w, h) = dimensions.unwrap_or((0, 0));
+                    patched[5] = super::util::vp9_level(u32::from(w), u32::from(h), fps);
+                }
+                buf.put_slice(&patched);
+            } else {
+                buf.put_slice(config);
+            }
         } else if track.codec == Codec::Vp9 {
-            // Minimal VPCodecConfigurationRecord: version 1, profile 0, level 0,
-            // 8-bit 4:2:0 limited range, BT.709 colour.
-            buf.put_slice(&[1, 0, 10, 0x82, 1, 1, 1, 0, 0]);
+            // No learned config yet: ffmpeg-style record, profile 0, with
+            // a real level so MSE codec-string derivation succeeds.
+            let fps = track
+                .frame_rate
+                .map_or(30, |(n, d)| u32::checked_div(n + d / 2, d).unwrap_or(30));
+            let (w, h) = dimensions.unwrap_or((0, 0));
+            let level = super::util::vp9_level(u32::from(w), u32::from(h), fps);
+            buf.put_slice(&[1, 0, 0, 0, 0, level, 0x82, 0x02, 0x02, 0x02, 0x00, 0x00]);
         } else if track.codec == Codec::Av1 {
             // Minimal AV1CodecConfigurationRecord: marker/version 1, profile 0,
             // level 0, 8-bit 4:2:0.

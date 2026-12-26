@@ -15,7 +15,10 @@ pub(crate) mod util;
 use self::init::build_init_segment;
 use self::media::build_media_segment;
 use self::ts::TsPipeline;
-use self::util::{annex_b_to_length_prefixed, codec_config_from_annex_b, codec_config_from_fmtp};
+use self::util::{
+    annex_b_to_length_prefixed, codec_config_from_annex_b, codec_config_from_fmtp,
+    dimensions_from_keyframe,
+};
 
 /// Hard safety bound for a segment whose timestamps never advance.
 const MAX_SAMPLES_PER_SEGMENT: usize = 10_000;
@@ -149,6 +152,9 @@ struct TrackState {
     /// for a stream reset).
     last_pts: Option<Duration>,
     codec_config: Option<Bytes>,
+    /// Dimensions learned from the first parsed keyframe (AV1/VP9/VP8
+    /// sources whose SDP has no framesize; tkhd/stsd would otherwise be 0).
+    dimensions: Option<(u16, u16)>,
 }
 
 struct SampleEntry {
@@ -194,6 +200,7 @@ impl Segmenter {
                 last_dts: None,
                 last_pts: None,
                 codec_config: None,
+                dimensions: None,
             })
             .collect();
 
@@ -355,6 +362,9 @@ impl Segmenter {
             self.tracks[track_index].codec_config =
                 codec_config_from_annex_b(unit.codec, &unit.data);
         }
+        if self.tracks[track_index].dimensions.is_none() && unit.is_keyframe {
+            self.tracks[track_index].dimensions = dimensions_from_keyframe(unit.codec, &unit.data);
+        }
         if starts_new_segment {
             self.finalize_segment(pts);
         }
@@ -473,6 +483,7 @@ impl Segmenter {
             track.last_dts = None;
             track.last_pts = None;
             track.codec_config = None;
+            track.dimensions = None;
         }
         self.current_segment_pts = None;
         self.init_segment = None;

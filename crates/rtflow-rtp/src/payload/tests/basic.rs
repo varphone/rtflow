@@ -306,6 +306,81 @@ fn av1_rtp_aggregates_obus_and_fragments_large_frames() {
     assert_eq!(output[0].data, data);
 }
 #[test]
+fn av1_depacketizer_marks_keyframe_from_frame_type_without_sequence_header() {
+    fn push_single(element_payload_first_byte: u8) -> AccessUnit {
+        // One OBU element, W=0 (leb128 length), marker set, no N bit and
+        // no sequence-header OBU: keyframe detection must come from the
+        // frame OBU header bits alone.
+        let mut payload = vec![0x00u8, 0x04, 0x32, element_payload_first_byte, 0xaa, 0xbb];
+        let packet = RtpPacket {
+            header: RtpHeader {
+                marker: true,
+                payload_type: 96,
+                sequence: 1,
+                timestamp: 90_000,
+                ssrc: 1,
+            },
+            payload: Bytes::from(std::mem::take(&mut payload)),
+        };
+        let mut depacketizer = Depacketizer::new(Codec::Av1, 0, 90_000);
+        let out = depacketizer.push(packet).unwrap();
+        assert_eq!(out.len(), 1);
+        out.into_iter().next().unwrap()
+    }
+    // show_existing=0, frame_type=KEY_FRAME(00), show_frame=1 -> 0x10.
+    assert!(push_single(0x10).is_keyframe);
+    // show_existing=0, frame_type=INTER_FRAME(01), show_frame=1 -> 0x50.
+    assert!(!push_single(0x50).is_keyframe);
+    // show_existing=1 -> never a keyframe.
+    assert!(!push_single(0x80).is_keyframe);
+}
+#[test]
+fn av1_depacketizer_continuation_packet_with_following_element() {
+    // Packet 2 (agg 0xa0: Z=1, W=2) carries the tail of a fragmented
+    // OBU (leb-prefixed) followed by a complete new OBU element.
+    // The tail must complete the stored fragment, not absorb the
+    // following element into it.
+    let mut depacketizer = Depacketizer::new(Codec::Av1, 0, 90_000);
+    let p1 = RtpPacket {
+        header: RtpHeader {
+            marker: false,
+            payload_type: 96,
+            sequence: 1,
+            timestamp: 90_000,
+            ssrc: 1,
+        },
+        payload: Bytes::copy_from_slice(&[
+            0x60, // agg: W=2, Y=1
+            0x03, 0x32, 0x10, 0xaa, // element 1 (leb length 3)
+            0x32, 0x50, 0xbb, // element 2: raw fragment start
+        ]),
+    };
+    assert!(depacketizer.push(p1).unwrap().is_empty());
+    let p2 = RtpPacket {
+        header: RtpHeader {
+            marker: true,
+            payload_type: 96,
+            timestamp: 90_000,
+            sequence: 2,
+            ssrc: 1,
+        },
+        payload: Bytes::copy_from_slice(&[
+            0xa0, // agg: Z=1, W=2
+            0x02, 0xcc, 0xdd, // fragment tail (leb length 2)
+            0x32, 0x51, 0xee, // following complete OBU element (rest)
+        ]),
+    };
+    let out = depacketizer.push(p2).unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(out[0].is_keyframe);
+    assert_eq!(
+        &out[0].data[..],
+        &[
+            0x32, 0x02, 0x10, 0xaa, 0x32, 0x04, 0x50, 0xbb, 0xcc, 0xdd, 0x32, 0x02, 0x51, 0xee,
+        ]
+    );
+}
+#[test]
 fn av1_depacketizer_rejects_unbounded_assembly() {
     // A peer that never sends the marker bit must not grow the reassembly
     // buffer without bound (the 16 MiB cap the other codecs enforce).

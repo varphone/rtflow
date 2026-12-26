@@ -15,6 +15,15 @@
 - WHIP simulcast 保护：轨道协商多 SSRC 时仅摄入首层并告警，其余层在进入 depacketizer 前丢弃，避免多层混流损坏帧。
 - 新增单一事实矩阵 `docs/architecture/protocol-codec-matrix.md`（协议 × 编解码 × 方向），并更正既有矩阵中 G.711 与 HLS 的过期声称。
 
+### Fixed
+
+- HLS 直播：入口关键帧门控由 H.264/H.265 泛化到 VP8/VP9/AV1，此前 VP9/AV1 直播永远等不到关键帧（播放列表 503）。
+- HLS/DASH fMP4：从首关键帧学习画面尺寸（AV1 序列头/VP8 起始码/VP9 帧头），无 SDP framesize 时 tkhd/stsd 不再为 0；ftyp 补 `av01`/`vp09`/`vp08`/`hvc1`/`avc1` 品牌。
+- AV1 `av1C` 由序列头 OBU 构建；VP9 `vpcC` 按真实 profile 生成且 level 按尺寸/帧率计算（level 0 会被浏览器 MSE 拒绝）。
+- AV1 RTP 解包：关键帧增加 frame_type 判定；续传包（Z=1）携带后续元素时按长度前缀正确切分（agg `0xa0` 类包此前会吞掉后续 OBU 并损坏画面）。
+- VP9 RTP 解包关键帧判定修正：`show_existing_frame`+`frame_type` 两位（此前误用 profile_high 位，导致所有帧误判关键帧、HLS 在任意帧切段）。
+- 新增 `scripts/chrome-smoke/` 无头 Chrome 活体冒烟（WHEP AV1、HLS AV1/VP9 真实播放回归）。
+
 ### Performance
 
 - 实时性与热路径：启动快照去重改为按轨短路（不再终身 HashSet 查找）；`JitterBuffer` 惰性重算最早截止并新增 `push_at`/`push_into` 可复用缓冲 API，`Depacketizer` 新增 `push_into`，客户端三条接收循环复用 scratch 缓冲并把每包时钟读取收敛为一次。

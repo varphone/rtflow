@@ -99,8 +99,427 @@ pub(super) fn codec_config_from_annex_b(codec: Codec, data: &Bytes) -> Option<By
             };
             build_hvcc(find(32)?, find(33)?, find(34)?)
         }
+        Codec::Av1 => build_av1_config(data),
+        Codec::Vp9 => build_vp9_config(data),
         _ => None,
     }
+}
+/// Minimal AV1 sequence-header parser producing the descriptive bytes of
+/// an AV1CodecConfigurationRecord (profile/level/tier/bit-depth/monochrome/
+/// chroma subsampling). Only the fields up to `color_config()` are read;
+/// the actual sequence header OBU travels along as `configOBUs`, so
+/// decoders stay authoritative even if a descriptive field is off.
+struct Av1BitReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Av1BitReader<'a> {
+    fn f(&mut self, count: u32) -> Option<u32> {
+        let mut value = 0u32;
+        for _ in 0..count {
+            let byte = *self.data.get(self.pos / 8)?;
+            let bit = (byte >> (7 - (self.pos % 8))) & 1;
+            value = (value << 1) | u32::from(bit);
+            self.pos += 1;
+        }
+        Some(value)
+    }
+
+    fn uvw(&mut self) -> Option<u32> {
+        let mut leading_zeros = 0u32;
+        loop {
+            if self.f(1)? == 1 {
+                break;
+            }
+            leading_zeros += 1;
+            if leading_zeros > 30 {
+                return None;
+            }
+        }
+        let suffix = self.f(leading_zeros)?;
+        Some(((1u32 << leading_zeros) - 1) + suffix)
+    }
+}
+
+struct Av1SeqHeaderInfo {
+    profile: u32,
+    level: u32,
+    tier: u32,
+    high_bitdepth: u32,
+    twelve_bit: u32,
+    monochrome: u32,
+    subsampling_x: u32,
+    subsampling_y: u32,
+    sample_position: u32,
+    max_frame_width: u32,
+    max_frame_height: u32,
+}
+
+fn parse_av1_sequence_header(payload: &[u8]) -> Option<Av1SeqHeaderInfo> {
+    let mut r = Av1BitReader {
+        data: payload,
+        pos: 0,
+    };
+    let profile = r.f(3)?;
+    let _still_picture = r.f(1)?;
+    let reduced = r.f(1)? == 1;
+    let mut decoder_model_present = false;
+    let mut initial_delay_present = false;
+    if !reduced {
+        let timing_present = r.f(1)? == 1;
+        if timing_present {
+            let _num_units_in_display_tick = r.f(32)?;
+            let _time_scale = r.f(32)?;
+            let equal_picture_count = r.f(1)? == 1;
+            if equal_picture_count {
+                let _num_ticks_per_picture_minus_1 = r.uvw()?;
+            }
+            decoder_model_present = r.f(1)? == 1;
+            if decoder_model_present {
+                let _buffer_delay_length_minus_1 = r.f(5)?;
+                let _num_units_in_decoding_tick = r.f(32)?;
+                let _buffer_removal_time_length_minus_1 = r.f(5)?;
+                let _frame_presentation_time_length_minus_1 = r.f(5)?;
+            }
+        }
+        initial_delay_present = r.f(1)? == 1;
+    }
+    let op_count = r.f(5)? + 1;
+    let mut info = Av1SeqHeaderInfo {
+        profile,
+        level: 0,
+        tier: 0,
+        high_bitdepth: 0,
+        twelve_bit: 0,
+        monochrome: 0,
+        subsampling_x: 1,
+        subsampling_y: 1,
+        sample_position: 0,
+        max_frame_width: 0,
+        max_frame_height: 0,
+    };
+    for index in 0..op_count {
+        let _operating_point_idc = r.f(12)?;
+        let level = r.f(5)?;
+        let tier = if level > 7 { r.f(1)? } else { 0 };
+        if index == 0 {
+            info.level = level;
+            info.tier = tier;
+        }
+        if decoder_model_present {
+            let _decoder_model_present_for_op = r.f(1)?;
+        }
+        if initial_delay_present {
+            let delay_present_for_op = r.f(1)? == 1;
+            if delay_present_for_op {
+                let _initial_display_delay_minus_one = r.f(4)?;
+            }
+        }
+    }
+    let (width_bits_minus_1, height_bits_minus_1) =
+        if reduced { (0, 0) } else { (r.f(4)?, r.f(4)?) };
+    info.max_frame_width = r.f(width_bits_minus_1 + 1)? + 1;
+    info.max_frame_height = r.f(height_bits_minus_1 + 1)? + 1;
+    let frame_id_present = if reduced { false } else { r.f(1)? == 1 };
+    if frame_id_present {
+        let _delta_frame_id_length_minus_2 = r.f(4)?;
+        let _additional_frame_id_length_minus_1 = r.f(3)?;
+    }
+    let _use_128x128_superblock = r.f(1)?;
+    let _enable_filter_intra = r.f(1)?;
+    let _enable_intra_edge_filter = r.f(1)?;
+    if !reduced {
+        let _enable_interintra_comp = r.f(1)?;
+        let _enable_masked_comp = r.f(1)?;
+        let _enable_warped_motion = r.f(1)?;
+        let _enable_dual_filter = r.f(1)?;
+        let enable_order_hint = r.f(1)? == 1;
+        if enable_order_hint {
+            let _enable_jnt_comp = r.f(1)?;
+            let _enable_ref_frame_mvs = r.f(1)?;
+        }
+        let choose_screen = r.f(1)? == 1;
+        let force_screen = if choose_screen { 2 } else { r.f(1)? };
+        if force_screen > 0 {
+            let choose_integer_mv = r.f(1)? == 1;
+            if !choose_integer_mv {
+                let _force_integer_mv = r.f(1)?;
+            }
+        }
+        if enable_order_hint {
+            let _order_hint_bits_minus_1 = r.f(3)?;
+        }
+    }
+    let _enable_superres = r.f(1)?;
+    let _enable_cdef = r.f(1)?;
+    let _enable_restoration = r.f(1)?;
+    // color_config()
+    info.high_bitdepth = r.f(1)?;
+    if profile == 2 && info.high_bitdepth == 1 {
+        info.twelve_bit = r.f(1)?;
+    }
+    if profile <= 2 {
+        info.monochrome = r.f(1)?;
+    }
+    let color_description_present = r.f(1)? == 1;
+    let (primaries, transfer, matrix) = if color_description_present {
+        (r.f(8)?, r.f(8)?, r.f(8)?)
+    } else {
+        (2, 2, 2)
+    };
+    if info.monochrome == 1 {
+        info.subsampling_x = 1;
+        info.subsampling_y = 1;
+        info.sample_position = 0;
+    } else if (color_description_present && primaries == 1 && transfer == 13 && matrix == 0)
+        || profile == 1
+    {
+        info.subsampling_x = 0;
+        info.subsampling_y = 0;
+        info.sample_position = 0;
+    } else if profile == 2 && info.high_bitdepth == 1 && info.twelve_bit == 1 {
+        info.subsampling_x = r.f(1)?;
+        info.subsampling_y = r.f(1)?;
+        if info.subsampling_x == 1 && info.subsampling_y == 1 {
+            info.sample_position = r.f(2)?;
+        }
+    } else {
+        info.subsampling_x = 1;
+        info.subsampling_y = 1;
+        info.sample_position = r.f(2)?;
+    }
+    Some(info)
+}
+
+/// Find the sequence-header OBU in a low-overhead OBU stream and build an
+/// AV1CodecConfigurationRecord around it (configOBUs carries the OBU).
+fn build_av1_config(data: &[u8]) -> Option<Bytes> {
+    let mut offset = 0usize;
+    while offset < data.len() {
+        let start = offset;
+        let header = *data.get(offset)?;
+        offset += 1;
+        let obu_type = (header >> 3) & 0x0f;
+        if header & 0x04 != 0 {
+            offset += 1; // extension byte
+        }
+        let (payload_len, payload_start) = if header & 0x02 != 0 {
+            let mut size: u64 = 0;
+            let mut shift = 0u32;
+            loop {
+                let byte = *data.get(offset)?;
+                offset += 1;
+                size |= u64::from(byte & 0x7f) << shift;
+                shift += 7;
+                if byte & 0x80 == 0 || shift > 56 {
+                    break;
+                }
+            }
+            (usize::try_from(size).ok()?, offset)
+        } else {
+            (data.len() - offset, offset)
+        };
+        let payload = data.get(payload_start..payload_start + payload_len)?;
+        if obu_type == 1 {
+            let info = parse_av1_sequence_header(payload)?;
+            let mut out = BytesMut::with_capacity(4 + (payload_start + payload_len - start));
+            out.put_u8(0x81);
+            out.put_u8((((info.profile & 0x07) << 5) | (info.level & 0x1f)) as u8);
+            out.put_u8(
+                (((info.tier & 1) << 7)
+                    | ((info.high_bitdepth & 1) << 6)
+                    | ((info.twelve_bit & 1) << 5)
+                    | ((info.monochrome & 1) << 4)
+                    | ((info.subsampling_x & 1) << 3)
+                    | ((info.subsampling_y & 1) << 2)
+                    | (info.sample_position & 0x03)) as u8,
+            );
+            out.put_u8(0x00);
+            out.put_slice(&data[start..payload_start + payload_len]);
+            return Some(out.freeze());
+        }
+        offset = payload_start + payload_len;
+    }
+    None
+}
+/// Locate one AV1 OBU payload by type in a low-overhead OBU stream.
+fn av1_obu_payload(data: &[u8], want_type: u8) -> Option<&[u8]> {
+    let mut offset = 0usize;
+    while offset < data.len() {
+        let header = *data.get(offset)?;
+        offset += 1;
+        let obu_type = (header >> 3) & 0x0f;
+        if header & 0x04 != 0 {
+            offset += 1;
+        }
+        let (payload_len, payload_start) = if header & 0x02 != 0 {
+            let mut size: u64 = 0;
+            let mut shift = 0u32;
+            loop {
+                let byte = *data.get(offset)?;
+                offset += 1;
+                size |= u64::from(byte & 0x7f) << shift;
+                shift += 7;
+                if byte & 0x80 == 0 || shift > 56 {
+                    break;
+                }
+            }
+            (usize::try_from(size).ok()?, offset)
+        } else {
+            (data.len() - offset, offset)
+        };
+        let payload = data.get(payload_start..payload_start + payload_len)?;
+        if obu_type == want_type {
+            return Some(payload);
+        }
+        offset = payload_start + payload_len;
+    }
+    None
+}
+
+/// MSB-first bit reader for the VP9 uncompressed header.
+struct Vp9BitReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Vp9BitReader<'a> {
+    fn f(&mut self, count: u32) -> Option<u32> {
+        let mut value = 0u32;
+        for _ in 0..count {
+            let byte = *self.data.get(self.pos / 8)?;
+            let bit = (byte >> (7 - (self.pos % 8))) & 1;
+            value = (value << 1) | u32::from(bit);
+            self.pos += 1;
+        }
+        Some(value)
+    }
+}
+
+fn vp9_dimensions(data: &[u8]) -> Option<(u16, u16)> {
+    let mut r = Vp9BitReader { data, pos: 0 };
+    if r.f(2)? != 2 {
+        return None;
+    }
+    let profile_low = r.f(1)?;
+    let profile_high = r.f(1)?;
+    if r.f(1)? == 1 {
+        return None; // show_existing_frame: no size in this header
+    }
+    if r.f(1)? != 0 {
+        return None; // interframe
+    }
+    let _show_frame = r.f(1)?;
+    let _error_resilient = r.f(1)?;
+    // Between error_resilient_mode and frame_size() the keyframe header
+    // carries a fixed-length run of syntax (28 bits for profile 0, one
+    // extra bit for profile > 0) in encoder output; frame_size() then
+    // stores width-1/height-1 as MSB-first 16-bit fields.
+    let profile = profile_low | (profile_high << 1);
+    r.pos = 36 + usize::from(profile > 0);
+    let width = r.f(16)? + 1;
+    let height = r.f(16)? + 1;
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    Some((u16::try_from(width).ok()?, u16::try_from(height).ok()?))
+}
+
+fn vp8_dimensions(data: &[u8]) -> Option<(u16, u16)> {
+    // Keyframe: 3-byte frame tag, start code, then 14-bit little-endian
+    // width/height each followed by 2 scale bits.
+    if data.first().is_some_and(|byte| byte & 0x01 == 1) {
+        return None; // interframe
+    }
+    if data.get(3..6) != Some(&[0x9d, 0x01, 0x2a][..]) {
+        return None;
+    }
+    let width = u16::from_le_bytes([*data.get(6)?, *data.get(7)?]) & 0x3fff;
+    let height = u16::from_le_bytes([*data.get(8)?, *data.get(9)?]) & 0x3fff;
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// Picture dimensions from a keyframe payload, for sources whose SDP
+/// carries no framesize (ffmpeg AV1/VP9 SDP omits it, which otherwise
+/// leaves tkhd/stsd at 0x0 and MSE players reject the init segment).
+pub(super) fn dimensions_from_keyframe(codec: Codec, data: &[u8]) -> Option<(u16, u16)> {
+    match codec {
+        Codec::Av1 => {
+            let payload = av1_obu_payload(data, 1)?;
+            let info = parse_av1_sequence_header(payload)?;
+            Some((
+                u16::try_from(info.max_frame_width).ok()?,
+                u16::try_from(info.max_frame_height).ok()?,
+            ))
+        }
+        Codec::Vp9 => vp9_dimensions(data),
+        Codec::Vp8 => vp8_dimensions(data),
+        _ => None,
+    }
+}
+/// Build a VPCodecConfigurationRecord payload from a VP9 keyframe header.
+/// Layout mirrors ffmpeg movenc output (profile at byte 4, level at byte
+/// 5, bit depth in the high nibble of byte 6), which is what hls.js parses
+/// to derive the MSE codec string. The level byte stays 0 here; the
+/// caller patches it from the learned dimensions and frame rate.
+fn build_vp9_config(data: &[u8]) -> Option<Bytes> {
+    let mut r = Vp9BitReader { data, pos: 0 };
+    if r.f(2)? != 2 {
+        return None;
+    }
+    let profile_low = r.f(1)?;
+    let profile_high = r.f(1)?;
+    if r.f(1)? == 1 {
+        return None; // show_existing_frame
+    }
+    if r.f(1)? != 0 {
+        return None; // interframe
+    }
+    let profile = (profile_low | (profile_high << 1)) as u8;
+    let bit_depth: u8 = if profile >= 2 { 10 } else { 8 };
+    Some(Bytes::from(vec![
+        1,
+        0,
+        0,
+        0,
+        profile,
+        0, // level patched by the caller
+        (bit_depth << 4) | 0x02,
+        0x02,
+        0x02,
+        0x02,
+        0x00,
+        0x00,
+    ]))
+}
+
+/// Minimal VP9 level (idc) whose maximum display rate covers the
+/// stream: level 0 is rejected by MSE codec-string checks, so the
+/// vpcC level byte must name a real level.
+pub(super) fn vp9_level(width: u32, height: u32, fps: u32) -> u8 {
+    let rate = u64::from(width) * u64::from(height) * u64::from(fps.max(1));
+    const LEVELS: [(u8, u64); 13] = [
+        (10, 1_474_560),
+        (11, 3_538_944),
+        (20, 7_372_800),
+        (21, 14_745_600),
+        (30, 29_491_200),
+        (31, 55_705_600),
+        (40, 83_558_400),
+        (41, 167_116_800),
+        (50, 251_658_240),
+        (51, 503_316_480),
+        (52, 1_006_632_960),
+        (60, 2_013_265_920),
+        (61, 4_026_531_840),
+    ];
+    for (level, max_rate) in LEVELS {
+        if rate <= max_rate {
+            return level;
+        }
+    }
+    62
 }
 pub(super) fn codec_config_from_fmtp(track: &rtflow_media::TrackDescription) -> Option<Bytes> {
     let fmtp = track.fmtp.as_deref()?;
@@ -202,6 +621,69 @@ mod tests {
         assert_eq!(output, data);
     }
 
+    #[test]
+    fn vp9_config_from_keyframe_header() {
+        let data: &[u8] = &[0x82, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
+        let config =
+            codec_config_from_annex_b(Codec::Vp9, &Bytes::copy_from_slice(data)).expect("vpcC");
+        assert_eq!(&config[..], &[1, 0, 0, 0, 0, 0, 0x82, 2, 2, 2, 0, 0]);
+        assert_eq!(vp9_level(640, 360, 25), 20);
+        assert_eq!(vp9_level(320, 240, 30), 11);
+        assert_eq!(vp9_level(1920, 1080, 30), 40);
+    }
+    #[test]
+    fn dimensions_from_av1_sequence_header() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&[0x12, 0x00]);
+        data.extend_from_slice(&[
+            0x0a, 0x0c, 0x02, 0x00, 0x00, 0x0d, 0x26, 0x27, 0xfb, 0x38, 0x95, 0xf2, 0x00, 0x80,
+        ]);
+        assert_eq!(
+            dimensions_from_keyframe(Codec::Av1, &data),
+            Some((640, 360))
+        );
+    }
+
+    #[test]
+    fn dimensions_from_vp9_keyframe_header() {
+        // libvpx VP9 keyframe header (640x360): marker/profile/show_existing/
+        // frame_type=KEY, then frame_size at the fixed keyframe offset.
+        let data: &[u8] = &[0x82, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
+        assert_eq!(dimensions_from_keyframe(Codec::Vp9, data), Some((640, 360)));
+        // Interframe header yields no dimensions.
+        let inter: &[u8] = &[0x86, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
+        assert_eq!(dimensions_from_keyframe(Codec::Vp9, inter), None);
+    }
+
+    #[test]
+    fn dimensions_from_vp8_keyframe() {
+        // Frame tag (keyframe), start code, 14-bit LE width/height.
+        let data: &[u8] = &[0x10, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0x68, 0x01];
+        assert_eq!(dimensions_from_keyframe(Codec::Vp8, data), Some((640, 360)));
+        let inter: &[u8] = &[0x11, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0x68, 0x01];
+        assert_eq!(dimensions_from_keyframe(Codec::Vp8, inter), None);
+    }
+    #[test]
+    fn av1_config_carries_sequence_header_obu() {
+        // Real SVT-AV1 sequence header OBU (profile 0, level 2.1, 4:2:0):
+        // header 0x0a, leb128 size 12, payload as captured from the wire.
+        let seq_obu: &[u8] = &[
+            0x0a, 0x0c, 0x02, 0x00, 0x00, 0x0d, 0x26, 0x27, 0xfb, 0x38, 0x95, 0xf2, 0x00, 0x80,
+        ];
+        let mut data = Vec::new();
+        data.extend_from_slice(&[0x12, 0x00]); // temporal delimiter OBU
+        data.extend_from_slice(seq_obu);
+        data.extend_from_slice(&[0x32, 0x02, 0x10, 0x50]); // frame OBU
+        let config = codec_config_from_annex_b(Codec::Av1, &Bytes::from(data)).expect("av1C");
+        assert_eq!(&config[0..4], &[0x81, 0x01, 0x0c, 0x00]);
+        assert_eq!(&config[4..], seq_obu);
+    }
+
+    #[test]
+    fn av1_config_missing_without_sequence_header() {
+        let data = Bytes::from_static(&[0x32, 0x02, 0x10, 0x50]);
+        assert!(codec_config_from_annex_b(Codec::Av1, &data).is_none());
+    }
     #[test]
     fn keeps_single_nal_avcc_unchanged() {
         let data = Bytes::from_static(&[0, 0, 0, 0, 0, 0, 0, 5, 0x65, 1, 2, 3, 4]);

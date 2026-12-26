@@ -5,8 +5,8 @@ mod vp9_tests {
     use std::time::Duration;
 
     fn vp9_keyframe() -> Vec<u8> {
-        // VP9 uncompressed header (profile 0): frame_type bit (0x10)
-        // = 0 → keyframe; a few more header bytes to be realistic.
+        // VP9 uncompressed header (profile 0): show_existing_frame and
+        // frame_type bits (0x0c) = 0 → keyframe; more header bytes follow.
         vec![0x82, 0x49, 0x83, 0x42, 0x00, 0x01, 0x02, 0x03]
     }
 
@@ -103,7 +103,8 @@ mod vp9_tests {
                 dts: None,
                 rtp_timestamp: 3000,
                 is_keyframe: false,
-                data: Bytes::from(vec![0x11, 0x02, 0x03]),
+                // Interframe header byte: marker=2, frame_type=1.
+                data: Bytes::from(vec![0x86, 0x02, 0x03]),
             })
             .unwrap();
         let pid1 = u16::from_be_bytes([f2[0].payload[1] & 0x7f, f2[0].payload[2]]);
@@ -124,7 +125,7 @@ mod vp9_tests {
         assert!(out[0].is_keyframe);
         assert!(!out[1].is_keyframe);
         assert_eq!(out[0].data.as_ref(), &frame_data[..]);
-        assert_eq!(out[1].data.as_ref(), &[0x11, 0x02, 0x03]);
+        assert_eq!(out[1].data.as_ref(), &[0x86, 0x02, 0x03]);
     }
 
     #[test]
