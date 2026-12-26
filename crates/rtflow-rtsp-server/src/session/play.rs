@@ -141,10 +141,15 @@ pub(super) async fn handle_play(
         },
         None => None,
     };
+    // Live mounts have no seekable timeline: `npt=now-` and bounded
+    // `npt=0-<end>` (e.g. openRTSP `-d <seconds>`) both mean "play from
+    // the live edge"; the end is advisory for live sources and is ignored
+    // (the client enforces its own duration). A non-zero start is a seek
+    // the live mount cannot honor.
     let live_range_supported = requested_range.is_none_or(|range| {
-                    matches!(range.start, NptPosition::Now)
-                        || matches!(range.start, NptPosition::Time(position) if position == std::time::Duration::ZERO)
-                }) && requested_range.is_none_or(|range| range.end.is_none());
+        matches!(range.start, NptPosition::Now)
+            || matches!(range.start, NptPosition::Time(position) if position == std::time::Duration::ZERO)
+    });
     if vod_source.is_none() && !live_range_supported {
         writer
             .lock()

@@ -15,6 +15,28 @@ fn static_g711_and_control_resolution() {
 }
 
 #[test]
+fn session_wildcard_control_does_not_prefix_media_control() {
+    // live555-style SDP: session `a=control:*` means the aggregate URL, so a
+    // relative media control stays bare and resolves against the request URI
+    // (`*/track1` would 404 on SETUP).
+    let sdp = b"v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=title\r\na=control:*\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=control:track1\r\n";
+    let parsed = parse(sdp).unwrap();
+    assert_eq!(parsed.tracks[0].control.as_ref(), "track1");
+    assert_eq!(
+        control_uri(
+            "rtsp://127.0.0.1:8554/vid_h264.264",
+            &parsed.tracks[0].control
+        )
+        .unwrap(),
+        "rtsp://127.0.0.1:8554/vid_h264.264/track1"
+    );
+    // A named relative session control still prefixes media controls.
+    let sdp = b"v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=title\r\na=control:movie\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=control:track1\r\n";
+    let parsed = parse(sdp).unwrap();
+    assert_eq!(parsed.tracks[0].control.as_ref(), "movie/track1");
+}
+
+#[test]
 fn vp8_vp9_rtpmap_parse() {
     let sdp =
         b"v=0\r\ns=vp\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 VP8/90000\r\na=control:trackID=0\r\n";

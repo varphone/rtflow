@@ -282,6 +282,31 @@ async fn clock_range_is_accepted_on_unix_timeline() {
 }
 
 #[tokio::test]
+async fn bounded_live_range_from_zero_is_accepted() {
+    // openRTSP `-d <seconds>` sends `Range: npt=0.000-<seconds>`; on a live
+    // mount that means "play from the edge" (the end is advisory), not 457.
+    let server = server_with(&[Codec::H264]).await;
+    let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+    let (_, tracks) = describe(&mut stream, &server).await;
+    let setup = request(
+        &mut stream,
+        &format!(
+            "SETUP {} RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP;unicast;client_port=31006-31007\r\n\r\n",
+            tracks[0]
+        ),
+    )
+    .await;
+    assert_eq!(setup.status, 200);
+    let session = session_of(&setup);
+    let base = format!("rtsp://{}/conf", server.local_addr());
+    let response = play(&mut stream, &base, &session, "npt=0.000-3.000").await;
+    assert_eq!(
+        response.status, 200,
+        "bounded live ranges from zero must play from the live edge"
+    );
+}
+
+#[tokio::test]
 async fn single_udp_port_without_rtcp_mux_is_rejected() {
     let server = server_with(&[Codec::H264]).await;
     let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();

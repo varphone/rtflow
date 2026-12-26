@@ -544,6 +544,49 @@ fn mp3_fragments_reassemble_and_use_rfc2250_offsets() {
 }
 
 #[test]
+fn mp3_frames_without_marker_flush_on_next_frame_start() {
+    // live555's MPEG audio sink leaves M=0 on its packets; frames must still
+    // be delivered when the next frame's offset-0 packet arrives.
+    fn pkt(seq: u16, ts: u32, data: &[u8], marker: bool) -> RtpPacket {
+        let mut payload = vec![0u8, 0, 0, 0]; // MBZ + fragment offset 0
+        payload.extend_from_slice(data);
+        RtpPacket {
+            header: RtpHeader {
+                marker,
+                payload_type: 14,
+                sequence: seq,
+                timestamp: ts,
+                ssrc: 7,
+            },
+            payload: Bytes::from(payload),
+        }
+    }
+    let mut depacketizer = Depacketizer::new(Codec::Mp3, 0, 90_000);
+    assert!(
+        depacketizer
+            .push(pkt(1, 0, &[0xff, 0xfb, 1], false))
+            .unwrap()
+            .is_empty()
+    );
+    let out = depacketizer
+        .push(pkt(2, 1152, &[0xff, 0xfb, 2], false))
+        .unwrap();
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].data, Bytes::from_static(&[0xff, 0xfb, 1]));
+    assert_eq!(out[0].rtp_timestamp, 0);
+    // Marker on the third packet flushes both the previous frame (via the
+    // offset-0 rule) and its own frame.
+    let out = depacketizer
+        .push(pkt(3, 2304, &[0xff, 0xfb, 3], true))
+        .unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].data, Bytes::from_static(&[0xff, 0xfb, 2]));
+    assert_eq!(out[0].rtp_timestamp, 1152);
+    assert_eq!(out[1].data, Bytes::from_static(&[0xff, 0xfb, 3]));
+    assert_eq!(out[1].rtp_timestamp, 2304);
+}
+
+#[test]
 fn aac_multi_au_packet_expands_timestamps_per_frame() {
     // One RTP packet carrying two AAC AUs (ffmpeg RTSP aggregation):
     // the second AU must be stamped one 1024-sample frame later, not

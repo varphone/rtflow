@@ -6,7 +6,7 @@
 
 | 协议 | 服务端 | 客户端/拉流 | 备注 |
 
-| RTSP 1.0 | ✅ 发布接入+播放 | ✅ 拉流/发布 | UDP/TCP/组播；2.0 明确 505 |
+| RTSP 1.0 | ✅ 发布接入+播放 | ✅ 拉流/发布 | UDP/TCP/组播；2.0 明确 505；与 live555 2026.12.26 双向互通验证（`scripts/rtsp-live555-check`，见审计报告） |
 | RTP/RTCP/SRTP | ✅ | ✅ | SRTP 原地加解密 |
 | RTMP | ✅ 发布接入+播放（RTMPS 经 `[rtmp.tls]` 启用） | ❌ 无拉流/发布客户端 | Enhanced RTMP（HEVC/VP9/AV1/Opus） |
 | SRT | ✅ 监听接入 | ✅ Caller 推送 + 服务器拉流代理 | 加密可选；TS 内仅识别 H264/H265/AAC |

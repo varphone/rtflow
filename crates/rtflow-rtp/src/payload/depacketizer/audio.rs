@@ -76,19 +76,36 @@ impl Depacketizer {
             Codec::Mp3 => {
                 // RFC 2250: 16 bits MBZ followed by a 16-bit fragment offset.
                 // Reassemble fragments until the RTP marker completes the
-                // frame; offset 0 starts a new frame and discards any partial
-                // one left by a damaged/missing fragment.
+                // frame; offset 0 starts a new frame. Some senders (live555's
+                // MPEG audio sink) never set the marker bit, so a frame with
+                // no marker is flushed when the next frame's offset-0 packet
+                // arrives instead of being discarded.
                 if p.payload.len() < 4 {
                     return Err(Error::Media("short MPEG audio payload".into()));
                 }
                 let offset = usize::from(u16::from_be_bytes([p.payload[2], p.payload[3]]));
                 let data = &p.payload[4..];
                 if offset == 0 {
-                    self.au.clear();
+                    if !self.au.is_empty() {
+                        let first_ts = self.current_timestamp.unwrap_or(timestamp);
+                        let pts = self.pts_from_timestamp(first_ts);
+                        out.push(AccessUnit {
+                            nal_offsets: None,
+                            track_id: self.track_id,
+                            codec: self.codec,
+                            pts,
+                            dts: None,
+                            rtp_timestamp: first_ts,
+                            is_keyframe: true,
+                            data: std::mem::take(&mut self.au).freeze(),
+                        });
+                    }
+                    self.current_timestamp = Some(timestamp);
                 } else if self.au.len() != offset {
                     // Out-of-order or a lost fragment: drop the partial frame
                     // and wait for the next offset 0.
                     self.au.clear();
+                    self.current_timestamp = None;
                     return Ok(());
                 }
                 self.reserve_au(data.len())?;
@@ -96,17 +113,19 @@ impl Depacketizer {
                 if !p.header.marker {
                     return Ok(());
                 }
-                let pts = self.pts_from_timestamp(timestamp);
+                let first_ts = self.current_timestamp.unwrap_or(timestamp);
+                let pts = self.pts_from_timestamp(first_ts);
                 out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.track_id,
                     codec: self.codec,
                     pts,
                     dts: None,
-                    rtp_timestamp: timestamp,
+                    rtp_timestamp: first_ts,
                     is_keyframe: true,
                     data: std::mem::take(&mut self.au).freeze(),
                 });
+                self.current_timestamp = None;
                 Ok(())
             }
             Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::G722 => {

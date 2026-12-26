@@ -555,8 +555,7 @@ impl Mp4SegmentWriter {
                 let mut trex = Vec::new();
                 trex.extend_from_slice(&track.mp4_id.to_be_bytes());
                 trex.extend_from_slice(&1u32.to_be_bytes());
-                trex.extend_from_slice(&0u32.to_be_bytes());
-                trex.extend_from_slice(&0u32.to_be_bytes());
+                trex.extend_from_slice(&[0u8; 8]); // default duration + size
                 trex.extend_from_slice(&0x0101_0000u32.to_be_bytes());
                 full_bx(&mut mvex, b"trex", 0, 0, &trex);
             }
@@ -617,9 +616,7 @@ fn build_trak(track: &TrackState, _description: &MediaDescription) -> Vec<u8> {
         tkhd.extend_from_slice(&now.to_be_bytes());
         tkhd.extend_from_slice(&now.to_be_bytes());
         tkhd.extend_from_slice(&track.mp4_id.to_be_bytes());
-        tkhd.extend_from_slice(&0u32.to_be_bytes());
-        tkhd.extend_from_slice(&0u32.to_be_bytes());
-        tkhd.extend_from_slice(&[0u8; 8]);
+        tkhd.extend_from_slice(&[0u8; 16]); // creation, duration, reserved
         tkhd.extend_from_slice(&0i16.to_be_bytes());
         let alternate_group: i16 = if track.kind == MediaKind::Audio { 1 } else { 0 };
         tkhd.extend_from_slice(&alternate_group.to_be_bytes());
@@ -645,8 +642,7 @@ fn build_trak(track: &TrackState, _description: &MediaDescription) -> Vec<u8> {
         mdhd.extend_from_slice(&now.to_be_bytes());
         mdhd.extend_from_slice(&track.clock.to_be_bytes());
         mdhd.extend_from_slice(&0u32.to_be_bytes());
-        mdhd.extend_from_slice(&0x55C4u16.to_be_bytes());
-        mdhd.extend_from_slice(&0u16.to_be_bytes());
+        mdhd.extend_from_slice(&[0x55, 0xC4, 0, 0]); // language + pre_defined
         full_bx(&mut mdia, b"mdhd", 0, 0, &mdhd);
     }
     {
@@ -664,13 +660,11 @@ fn build_trak(track: &TrackState, _description: &MediaDescription) -> Vec<u8> {
     let mut minf: Vec<u8> = Vec::new();
     if track.kind == MediaKind::Video {
         let mut vmhd = Vec::new();
-        vmhd.extend_from_slice(&0u16.to_be_bytes());
-        vmhd.extend_from_slice(&[0u8; 6]);
+        vmhd.extend_from_slice(&[0u8; 8]);
         full_bx(&mut minf, b"vmhd", 0, 1, &vmhd);
     } else {
         let mut smhd = Vec::new();
-        smhd.extend_from_slice(&0i16.to_be_bytes());
-        smhd.extend_from_slice(&0u16.to_be_bytes());
+        smhd.extend_from_slice(&[0u8; 4]);
         full_bx(&mut minf, b"smhd", 0, 0, &smhd);
     }
     {
@@ -692,8 +686,7 @@ fn build_trak(track: &TrackState, _description: &MediaDescription) -> Vec<u8> {
         }
         {
             let mut stsz = Vec::new();
-            stsz.extend_from_slice(&0u32.to_be_bytes());
-            stsz.extend_from_slice(&0u32.to_be_bytes());
+            stsz.extend_from_slice(&[0u8; 8]);
             full_bx(&mut stbl, b"stsz", 0, 0, &stsz);
         }
         bx(&mut minf, b"stbl", &stbl);
@@ -701,6 +694,16 @@ fn build_trak(track: &TrackState, _description: &MediaDescription) -> Vec<u8> {
     bx(&mut mdia, b"minf", &minf);
     bx(&mut trak, b"mdia", &mdia);
     trak
+}
+
+fn audio_entry_prefix(entry: &mut Vec<u8>, track: &TrackState) {
+    entry.extend_from_slice(&[0u8; 6]);
+    entry.extend_from_slice(&1u16.to_be_bytes());
+    entry.extend_from_slice(&[0u8; 8]);
+    entry.extend_from_slice(&(track.channels as u16).to_be_bytes());
+    entry.extend_from_slice(&16u16.to_be_bytes());
+    entry.extend_from_slice(&[0u8; 4]);
+    entry.extend_from_slice(&(track.clock << 16).to_be_bytes());
 }
 
 fn sample_entry(track: &TrackState) -> Vec<u8> {
@@ -716,8 +719,7 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             entry.extend_from_slice(&track.height.to_be_bytes());
             entry.extend_from_slice(&0x0048_0000u32.to_be_bytes());
             entry.extend_from_slice(&0x0048_0000u32.to_be_bytes());
-            entry.extend_from_slice(&0u32.to_be_bytes());
-            entry.extend_from_slice(&1u16.to_be_bytes());
+            entry.extend_from_slice(&[0, 0, 0, 0, 0, 1]); // reserved + frame_count
             entry.extend_from_slice(&[0u8; 32]);
             entry.extend_from_slice(&0x0018u16.to_be_bytes());
             entry.extend_from_slice(&(-1i16).to_be_bytes());
@@ -733,35 +735,18 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
         }
         Codec::Opus => {
             entry.extend_from_slice(b"Opus");
-            entry.extend_from_slice(&[0u8; 6]);
-            entry.extend_from_slice(&1u16.to_be_bytes());
-            entry.extend_from_slice(&[0u8; 8]);
-            entry.extend_from_slice(&(track.channels as u16).to_be_bytes());
-            entry.extend_from_slice(&16u16.to_be_bytes());
-            entry.extend_from_slice(&0u16.to_be_bytes());
-            entry.extend_from_slice(&0u16.to_be_bytes());
-            entry.extend_from_slice(&(track.clock << 16).to_be_bytes());
-            let mut dops = Vec::new();
-            dops.push(0u8);
-            dops.push(track.channels.min(255) as u8);
+            audio_entry_prefix(&mut entry, track);
+            let mut dops = vec![0u8, track.channels.min(255) as u8];
             dops.extend_from_slice(&0u16.to_be_bytes());
             dops.extend_from_slice(&track.clock.to_be_bytes());
-            dops.extend_from_slice(&0i16.to_be_bytes());
-            dops.push(0u8);
+            dops.extend_from_slice(&[0u8; 3]); // output gain + channel mapping family
             let mut child: Vec<u8> = Vec::new();
             bx(&mut child, b"dOps", &dops);
             entry.extend_from_slice(&child);
         }
         _ => {
             entry.extend_from_slice(b"mp4a");
-            entry.extend_from_slice(&[0u8; 6]);
-            entry.extend_from_slice(&1u16.to_be_bytes());
-            entry.extend_from_slice(&[0u8; 8]);
-            entry.extend_from_slice(&(track.channels as u16).to_be_bytes());
-            entry.extend_from_slice(&16u16.to_be_bytes());
-            entry.extend_from_slice(&0u16.to_be_bytes());
-            entry.extend_from_slice(&0u16.to_be_bytes());
-            entry.extend_from_slice(&(track.clock << 16).to_be_bytes());
+            audio_entry_prefix(&mut entry, track);
             let (object_type, specific): (u8, Bytes) = match &track.params {
                 Some(TrackParams::Aac(asc)) => (0x40, asc.clone()),
                 Some(TrackParams::Esds(object_type)) => (*object_type, Bytes::new()),
@@ -796,12 +781,8 @@ fn esds_box(es_id: u32, object_type: u8, specific_info: &[u8]) -> Vec<u8> {
     if !specific_info.is_empty() {
         specific = descriptor(0x05, specific_info);
     }
-    let mut decoder_config = Vec::new();
-    decoder_config.push(object_type);
-    decoder_config.push(0x15);
-    decoder_config.extend_from_slice(&[0u8; 3]);
-    decoder_config.extend_from_slice(&0u32.to_be_bytes());
-    decoder_config.extend_from_slice(&0u32.to_be_bytes());
+    let mut decoder_config = vec![object_type, 0x15];
+    decoder_config.extend_from_slice(&[0u8; 11]); // bufferSizeDB + max/avg bitrate
     decoder_config.extend_from_slice(&specific);
     let decoder_config = descriptor(0x04, &decoder_config);
     let sl = descriptor(0x06, &[0x02]);

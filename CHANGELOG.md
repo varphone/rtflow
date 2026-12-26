@@ -18,6 +18,7 @@
 - 新增跨服务器基准工具 `scripts/bench/bench.py`（glass 绝对延时 / 裸 RTP 首包 / HLS 加入 / CPU 采样）与对比报告 `docs/audits/2026-12-26-competitor-benchmark.md`：与 SRS、ZLMediaKit、MediaMTX 同机对比，rtflow 稳态延时与 ZLM 同级、CPU 低于 ZLM/MediaMTX。
 - RTSP 启动回放节拍由 1x 提升至 4x，加入直播边缘滞后降至启动窗口的四分之一；SDP 会话级补 `a=control:*` 与 `a=range:npt=now-`。
 - 录制新增标准 fMP4 格式：`[recording] format = "mp4"`（默认 `native` 自有分段格式不变）输出可直接由 ffprobe/VLC/浏览器播放的 `ftyp`+`moov` 初始化段与按关键帧切割的 `moof`/`mdat` 片段，支持 H.264/H.265/AAC/Opus/MP3/G.711，avcC/hvcC 由首关键帧参数集或 SDP sprop 构建；不支持的编解码自动回落 native 并告警。MP4 分段同样经目录扫描与 seekable VOD 读取。
+- 新增 live555 参考互通测试 `scripts/rtsp-live555-check/`：以官网 live555 2026.12.26 的 `live555MediaServer` 与 `openRTSP` 为参考，覆盖 rtflow 双向拉推流（容器/编码/TCP/UDP 矩阵）、原始 RTSP 对话探针 86 项断言与 Digest 鉴权，报告见 `docs/audits/2026-12-26-live555-rtsp-conformance.md`。
 
 ### Fixed
 
@@ -37,6 +38,10 @@
 - RTSP 加入延时优化：启动窗口外的 GOP 中段加入者不再清空快照等待下一 IDR（此前首帧可达约 1.2s），改为保留整 GOP 快照（年龄 ≤4×窗口时）并与音频起点对齐，首帧降至毫秒级。
 - ffmpeg 探测首帧优化：启动缓存保留上一 GOP，快照选择保证约 1.3s 回放跨度（ffprobe 探测 1.25s→0.13s），避免关键帧边界加入时实时等待约 1.2s 媒体估帧率。
 - 录制喂料门控泛化：任一视频关键帧即可开始录制（此前限于 H.264/H.265，VP9/AV1 等源永远等不到首帧、录制从不启动）。
+- RTSP SDP 会话级控制拼接：会话级 `a=control:*` 不再拼到媒体 control 之前（此前拼成 `*/track1`，拉 live555 等服务器时 SETUP 全部 404）。
+- RTSP TCP 交错客户端解复用：等待响应时先到的 `$` 交错帧会被解复用并按序保留（live555 先发流后回 PLAY 响应，此前报「header is not UTF-8」断开）。
+- RTSP 直播 PLAY 有界范围：`Range: npt=0-<end>` 不再回 457（此前 openRTSP 的 `-d` 拉流被拒），直播挂载从边缘播放、end 由客户端控时。
+- MP3 RTP 解包：无 marker 位的帧在下一帧起始时冲刷出帧（此前 live555 的 MPEG 音频 sink 不置 marker，经 rtflow 拉流只剩首帧）。
 
 ### Performance
 

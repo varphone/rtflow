@@ -327,6 +327,18 @@ pub(super) async fn send_request(
     send_request_body(stream, method, uri, cseq, extra, None, wait, authorization).await
 }
 
+/// Re-queue interleaved frames captured while awaiting a response ahead of
+/// any bytes that followed the response, preserving wire order for the
+/// media reader (which drains `read_ahead` first via `AsyncRead`).
+fn prepend_early_frames(stream: &mut ControlConnection, early: &mut bytes::BytesMut) {
+    if early.is_empty() {
+        return;
+    }
+    let mut combined = std::mem::take(early);
+    combined.extend_from_slice(stream.read_ahead_mut());
+    *stream.read_ahead_mut() = combined;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn send_request_body(
     stream: &mut ControlConnection,
@@ -343,11 +355,32 @@ pub(super) async fn send_request_body(
         .await
         .map_err(|_| Error::Rtsp("RTSP write timeout".into()))??;
     let mut temporary = [0u8; 4096];
+    // Some servers (live555) start streaming and flush interleaved media
+    // before writing the PLAY response, so `$` frames can precede the text
+    // response on the wire. Demux leading frames into `early_frames` and
+    // re-queue them ahead of post-response bytes on return; while a frame
+    // is incomplete, wait for more transport bytes instead of parsing.
+    let mut early_frames = bytes::BytesMut::new();
     loop {
-        if let Some(message) = rtsp::parse(stream.read_ahead_mut(), 16 * 1024, 256 * 1024)? {
+        while stream.read_ahead_mut().first() == Some(&b'$') {
+            let frame_len = {
+                let buf = stream.read_ahead_mut();
+                (buf.len() >= 4)
+                    .then(|| usize::from(u16::from_be_bytes([buf[2], buf[3]])) + 4)
+                    .filter(|frame_len| buf.len() >= *frame_len)
+            };
+            let Some(frame_len) = frame_len else { break };
+            let frame = stream.read_ahead_mut().split_to(frame_len);
+            early_frames.extend_from_slice(&frame);
+        }
+        if stream.read_ahead_mut().first() != Some(&b'$')
+            && let Some(message) = rtsp::parse(stream.read_ahead_mut(), 16 * 1024, 256 * 1024)?
+        {
             match message {
                 Message::Response(response) => {
-                    validate_response_cseq(&response, cseq)?;
+                    let valid = validate_response_cseq(&response, cseq);
+                    prepend_early_frames(stream, &mut early_frames);
+                    valid?;
                     if response.status == 551 {
                         return Err(unsupported_error(method, &response));
                     }
@@ -361,6 +394,7 @@ pub(super) async fn send_request_body(
                         timeout(wait, stream.write_all(reply.as_bytes()))
                             .await
                             .map_err(|_| Error::Rtsp("RTSP write timeout".into()))??;
+                        prepend_early_frames(stream, &mut early_frames);
                         return Err(if location.is_empty() {
                             Error::Rtsp("server REDIRECT without Location".into())
                         } else {
@@ -436,5 +470,43 @@ mod tests {
         assert_eq!(packet.header.sequence, 100);
         assert_eq!(packet.header.timestamp, 9000);
         assert_eq!(&packet.payload[..], &[1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn response_read_demuxes_early_interleaved_frames() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (client_io, mut server_io) = tokio::io::duplex(4096);
+        let mut stream = ControlConnection::new(
+            client_io,
+            "127.0.0.1:5000".parse().unwrap(),
+            "127.0.0.1:8554".parse().unwrap(),
+        );
+        let server = tokio::spawn(async move {
+            let mut request = [0u8; 1024];
+            let _ = server_io.read(&mut request).await;
+            // live555 flushes an interleaved frame before the PLAY response.
+            server_io
+                .write_all(b"$\x01\x00\x02ABRTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n$\x00\x00\x02CD")
+                .await
+                .unwrap();
+        });
+        let response = send_request(
+            &mut stream,
+            "PLAY",
+            "rtsp://127.0.0.1/media",
+            4,
+            None,
+            Duration::from_secs(2),
+            None,
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(response.status, 200);
+        // Both frames survive in wire order for the media reader.
+        assert_eq!(
+            &stream.read_ahead_mut()[..],
+            b"$\x01\x00\x02AB$\x00\x00\x02CD"
+        );
     }
 }

@@ -327,7 +327,8 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                         Some(base)
                             if !control.starts_with('/')
                                 && !control.contains("://")
-                                && control != "*" =>
+                                && control != "*"
+                                && base != "*" =>
                         {
                             format!("{}/{}", base.trim_end_matches('/'), control)
                         }
