@@ -4,7 +4,7 @@
 //! complete fragment after a crash.
 use super::format::*;
 use super::*;
-use bytes::BytesMut;
+use rtflow_pipeline::AnnexbToAvccElement;
 use std::collections::HashMap;
 mod esds;
 mod muxer;
@@ -117,50 +117,6 @@ fn mp4_time() -> u32 {
         .unwrap_or_default()
         .as_secs()
         + 2_082_848_800) as u32
-}
-
-fn annexb_to_avcc(data: &[u8], codec: Codec) -> Bytes {
-    let mut out = BytesMut::new();
-    let mut i = 0usize;
-    while i + 3 <= data.len() {
-        let (sc_len, nal_start) = if data[i..].starts_with(&[0, 0, 0, 1]) {
-            (4, i + 4)
-        } else if data[i..].starts_with(&[0, 0, 1]) {
-            (3, i + 3)
-        } else {
-            i += 1;
-            continue;
-        };
-        let mut end = data.len();
-        let mut j = nal_start;
-        while j + 3 < data.len() {
-            if data[j..].starts_with(&[0, 0, 1]) || data[j..].starts_with(&[0, 0, 0, 1]) {
-                end = j;
-                break;
-            }
-            j += 1;
-        }
-        let nal = &data[nal_start..end];
-        if !nal.is_empty() && !drop_nal(codec, nal) {
-            out.extend_from_slice(&(nal.len() as u32).to_be_bytes());
-            out.extend_from_slice(nal);
-        }
-        i = end;
-        let _ = sc_len;
-    }
-    if out.is_empty() {
-        Bytes::copy_from_slice(data)
-    } else {
-        out.freeze()
-    }
-}
-
-fn drop_nal(codec: Codec, nal: &[u8]) -> bool {
-    match codec {
-        Codec::H264 => matches!(nal[0] & 0x1f, 7..=9),
-        Codec::H265 => matches!((nal[0] >> 1) & 0x3f, 32..=35),
-        _ => false,
-    }
 }
 
 fn fmtp_param<'a>(fmtp: &'a str, key: &str) -> Option<&'a str> {
@@ -412,7 +368,7 @@ impl Mp4SegmentWriter {
             self.flush_track(index)?;
         }
         let data = match self.tracks[index].codec {
-            Codec::H264 | Codec::H265 => annexb_to_avcc(&unit.data, unit.codec),
+            Codec::H264 | Codec::H265 => AnnexbToAvccElement::convert(&unit.data, unit.codec),
             _ => unit.data.clone(),
         };
         let sample = PendingSample {

@@ -24,6 +24,7 @@ mod element;
 mod runtime;
 #[cfg(test)]
 mod tests;
+mod transmux;
 
 pub use builder::PipelineBuilder;
 pub use element::{
@@ -33,3 +34,4 @@ pub use element::{
 #[cfg(test)]
 pub(crate) use runtime::deliver;
 pub use runtime::{ElementStats, IngressOutcome, Pipeline, PipelineIngress, PipelineSnapshot};
+pub use transmux::{AnnexbToAvccElement, AvccToAnnexbElement, SyncElement};

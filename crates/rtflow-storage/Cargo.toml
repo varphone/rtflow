@@ -13,6 +13,7 @@ publish = true
 rtflow-core.workspace = true
 rtflow-file = { workspace = true, features = ["mp4"] }
 rtflow-media.workspace = true
+rtflow-pipeline.workspace = true
 
 bytes.workspace = true
 tokio.workspace = true
