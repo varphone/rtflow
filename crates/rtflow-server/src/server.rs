@@ -72,13 +72,25 @@ pub struct ServerHandle {
     proxy_config: Arc<std::sync::RwLock<crate::config::ProxySection>>,
     config: Arc<Config>,
     testing: Arc<crate::testing::TestJobManager>,
+    last_reload: Arc<std::sync::Mutex<Option<ReloadReport>>>,
 }
 
 /// What a SIGHUP reload applied and what still needs a restart.
-#[derive(Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct ReloadReport {
+    /// Set when the reload attempt itself failed (load/validate error);
+    /// `applied`/`restart_required` are then empty and nothing changed.
+    pub error: Option<String>,
+    pub finished_at_unix_ms: u64,
     pub applied: Vec<&'static str>,
     pub restart_required: Vec<&'static str>,
+}
+
+fn reload_finished_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl ServerApp {
@@ -603,6 +615,8 @@ impl ServerApp {
             }
             None
         };
+        let last_reload: Arc<std::sync::Mutex<Option<ReloadReport>>> =
+            Arc::new(std::sync::Mutex::new(None));
         crate::api::register_api_routes(
             &http,
             config.clone(),
@@ -621,6 +635,7 @@ impl ServerApp {
             proxy_config.clone(),
             event_sink.clone(),
             cancel.clone(),
+            last_reload.clone(),
         )
         .await;
         // The console's catch-all assets route must be registered after the
@@ -716,6 +731,7 @@ impl ServerApp {
             proxy_config,
             config,
             testing,
+            last_reload,
         })
     }
 }

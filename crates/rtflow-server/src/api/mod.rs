@@ -47,6 +47,7 @@ pub(crate) async fn register_api_routes(
     proxy_config: Arc<std::sync::RwLock<crate::config::ProxySection>>,
     proxy_event_sink: Arc<dyn rtflow::EventSink>,
     proxy_cancel: tokio_util::sync::CancellationToken,
+    last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
 ) {
     let state = ApiState {
         config,
@@ -65,6 +66,7 @@ pub(crate) async fn register_api_routes(
         proxy_config,
         proxy_event_sink,
         proxy_cancel,
+        last_reload,
         idempotency: std::sync::Mutex::new(std::collections::HashMap::new()),
     };
     let state = Arc::new(state);
@@ -427,6 +429,36 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
+        "/admin/api/v1/config/schema",
+        api_json(state.clone(), |_state, _req| async move {
+            Ok(config_schema_json())
+        }),
+    )
+    .await;
+    http.add_route(
+        Method::Get,
+        "/admin/api/v1/config/reloads",
+        api_json(state.clone(), |state, _req| async move {
+            let report = state
+                .last_reload
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            Ok(report
+                .map(|r| serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+                .unwrap_or_else(|| {
+                    json!({
+                        "applied": [],
+                        "restart_required": [],
+                        "error": null,
+                        "finished_at_unix_ms": 0,
+                    })
+                }))
+        }),
+    )
+    .await;
+    http.add_route(
+        Method::Get,
         "/admin/api/v1/storage",
         api_json(state.clone(), |state, _req| async move {
             let info = state
@@ -597,8 +629,57 @@ struct ApiState {
     proxy_config: Arc<std::sync::RwLock<crate::config::ProxySection>>,
     proxy_event_sink: Arc<dyn rtflow::EventSink>,
     proxy_cancel: tokio_util::sync::CancellationToken,
+    last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
     /// Replayed responses for `Idempotency-Key` POSTs.
     idempotency: std::sync::Mutex<
         std::collections::HashMap<String, (std::time::Instant, u16, serde_json::Value)>,
     >,
+}
+
+fn json_value_type(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(number) => {
+            if number.is_f64() {
+                "number"
+            } else {
+                "integer"
+            }
+        }
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+}
+
+/// Self-describing configuration schema derived from `Config::default()`:
+/// section/field names with JSON types and default values (durations render
+/// via their humantime serde form). Generated on demand for the admin API;
+/// no per-field hand-written table to drift out of sync.
+fn config_schema_json() -> serde_json::Value {
+    let default = serde_json::to_value(Config::default()).unwrap_or(serde_json::Value::Null);
+    let sections: Vec<serde_json::Value> = default
+        .as_object()
+        .map(|sections| {
+            sections
+                .iter()
+                .map(|(name, value)| {
+                    let fields: Vec<serde_json::Value> = value
+                        .as_object()
+                        .map(|fields| {
+                            fields
+                                .iter()
+                                .map(|(fname, fval)| {
+                                    json!({"name": fname, "type": json_value_type(fval), "default": fval})
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    json!({"name": name, "type": json_value_type(value), "default": value, "fields": fields})
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"sections": sections})
 }

@@ -87,6 +87,11 @@ impl ServerHandle {
         {
             report.restart_required.push("admin credentials");
         }
+        report.finished_at_unix_ms = reload_finished_now_ms();
+        *self
+            .last_reload
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report.clone());
         Ok(report)
     }
 
@@ -114,9 +119,29 @@ impl ServerHandle {
                                         "configuration reloaded"
                                     );
                                 }
-                                Err(error) => tracing::warn!(%error, "configuration reload failed"),
+                                Err(error) => {
+                                    *self
+                                        .last_reload
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                        Some(ReloadReport {
+                                            error: Some(error.clone()),
+                                            finished_at_unix_ms: reload_finished_now_ms(),
+                                            ..Default::default()
+                                        });
+                                    tracing::warn!(%error, "configuration reload failed");
+                                }
                             },
                             Err(error) => {
+                                *self
+                                    .last_reload
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                    Some(ReloadReport {
+                                        error: Some(error.to_string()),
+                                        finished_at_unix_ms: reload_finished_now_ms(),
+                                        ..Default::default()
+                                    });
                                 tracing::warn!(%error, path = %path.display(), "configuration reload failed");
                             }
                         }

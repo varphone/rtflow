@@ -274,3 +274,68 @@ async fn api_token_authorizes_control_plane() {
     );
     handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn config_schema_and_reload_report_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = ServerApp::start(config(dir.path())).await.unwrap();
+    let base = format!("http://{}", handle.http_addr);
+    let client = reqwest::Client::new();
+
+    let schema = client
+        .get(format!("{base}/admin/api/v1/config/schema"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(schema.status(), 200);
+    let schema: serde_json::Value = schema.json().await.unwrap();
+    let sections = schema["sections"].as_array().unwrap();
+    let recording = sections
+        .iter()
+        .find(|s| s["name"] == "recording")
+        .expect("recording section");
+    let format_field = recording["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "format")
+        .expect("format field");
+    assert_eq!(format_field["default"], "native");
+
+    let reloads: serde_json::Value = client
+        .get(format!("{base}/admin/api/v1/config/reloads"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reloads["applied"], json!([]));
+    assert!(reloads["error"].is_null());
+
+    let mut updated = config(dir.path());
+    updated.recording.segment_duration = std::time::Duration::from_secs(5);
+    let report = handle.reload(updated).unwrap();
+    assert!(report.applied.contains(&"recording"));
+
+    let reloads: serde_json::Value = client
+        .get(format!("{base}/admin/api/v1/config/reloads"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let applied = reloads["applied"].as_array().unwrap();
+    assert!(applied.iter().any(|v| v == "recording"));
+    assert!(
+        reloads["finished_at_unix_ms"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    );
+    assert!(reloads["error"].is_null());
+    handle.shutdown().await;
+}
