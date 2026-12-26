@@ -19,3 +19,5 @@ __pycache__/
 # rtflow-server runtime state (recordings, path/key registry, VOD cache)
 /state/
 /recordings/
+auto.crt
+auto.key
