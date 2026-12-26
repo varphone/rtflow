@@ -1,0 +1,14 @@
+logLevel: info
+rtspAddress: :8555
+rtmpAddress: :1936
+hlsAddress: :8888
+webrtcAddress: :8889
+paths:
+  rtflow-av1:
+    source: rtsp://127.0.0.1:8554/live/av1
+  rtflow-rtmp:
+    source: rtmp://127.0.0.1:1935/live/rtmpav
+  rtflow-hls:
+    source: http://127.0.0.1:3000/hls/live/av1/index.m3u8
+  mtxpub:
+    source: publisher

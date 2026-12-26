@@ -59,7 +59,7 @@ fn av1_frame() -> Vec<u8> {
     v
 }
 
-async fn browser_pc() -> (impl PeerConnection, BrowserHandler) {
+pub(crate) async fn browser_pc() -> (impl PeerConnection, BrowserHandler) {
     let mut media_engine = webrtc::peer_connection::MediaEngine::default();
     media_engine.register_default_codecs().unwrap();
     let handler = BrowserHandler {
@@ -81,7 +81,7 @@ async fn browser_pc() -> (impl PeerConnection, BrowserHandler) {
 /// Create an offer, exchange it with the WHIP/WHEP endpoint and feed the
 /// answer candidates back. Returns the answer SDP; waits until the
 /// peer connection reports Connected (ICE and DTLS done).
-async fn exchange_offer_answer(
+pub(crate) async fn exchange_offer_answer(
     browser: &impl PeerConnection,
     handler: &BrowserHandler,
     addr: std::net::SocketAddr,

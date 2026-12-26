@@ -1,0 +1,17 @@
+[server]
+name = "cross-check-rtmps"
+state_dir = "/tmp/rtflow-cross-check-state"
+
+[rtsp]
+listen = "127.0.0.1:8554"
+
+[http]
+listen = "127.0.0.1:3000"
+admin = false
+
+[rtmp]
+listen = "127.0.0.1:1935"
+
+[rtmp.tls]
+certificate = "/tmp/rtflow-cross-check-cert/cert.pem"
+private_key = "/tmp/rtflow-cross-check-cert/key.pem"

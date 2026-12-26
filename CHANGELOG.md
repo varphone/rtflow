@@ -14,6 +14,7 @@
 - RTMPS：`rtflow-rtmp` 新增 `tls` feature 与 `RtmpConfig.tls`（复用既有 rustls 配置形态），`rtflow-server` 新增 `[rtmp.tls]` 配置段；门面 `rtmp` feature 默认启用 TLS。
 - WHIP simulcast 保护：轨道协商多 SSRC 时仅摄入首层并告警，其余层在进入 depacketizer 前丢弃，避免多层混流损坏帧。
 - 新增单一事实矩阵 `docs/architecture/protocol-codec-matrix.md`（协议 × 编解码 × 方向），并更正既有矩阵中 G.711 与 HLS 的过期声称。
+- 新增跨工具交叉验证矩阵 `scripts/cross-check/`：以 ffmpeg、GStreamer、MediaMTX 与纯标准库 Python RTMPS 客户端对 RTSP/RTMP/RTMPS/HLS/DASH/HTTP-FLV/WHIP/SRT 逐项做发布—拉流—解码核验（编解码、帧数、耗时），结果如实记录：其中 gst `srtclientsink` 的 SPS/IDR 丢失经 MediaMTX 与 gst 回环对照确认属发送端 libsrt 问题，脚本中标为已知失败。
 
 ### Fixed
 
@@ -23,6 +24,10 @@
 - AV1 RTP 解包：关键帧增加 frame_type 判定；续传包（Z=1）携带后续元素时按长度前缀正确切分（agg `0xa0` 类包此前会吞掉后续 OBU 并损坏画面）。
 - VP9 RTP 解包关键帧判定修正：`show_existing_frame`+`frame_type` 两位（此前误用 profile_high 位，导致所有帧误判关键帧、HLS 在任意帧切段）。
 - 新增 `scripts/chrome-smoke/` 无头 Chrome 活体冒烟（WHEP AV1、HLS AV1/VP9 真实播放回归）。
+- HTTP-FLV 无后缀路径 404：`/flv/live/cam` 此前必 404，现与 `/flv/live/cam.flv` 同样解析到挂载 `/live/cam`。
+- WHIP 动态建挂载：向未预注册路径发布时按 offer SDP 建挂载（此前 400/EOF），已注册挂载优先、非 Publisher 挂载回 409。
+- AAC SDP fmtp 合成：TS/SRT 来源挂载无 fmtp 时按采样率/声道合成 `config=`（AudioSpecificConfig），严格解复用器（ffprobe）不再因解析 AU 头失败。
+- RTP PTS 锚定统一：解包器首包时间戳一律相对锚定（此前按 i32::MAX 分界混用绝对/相对锚点，跨轨 PTS 不可比；DASH 分片器共用基准相减时相对锚定轨被钳为常数零、永不切段，清单永远 503）。
 
 ### Performance
 

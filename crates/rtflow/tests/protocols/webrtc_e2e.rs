@@ -652,3 +652,126 @@ async fn whep_streams_pcma_audio_over_real_ice_dtls_srtp() {
 
     browser.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn whip_creates_dynamic_mount_for_fresh_path() {
+    // No mount is registered up front: the WHIP handler must create it
+    // from the negotiated receiver tracks (like RTSP ANNOUNCE / RTMP).
+    let mounts = Arc::new(MountRegistry::new(10));
+    let (whip_handler, _whep_handler) =
+        create_webrtc_handlers(WebRtcConfig::default(), mounts.clone());
+    let mut http = HttpServer::bind(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
+    let addr = http.local_addr();
+    http.add_route(Method::Post, "/whip/live/dyn1", whip_handler)
+        .await;
+    http.run().await.unwrap();
+
+    let (browser, handler) = super::webrtc_av1_e2e::browser_pc().await;
+    let send_ssrc: u32 = 0x5e11d5e;
+    let track = Arc::new(TrackLocalStaticRTP::new(MediaStreamTrack::new(
+        MediaStreamId::from("browser-cam".to_string()),
+        MediaStreamTrackId::from("video-0".to_string()),
+        "browser video".to_string(),
+        RtpCodecKind::Video,
+        vec![rtc::rtp_transceiver::rtp_sender::RTCRtpEncodingParameters {
+            rtp_coding_parameters: rtc::rtp_transceiver::rtp_sender::RTCRtpCodingParameters {
+                ssrc: Some(send_ssrc),
+                ..Default::default()
+            },
+            active: true,
+            codec: rtc::rtp_transceiver::rtp_sender::RTCRtpCodec {
+                mime_type: "video/H264".to_string(),
+                clock_rate: 90_000,
+                channels: 0,
+                sdp_fmtp_line: String::new(),
+                rtcp_feedback: vec![],
+            },
+            ..Default::default()
+        }],
+    )));
+    let sender = browser.add_track(track.clone()).await.unwrap();
+    super::webrtc_av1_e2e::exchange_offer_answer(&browser, &handler, addr, "/whip/live/dyn1").await;
+
+    let mount = mounts
+        .get_handle("/live/dyn1")
+        .expect("WHIP must create the mount dynamically");
+    assert_eq!(mount.description().tracks.len(), 1);
+    assert_eq!(mount.description().tracks[0].codec, Codec::H264);
+    let mut frames_rx = mount.subscribe();
+
+    let send_params = sender.get_parameters().await.unwrap();
+    let send_pt = send_params
+        .rtp_parameters
+        .codecs
+        .iter()
+        .find(|c| c.rtp_codec.mime_type.to_ascii_uppercase().contains("H264"))
+        .map(|c| c.payload_type)
+        .unwrap_or(96);
+    let frame: Vec<u8> = {
+        let mut v = Vec::new();
+        v.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x42, 0x00, 0x0a, 0xe9, 0x40]);
+        v.extend_from_slice(&[0, 0, 0, 1, 0x68, 0xce, 0x38, 0x80]);
+        v.extend_from_slice(&[0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00, 0x00, 0x00]);
+        v
+    };
+    let mut packetizer =
+        rtflow::rtp::Packetizer::new(Codec::H264, send_pt, send_ssrc, 1200).unwrap();
+    for i in 0..20u32 {
+        let units = packetizer
+            .packetize(&AccessUnit {
+                nal_offsets: None,
+                track_id: 0,
+                codec: Codec::H264,
+                pts: Duration::from_millis(u64::from(i) * 33),
+                dts: None,
+                rtp_timestamp: i * 3000,
+                is_keyframe: i == 0,
+                data: frame.clone().into(),
+            })
+            .unwrap();
+        for p in units {
+            let rtp = rtc::rtp::packet::Packet {
+                header: rtc::rtp::Header {
+                    version: 2,
+                    marker: p.header.marker,
+                    payload_type: p.header.payload_type,
+                    sequence_number: p.header.sequence,
+                    timestamp: p.header.timestamp,
+                    ssrc: p.header.ssrc,
+                    ..Default::default()
+                },
+                payload: p.payload,
+            };
+            if track.write_rtp(rtp).await.is_err() {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let received = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut frames = 0usize;
+        loop {
+            match frames_rx.recv().await {
+                Ok(unit) => {
+                    frames += 1;
+                    if unit.codec == Codec::H264 && frames >= 3 {
+                        return frames;
+                    }
+                }
+                Err(_) => return frames,
+            }
+        }
+    })
+    .await
+    .unwrap_or(0);
+    assert!(
+        received >= 3,
+        "dynamic WHIP mount received {received} H.264 frames (expected >= 3)"
+    );
+
+    let _ = sender;
+    browser.close().await.unwrap();
+}

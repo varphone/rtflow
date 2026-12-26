@@ -629,6 +629,41 @@ mod tests {
     }
 
     #[test]
+    fn demuxes_external_gst_ts_sample_when_env_set() {
+        let Ok(path) = std::env::var("GST_TS_SAMPLE") else {
+            return;
+        };
+        let data = std::fs::read(&path).expect("sample file");
+        let mut demuxer = TsStreamDemuxer::new();
+        for chunk in data.chunks(188 * 7) {
+            demuxer.push(chunk);
+        }
+        let units = demuxer.take_units();
+        let mut counts: std::collections::HashMap<u8, usize> = std::collections::HashMap::new();
+        for unit in &units {
+            *counts.entry(unit.track_id).or_default() += 1;
+        }
+        eprintln!("units total={} per_track={:?}", units.len(), counts);
+        for unit in units.iter().take(6) {
+            eprintln!(
+                "unit track={} codec={:?} pts={:?} dts={:?} rtp={} key={} len={}",
+                unit.track_id,
+                unit.codec,
+                unit.pts,
+                unit.dts,
+                unit.rtp_timestamp,
+                unit.is_keyframe,
+                unit.data.len()
+            );
+        }
+        eprintln!("description={:?}", demuxer.description());
+        assert!(
+            units.iter().any(|u| u.codec == Codec::H264),
+            "no H264 units"
+        );
+        assert!(units.iter().any(|u| u.codec == Codec::Aac), "no AAC units");
+    }
+    #[test]
     fn demuxer_creation() {
         let mut demuxer = TsStreamDemuxer::new();
         assert!(demuxer.description().is_none());

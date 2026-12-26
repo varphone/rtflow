@@ -132,15 +132,19 @@ pub(crate) fn vod_auth_guard(
     })
 }
 
+/// Mount path for an HTTP-FLV request: strip the `/flv/` prefix and an
+/// optional `.flv` suffix (both `/flv/live/cam` and `/flv/live/cam.flv`
+/// must resolve to mount `/live/cam`).
+fn flv_mount_path(req_path: &str) -> &str {
+    let trimmed = req_path.trim_start_matches("/flv/");
+    trimmed.strip_suffix(".flv").unwrap_or(trimmed)
+}
+
 pub(crate) fn flv_handler(mounts: Arc<MountRegistry>) -> Handler {
     Arc::new(move |req, writer| {
         let mounts = mounts.clone();
         Box::pin(async move {
-            let path = req
-                .path
-                .trim_start_matches("/flv/")
-                .strip_suffix(".flv")
-                .unwrap_or("");
+            let path = flv_mount_path(&req.path);
             tracing::debug!(request_path = %req.path, mount = %path, "FLV request");
             let Some(handle) = mounts.get_handle(&format!("/{path}")) else {
                 tracing::debug!(mount = %path, "FLV mount not found");
@@ -361,4 +365,16 @@ fn dash_route(path: &str) -> Option<(&str, DashKind)> {
         return Some((mount, DashKind::Segment));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flv_mount_path;
+
+    #[test]
+    fn flv_mount_path_with_and_without_suffix() {
+        assert_eq!(flv_mount_path("/flv/live/cam"), "live/cam");
+        assert_eq!(flv_mount_path("/flv/live/cam.flv"), "live/cam");
+        assert_eq!(flv_mount_path("/flv/cam"), "cam");
+    }
 }

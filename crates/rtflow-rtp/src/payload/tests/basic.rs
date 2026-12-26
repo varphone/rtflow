@@ -542,3 +542,36 @@ fn mp3_fragments_reassemble_and_use_rfc2250_offsets() {
     assert_eq!(output.len(), 1);
     assert_eq!(output[0].data, Bytes::from(data));
 }
+
+#[test]
+fn first_timestamp_anchors_pts_relatively_on_both_sides_of_i32max() {
+    // RTP timestamps start at a random offset. The PTS must be relative to
+    // the first timestamp whether it lands below or above i32::MAX;
+    // mixing anchors across tracks made cross-track PTS incomparable and
+    // clamped the relative track to a constant zero in segmenters.
+    let packet = |sequence, timestamp| RtpPacket {
+        header: RtpHeader {
+            marker: true,
+            payload_type: 96,
+            sequence,
+            timestamp,
+            ssrc: 1,
+        },
+        payload: Bytes::from_static(&[0x61, 1]),
+    };
+    for first_ts in [1_000_000u32, 3_000_000_000u32] {
+        let mut depacketizer = Depacketizer::new(Codec::H264, 0, 90_000);
+        let first = depacketizer.push(packet(1, first_ts)).unwrap();
+        let second = depacketizer
+            .push(packet(2, first_ts.wrapping_add(3600)))
+            .unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert_eq!(first[0].pts, Duration::ZERO, "first_ts={first_ts}");
+        assert_eq!(
+            second[0].pts,
+            Duration::from_millis(40),
+            "first_ts={first_ts}"
+        );
+    }
+}

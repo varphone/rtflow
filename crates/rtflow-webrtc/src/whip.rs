@@ -22,7 +22,7 @@ use super::transport::{
 use rtflow_core::error::{Error, Result};
 use rtflow_http::ResponseWriter;
 use rtflow_media::Codec;
-use rtflow_mount::MountRegistry;
+use rtflow_mount::{MountConfig, MountRegistry};
 use rtflow_rtp::Depacketizer;
 
 /// WHIP endpoint configuration.
@@ -93,13 +93,8 @@ pub async fn handle_whip_post(
         return respond_plain(writer, 415, "Content-Type must be application/sdp").await;
     }
 
-    // The mount must be a publisher mount (created with the right config).
-    let mount = mounts
-        .get_handle(&path)
-        .ok_or_else(|| Error::Http("WHIP: mount not found".into()))?;
-    let _publisher = mount
-        .publisher()
-        .map_err(|_| Error::Http("WHIP: mount is not a publisher mount".into()))?;
+    // The target mount is resolved after negotiation below (existing
+    // publisher mounts win; otherwise one is created dynamically).
 
     let session = match sessions
         .create_session(SessionType::Publish, path.clone())
@@ -157,6 +152,37 @@ pub async fn handle_whip_post(
             tracing::debug!("WHIP: add_ice_candidate failed: {e}");
         }
     }
+    // Resolve (or dynamically create) the target mount from the offer SDP:
+    // a WHIP client can publish to a fresh path without operator setup.
+    let mount = match mounts.get_handle(&path) {
+        Some(mount) => mount,
+        None => {
+            let Some(description) = description_from_whip_offer(offer) else {
+                let id = session.read().await.id.clone();
+                sessions.remove_session(&id).await;
+                return respond_plain(writer, 400, "WHIP: offer has no supported media tracks")
+                    .await;
+            };
+            match mounts.register(
+                Arc::from(path.as_str()),
+                MountConfig::Publisher {
+                    description,
+                    allow_replace_after_disconnect: true,
+                },
+            ) {
+                Ok(mount) => mount,
+                Err(_) => mounts
+                    .get_handle(&path)
+                    .ok_or_else(|| Error::Http("WHIP: mount registration failed".into()))?,
+            }
+        }
+    };
+    if mount.publisher().is_err() {
+        let id = session.read().await.id.clone();
+        sessions.remove_session(&id).await;
+        return respond_plain(writer, 409, "WHIP: mount is not a publisher mount").await;
+    }
+    let _ = mount;
     // Open configured server data channels before the answer is created so the
     // answer carries their SCTP application section.
     data_channels.create_server_channels(&pc, offer).await;
@@ -408,8 +434,113 @@ fn ingest_rtp(
     }
 }
 
-/// Map the negotiated remote-track codec (from the SDP answer) to the
-/// shared [`Codec`] enum.
+/// Build a MediaDescription from a WHIP offer SDP for dynamic mount
+/// creation (audio/video sections only; rtx/application skipped).
+fn description_from_whip_offer(offer: &str) -> Option<rtflow_media::MediaDescription> {
+    use std::collections::HashMap;
+    #[derive(Default)]
+    struct Section {
+        kind: Option<rtflow_media::MediaKind>,
+        formats: Vec<String>,
+        rtpmap: HashMap<String, (String, u32, Option<u8>)>,
+        fmtp: HashMap<String, String>,
+    }
+    let mut sections: Vec<Section> = Vec::new();
+    for line in offer.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("m=") {
+            let mut parts = rest.split_whitespace();
+            let kind = match parts.next() {
+                Some("video") => Some(rtflow_media::MediaKind::Video),
+                Some("audio") => Some(rtflow_media::MediaKind::Audio),
+                _ => None,
+            };
+            let formats = parts.skip(2).map(str::to_string).collect();
+            sections.push(Section {
+                kind,
+                formats,
+                ..Default::default()
+            });
+            continue;
+        }
+        let Some(section) = sections.last_mut() else {
+            continue;
+        };
+        if let Some(rest) = line.strip_prefix("a=rtpmap:") {
+            let (pt, desc) = rest.split_once(' ').unwrap_or((rest, ""));
+            let mut it = desc.split('/');
+            let encoding = it.next().unwrap_or("").to_string();
+            let clock_rate = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            let channels = it.next().and_then(|v| v.parse().ok());
+            section
+                .rtpmap
+                .insert(pt.to_string(), (encoding, clock_rate, channels));
+        } else if let Some(rest) = line.strip_prefix("a=fmtp:") {
+            let (pt, params) = rest.split_once(' ').unwrap_or((rest, ""));
+            section.fmtp.insert(pt.to_string(), params.to_string());
+        }
+    }
+    let mut tracks = Vec::new();
+    for section in &sections {
+        let Some(kind) = section.kind else { continue };
+        for pt in &section.formats {
+            let Some((encoding, clock_rate, channels)) = section.rtpmap.get(pt) else {
+                continue;
+            };
+            let name = encoding.to_ascii_lowercase();
+            let codec = [
+                ("h264", Codec::H264),
+                ("h265", Codec::H265),
+                ("hevc", Codec::H265),
+                ("vp8", Codec::Vp8),
+                ("vp9", Codec::Vp9),
+                ("av1", Codec::Av1),
+                ("g722", Codec::G722),
+                ("opus", Codec::Opus),
+                ("pcma", Codec::Pcma),
+                ("alaw", Codec::Pcma),
+                ("pcmu", Codec::Pcmu),
+                ("ulaw", Codec::Pcmu),
+                ("mp4a", Codec::Aac),
+                ("aac", Codec::Aac),
+            ]
+            .into_iter()
+            .find(|(needle, _)| name.contains(needle))
+            .map(|(_, codec)| codec);
+            let Some(codec) = codec else { continue };
+            tracks.push(rtflow_media::TrackDescription {
+                id: tracks.len() as u8,
+                kind,
+                codec,
+                clock_rate: if *clock_rate > 0 { *clock_rate } else { 90_000 },
+                channels: *channels,
+                payload_type: pt.parse().unwrap_or(96),
+                fmtp: section.fmtp.get(pt).map(|f| Arc::from(f.as_str())),
+                control: Arc::from(format!("trackID={}", tracks.len())),
+                width: None,
+                height: None,
+                frame_rate: None,
+                direction: None,
+                ptime: None,
+                rtcp: None,
+                bandwidth_as: None,
+                rtx: None,
+                crypto: None,
+            });
+            break;
+        }
+    }
+    if tracks.is_empty() {
+        return None;
+    }
+    Some(rtflow_media::MediaDescription {
+        session_name: Arc::from("whip"),
+        tracks,
+        connection: None,
+    })
+}
+
+/// Map the negotiated remote-track codec to the shared [`Codec`] enum.
 async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32, u32)> {
     let mut ssrcs = track.ssrcs().await.into_iter();
     let ssrc = ssrcs.next()?;

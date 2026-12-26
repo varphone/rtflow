@@ -376,6 +376,10 @@ impl TsbpdBuffer {
     }
 
     /// Packets skipped by TLPKTDROP since the connection started.
+    pub fn dropped_count(&self) -> u64 {
+        self.dropped_count
+    }
+
     pub fn skipped_count(&self) -> u64 {
         self.skipped_count
     }

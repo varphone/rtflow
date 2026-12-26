@@ -155,16 +155,15 @@ impl Depacketizer {
             return std::time::Duration::ZERO;
         }
         if !self.timestamp_initialized {
-            // Preserve the old relative-to-zero behaviour for normal RTP
-            // timestamps (tests/servers starting near zero). Random camera
-            // timestamps are usually above i32::MAX; measuring them from zero
-            // produced a negative delta and a saturated, constant PTS.
+            // Anchor at the first timestamp. RTP timestamps begin at a
+            // random offset (RFC 3550 §5), so their absolute tick value is
+            // meaningless as a PTS; anchoring some tracks absolutely and
+            // others relatively (the old i32::MAX split) made cross-track
+            // timestamps incomparable — segmenters subtracting a common
+            // base then clamped the relative track's PTS to a constant
+            // zero and never cut a segment.
             self.last_rtp_ts = rtp_ts;
-            self.extended_ts = if rtp_ts <= i32::MAX as u32 {
-                i128::from(rtp_ts)
-            } else {
-                0
-            };
+            self.extended_ts = 0;
             self.timestamp_initialized = true;
         } else {
             let raw_delta = rtp_ts.wrapping_sub(self.last_rtp_ts) as i32 as i64;

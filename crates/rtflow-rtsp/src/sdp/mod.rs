@@ -691,6 +691,17 @@ fn encode_with_options(
         }
         if let Some(fmtp) = &track.fmtp {
             output.push_str(&format!("a=fmtp:{} {}\r\n", track.payload_type, fmtp))
+        } else if track.codec == Codec::Aac {
+            // Ts/SRT-derived mounts carry no fmtp of their own; synthesize
+            // the AudioSpecificConfig so strict demuxers (ffprobe aborts
+            // with "Error parsing AU headers" otherwise) can init AAC.
+            let channels = track.channels.unwrap_or(2);
+            let asc = rtflow_media::bitstream::aac_audio_specific_config_bytes(
+                track.clock_rate,
+                channels,
+            );
+            let hex: String = asc.iter().map(|b| format!("{b:02x}")).collect();
+            output.push_str(&format!("a=fmtp:{} config={hex}\r\n", track.payload_type));
         }
         if let Some(rtx) = rtx_configs.get(&track.id) {
             output.push_str(&format!(
