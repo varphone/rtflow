@@ -122,3 +122,39 @@ async fn rejects_cycles_and_bounded_ingress_drops() {
         IngressOutcome::DroppedQueueFull
     );
 }
+
+#[tokio::test]
+async fn builder_injected_clock_governs_supervisor() {
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let mut builder = PipelineBuilder::new();
+    builder.clock(Arc::new(rtflow_runtime::ManualClock::new(
+        tokio::time::Instant::now(),
+    )));
+    let source = builder
+        .add_element(
+            Arc::new(IdentityElement::new("source")),
+            QueueConfig::default(),
+        )
+        .unwrap();
+    let sink = builder
+        .add_element(
+            Arc::new(Sink {
+                frames: frames.clone(),
+            }),
+            QueueConfig::default(),
+        )
+        .unwrap();
+    builder.link(source, sink, QueueConfig::default()).unwrap();
+    let pipeline = builder.build().await.unwrap();
+    pipeline.set_state(PipelineState::Playing).await.unwrap();
+    pipeline.ingress().push(source, frame()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while frames.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    pipeline.shutdown().await.unwrap();
+    assert_eq!(frames.lock().unwrap().len(), 1);
+}

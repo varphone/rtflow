@@ -20,3 +20,8 @@
 - 成本核算：`Clock` 经 `Arc<dyn Clock>` 分发，仅在关机宽限计算等冷路径调用；未迁移的热路径保持静态分发。
 - 回退条件：若后续把时钟注入热路径并测得可测延时/吞吐回归，退回该路径直用时钟，保留 trait 供测试使用。
 - 新 caster crate 必须登记 [crates.md](../crates.md) 并通过 `scripts/check-layering.py`，且先提交互通测试方案再实现协议栈。
+
+## 采用进展（2026-12-27）
+
+- Muxer 适配补齐：HLS `Segmenter` 已适配为 `HlsSegmenterMuxer`（订阅广播段、拼接 init 与媒体段、flush 收尾），DASH 的 live 分段底层同为该 Segmenter 而随之覆盖；LL-DASH 的段发布仍由 handler 驱动。
+- Clock 注入扩展：`PipelineBuilder::clock()` 把注入时钟传给管线 supervisor；代理运行时的选路、熔断、退避与空闲判定经 `TaskSupervisor::clock()` 取得同一时钟（会话侧直接拉起的代理亦同源），默认仍为系统时钟、行为不变。

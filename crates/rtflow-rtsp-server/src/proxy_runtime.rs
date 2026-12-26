@@ -18,6 +18,7 @@ const PROXY_WARMUP_HOLDOFF: std::time::Duration = std::time::Duration::from_secs
 /// Minimum spacing between forwarded keyframe requests per track. A burst of
 /// viewers joining together must not turn into a PLI storm at the camera.
 const KEYFRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(300);
+use rtflow_runtime::Clock;
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering},
@@ -113,9 +114,10 @@ async fn proxy_backoff(
     server_cancel: &CancellationToken,
     attempts: u32,
     delay: Duration,
+    clock: &Arc<dyn Clock>,
 ) -> bool {
     upstream.set_state(ProxyState::BackingOff {
-        retry_at: std::time::Instant::now() + delay,
+        retry_at: clock.now().into_std() + delay,
         attempts,
     });
     emit(
@@ -142,9 +144,20 @@ fn spawn_proxy(
     always: bool,
 ) {
     let task_name = format!("proxy-{}", mount.id);
+    let clock = supervisor.clock();
     supervisor.spawn(
         TaskSpec::new(task_name, Operation::ProxyConnect),
-        async move { run_proxy(mount, upstream, server_cancel, no_subscriber_grace, always).await },
+        async move {
+            run_proxy(
+                mount,
+                upstream,
+                server_cancel,
+                no_subscriber_grace,
+                always,
+                clock,
+            )
+            .await
+        },
     );
 }
 
@@ -154,6 +167,7 @@ async fn run_proxy(
     server_cancel: CancellationToken,
     no_subscriber_grace: Duration,
     always: bool,
+    clock: Arc<dyn Clock>,
 ) -> rtflow_core::error::Result<()> {
     let _guard = ProxyRunGuard {
         mount: mount.clone(),
@@ -190,9 +204,9 @@ async fn run_proxy(
         if mount.frames.receiver_count() == 0 {
             let idle_since = *no_subscriber_since.get_or_insert_with(|| {
                 if had_subscriber {
-                    std::time::Instant::now()
+                    clock.now().into_std()
                 } else {
-                    std::time::Instant::now() + PROXY_WARMUP_HOLDOFF
+                    clock.now().into_std() + PROXY_WARMUP_HOLDOFF
                 }
             });
             if !always && idle_since.elapsed() >= no_subscriber_grace {
@@ -205,7 +219,7 @@ async fn run_proxy(
         }
 
         upstream.set_state(ProxyState::Connecting);
-        let now = std::time::Instant::now();
+        let now = clock.now().into_std();
         let Some(endpoint_index) = selector.select(&endpoints, &health, attempts, now) else {
             attempts = attempts.saturating_add(1);
             let delay = health
@@ -214,7 +228,7 @@ async fn run_proxy(
                 .min()
                 .map(|until| until.saturating_duration_since(now))
                 .unwrap_or_else(|| upstream.next_retry(attempts));
-            if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay).await {
+            if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay, &clock).await {
                 finish_proxy(&mount, &upstream, ProxyState::Stopped);
                 return Ok(());
             }
@@ -314,6 +328,7 @@ async fn run_proxy(
                         let mount_cancel = mount.cancel.clone();
                         let server = server_cancel.clone();
                         let mut requests = mount.keyframe_requests.subscribe();
+                        let clock = clock.clone();
                         tokio::spawn(async move {
                             let mut last: HashMap<u8, Instant> = HashMap::new();
                             loop {
@@ -323,7 +338,7 @@ async fn run_proxy(
                                     _ = server.cancelled() => return,
                                     request = requests.recv() => match request {
                                         Ok(track) => {
-                                            let now = Instant::now();
+                                            let now = clock.now().into_std();
                                             if last
                                                 .get(&track)
                                                 .is_some_and(|at| now.duration_since(*at) < KEYFRAME_REQUEST_INTERVAL)
@@ -349,8 +364,8 @@ async fn run_proxy(
                     let mut idle_check = tokio::time::interval(interval_duration);
                     let mut idle_watchdog = tokio::time::interval(Duration::from_secs(1));
                     idle_watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    let mut last_frame = Instant::now();
-                    let mut last_sync = Instant::now();
+                    let mut last_frame = clock.now().into_std();
+                    let mut last_sync = clock.now().into_std();
                     let mut sync_anchors: SyncAnchors = HashMap::new();
                     let mut sync_epoch: Option<i128> = None;
                     let mut epoch_shift: Option<i128> = None;
@@ -368,9 +383,9 @@ async fn run_proxy(
                                 if mount.frames.receiver_count() == 0 {
                                     let since = idle_since.get_or_insert_with(|| {
                                         if had_subscriber {
-                                            std::time::Instant::now()
+                                            clock.now().into_std()
                                         } else {
-                                            std::time::Instant::now() + PROXY_WARMUP_HOLDOFF
+                                            clock.now().into_std() + PROXY_WARMUP_HOLDOFF
                                         }
                                     });
                                     if !always && since.elapsed() >= no_subscriber_grace {
@@ -401,14 +416,14 @@ async fn run_proxy(
                             }
                             frame = session.next() => match frame {
                                 Some(Ok(mut frame)) => {
-                                    last_frame = Instant::now();
+                                    last_frame = clock.now().into_std();
                                     if last_sync.elapsed() >= Duration::from_secs(1) {
                                         let snapshot = session.quality_snapshot().await;
                                         (sync_anchors, sync_epoch) = sender_sync_anchors(
                                             &snapshot,
                                             &expected_description,
                                         );
-                                        last_sync = Instant::now();
+                                        last_sync = clock.now().into_std();
                                     }
                                     if let (Some(anchor), Some(epoch)) =
                                         (sync_anchors.get(&frame.track_id), sync_epoch)
@@ -497,7 +512,7 @@ async fn run_proxy(
         health[endpoint_index].record_failure(
             failure_code,
             &upstream.failover,
-            std::time::Instant::now(),
+            clock.now().into_std(),
         );
         if endpoints.len() == 1 {
             health[endpoint_index].circuit_open_until = None;
@@ -505,7 +520,7 @@ async fn run_proxy(
 
         attempts = attempts.saturating_add(1);
         let delay = upstream.next_retry(attempts);
-        if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay).await {
+        if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay, &clock).await {
             finish_proxy(&mount, &upstream, ProxyState::Stopped);
             return Ok(());
         }

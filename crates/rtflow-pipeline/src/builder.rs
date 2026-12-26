@@ -1,4 +1,6 @@
 use super::runtime::{EdgeRuntime, IngressPort, NodeCounters, NodeRuntime};
+use rtflow_runtime::Clock;
+
 use super::*;
 
 pub(super) struct NodeSpec {
@@ -17,6 +19,7 @@ pub struct PipelineBuilder {
     links: Vec<LinkSpec>,
     event_sink: Arc<dyn EventSink>,
     shutdown_grace: std::time::Duration,
+    clock: Option<Arc<dyn Clock>>,
 }
 impl Default for PipelineBuilder {
     fn default() -> Self {
@@ -25,6 +28,7 @@ impl Default for PipelineBuilder {
             links: Vec::new(),
             event_sink: Arc::new(NoopEventSink),
             shutdown_grace: std::time::Duration::from_secs(5),
+            clock: None,
         }
     }
 }
@@ -55,6 +59,14 @@ impl PipelineBuilder {
         }
         self.shutdown_grace = grace;
         Ok(self)
+    }
+
+    /// Time source for the pipeline supervisor (default: system clock).
+    /// Components spawned by the pipeline derive their clock from the
+    /// supervisor, so one injected clock governs the whole graph subtree.
+    pub fn clock(&mut self, clock: Arc<dyn Clock>) -> &mut Self {
+        self.clock = Some(clock);
+        self
     }
 
     /// Connect two elements.
@@ -112,7 +124,10 @@ impl PipelineBuilder {
             prepared.push(node.element.clone());
         }
 
-        let supervisor = TaskSupervisor::new(self.event_sink.clone());
+        let supervisor = match &self.clock {
+            Some(clock) => TaskSupervisor::new_with_clock(self.event_sink.clone(), clock.clone()),
+            None => TaskSupervisor::new(self.event_sink.clone()),
+        };
         let cancel = supervisor.cancellation_token();
         let (state_tx, state_rx) = watch::channel(PipelineState::Ready);
         // Ingress capacity per node: its own input queue, raised by any incoming

@@ -116,6 +116,13 @@ impl TaskSupervisor {
         }
     }
 
+    /// The clock this supervisor was built with (system clock by default).
+    /// Components spawned through this supervisor derive their time source
+    /// from here, so one injected clock governs the whole subtree.
+    pub fn clock(&self) -> Arc<dyn Clock> {
+        self.inner.clock.clone()
+    }
+
     pub fn cancellation_token(&self) -> CancellationToken {
         self.inner.cancel.clone()
     }
