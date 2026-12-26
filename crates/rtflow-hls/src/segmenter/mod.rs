@@ -4,12 +4,15 @@ use tokio::sync::broadcast;
 
 use rtflow_media::{AccessUnit, Codec, MediaDescription, MediaKind};
 
+pub mod adapter;
 mod entries;
 mod init;
 mod media;
 mod sps;
 mod ts;
+
 pub use self::ts::track_spec;
+pub use adapter::HlsSegmenterMuxer;
 pub(crate) mod util;
 
 use self::init::build_init_segment;
