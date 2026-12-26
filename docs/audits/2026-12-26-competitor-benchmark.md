@@ -1,0 +1,71 @@
+# 2026-12-26 与 SRS / ZLMediaKit / MediaMTX 对比基准与延时优化
+
+## 结论摘要
+
+- 稳态端到端延时（glass 法，含发布编码与拉流解码公共段）：rtflow 与 ZLMediaKit 同级、优于 MediaMTX 的 RTSP 路径；RTMP→FLV 与 ZLM 持平，优于 SRS 约 300ms。
+- 服务端 CPU（4 发布 × 8 拉流、30 秒窗口）：rtflow 1.04s，与 SRS（FLV 拉流口径）同级，低于 ZLM（1.42s）与 MediaMTX（2.03s）。
+- 本轮发现并修复 3 类真实问题：AAC SDP fmtp 参数不全导致 ffmpeg 探测等待约 5 秒、多 AU 聚合包时间戳阶梯冻结、RTMP 来源 H.264 fmtp 硬编码 profile。均已修复并有测试/复测证据。
+- 剩余差距：ffmpeg 探测首帧约 1.2s（ZLM 约 34ms），与 MediaMTX 同级；服务端首包延时均在毫秒级，差异来自客户端探测策略与 GOP 缓存发送方式，非服务端转发延时。
+
+## 方法
+
+- 同机回环测试（24 核，loopback），发布端统一为 ffmpeg `-re` realtime：`testsrc2` 640x360@25 + 正弦音频，libx264 ultrafast、GOP 50（2s）、AAC。
+- 绝对延时（glass 法）：发布端用 `geq` 在帧顶烧入二进制帧号条（16 bit），拉流端裁剪条纹解码帧号 `N`，延时 = 到达时刻 −（发布启动时刻 + 首帧启动偏移约 26ms + N/25s）。脚本：`scripts/bench/bench.py glass <url> <秒>`。
+- 首包延时：Python 裸 RTP 拉流（`bench.py rtsp`）记录 PLAY 到首个完整视频帧的毫秒数。
+- CPU：4 路发布 + 8 路拉流持续 30 秒，采样服务端进程 `/proc/<pid>/stat` utime+stime 差值（`bench.py cputime`）。
+- 对比服务器：MediaMTX 1.23.0（官方二进制）；SRS trunk 本地构建（`--rtsp=on`）；ZLMediaKit trunk Release 构建（WebRTC 关闭）；rtflow 为本轮提交前 release 构建。
+
+## 稳态延时（glass，中位数，含公共段）
+
+| 路径 | rtflow | MediaMTX | SRS | ZLMediaKit |
+| --- | --- | --- | --- | --- |
+| RTSP 发布 → RTSP 拉流 | **688ms** | 1568ms | 不支持 RTSP 发布（见下） | 724ms |
+| RTMP 发布 → RTSP 拉流 | **811ms** | 812ms | 拉流无轨道（见下） | 889ms |
+| RTMP 发布 → HTTP-FLV 拉流 | **771ms** | 无 HTTP-FLV | 1074ms（抖动 ±170ms） | 769ms |
+
+- MediaMTX 的 RTSP 路径稳态延时比 rtflow/ZLM 高约 880ms，存在可观缓冲。
+- SRS 的 FLV 稳态延时比 rtflow/ZLM 高约 300ms 且抖动明显（p95−min 约 1.35s，疑似 GOP 缓存突发起点与稳态混合）。
+
+## 加入延时（首帧）
+
+| 指标 | rtflow | MediaMTX | SRS | ZLMediaKit |
+| --- | --- | --- | --- | --- |
+| ffmpeg 首解码帧（RTSP 发布→RTSP） | 1080ms | 3100ms | — | 1114ms |
+| ffmpeg 首解码帧（RTMP 发布→RTSP） | 1198ms（修复前 5128ms） | 1208ms | — | 34ms |
+| ffmpeg 首解码帧（RTMP 发布→FLV） | 1586ms | — | 29ms | 1601ms |
+| 裸 RTP 首包（RTSP 发布） | **1.4ms** | 16–23ms | — | 未测（同量级） |
+| 裸 RTP 首包（RTMP 发布） | 61–71ms | 39ms | — | 未测 |
+
+- 服务端首包都在毫秒级；ffmpeg 首帧差异主要是其 `find_stream_info` 探测策略（读包估帧率/参数），ZLM 全 GOP 突发发送使探测在墙钟毫秒级满足，与 MediaMTX/rtflow 同级（约 1.2s）。增大我方启动窗口可缩短该探测时间，但会增加全部协议的加入滞后，未采纳。
+
+## HLS
+
+- 首分片可用时间：rtflow 约 1.93s（2s 分片）；MediaMTX 约 4s（主播放列表 + Cookie 机制 + 两分片）；SRS/ZLM 分片生成正常（2s 分片），但其播放列表分别为单层主列表跳转（SRS）与 `hls_root` 文件（默认未挂到 HTTP 根），基础 harness 不能直接按 URL 拉流，属格式/配置差异而非延时劣势。
+
+## CPU（30 秒窗口，4 发布 × 8 拉流）
+
+| 服务器 | 服务端 CPU 秒 | 备注 |
+| --- | --- | --- |
+| rtflow | **1.04s** | RTSP 拉流口径 |
+| SRS | 0.98s | FLV 拉流口径（转发开销低于 RTP 打包） |
+| ZLMediaKit | 1.42s | RTSP 拉流口径 |
+| MediaMTX | 2.03s | RTSP 拉流口径 |
+
+## 功能差异（冒烟级）
+
+- SRS：RTSP 服务端不支持 ANNOUNCE 发布（日志 `ANNOUNCE not implemented`）；RTSP 拉取 RTMP 发布流时 DESCRIBE 报 `no track found`（本构建）。其强项在 RTC 及既有 RTMP/FLV/HLS 生态，本轮未测 WebRTC/SRT/GB28181。
+- ZLMediaKit：协议面最全（含 GB28181/SIP/WebRTC，本轮构建关闭 WebRTC 未测）；HLS 文件默认在 `hls_root`，需将 HTTP 根指向该目录才可经 HTTP 拉流。
+- MediaMTX：无 HTTP-FLV；HLS 有 Cookie 检查重定向（302 + `Secure` Cookie），普通无 Cookie 客户端首跳失败；RTSP 稳态缓冲约 +880ms。
+- rtflow：RTSP/RTMP/RTMPS/SRT/WebRTC(WHIP/WHEP)/HLS/LL-HLS/DASH/HTTP-FLV 均有跨工具验证（`scripts/cross-check/` 13 PASS / 2 已知对端问题，与本轮基准互补）。
+
+## 本轮发现并修复的问题
+
+1. **AAC SDP fmtp 短形式导致探测停滞**：TS/SRT/RTMP 来源挂载此前只合成 `config=<2B>`，ffmpeg 在探测期逐包报 `Error parsing AU headers` 并等待满 `analyzeduration`（首帧约 5s）。补全 RFC 3640 参数（`profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=…`）后首帧 1.20s、错误归零。
+2. **多 AU 聚合包时间戳阶梯冻结**：ffmpeg RTSP 发布将约 7 个 AAC 帧聚合成一个 RTP 包并共享时间戳，解包器给组内帧分配相同时间戳，出口音频 RTP 时间戳呈 7 帧一跳的阶梯状。解包器现按 1024 采样步长为组内 AU 展开递增时间戳，并补单测。
+3. **RTMP 来源 H.264 fmtp 不规范**：硬编码 `profile-level-id=42e01e` 且缺 `packetization-mode=1`。改为复用公共构建器（profile 由 SPS 实际字节生成）。
+4. **启动回放节拍**：RTSP（UDP/TCP）发送端启动帧由按媒体速率 1x 改为 4x，加入直播边缘的滞后由 ≤500ms 降至 ≤125ms；SDP 会话级补 `a=control:*` 与 `a=range:npt=now-`（与 ZLM 一致）。
+
+## 复现入口
+
+- 延时/首包/CPU 拉流器：`scripts/bench/bench.py`（`glass` / `rtsp` / `flv` / `hls` / `cputime` 子命令，均只依赖 Python 标准库；glass 子命令额外需要 ffmpeg）。
+- 跨工具功能验证矩阵：`scripts/cross-check/run.sh`。

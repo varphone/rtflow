@@ -27,14 +27,21 @@ impl Depacketizer {
                     if data_offset + size > p.payload.len() {
                         return Err(Error::Media("AAC AU-size exceeds payload".into()));
                     }
-                    let pts = self.pts_from_timestamp(timestamp);
+                    // Senders may aggregate several AUs into one packet
+                    // sharing the packet timestamp (e.g. ffmpeg RTSP
+                    // batches ~7 AAC frames). Expand per-AU timestamps by
+                    // the 1024-sample AAC frame step (MPEG4-GENERIC clock
+                    // rate equals the sample rate) so downstream egress
+                    // does not bunch distinct frames onto one tick.
+                    let au_ts = timestamp.wrapping_add((i as u32).saturating_mul(1024));
+                    let pts = self.pts_from_timestamp(au_ts);
                     out.push(AccessUnit {
                         nal_offsets: None,
                         track_id: self.track_id,
                         codec: self.codec,
                         pts,
                         dts: None,
-                        rtp_timestamp: timestamp,
+                        rtp_timestamp: au_ts,
                         is_keyframe: true,
                         data: p.payload.slice(data_offset..data_offset + size),
                     });

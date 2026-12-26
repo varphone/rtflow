@@ -15,6 +15,8 @@
 - WHIP simulcast 保护：轨道协商多 SSRC 时仅摄入首层并告警，其余层在进入 depacketizer 前丢弃，避免多层混流损坏帧。
 - 新增单一事实矩阵 `docs/architecture/protocol-codec-matrix.md`（协议 × 编解码 × 方向），并更正既有矩阵中 G.711 与 HLS 的过期声称。
 - 新增跨工具交叉验证矩阵 `scripts/cross-check/`：以 ffmpeg、GStreamer、MediaMTX 与纯标准库 Python RTMPS 客户端对 RTSP/RTMP/RTMPS/HLS/DASH/HTTP-FLV/WHIP/SRT 逐项做发布—拉流—解码核验（编解码、帧数、耗时），结果如实记录：其中 gst `srtclientsink` 的 SPS/IDR 丢失经 MediaMTX 与 gst 回环对照确认属发送端 libsrt 问题，脚本中标为已知失败。
+- 新增跨服务器基准工具 `scripts/bench/bench.py`（glass 绝对延时 / 裸 RTP 首包 / HLS 加入 / CPU 采样）与对比报告 `docs/audits/2026-12-26-competitor-benchmark.md`：与 SRS、ZLMediaKit、MediaMTX 同机对比，rtflow 稳态延时与 ZLM 同级、CPU 低于 ZLM/MediaMTX。
+- RTSP 启动回放节拍由 1x 提升至 4x，加入直播边缘滞后降至启动窗口的四分之一；SDP 会话级补 `a=control:*` 与 `a=range:npt=now-`。
 
 ### Fixed
 
@@ -28,6 +30,9 @@
 - WHIP 动态建挂载：向未预注册路径发布时按 offer SDP 建挂载（此前 400/EOF），已注册挂载优先、非 Publisher 挂载回 409。
 - AAC SDP fmtp 合成：TS/SRT 来源挂载无 fmtp 时按采样率/声道合成 `config=`（AudioSpecificConfig），严格解复用器（ffprobe）不再因解析 AU 头失败。
 - RTP PTS 锚定统一：解包器首包时间戳一律相对锚定（此前按 i32::MAX 分界混用绝对/相对锚点，跨轨 PTS 不可比；DASH 分片器共用基准相减时相对锚定轨被钳为常数零、永不切段，清单永远 503）。
+- AAC SDP fmtp 补全：合成 fmtp 补齐 RFC 3640 参数（`profile-level-id/mode=AAC-hbr/sizelength/indexlength/indexdeltalength`）；此前仅短 `config=` 时 ffmpeg 在 RTSP 探测期逐包报 AU 头错误、首帧等待约 5 秒。
+- 多 AU 聚合包时间戳展开：解包器按 1024 采样步长为同一 RTP 包内聚合的 AAC 帧分配递增时间戳（此前同戳，出口音频 RTP 时间戳阶梯冻结、音画同步偏差）。
+- RTMP 来源 H.264 fmtp 规范：补 `packetization-mode=1`，且 `profile-level-id` 由 SPS 实际字节生成（此前硬编码 42e01e）。
 
 ### Performance
 

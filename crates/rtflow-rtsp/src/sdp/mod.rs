@@ -595,6 +595,10 @@ fn encode_with_options(
     } else {
         output.push_str("c=IN IP4 0.0.0.0\r\n");
     }
+    // Aggregate control + live range (as ZLMediaKit announces): some
+    // demuxers treat their presence as "presentation ready" and skip
+    // lengthy stream-info probing on PLAY.
+    output.push_str("a=control:*\r\na=range:npt=now-\r\n");
     for track in &description.tracks {
         let media = match track.kind {
             MediaKind::Video => "video",
@@ -701,7 +705,13 @@ fn encode_with_options(
                 channels,
             );
             let hex: String = asc.iter().map(|b| format!("{b:02x}")).collect();
-            output.push_str(&format!("a=fmtp:{} config={hex}\r\n", track.payload_type));
+            // Full RFC 3640 parameter set (as ffmpeg announces): some
+            // demuxers refuse short-form fmtp during probing and stall
+            // stream-info until analyzeduration expires.
+            output.push_str(&format!(
+                "a=fmtp:{} profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config={hex}\r\n",
+                track.payload_type
+            ));
         }
         if let Some(rtx) = rtx_configs.get(&track.id) {
             output.push_str(&format!(

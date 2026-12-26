@@ -20,12 +20,7 @@ fn video_fmtp(codec: Codec, config: Option<&[u8]>) -> Option<String> {
             if params.len() < 2 {
                 return None;
             }
-            use base64::{Engine, engine::general_purpose::STANDARD};
-            Some(format!(
-                "profile-level-id=42e01e;sprop-parameter-sets={},{}",
-                STANDARD.encode(&params[0]),
-                STANDARD.encode(&params[1])
-            ))
+            Some(rtflow_media::bitstream::h264_fmtp(&params[0], &params[1]))
         }
         Codec::H265 => {
             let (vps, sps, pps) = h265_parameter_sets_from_hvcc(config)?;

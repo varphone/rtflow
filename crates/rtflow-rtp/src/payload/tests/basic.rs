@@ -544,6 +544,34 @@ fn mp3_fragments_reassemble_and_use_rfc2250_offsets() {
 }
 
 #[test]
+fn aac_multi_au_packet_expands_timestamps_per_frame() {
+    // One RTP packet carrying two AAC AUs (ffmpeg RTSP aggregation):
+    // the second AU must be stamped one 1024-sample frame later, not
+    // share the packet timestamp.
+    let mut payload = vec![0u8, 32]; // AU-headers-length = 32 bits (2 AUs)
+    payload.extend_from_slice(&[0x00, 0x20]); // AU1 size=4, index=0
+    payload.extend_from_slice(&[0x00, 0x20]); // AU2 size=4, index=0
+    payload.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    let packet = RtpPacket {
+        header: RtpHeader {
+            marker: true,
+            payload_type: 97,
+            sequence: 1,
+            timestamp: 48000,
+            ssrc: 1,
+        },
+        payload: Bytes::from(payload),
+    };
+    let mut depacketizer = Depacketizer::new(Codec::Aac, 1, 48_000);
+    let out = depacketizer.push(packet).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].rtp_timestamp, 48000);
+    assert_eq!(out[1].rtp_timestamp, 48000 + 1024);
+    assert_eq!(out[0].pts, Duration::ZERO);
+    assert_eq!(out[1].pts, Duration::from_micros(1024 * 1_000_000 / 48_000));
+}
+
+#[test]
 fn first_timestamp_anchors_pts_relatively_on_both_sides_of_i32max() {
     // RTP timestamps start at a random offset. The PTS must be relative to
     // the first timestamp whether it lands below or above i32::MAX;
