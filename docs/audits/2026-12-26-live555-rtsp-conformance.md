@@ -10,7 +10,7 @@
 ## 测试环境与方法
 
 - 参考实现：live555 官网最新源码包 `live.2026.12.26.tar.gz`，构建其 `testProgs` 与 `mediaServer`，使用 `live555MediaServer`（文件源服务端）与 `openRTSP`（客户端）两个官方工具。
-- 被测对象：rtflow 服务端与 RTSP 客户端（含代理拉流）；发布端统一使用工作区自备 ffmpeg（master 构建），拉流解码以 ffmpeg/ffprobe 帧数为准。
+- 被测对象：rtflow 服务端与 RTSP 客户端（含代理拉流）；发布端统一使用工作区自备 ffmpeg `N-128837-g986bab2b47-20261112`（2026-11-12 的 master 快照静态构建，含 libx264/libx265/libsvtav1/libvpx/libmp3lame 与 whip muxer；非最新稳定版，最新稳定版为 2026-11-20 发布的 9.1.0），拉流解码以同版 ffmpeg/ffprobe 帧数为准。
 - 测试固化为 `scripts/rtsp-live555-check/run.sh`，五个阶段：A 为 live555 自检（openRTSP 拉本机文件源）；B 为 rtflow 代理拉流 live555 的文件矩阵；C 为 openRTSP 拉 rtflow 的 ffmpeg 发布流；D 为原始 RTSP 对话探针三方对比（`dialog.py` + `assert_dialog.py`）；E 为 rtflow Digest 鉴权对话（`auth_probe.py`）。
 - 媒体矩阵（ffmpeg 生成）：H.264 基本流 `.264`、H.265 基本流 `.265`、H.264+AAC 的 `.mkv` 与 `.ts`、AAC ADTS 音频、MP3、Opus（ogg）、VP8/VP9（webm）。注意：新版 `live555MediaServer` 已不再提供 `.mp4` 文件服务（DESCRIBE 返回 404），矩阵不包含 mp4 文件源。
 

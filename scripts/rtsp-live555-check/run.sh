@@ -273,6 +273,7 @@ EOF
   kill_all; wait_free 8554
 }
 
+note "ffmpeg: $($FFMPEG_BIN -version 2>/dev/null | head -1)"
 kill_all; wait_free 8554; wait_free 8557
 ensure_live555 || { echo "live555 build failed, see /tmp/live555-build-official/make.log" >&2; exit 2; }
 ensure_server || { echo "rtflow-server build failed" >&2; exit 2; }
