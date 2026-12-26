@@ -430,7 +430,31 @@ impl Mount {
                             .load(std::sync::atomic::Ordering::Relaxed),
                     )
                 });
-                let cutoff = last.pts.saturating_sub(window);
+                let mut cutoff = last.pts.saturating_sub(window);
+                if self.track_is_audio(track_id)
+                    && let Some(video_id) = self
+                        .description
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .tracks
+                        .iter()
+                        .find(|t| t.kind == rtflow_media::MediaKind::Video)
+                        .map(|t| t.id)
+                {
+                    // Align audio start with the video GOP start when the
+                    // video snapshot is kept whole (below), so A/V stay in
+                    // sync during paced replay instead of audio jumping
+                    // ahead to the live edge mid-replay.
+                    let video_frames = cache.snapshot(video_id);
+                    if let (Some(first_video), Some(last_video)) =
+                        (video_frames.first(), video_frames.last())
+                        && last_video.pts.saturating_sub(first_video.pts)
+                            <= window.saturating_mul(4)
+                        && first_video.pts < cutoff
+                    {
+                        cutoff = first_video.pts;
+                    }
+                }
                 match startup
                     .iter()
                     .position(|frame| frame.pts >= cutoff && frame.is_keyframe)
@@ -441,15 +465,17 @@ impl Mount {
                         startup.drain(..cut);
                     }
                     None => {
-                        // No keyframe inside the window (GOP > STARTUP_WINDOW):
-                        // the current GOP start was missed. Like mainstream
-                        // surveillance cameras, drop the snapshot and wait
-                        // for the next IDR (the sender's awaiting_key gate
-                        // handles that) instead of replaying from an old GOP
-                        // start — the viewer would otherwise stay a full GOP
-                        // behind the live edge (and the old start may already
-                        // have been evicted, causing a black screen).
-                        startup.clear();
+                        // No keyframe inside the short window (longer GOP).
+                        // Keep the whole-GOP snapshot when its age is short
+                        // enough that paced replay (senders pace startup at
+                        // 4x media rate) reaches the live edge within about
+                        // one window; otherwise drop it and let the sender's
+                        // awaiting_key gate wait for the next IDR rather
+                        // than leaving the viewer a full GOP behind.
+                        let first_pts = startup.first().map(|f| f.pts).unwrap_or(last.pts);
+                        if last.pts.saturating_sub(first_pts) > window.saturating_mul(4) {
+                            startup.clear();
+                        }
                     }
                 }
             }

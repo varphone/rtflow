@@ -69,3 +69,9 @@
 
 - 延时/首包/CPU 拉流器：`scripts/bench/bench.py`（`glass` / `rtsp` / `flv` / `hls` / `cputime` 子命令，均只依赖 Python 标准库；glass 子命令额外需要 ffmpeg）。
 - 跨工具功能验证矩阵：`scripts/cross-check/run.sh`。
+
+## 第二轮：加入延时优化（RTSP/RTMP）
+
+基准复测分解：直连 RTP 地板稳态约 44ms；经 rtflow 的 RTSP 转发与地板基本持平（纯转发近零延时）；RTMP 摄入路径绝对延时约 120ms（ZLM 同法 211ms），其中大头是 ffmpeg RTMP 发送端握手后的编排偏移，服务端中继以精确调度发送（帧时间戳即发送时刻表）实测 FLV 转发延时约 1ms。TCP_NODELAY 在 RTSP/RTMP/HTTP 服务端均已设置，RTMP 写任务逐帧即时写出，无批处理门控。
+
+真正的剩余大头是**随机相位加入延时**：启动快照窗口（500ms）之外的 GOP 中段加入者此前会被清空快照、等下一 IDR（实测首帧 1240ms）。现改为：GOP 年龄 ≤ 4×窗口时保留整 GOP 快照（4x 节拍回放 ≤500ms 追平），音频快照同步对齐到视频 GOP 起点保持音画同步；超长 GOP 仍回落到等待 IDR。复测：GOP 中段加入首包 1240ms → 1.2ms，ffmpeg glass 首解码帧 1080ms → 376ms，稳态延时不变（688ms）。

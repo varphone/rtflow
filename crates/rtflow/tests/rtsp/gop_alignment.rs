@@ -1,8 +1,9 @@
-//! GOP-alignment contract for low-latency startup (surveillance-camera
-//! behavior): a player joining mid-GOP must not replay from an old keyframe
-//! (that keeps it a full GOP behind the live edge); it waits for the next
-//! IDR instead. When the startup window does contain a keyframe, playback
-//! starts from it immediately.
+//! GOP-alignment contract for low-latency startup: a player joining
+//! mid-GOP replays the cached GOP from its keyframe when the GOP is
+//! short enough (age ≤ 4x the startup window) that 4x-paced replay
+//! reaches the live edge within about one window — first frame is
+//! immediate instead of waiting for the next IDR. Longer GOPs still
+//! wait for the next IDR (the sender's awaiting_key gate).
 #![allow(dead_code)]
 use rtflow::client::{ClientOptions, RtspClient};
 use rtflow::media::{AccessUnit, Codec, MediaDescription, MediaKind, TrackDescription};
@@ -67,9 +68,9 @@ fn frame_index(unit: &AccessUnit) -> u64 {
     (high << 7) | low
 }
 
-/// Joining mid-GOP: the first delivered unit must be a keyframe that is
-/// *newer* than the GOP start — i.e. the player waited for the next IDR
-/// instead of replaying an old GOP from the startup window.
+/// Joining mid-GOP with a short GOP (age 1s ≤ 4x500ms window): the first
+/// delivered unit is the cached GOP's keyframe (index 60) replayed
+/// immediately, not the next IDR.
 fn init_tracing() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -79,7 +80,7 @@ fn init_tracing() {
 }
 
 #[tokio::test]
-async fn joining_mid_gop_waits_for_next_idr() {
+async fn joining_mid_gop_replays_cached_gop() {
     init_tracing();
     let server = RtspServer::bind(
         ServerConfig::builder("127.0.0.1:0".parse().unwrap())
@@ -101,9 +102,9 @@ async fn joining_mid_gop_waits_for_next_idr() {
     let publisher = mount.publisher().unwrap();
 
     // GOP = 30 frames (1s), STARTUP_WINDOW = 500ms: after 3s of pushing
-    // without subscribers the startup cache stays empty (the last keyframe
-    // at index 60 is older than the window) — a joining player must wait
-    // for the next IDR (index 120) instead of replaying the old GOP.
+    // without subscribers the cache holds the current GOP (keyframe at
+    // index 60, age 1s ≤ 4x window) — a joining player replays it from
+    // the keyframe immediately instead of waiting for the next IDR.
     for index in 0..90 {
         let is_keyframe = index % 30 == 0;
         let _ = publisher.try_push(frame(index, is_keyframe));
@@ -111,7 +112,7 @@ async fn joining_mid_gop_waits_for_next_idr() {
     // One more P frame so the newest frame is mid-GOP (next IDR at 120).
     let _ = publisher.try_push(frame(90, false));
 
-    // Keep pushing while the client waits for the next IDR (index 120).
+    // Keep pushing live frames while the client replays the cached GOP.
     // LocalPublisher is not Clone: create a second publisher handle.
     let pusher_publisher = mount.publisher().unwrap();
     let pusher = tokio::spawn(async move {
@@ -143,12 +144,12 @@ async fn joining_mid_gop_waits_for_next_idr() {
         "first delivered unit must be a keyframe, got keyframe={}",
         first.is_keyframe
     );
-    // It must be the *next* IDR (index 120), not the old GOP start (index 90
-    // is a P frame; index 60 was the last keyframe before the join).
+    // It must be the cached GOP's keyframe (index 60), delivered
+    // immediately from the startup snapshot.
     assert_eq!(
         frame_index(&first),
-        120,
-        "expected the next IDR (index 120), got index {}",
+        60,
+        "expected the cached GOP keyframe (index 60), got index {}",
         frame_index(&first)
     );
 

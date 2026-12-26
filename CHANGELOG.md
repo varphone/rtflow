@@ -33,6 +33,7 @@
 - AAC SDP fmtp 补全：合成 fmtp 补齐 RFC 3640 参数（`profile-level-id/mode=AAC-hbr/sizelength/indexlength/indexdeltalength`）；此前仅短 `config=` 时 ffmpeg 在 RTSP 探测期逐包报 AU 头错误、首帧等待约 5 秒。
 - 多 AU 聚合包时间戳展开：解包器按 1024 采样步长为同一 RTP 包内聚合的 AAC 帧分配递增时间戳（此前同戳，出口音频 RTP 时间戳阶梯冻结、音画同步偏差）。
 - RTMP 来源 H.264 fmtp 规范：补 `packetization-mode=1`，且 `profile-level-id` 由 SPS 实际字节生成（此前硬编码 42e01e）。
+- RTSP 加入延时优化：启动窗口外的 GOP 中段加入者不再清空快照等待下一 IDR（此前首帧可达约 1.2s），改为保留整 GOP 快照（年龄 ≤4×窗口时）并与音频起点对齐，首帧降至毫秒级。
 
 ### Performance
 
