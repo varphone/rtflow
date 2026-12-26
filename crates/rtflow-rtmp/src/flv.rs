@@ -668,6 +668,7 @@ pub fn tracks_from_rtmp(
     if has_video {
         let codec = video_codec.unwrap_or(Codec::H264);
         tracks.push(TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec,
@@ -691,6 +692,7 @@ pub fn tracks_from_rtmp(
     if has_audio {
         let (sample_rate, channels) = parse_aac_config(audio_config);
         tracks.push(TrackDescription {
+            extradata: Default::default(),
             id: if has_video { 1 } else { 0 },
             kind: MediaKind::Audio,
             codec: Codec::Aac,

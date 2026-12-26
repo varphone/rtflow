@@ -77,53 +77,81 @@ impl Mp4Demuxer {
             let Some(entry) = sample_entry(trak) else {
                 continue;
             };
-            let (codec, clock_rate, channels, fmtp, video_config) = match entry.codec.as_str() {
-                "avc1" | "avc2" | "avc3" | "avc4" => {
-                    let config = read_video_config(&mut reader, trak, "avcC", avcc_config)?;
-                    (Codec::H264, 90_000, None, config.fmtp.clone(), Some(config))
-                }
-                "hev1" | "hvc1" => {
-                    let config = read_video_config(&mut reader, trak, "hvcC", hvcc_config)?;
-                    (Codec::H265, 90_000, None, config.fmtp.clone(), Some(config))
-                }
-                "mp4a" => {
-                    let asc = read_aac_config(&mut reader, trak)?;
-                    let (sample_rate, channels, fmtp) = aac_audio_specific_config(&asc)?;
-                    (Codec::Aac, sample_rate, Some(channels), Some(fmtp), None)
-                }
-                "alaw" => (
-                    Codec::Pcma,
-                    samples.timescale,
-                    Some(entry.channel_count.unwrap_or(1) as u8),
-                    None,
-                    None,
-                ),
-                "ulaw" => (
-                    Codec::Pcmu,
-                    samples.timescale,
-                    Some(entry.channel_count.unwrap_or(1) as u8),
-                    None,
-                    None,
-                ),
-                "vp09" => (Codec::Vp9, 90_000, None, None, None),
-                "av01" => (Codec::Av1, 90_000, None, None, None),
-                "vp08" => (Codec::Vp8, 90_000, None, None, None),
-                "Opus" => (
-                    Codec::Opus,
-                    samples.timescale,
-                    Some(entry.channel_count.unwrap_or(2) as u8),
-                    None,
-                    None,
-                ),
-                ".mp3" => (
-                    Codec::Mp3,
-                    samples.timescale,
-                    Some(entry.channel_count.unwrap_or(2) as u8),
-                    None,
-                    None,
-                ),
-                _ => continue,
-            };
+            let (codec, clock_rate, channels, fmtp, video_config, extradata) =
+                match entry.codec.as_str() {
+                    "avc1" | "avc2" | "avc3" | "avc4" => {
+                        let config = read_video_config(&mut reader, trak, "avcC", avcc_config)?;
+                        let record = config.record.clone();
+                        (
+                            Codec::H264,
+                            90_000,
+                            None,
+                            config.fmtp.clone(),
+                            Some(config),
+                            record,
+                        )
+                    }
+                    "hev1" | "hvc1" => {
+                        let config = read_video_config(&mut reader, trak, "hvcC", hvcc_config)?;
+                        let record = config.record.clone();
+                        (
+                            Codec::H265,
+                            90_000,
+                            None,
+                            config.fmtp.clone(),
+                            Some(config),
+                            record,
+                        )
+                    }
+                    "mp4a" => {
+                        let asc = read_aac_config(&mut reader, trak)?;
+                        let (sample_rate, channels, fmtp) = aac_audio_specific_config(&asc)?;
+                        (
+                            Codec::Aac,
+                            sample_rate,
+                            Some(channels),
+                            Some(fmtp),
+                            None,
+                            bytes::Bytes::from(asc),
+                        )
+                    }
+                    "alaw" => (
+                        Codec::Pcma,
+                        samples.timescale,
+                        Some(entry.channel_count.unwrap_or(1) as u8),
+                        None,
+                        None,
+                        Default::default(),
+                    ),
+                    "ulaw" => (
+                        Codec::Pcmu,
+                        samples.timescale,
+                        Some(entry.channel_count.unwrap_or(1) as u8),
+                        None,
+                        None,
+                        Default::default(),
+                    ),
+                    "vp09" => (Codec::Vp9, 90_000, None, None, None, Default::default()),
+                    "av01" => (Codec::Av1, 90_000, None, None, None, Default::default()),
+                    "vp08" => (Codec::Vp8, 90_000, None, None, None, Default::default()),
+                    "Opus" => (
+                        Codec::Opus,
+                        samples.timescale,
+                        Some(entry.channel_count.unwrap_or(2) as u8),
+                        None,
+                        None,
+                        Default::default(),
+                    ),
+                    ".mp3" => (
+                        Codec::Mp3,
+                        samples.timescale,
+                        Some(entry.channel_count.unwrap_or(2) as u8),
+                        None,
+                        None,
+                        Default::default(),
+                    ),
+                    _ => continue,
+                };
             if samples.timescale == 0 {
                 return Err(Error::Media("MP4 track timescale is zero".into()));
             }
@@ -142,7 +170,7 @@ impl Mp4Demuxer {
                 return Err(Error::Limit("dynamic RTP payload types"));
             }
             descriptions.push(track_description(
-                track_id, codec, clock_rate, channels, fmtp,
+                track_id, codec, clock_rate, channels, fmtp, extradata,
             ));
             duration = duration.max(duration_from_ticks(
                 samples.duration,

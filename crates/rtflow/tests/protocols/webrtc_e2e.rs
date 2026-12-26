@@ -39,6 +39,7 @@ async fn whep_streams_h264_rtp_over_real_ice_dtls_srtp() {
                 description: MediaDescription {
                     session_name: Arc::from("e2e"),
                     tracks: vec![TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,
                         codec: Codec::H264,
@@ -254,6 +255,7 @@ async fn whip_receives_h264_rtp_over_real_ice_dtls_srtp() {
                 description: MediaDescription {
                     session_name: Arc::from("e2e-whip"),
                     tracks: vec![TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,
                         codec: Codec::H264,
@@ -477,6 +479,7 @@ async fn whep_streams_pcma_audio_over_real_ice_dtls_srtp() {
                 description: MediaDescription {
                     session_name: Arc::from("e2e-pcma"),
                     tracks: vec![TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Audio,
                         codec: Codec::Pcma,

@@ -26,6 +26,7 @@ fn av1_description(fmtp: Option<&str>) -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("av1-e2e"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::Av1,

@@ -11,6 +11,7 @@ fn make_h264_description() -> MediaDescription {
         session_name: Arc::from("test"),
         tracks: vec![
             TrackDescription {
+                extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
                 codec: Codec::H264,
@@ -30,6 +31,7 @@ fn make_h264_description() -> MediaDescription {
                 rtx: None,
             },
             TrackDescription {
+                extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
                 codec: Codec::Aac,
@@ -57,6 +59,7 @@ fn make_h265_description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("test"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H265,
@@ -92,6 +95,7 @@ fn flv_header_audio_only() {
     let desc = MediaDescription {
         session_name: Arc::from("test"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Audio,
             codec: Codec::Aac,
@@ -278,6 +282,7 @@ fn encode_h264_tag_payload_is_avcc() {
     let desc = MediaDescription {
         session_name: Arc::from("t"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,
@@ -347,6 +352,7 @@ fn g711_tag_pts_normalized_to_zero() {
     let desc = MediaDescription {
         session_name: Arc::from("t"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Audio,
             codec: Codec::Pcma,
@@ -398,6 +404,7 @@ fn unsupported_codecs_are_counted_instead_of_silently_ignored() {
     let desc = MediaDescription {
         session_name: "flv-skip".into(),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::Vp9,

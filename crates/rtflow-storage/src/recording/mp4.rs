@@ -6,6 +6,9 @@ use super::format::*;
 use super::*;
 use bytes::BytesMut;
 use std::collections::HashMap;
+mod esds;
+
+use esds::esds_box;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RecordingFormat {
@@ -303,6 +306,23 @@ impl Mp4SegmentWriter {
             if self.tracks[index].params.is_some() {
                 continue;
             }
+            // Normalized extradata from the description boundary wins; the
+            // fmtp/keyframe learning below stays as the fallback.
+            if let Some(desc) = self.track_description(self.tracks[index].id)
+                && !desc.extradata.is_empty()
+            {
+                let codec = self.tracks[index].codec;
+                let params = match codec {
+                    Codec::H264 => Some(TrackParams::Avc(desc.extradata.clone())),
+                    Codec::H265 => Some(TrackParams::Hvc(desc.extradata.clone())),
+                    Codec::Aac => Some(TrackParams::Aac(desc.extradata.clone())),
+                    _ => None,
+                };
+                if let Some(params) = params {
+                    self.tracks[index].params = Some(params);
+                    continue;
+                }
+            }
             let (track_id, codec, clock, channels) = {
                 let t = &self.tracks[index];
                 (t.id, t.codec, t.clock, t.channels)
@@ -489,16 +509,15 @@ impl Mp4SegmentWriter {
         moof_box.extend_from_slice(b"moof");
         moof_box.extend_from_slice(&moof);
         self.writer.write_all(&moof_box)?;
-        let mut mdat_header_buf = Vec::with_capacity(8);
-        mdat_header_buf.extend_from_slice(&((samples_bytes + 8) as u32).to_be_bytes());
-        mdat_header_buf.extend_from_slice(b"mdat");
-        self.writer.write_all(&mdat_header_buf)?;
+        let mut mdat_header = ((samples_bytes + 8) as u32).to_be_bytes().to_vec();
+        mdat_header.extend_from_slice(b"mdat");
+        self.writer.write_all(&mdat_header)?;
         for sample in &samples {
             self.writer.write_all(&sample.data)?;
         }
         self.bytes = self
             .bytes
-            .saturating_add(moof_box.len() as u64 + mdat_header + samples_bytes);
+            .saturating_add(moof_box.len() as u64 + 8 + samples_bytes);
         Ok(())
     }
     fn write_init(&mut self) -> Result<()> {
@@ -762,37 +781,4 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
     // The entry format bytes are the first 4 bytes already in `entry`."
     boxed.extend_from_slice(&entry);
     boxed
-}
-
-fn descriptor(tag: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = vec![tag];
-    if payload.len() < 128 {
-        out.push(payload.len() as u8);
-    } else {
-        out.push(0x81);
-        out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-    }
-    out.extend_from_slice(payload);
-    out
-}
-
-fn esds_box(es_id: u32, object_type: u8, specific_info: &[u8]) -> Vec<u8> {
-    let mut specific = Vec::new();
-    if !specific_info.is_empty() {
-        specific = descriptor(0x05, specific_info);
-    }
-    let mut decoder_config = vec![object_type, 0x15];
-    decoder_config.extend_from_slice(&[0u8; 11]); // bufferSizeDB + max/avg bitrate
-    decoder_config.extend_from_slice(&specific);
-    let decoder_config = descriptor(0x04, &decoder_config);
-    let sl = descriptor(0x06, &[0x02]);
-    let mut es = Vec::new();
-    es.extend_from_slice(&(es_id as u16).to_be_bytes());
-    es.push(0u8);
-    es.extend_from_slice(&decoder_config);
-    es.extend_from_slice(&sl);
-    let es = descriptor(0x03, &es);
-    let mut out: Vec<u8> = Vec::new();
-    full_bx(&mut out, b"esds", 0, 0, &es);
-    out
 }

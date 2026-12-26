@@ -23,6 +23,7 @@ async fn mixed_transport_fanout_stays_bounded_under_burst() {
                 description: MediaDescription {
                     session_name: Arc::from("stress"),
                     tracks: vec![TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,
                         codec: Codec::H264,

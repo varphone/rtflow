@@ -7,6 +7,7 @@ fn test_description() -> MediaDescription {
         session_name: "test".into(),
         tracks: vec![
             TrackDescription {
+                extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
                 codec: Codec::H264,
@@ -26,6 +27,7 @@ fn test_description() -> MediaDescription {
                 rtx: None,
             },
             TrackDescription {
+                extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
                 codec: Codec::Aac,

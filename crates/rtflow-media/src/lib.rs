@@ -235,6 +235,11 @@ pub struct TrackDescription {
     pub rtx: Option<RtxConfig>,
     /// SRTP crypto parameters from SDP `a=crypto:` attribute.
     pub crypto: Option<crate::crypto::SdpCrypto>,
+    /// Decoder configuration record bytes, normalized once at the source
+    /// boundary (SDP/FLV/file demux): ISO avcC/hvcC payload for H.264/H.265,
+    /// AudioSpecificConfig for AAC. Empty when unknown; consumers must fall
+    /// back to learning parameter sets from the first keyframe.
+    pub extradata: Bytes,
 }
 impl TrackDescription {
     /// H.264 video track from encoder parameter sets.
@@ -281,6 +286,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: bitstream::build_avc_config_record(sps, pps).unwrap_or_default(),
         }
     }
 
@@ -318,6 +324,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: bitstream::build_hevc_config_record(vps, sps, pps).unwrap_or_default(),
         }
     }
 
@@ -326,6 +333,10 @@ impl TrackDescription {
     pub fn aac_audio(id: TrackId, sample_rate: u32, channels: u8) -> Self {
         let fmtp = bitstream::aac_audio_specific_config(sample_rate, channels)
             .map(|config| Arc::from(bitstream::aac_fmtp(&config)));
+        let extradata = fmtp
+            .as_ref()
+            .map(|_| bitstream::aac_audio_specific_config_bytes(sample_rate, channels))
+            .unwrap_or_default();
         Self {
             id,
             kind: MediaKind::Audio,
@@ -344,6 +355,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata,
         }
     }
 
@@ -367,6 +379,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: Bytes::new(),
         }
     }
 
@@ -390,6 +403,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: Bytes::new(),
         }
     }
 
@@ -413,6 +427,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: Bytes::new(),
         }
     }
 
@@ -436,6 +451,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: Bytes::new(),
         }
     }
 
@@ -504,6 +520,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: Bytes::new(),
         }
     }
 
@@ -527,6 +544,7 @@ impl TrackDescription {
             bandwidth_as: None,
             rtx: None,
             crypto: None,
+            extradata: Bytes::new(),
         }
     }
 }

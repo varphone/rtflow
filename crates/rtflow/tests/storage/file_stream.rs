@@ -548,6 +548,7 @@ impl SyntheticDemuxer {
             description: MediaDescription {
                 session_name: Arc::from("synthetic-file"),
                 tracks: vec![TrackDescription {
+                    extradata: Default::default(),
                     id: 0,
                     kind: MediaKind::Video,
                     codec: Codec::H264,

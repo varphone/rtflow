@@ -94,6 +94,7 @@ async fn setup_server(ice_servers: &[&str], turn: Option<(&str, &str)>) -> std::
                 description: rtflow::media::MediaDescription {
                     session_name: Arc::from("webrtc-conformance"),
                     tracks: vec![rtflow::media::TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: rtflow::media::MediaKind::Video,
                         codec: rtflow::media::Codec::H264,

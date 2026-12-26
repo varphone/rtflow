@@ -36,6 +36,7 @@ async fn rejects_invalid_session_and_state_transitions() {
                 description: MediaDescription {
                     session_name: Arc::from("state"),
                     tracks: vec![TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,
                         codec: Codec::H264,

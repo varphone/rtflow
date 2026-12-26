@@ -97,6 +97,12 @@ pub(super) fn sync_description(
     let mut tracks = Vec::new();
     if has_video {
         tracks.push(rtflow_media::TrackDescription {
+            extradata: match video_codec {
+                Some(Codec::H264 | Codec::H265) => video_config
+                    .map(bytes::Bytes::copy_from_slice)
+                    .unwrap_or_default(),
+                _ => bytes::Bytes::new(),
+            },
             id: video_id,
             kind: rtflow_media::MediaKind::Video,
             codec: video_codec.unwrap_or(Codec::H264),
@@ -118,6 +124,7 @@ pub(super) fn sync_description(
     }
     if has_audio {
         tracks.push(rtflow_media::TrackDescription {
+            extradata: Default::default(),
             id: audio_id,
             kind: rtflow_media::MediaKind::Audio,
             codec: audio_codec.unwrap_or(Codec::Aac),

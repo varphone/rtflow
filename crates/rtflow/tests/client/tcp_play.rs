@@ -15,6 +15,7 @@ async fn local_h264_frame_reaches_interleaved_client() {
     let description = MediaDescription {
         session_name: Arc::from("test"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,
@@ -95,6 +96,7 @@ async fn live_stream_accepts_gstreamer_style_zero_npt_range() {
     let description = MediaDescription {
         session_name: Arc::from("live-range"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,

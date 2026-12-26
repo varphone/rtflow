@@ -15,6 +15,7 @@ fn h264_description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("test"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,
@@ -364,6 +365,7 @@ fn segmenter_rotates_audio_only_stream_by_time() {
     let desc = MediaDescription {
         session_name: Arc::from("audio"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Audio,
             codec: Codec::Aac,

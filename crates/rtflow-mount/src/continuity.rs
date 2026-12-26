@@ -406,6 +406,7 @@ mod tests {
         MediaDescription {
             session_name: Arc::from("proxy"),
             tracks: vec![TrackDescription {
+                extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
                 codec,

@@ -360,6 +360,7 @@ async fn rtmp_play_receives_flv_tags() {
     let description = MediaDescription {
         session_name: Arc::from("play-test"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,
@@ -512,6 +513,7 @@ async fn rtmp_play_receives_aac_and_g711_audio_tags() {
         MediaDescription {
             session_name: Arc::from("audio-play-test"),
             tracks: vec![TrackDescription {
+                extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Audio,
                 codec,

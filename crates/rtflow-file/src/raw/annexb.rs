@@ -105,7 +105,14 @@ impl VideoDemuxer {
                 path.file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or("raw video"),
-                vec![track_description(0, codec, 90_000, None, None)],
+                vec![track_description(
+                    0,
+                    codec,
+                    90_000,
+                    None,
+                    None,
+                    bytes::Bytes::new(),
+                )],
             ),
             codec,
             frame_rate,

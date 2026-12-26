@@ -83,6 +83,7 @@ impl TsStreamDemuxer {
         let track_descriptions: Vec<TrackDescription> = tracks
             .iter()
             .map(|t| TrackDescription {
+                extradata: Default::default(),
                 id: t.track_id,
                 kind: match t.codec {
                     Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 => MediaKind::Video,

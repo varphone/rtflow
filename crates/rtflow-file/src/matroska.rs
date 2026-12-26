@@ -63,18 +63,34 @@ impl MatroskaDemuxer {
                         Error::Media("Matroska AVC track has no CodecPrivate".into())
                     })?;
                     let config = avcc_config(private)?;
-                    Some((Codec::H264, 90_000, None, config.fmtp.clone(), Some(config)))
+                    let record = config.record.clone();
+                    Some((
+                        Codec::H264,
+                        90_000,
+                        None,
+                        config.fmtp.clone(),
+                        Some(config),
+                        record,
+                    ))
                 }
                 "V_MPEGH/ISO/HEVC" => {
                     let private = source.codec_private().ok_or_else(|| {
                         Error::Media("Matroska HEVC track has no CodecPrivate".into())
                     })?;
                     let config = hvcc_config(private)?;
-                    Some((Codec::H265, 90_000, None, config.fmtp.clone(), Some(config)))
+                    let record = config.record.clone();
+                    Some((
+                        Codec::H265,
+                        90_000,
+                        None,
+                        config.fmtp.clone(),
+                        Some(config),
+                        record,
+                    ))
                 }
-                "V_VP8" => Some((Codec::Vp8, 90_000, None, None, None)),
-                "V_VP9" => Some((Codec::Vp9, 90_000, None, None, None)),
-                "V_AV1" => Some((Codec::Av1, 90_000, None, None, None)),
+                "V_VP8" => Some((Codec::Vp8, 90_000, None, None, None, Default::default())),
+                "V_VP9" => Some((Codec::Vp9, 90_000, None, None, None, Default::default())),
+                "V_AV1" => Some((Codec::Av1, 90_000, None, None, None, Default::default())),
                 "A_OPUS" => Some((
                     Codec::Opus,
                     48_000,
@@ -86,6 +102,7 @@ impl MatroskaDemuxer {
                     ),
                     None,
                     None,
+                    Default::default(),
                 )),
                 "A_MPEG/LAYER" => Some((
                     Codec::Mp3,
@@ -102,18 +119,26 @@ impl MatroskaDemuxer {
                     ),
                     None,
                     None,
+                    Default::default(),
                 )),
                 "A_AAC" => {
                     let private = source.codec_private().ok_or_else(|| {
                         Error::Media("Matroska AAC track has no AudioSpecificConfig".into())
                     })?;
                     let (sample_rate, channels, fmtp) = aac_audio_specific_config(private)?;
-                    Some((Codec::Aac, sample_rate, Some(channels), Some(fmtp), None))
+                    Some((
+                        Codec::Aac,
+                        sample_rate,
+                        Some(channels),
+                        Some(fmtp),
+                        None,
+                        bytes::Bytes::copy_from_slice(private),
+                    ))
                 }
                 "A_MS/ACM" => parse_wave_format(source.codec_private())?,
                 _ => None,
             };
-            let Some((codec, clock_rate, channels, fmtp, video_config)) = parsed else {
+            let Some((codec, clock_rate, channels, fmtp, video_config, extradata)) = parsed else {
                 continue;
             };
             if source
@@ -131,7 +156,7 @@ impl MatroskaDemuxer {
                 return Err(Error::Limit("dynamic RTP payload types"));
             }
             descriptions.push(track_description(
-                track_id, codec, clock_rate, channels, fmtp,
+                track_id, codec, clock_rate, channels, fmtp, extradata,
             ));
             tracks.push(TrackState {
                 source_id: source.track_number().get(),
@@ -281,6 +306,7 @@ type ParsedTrack = Option<(
     Option<u8>,
     Option<std::sync::Arc<str>>,
     Option<VideoConfig>,
+    bytes::Bytes,
 )>;
 
 fn parse_wave_format(private: Option<&[u8]>) -> Result<ParsedTrack> {
@@ -301,5 +327,12 @@ fn parse_wave_format(private: Option<&[u8]>) -> Result<ParsedTrack> {
         7 => Codec::Pcmu,
         _ => return Ok(None),
     };
-    Ok(Some((codec, sample_rate, Some(channels as u8), None, None)))
+    Ok(Some((
+        codec,
+        sample_rate,
+        Some(channels as u8),
+        None,
+        None,
+        Default::default(),
+    )))
 }

@@ -24,6 +24,7 @@ pub(crate) fn description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("whep-client"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,

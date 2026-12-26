@@ -509,6 +509,7 @@ fn description_from_whip_offer(offer: &str) -> Option<rtflow_media::MediaDescrip
             .map(|(_, codec)| codec);
             let Some(codec) = codec else { continue };
             tracks.push(rtflow_media::TrackDescription {
+                extradata: Default::default(),
                 id: tracks.len() as u8,
                 kind,
                 codec,

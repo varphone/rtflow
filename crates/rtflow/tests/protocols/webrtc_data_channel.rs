@@ -212,6 +212,7 @@ fn h264_description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("data-channel"),
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,

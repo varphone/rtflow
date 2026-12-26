@@ -203,6 +203,21 @@ pub(crate) fn configure_sequence_headers(
     audio_seq_pending: &mut bool,
 ) {
     for track in &description.tracks {
+        if !track.extradata.is_empty() {
+            match track.codec {
+                Codec::H264 | Codec::H265 if *video_seq_pending => {
+                    muxer.set_video_sequence_header(track.extradata.clone());
+                    *video_seq_pending = false;
+                    continue;
+                }
+                Codec::Aac if *audio_seq_pending => {
+                    muxer.set_aac_sequence_header(track.extradata.clone());
+                    *audio_seq_pending = false;
+                    continue;
+                }
+                _ => {}
+            }
+        }
         let effective = announce_fmtp
             .get(&track.id)
             .map(|value| value.as_ref())

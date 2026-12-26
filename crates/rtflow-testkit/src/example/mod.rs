@@ -162,6 +162,7 @@ pub fn track(id: u8, codec: Codec) -> TrackDescription {
         _ => (MediaKind::Audio, 8_000, Some(1), 120, None),
     };
     TrackDescription {
+        extradata: Default::default(),
         id,
         kind,
         codec,

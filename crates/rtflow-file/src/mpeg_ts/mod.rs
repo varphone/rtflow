@@ -99,6 +99,7 @@ impl MpegTsDemuxer {
                 clock_rate,
                 channels,
                 fmtp,
+                bytes::Bytes::new(),
             ));
             tracks.push(TrackState {
                 pid: program.pid,

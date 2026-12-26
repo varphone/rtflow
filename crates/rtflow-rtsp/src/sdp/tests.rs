@@ -37,6 +37,25 @@ fn session_wildcard_control_does_not_prefix_media_control() {
 }
 
 #[test]
+fn sdp_fills_extradata_from_fmtp() {
+    use base64::Engine as _;
+    let sps: &[u8] = &[0x67, 0x42, 0x00, 0x1e, 0xda, 0x02, 0x80, 0xf6, 0xe0];
+    let pps: &[u8] = &[0x68, 0xce, 0x3c, 0x80];
+    let expected = rtflow_media::bitstream::build_avc_config_record(sps, pps).unwrap();
+    let sdp = format!(
+        "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=t\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1;sprop-parameter-sets={},{} \r\nm=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/48000/2\r\na=fmtp:97 config=1190\r\n",
+        base64::engine::general_purpose::STANDARD.encode(sps),
+        base64::engine::general_purpose::STANDARD.encode(pps),
+    );
+    let parsed = parse(sdp.as_bytes()).unwrap();
+    assert_eq!(parsed.tracks[0].extradata, expected);
+    assert_eq!(
+        parsed.tracks[1].extradata,
+        bytes::Bytes::from_static(&[0x11, 0x90])
+    );
+}
+
+#[test]
 fn vp8_vp9_rtpmap_parse() {
     let sdp =
         b"v=0\r\ns=vp\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 VP8/90000\r\na=control:trackID=0\r\n";
@@ -123,6 +142,7 @@ fn mp3_and_g726_names_round_trip() {
         (Codec::G726_40, "G726-40"),
     ] {
         let track = TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Audio,
             codec,
@@ -162,6 +182,7 @@ fn legacy_and_av1_video_names_round_trip() {
         (Codec::Mpeg4, "MP4V-ES"),
     ] {
         let track = TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec,
@@ -217,6 +238,7 @@ fn parse_ffmpeg_av1_announce() {
 #[test]
 fn crypto_track_is_advertised_as_savp() {
     let track = TrackDescription {
+        extradata: Default::default(),
         id: 0,
         kind: MediaKind::Video,
         codec: Codec::H264,
@@ -392,6 +414,7 @@ fn ssrc_attributes_are_encoded_per_track_and_round_trip() {
         vec![
             TrackDescription::h264_video(0, &[], &[], 640, 360, 30),
             TrackDescription {
+                extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
                 codec: Codec::Pcma,

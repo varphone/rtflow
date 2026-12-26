@@ -530,6 +530,9 @@ pub(super) fn vp9_level(width: u32, height: u32, fps: u32) -> u8 {
     62
 }
 pub(super) fn codec_config_from_fmtp(track: &rtflow_media::TrackDescription) -> Option<Bytes> {
+    if matches!(track.codec, Codec::H264 | Codec::H265) && !track.extradata.is_empty() {
+        return Some(track.extradata.clone());
+    }
     let fmtp = track.fmtp.as_deref()?;
     match track.codec {
         Codec::H264 => {

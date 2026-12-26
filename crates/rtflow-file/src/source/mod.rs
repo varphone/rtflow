@@ -524,6 +524,7 @@ pub(crate) fn track_description(
     clock_rate: u32,
     channels: Option<u8>,
     fmtp: Option<Arc<str>>,
+    extradata: bytes::Bytes,
 ) -> TrackDescription {
     let payload_type = match codec {
         Codec::Pcmu => 0,
@@ -546,6 +547,7 @@ pub(crate) fn track_description(
         _ => 96u8.saturating_add(id),
     };
     TrackDescription {
+        extradata,
         id,
         kind: if matches!(codec, Codec::H264 | Codec::H265) {
             MediaKind::Video

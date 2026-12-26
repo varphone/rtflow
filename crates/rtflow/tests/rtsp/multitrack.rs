@@ -11,6 +11,7 @@ fn description() -> MediaDescription {
         session_name: Arc::from("av"),
         tracks: vec![
             TrackDescription {
+                extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
                 codec: Codec::H264,
@@ -30,6 +31,7 @@ fn description() -> MediaDescription {
                 rtx: None,
             },
             TrackDescription {
+                extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
                 codec: Codec::Pcma,

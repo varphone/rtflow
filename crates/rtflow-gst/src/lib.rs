@@ -195,6 +195,7 @@ impl GStreamerSource {
                     return track;
                 }
                 TrackDescription {
+                    extradata: Default::default(),
                     id: i as u8,
                     kind: t.kind,
                     codec: t.codec,

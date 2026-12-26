@@ -584,6 +584,7 @@ mod sync_tests {
 
     fn track(id: u8, codec: Codec, rate: u32) -> TrackDescription {
         TrackDescription {
+            extradata: Default::default(),
             id,
             kind: if codec == Codec::H264 {
                 MediaKind::Video

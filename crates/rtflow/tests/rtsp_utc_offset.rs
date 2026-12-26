@@ -24,6 +24,7 @@ fn video_description() -> MediaDescription {
         session_name: Arc::from("utc"),
         connection: None,
         tracks: vec![TrackDescription {
+            extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,

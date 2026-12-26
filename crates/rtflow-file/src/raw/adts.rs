@@ -36,6 +36,7 @@ impl AdtsDemuxer {
                     header.sample_rate,
                     Some(sdp_channels),
                     Some(fmtp),
+                    bytes::Bytes::new(),
                 )],
             ),
             sample_rate: header.sample_rate,

@@ -69,6 +69,7 @@ impl G711Demuxer {
                     sample_rate,
                     Some(channels),
                     None,
+                    bytes::Bytes::new(),
                 )],
             ),
             codec,

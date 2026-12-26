@@ -182,6 +182,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                 }
             };
             current = Some(TrackDescription {
+                extradata: Default::default(),
                 id: tracks.len() as u8,
                 kind,
                 codec,
@@ -393,6 +394,9 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
         }
         if track.control.is_empty() {
             track.control = Arc::from(format!("trackID={}", track.id));
+        }
+        if track.extradata.is_empty() {
+            track.extradata = extradata::extradata_from_fmtp(track);
         }
     }
     Ok((
@@ -768,6 +772,8 @@ fn encode_with_options(
     }
     output
 }
+
+mod extradata;
 
 #[cfg(test)]
 mod tests;

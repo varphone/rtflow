@@ -93,6 +93,7 @@ async fn setup_server() -> (std::net::SocketAddr, Arc<MountRegistry>) {
                 description: rtflow::media::MediaDescription {
                     session_name: Arc::from("webrtc-test"),
                     tracks: vec![rtflow::media::TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: rtflow::media::MediaKind::Video,
                         codec: rtflow::media::Codec::H264,

@@ -16,6 +16,9 @@ pub(crate) struct VideoConfig {
     pub length_size: usize,
     pub parameter_sets: Vec<Bytes>,
     pub fmtp: Option<Arc<str>>,
+    /// Raw decoder configuration record as read from the container
+    /// (avcC/hvcC payload), propagated to `TrackDescription::extradata`.
+    pub record: Bytes,
 }
 
 #[cfg(any(feature = "mp4", feature = "mkv"))]
@@ -58,6 +61,7 @@ pub(crate) fn avcc_config(data: &[u8]) -> Result<VideoConfig> {
         length_size,
         parameter_sets,
         fmtp,
+        record: Bytes::copy_from_slice(data),
     })
 }
 
@@ -104,6 +108,7 @@ pub(crate) fn hvcc_config(data: &[u8]) -> Result<VideoConfig> {
         length_size,
         parameter_sets,
         fmtp,
+        record: Bytes::copy_from_slice(data),
     })
 }
 

@@ -24,6 +24,7 @@ async fn gstreamer_rtspsrc_receives_interleaved_h264() {
                 description: MediaDescription {
                     session_name: Arc::from("gstreamer-interop"),
                     tracks: vec![TrackDescription {
+                        extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,
                         codec: Codec::H264,

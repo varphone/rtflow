@@ -687,6 +687,7 @@ mod tests {
         let description = MediaDescription {
             session_name: Arc::from("test"),
             tracks: vec![TrackDescription {
+                extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
                 codec: Codec::H264,
