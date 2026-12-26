@@ -83,7 +83,7 @@ mod reader;
 mod sink;
 
 pub use catalog::{RecordingCatalog, SegmentInfo};
-pub use mp4::{RecordingFormat, mp4_supported};
+pub use mp4::{Mp4Muxer, RecordingFormat, mp4_supported};
 pub use reader::RecordingDemuxer;
 #[allow(unused_imports)]
 pub use sink::{RecordingProgress, RecordingSink, SegmentRecorder};

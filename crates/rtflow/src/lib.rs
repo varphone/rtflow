@@ -146,7 +146,9 @@ pub use rtflow_file::{
     ContainerFormat, DemuxedSample, Demuxer, FilePlayback, FileSource, FileSourceOptions,
     FileVodSource, LoopMode, PlaybackStats, RawFormat,
 };
-pub use rtflow_media::{AccessUnit, Codec, MediaDescription, MediaKind, TrackDescription, TrackId};
+pub use rtflow_media::{
+    AccessUnit, Codec, MediaDescription, MediaKind, Muxer, TrackDescription, TrackId,
+};
 pub use rtflow_mount::{
     FrameReceiver, FrameRecvError, LocalPublisher, MountConfig, MountHandle, MountOptions,
     MountRegistry, MountSnapshot, PushResult, StreamStats,
@@ -169,7 +171,7 @@ pub use rtflow_security::{TlsClientConfig, TlsServerConfig};
 pub use rtflow_srtp::{SessionKeys, SrtcpContext, SrtpContext, SrtpProfile};
 #[cfg(feature = "file-storage")]
 pub use rtflow_storage::{
-    RecordOutcome, RecordingCatalog, RecordingConfig, RecordingDemuxer, RecordingFormat,
+    Mp4Muxer, RecordOutcome, RecordingCatalog, RecordingConfig, RecordingDemuxer, RecordingFormat,
     RecordingReport, RecordingSink, RecordingVodSource, SegmentInfo, SegmentRecorder, VodSource,
     mp4_supported,
 };

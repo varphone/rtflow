@@ -7,8 +7,10 @@ use super::*;
 use bytes::BytesMut;
 use std::collections::HashMap;
 mod esds;
+mod muxer;
 
 use esds::esds_box;
+pub use muxer::Mp4Muxer;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RecordingFormat {

@@ -1,8 +1,12 @@
 //! FLV muxing: file header, metadata tag and per-codec video/audio tags.
+pub mod adapter;
 mod avcc;
 mod h264;
 mod h265;
 mod tag;
+
+pub use adapter::FlvMuxerAdapter;
+
 #[cfg(test)]
 mod tests;
 

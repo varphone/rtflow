@@ -11,11 +11,13 @@ pub mod connection;
 pub mod crypto;
 pub mod demux;
 pub mod flv;
+pub mod mux;
 pub mod vod;
 
 pub use connection::SdpConnection;
 pub use crypto::SdpCrypto;
 pub use demux::{DemuxedSample, Demuxer};
+pub use mux::Muxer;
 
 /// MPEG-TS packet size in bytes.
 pub const TS_PACKET_SIZE: usize = 188;

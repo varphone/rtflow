@@ -439,3 +439,41 @@ fn unsupported_codecs_are_counted_instead_of_silently_ignored() {
     assert!(muxer.encode(&unit).is_empty());
     assert_eq!(muxer.unsupported_skipped(), 1);
 }
+
+#[test]
+fn flv_muxer_adapter_implements_muxer_trait() {
+    use crate::mux::FlvMuxerAdapter;
+    use rtflow_media::Muxer as _;
+    let desc = make_h264_description();
+    let mut adapter = FlvMuxerAdapter::new(&desc);
+    assert_eq!(adapter.description().tracks.len(), desc.tracks.len());
+    let mut data = Vec::new();
+    data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+    data.extend_from_slice(&[0x67, 0x42, 0x00, 0x0a, 0xe9, 0x40, 0x20]);
+    data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+    data.extend_from_slice(&[0x68, 0xce, 0x38, 0x80]);
+    data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+    data.extend_from_slice(&[0x65, 0x88, 0x84, 0x00]);
+    let unit = AccessUnit {
+        nal_offsets: None,
+        track_id: 0,
+        codec: Codec::H264,
+        pts: Duration::ZERO,
+        dts: None,
+        rtp_timestamp: 0,
+        is_keyframe: true,
+        data: Bytes::from(data),
+    };
+    adapter.write_unit(&unit).unwrap();
+    let out = adapter.take_output();
+    assert!(
+        out.starts_with(b"FLV"),
+        "adapter output must start with the FLV header"
+    );
+    assert!(
+        out.len() > 13,
+        "expected header plus tags, got {} bytes",
+        out.len()
+    );
+    assert!(Box::new(adapter).finish().unwrap().is_empty());
+}

@@ -1,5 +1,5 @@
 use rtflow::{
-    Codec, Demuxer, MountConfig, RecordOutcome, RecordingCatalog, RecordingConfig,
+    Codec, Demuxer, MountConfig, Mp4Muxer, Muxer, RecordOutcome, RecordingCatalog, RecordingConfig,
     RecordingDemuxer, RecordingFormat, RecordingVodSource, RtspServer, SegmentRecorder,
     ServerConfig,
     client::{ClientOptions, RtspClient},
@@ -200,5 +200,25 @@ async fn segmented_mp4_recording_scans_and_reads_as_vod() {
     let sought = seekable.next_sample().unwrap().unwrap();
     assert_eq!(unit_sequence(&sought.unit), 6);
 
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn mp4_muxer_trait_roundtrip() {
+    let directory = temporary_directory();
+    std::fs::create_dir_all(&directory).unwrap();
+    let description = rtflow_testkit::description("archive", &[Codec::H264]);
+    let mut muxer: Box<dyn Muxer> =
+        Box::new(Mp4Muxer::create(&directory, &description, Duration::ZERO, 1024 * 1024).unwrap());
+    for sequence in 0..6u32 {
+        muxer.write_unit(&marked_mp4_unit(sequence)).unwrap();
+    }
+    assert!(muxer.finish().unwrap().is_empty());
+    let mut demuxer = RecordingDemuxer::open(&directory, 1024 * 1024).unwrap();
+    let mut sequences = Vec::new();
+    while let Some(sample) = demuxer.next_sample().unwrap() {
+        sequences.push(unit_sequence(&sample.unit));
+    }
+    assert_eq!(sequences, vec![0, 1, 2, 3, 4, 5]);
     std::fs::remove_dir_all(directory).unwrap();
 }
