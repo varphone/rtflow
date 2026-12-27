@@ -213,17 +213,18 @@ impl ServerApp {
                 let (slots, slot_size) = (mount_cfg.slots, mount_cfg.slot_size);
                 let shm_cancel = cancel.clone();
                 tasks.push(tokio::spawn(async move {
-                    if let Err(error) = rtflow_shm::serve_publisher(
-                        sock_path,
-                        shm_path,
-                        slots,
-                        slot_size,
-                        handle,
-                        description,
-                        dynamic,
-                        shm_cancel,
-                    )
-                    .await
+                    if let Err(error) =
+                        rtflow_shm::serve_publisher(rtflow_shm::ServePublisherParams {
+                            socket_path: sock_path,
+                            mount_path: shm_path,
+                            slots,
+                            slot_size,
+                            handle,
+                            description,
+                            dynamic,
+                            cancel: shm_cancel,
+                        })
+                        .await
                     {
                         tracing::error!(%error, "shm ingest stopped");
                     }

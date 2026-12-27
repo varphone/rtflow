@@ -67,14 +67,16 @@ async fn producer_frames_reach_subscriber_and_reconnect_resumes() {
 
     let cancel = CancellationToken::new();
     let serve_task = tokio::spawn(rtflow_shm::serve_publisher(
-        sock.clone(),
-        "/live/cam".to_string(),
-        8,
-        65536,
-        handle.clone(),
-        description.clone(),
-        false,
-        cancel.clone(),
+        rtflow_shm::ServePublisherParams {
+            socket_path: sock.clone(),
+            mount_path: "/live/cam".to_string(),
+            slots: 8,
+            slot_size: 65536,
+            handle: handle.clone(),
+            description: description.clone(),
+            dynamic: false,
+            cancel: cancel.clone(),
+        },
     ));
     // Wait for the socket to appear.
     for _ in 0..50 {
@@ -187,14 +189,16 @@ async fn dynamic_reconnect_updates_description_and_static_mismatch_rejected() {
     let (mut rx, _startup) = handle.mount().subscribe_with_all_startup();
     let cancel = CancellationToken::new();
     let serve_task = tokio::spawn(rtflow_shm::serve_publisher(
-        sock.clone(),
-        "/live/cam".to_string(),
-        8,
-        65536,
-        handle.clone(),
-        initial,
-        true,
-        cancel.clone(),
+        rtflow_shm::ServePublisherParams {
+            socket_path: sock.clone(),
+            mount_path: "/live/cam".to_string(),
+            slots: 8,
+            slot_size: 65536,
+            handle: handle.clone(),
+            description: initial,
+            dynamic: true,
+            cancel: cancel.clone(),
+        },
     ));
     for _ in 0..50 {
         if sock.exists() {
@@ -247,14 +251,16 @@ async fn dynamic_reconnect_updates_description_and_static_mismatch_rejected() {
         .unwrap();
     let cancel2 = CancellationToken::new();
     let serve2 = tokio::spawn(rtflow_shm::serve_publisher(
-        sock2.clone(),
-        "/live/cam2".to_string(),
-        8,
-        65536,
-        handle2,
-        h264_description(),
-        false,
-        cancel2.clone(),
+        rtflow_shm::ServePublisherParams {
+            socket_path: sock2.clone(),
+            mount_path: "/live/cam2".to_string(),
+            slots: 8,
+            slot_size: 65536,
+            handle: handle2,
+            description: h264_description(),
+            dynamic: false,
+            cancel: cancel2.clone(),
+        },
     ));
     for _ in 0..50 {
         if sock2.exists() {

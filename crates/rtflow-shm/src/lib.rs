@@ -21,7 +21,7 @@ pub mod producer;
 
 pub use consumer::ShmConsumer;
 #[cfg(target_os = "linux")]
-pub use consumer::serve_publisher;
+pub use consumer::{ServePublisherParams, serve_publisher};
 pub use producer::{PushOutcome, ShmProducer};
 pub use ring::{PushFrame, SlotFrame};
 

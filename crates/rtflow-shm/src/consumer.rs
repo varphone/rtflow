@@ -137,6 +137,29 @@ fn slot_to_unit(frame: &SlotFrame, description: &MediaDescription) -> Option<Acc
     })
 }
 
+/// Parameters for [`serve_publisher`].
+#[cfg(target_os = "linux")]
+pub struct ServePublisherParams {
+    /// Unix socket path to bind for producer handshakes.
+    pub socket_path: std::path::PathBuf,
+    /// Mount path a producer must claim in its handshake.
+    pub mount_path: String,
+    /// Ring slot count (see `protocol` ring layout limits).
+    pub slots: u32,
+    /// Bytes per ring slot, including the slot header.
+    pub slot_size: u32,
+    /// Handle of the mount sessions publish into.
+    pub handle: rtflow_mount::MountHandle,
+    /// Configured (static) description; authoritative unless `dynamic`
+    /// and the producer declares its own description.
+    pub description: MediaDescription,
+    /// Accept the producer's handshake description as authoritative for
+    /// the session (format changes take effect on reconnect).
+    pub dynamic: bool,
+    /// Cancels the accept loop and any live session when fired.
+    pub cancel: tokio_util::sync::CancellationToken,
+}
+
 /// Serve one shm mount: bind the socket, create the ring, then loop
 /// accepting producer sessions until `cancel` fires. Only one producer
 /// session is active at a time; later connects get a BUSY handshake reply.
@@ -145,17 +168,17 @@ fn slot_to_unit(frame: &SlotFrame, description: &MediaDescription) -> Option<Acc
 /// mount description for the session, otherwise it must match it.
 /// Disconnects simply return to accepting.
 #[cfg(target_os = "linux")]
-#[allow(clippy::too_many_arguments)]
-pub async fn serve_publisher(
-    socket_path: std::path::PathBuf,
-    mount_path: String,
-    slots: u32,
-    slot_size: u32,
-    handle: rtflow_mount::MountHandle,
-    description: MediaDescription,
-    dynamic: bool,
-    cancel: tokio_util::sync::CancellationToken,
-) -> Result<(), ShmError> {
+pub async fn serve_publisher(params: ServePublisherParams) -> Result<(), ShmError> {
+    let ServePublisherParams {
+        socket_path,
+        mount_path,
+        slots,
+        slot_size,
+        handle,
+        description,
+        dynamic,
+        cancel,
+    } = params;
     if let Some(parent) = socket_path.parent() {
         std::fs::create_dir_all(parent)?;
         #[cfg(unix)]
@@ -201,21 +224,21 @@ pub async fn serve_publisher(
                     return;
                 }
             };
-            if let Err(e) = run_session(
+            if let Err(e) = run_session(SessionParams {
                 stream,
-                &memfd2,
-                &data_ev2,
-                &space_ev2,
-                total,
+                memfd: &memfd2,
+                data_ev: &data_ev2,
+                space_ev: &space_ev2,
+                total_len: total,
                 slots,
                 slot_size,
-                &publisher,
-                &desc2,
-                &path2,
-                &handle2,
+                publisher: &publisher,
+                description: &desc2,
+                mount_path: &path2,
+                handle: &handle2,
                 dynamic,
                 session_cancel,
-            )
+            })
             .await
             {
                 tracing::warn!(mount = %path2, error = %e, "shm producer session ended with error");
@@ -252,22 +275,39 @@ fn reply_status(stream: tokio::net::UnixStream, status: i32, slots: u32, slot_si
     std::mem::forget(std_stream);
 }
 #[cfg(target_os = "linux")]
-#[allow(clippy::too_many_arguments)]
-async fn run_session(
+struct SessionParams<'a> {
     stream: tokio::net::UnixStream,
-    memfd: &std::os::fd::OwnedFd,
-    data_ev: &std::os::fd::OwnedFd,
-    space_ev: &std::os::fd::OwnedFd,
+    memfd: &'a std::os::fd::OwnedFd,
+    data_ev: &'a std::os::fd::OwnedFd,
+    space_ev: &'a std::os::fd::OwnedFd,
     total_len: usize,
     slots: u32,
     slot_size: u32,
-    publisher: &rtflow_mount::LocalPublisher,
-    description: &MediaDescription,
-    mount_path: &str,
-    handle: &rtflow_mount::MountHandle,
+    publisher: &'a rtflow_mount::LocalPublisher,
+    description: &'a MediaDescription,
+    mount_path: &'a str,
+    handle: &'a rtflow_mount::MountHandle,
     dynamic: bool,
     session_cancel: tokio_util::sync::CancellationToken,
-) -> Result<(), ShmError> {
+}
+
+#[cfg(target_os = "linux")]
+async fn run_session(params: SessionParams<'_>) -> Result<(), ShmError> {
+    let SessionParams {
+        stream,
+        memfd,
+        data_ev,
+        space_ev,
+        total_len,
+        slots,
+        slot_size,
+        publisher,
+        description,
+        mount_path,
+        handle,
+        dynamic,
+        session_cancel,
+    } = params;
     use crate::unix::{get_u32, put_u32, send_fds};
     use std::os::fd::{AsRawFd, FromRawFd as _};
     use tokio::io::AsyncReadExt as _;
