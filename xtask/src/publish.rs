@@ -28,10 +28,9 @@ pub fn order() -> i32 {
     for p in packages {
         let unpublished =
             matches!(p.get("publish"), Some(serde_json::Value::Array(a)) if a.is_empty());
-        if !unpublished
-            && let Some(name) = p.get("name").and_then(|v| v.as_str()) {
-                names.push(name.to_string());
-            }
+        if !unpublished && let Some(name) = p.get("name").and_then(|v| v.as_str()) {
+            names.push(name.to_string());
+        }
     }
     let internal: HashSet<&str> = names.iter().map(|s| s.as_str()).collect();
     // deps[i] = internal dependencies of names[i] (all dependency kinds).
@@ -47,9 +46,10 @@ pub fn order() -> i32 {
         if let Some(arr) = p.get("dependencies").and_then(|v| v.as_array()) {
             for d in arr {
                 if let Some(dep) = d.get("name").and_then(|v| v.as_str())
-                    && internal.contains(dep) {
-                        set.insert(dep.to_string());
-                    }
+                    && internal.contains(dep)
+                {
+                    set.insert(dep.to_string());
+                }
             }
         }
         deps.insert(idx, set);
