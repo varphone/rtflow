@@ -33,7 +33,7 @@ pub async fn send_batch(
                     if count == 0 {
                         break;
                     }
-                    sent += count;
+                    sent = sent.saturating_add(count);
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     // `try_io` would surface WouldBlock instead of waiting, so

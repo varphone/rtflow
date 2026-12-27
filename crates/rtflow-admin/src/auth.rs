@@ -117,7 +117,7 @@ impl Sessions {
             token.clone(),
             Session {
                 csrf: csrf.clone(),
-                expires: now + self.ttl,
+                expires: now.checked_add(self.ttl).unwrap_or(now),
             },
         );
         Ok((token, csrf))

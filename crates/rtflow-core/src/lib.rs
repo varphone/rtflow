@@ -2,7 +2,7 @@
 //!
 //! This is the bottom layer of the workspace: it depends on nothing else in
 //! `rtflow` and every other crate depends on it.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod error;
 pub mod identity;
 pub mod metrics;

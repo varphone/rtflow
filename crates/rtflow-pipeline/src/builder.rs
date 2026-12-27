@@ -247,9 +247,9 @@ pub(super) fn validate_acyclic(nodes: usize, links: &[LinkSpec]) -> Result<()> {
         .enumerate()
         .filter_map(|(index, degree)| (*degree == 0).then_some(index))
         .collect::<VecDeque<_>>();
-    let mut visited = 0;
+    let mut visited: usize = 0;
     while let Some(node) = ready.pop_front() {
-        visited += 1;
+        visited = visited.saturating_add(1);
         for &next in outgoing.get(node).into_iter().flatten() {
             if let Some(degree) = indegree.get_mut(next) {
                 *degree = degree.saturating_sub(1);

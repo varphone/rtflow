@@ -232,7 +232,10 @@ impl Transcoder {
             .try_send(unit)
             .map_err(|_| Error::Limit("transcoder input queue"))?;
         self.wake.notify();
-        let wait = Duration::from_millis(u64::from(1_000 / self.config.fps.max(1)) * 2);
+        let wait_ms = u64::from(1_000u32.checked_div(self.config.fps.max(1)).unwrap_or(0))
+            .checked_mul(2)
+            .unwrap_or_default();
+        let wait = Duration::from_millis(wait_ms);
         let mut out = Vec::new();
         // Poll without holding the output lock across the wait: locking
         // only per attempt lets pipeline `process()` calls drain encoder
@@ -382,14 +385,20 @@ struct PipelineResources {
 /// into the monotonic 90 kHz RTP timeline shared by the transcoder output.
 fn map_output_pts(state: &mut (Option<u64>, u64), raw: u64) -> (Duration, u64) {
     let start = *state.0.get_or_insert(raw);
-    let mut ticks = (u128::from(raw.saturating_sub(start)) * u128::from(VIDEO_CLOCK_RATE)
-        / 1_000_000_000) as u64;
+    let mut ticks = (u128::from(raw.saturating_sub(start))
+        .checked_mul(u128::from(VIDEO_CLOCK_RATE))
+        .and_then(|v| v.checked_div(1_000_000_000))
+        .unwrap_or(0)) as u64;
     if ticks <= state.1 {
         ticks = state.1.saturating_add(1);
     }
     state.1 = ticks;
-    let pts =
-        Duration::from_nanos(ticks.saturating_mul(1_000_000_000) / u64::from(VIDEO_CLOCK_RATE));
+    let pts = Duration::from_nanos(
+        ticks
+            .saturating_mul(1_000_000_000)
+            .checked_div(u64::from(VIDEO_CLOCK_RATE))
+            .unwrap_or(0),
+    );
     (pts, ticks)
 }
 

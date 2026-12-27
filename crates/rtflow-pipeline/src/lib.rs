@@ -1,5 +1,5 @@
 //! Extensible bounded media pipeline inspired by GStreamer element graphs.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod bus;
 pub use bus::{FanoutOutcome, FrameBus};
 

@@ -7,7 +7,7 @@
 //! The crate is standalone; the `rtflow` facade re-exports it as
 //! `rtflow::onvif` behind the `onvif` feature, and `rtflow-server` enables that
 //! feature with `--features onvif`.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![warn(missing_docs)]
 use base64::Engine as _;
 use md5::{Digest, Md5};
@@ -99,7 +99,9 @@ pub async fn discover(timeout: Duration) -> Result<Vec<OnvifDevice>, String> {
         .await
         .map_err(|error| format!("send WS-Discovery probe: {error}"))?;
 
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = tokio::time::Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(tokio::time::Instant::now);
     let mut buffer = vec![0u8; 65_535];
     let mut devices = Vec::new();
     let mut seen = HashSet::new();
@@ -487,18 +489,21 @@ fn percent_decode(value: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes.get(index) == Some(&b'%') && index + 2 < bytes.len() {
-            let hex = &value[index + 1..index + 3];
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                out.push(byte);
-                index += 3;
-                continue;
-            }
+        let decoded = index
+            .checked_add(1)
+            .and_then(|start| index.checked_add(3).and_then(|end| value.get(start..end)))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        if bytes.get(index) == Some(&b'%')
+            && let Some(byte) = decoded
+        {
+            out.push(byte);
+            index = index.saturating_add(3);
+            continue;
         }
         if let Some(byte) = bytes.get(index) {
             out.push(*byte);
         }
-        index += 1;
+        index = index.saturating_add(1);
     }
     String::from_utf8_lossy(&out).into_owned()
 }

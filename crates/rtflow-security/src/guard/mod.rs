@@ -387,7 +387,7 @@ impl Guard {
                 state.strikes = 0;
                 state.strikes_at = None;
                 if self.config().ban != Duration::ZERO {
-                    state.ban_until = Some(now + self.config().ban);
+                    state.ban_until = Some(now.checked_add(self.config().ban).unwrap_or(now));
                 }
             }
             self.rejected_rate.fetch_add(1, Ordering::Relaxed);
@@ -396,7 +396,7 @@ impl Guard {
         bucket.tokens -= 1.0;
         state.strikes = 0;
         state.strikes_at = None;
-        state.conns += 1;
+        state.conns = state.conns.saturating_add(1);
         if let Some(count) = state.per_kind.get_mut(kind.index()) {
             *count = count.saturating_add(1);
         }

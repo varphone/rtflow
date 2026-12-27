@@ -93,15 +93,20 @@ impl TrackClock {
             self.initialized = true;
         }
         let ticks_for = |base: u64| -> u64 {
-            (u128::from(raw.saturating_sub(base)) * u128::from(clock_rate) / 1_000_000_000) as u64
+            (u128::from(raw.saturating_sub(base))
+                .checked_mul(u128::from(clock_rate))
+                .and_then(|v| v.checked_div(1_000_000_000))
+                .unwrap_or(0)) as u64
         };
         let mut ticks = ticks_for(self.base);
         if ticks <= self.last_ticks {
             // A large backwards jump means the capture clock restarted. Keep
             // this track's timeline moving by shifting only its own base.
             if raw.saturating_add(1_000_000_000) < self.last_raw {
-                let previous_ns =
-                    (u128::from(self.last_ticks) * 1_000_000_000 / u128::from(clock_rate)) as u64;
+                let previous_ns = (u128::from(self.last_ticks)
+                    .checked_mul(1_000_000_000)
+                    .and_then(|v| v.checked_div(u128::from(clock_rate)))
+                    .unwrap_or(0)) as u64;
                 self.base = raw.saturating_sub(previous_ns);
                 ticks = ticks_for(self.base);
             }
@@ -179,7 +184,10 @@ pub fn setup_push_callback_with_clock(
                 let ticks =
                     clock.observe(meta.pts.map(|time| time.nseconds()), arrival_ns, clock_rate);
                 let pts = Duration::from_nanos(
-                    ticks.saturating_mul(1_000_000_000) / u64::from(clock_rate),
+                    ticks
+                        .saturating_mul(1_000_000_000)
+                        .checked_div(u64::from(clock_rate))
+                        .unwrap_or(0),
                 );
 
                 let unit = AccessUnit {

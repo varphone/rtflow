@@ -7,6 +7,7 @@
 //!
 //! Enable with `features = ["admin"]`; the default build does not contain
 //! any of this module.
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod api;
 mod auth;
 

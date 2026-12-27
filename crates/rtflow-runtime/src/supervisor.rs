@@ -240,7 +240,14 @@ impl TaskSupervisor {
 
     /// Shut down with a grace period measured on this supervisor's clock.
     pub async fn shutdown_after(&self, grace: Duration) -> ShutdownReport {
-        self.shutdown(self.inner.clock.now() + grace).await
+        self.shutdown(
+            self.inner
+                .clock
+                .now()
+                .checked_add(grace)
+                .unwrap_or_else(|| self.inner.clock.now()),
+        )
+        .await
     }
 }
 

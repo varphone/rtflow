@@ -54,7 +54,9 @@ impl ManualClock {
             .now
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *now += duration;
+        if let Some(advanced) = now.checked_add(duration) {
+            *now = advanced;
+        }
     }
 
     /// Set the monotonic reading to `instant`.

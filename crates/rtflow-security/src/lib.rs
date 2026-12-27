@@ -1,5 +1,5 @@
 //! Network admission controls independent of a particular management plane.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod guard;
 pub use guard::{Guard, GuardConfig, GuardSnapshot, MediaKind};
 #[cfg(feature = "tls")]
@@ -184,7 +184,9 @@ impl ConnectionRateLimiter {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if now.saturating_duration_since(state.last_cleanup) >= config.idle_retention / 2 {
+        if now.saturating_duration_since(state.last_cleanup)
+            >= config.idle_retention.checked_div(2).unwrap_or_default()
+        {
             state.buckets.retain(|_, bucket| {
                 now.saturating_duration_since(bucket.updated_at) <= config.idle_retention
             });
@@ -216,7 +218,7 @@ fn masked_v4(address: u32, prefix: u8) -> u32 {
     if prefix == 0 {
         0
     } else {
-        address & (u32::MAX << (32 - prefix))
+        address & u32::MAX.wrapping_shl(32u32.saturating_sub(u32::from(prefix).min(32)))
     }
 }
 
@@ -224,7 +226,7 @@ fn masked_v6(address: u128, prefix: u8) -> u128 {
     if prefix == 0 {
         0
     } else {
-        address & (u128::MAX << (128 - prefix))
+        address & u128::MAX.wrapping_shl(128u32.saturating_sub(u32::from(prefix).min(128)))
     }
 }
 

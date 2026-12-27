@@ -1,6 +1,6 @@
 //! GStreamer integration for zero-copy media streaming.
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod app_sink;
 pub mod app_src;
 pub mod buffer;

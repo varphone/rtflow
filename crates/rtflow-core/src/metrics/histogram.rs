@@ -94,13 +94,14 @@ impl Histogram {
         let mut result = Vec::with_capacity(self.buckets.len());
         let mut cumulative = 0u64;
         for (boundary, bucket) in self.boundaries.iter().zip(self.buckets.iter()) {
-            cumulative += bucket.load(Ordering::Relaxed);
+            cumulative = cumulative.saturating_add(bucket.load(Ordering::Relaxed));
             result.push((*boundary, cumulative));
         }
-        cumulative += self
-            .buckets
-            .get(self.boundaries.len())
-            .map_or(0, |bucket| bucket.load(Ordering::Relaxed));
+        cumulative = cumulative.saturating_add(
+            self.buckets
+                .get(self.boundaries.len())
+                .map_or(0, |bucket| bucket.load(Ordering::Relaxed)),
+        );
         result.push((f64::INFINITY, cumulative));
         result
     }
