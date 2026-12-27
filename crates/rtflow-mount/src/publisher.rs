@@ -95,7 +95,10 @@ impl LocalPublisher {
             .inner
             .codec_by_track
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)[frame.track_id as usize];
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(frame.track_id as usize)
+            .copied()
+            .unwrap_or(None);
         let Some(expected) = expected else {
             return Err(Error::Media(format!(
                 "mount has no track {}",

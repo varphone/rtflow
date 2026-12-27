@@ -26,6 +26,7 @@
 //! // Register handlers with HTTP server router...
 //! # }
 //! ```
+#![deny(clippy::indexing_slicing)]
 pub mod data_channel;
 pub mod session;
 pub mod talkback;

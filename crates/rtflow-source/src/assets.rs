@@ -42,22 +42,29 @@ pub(crate) fn load(codec: Codec) -> Result<Option<Vec<Sample>>> {
     let Some(raw) = asset(codec) else {
         return Ok(None);
     };
-    if raw.len() < 6 || &raw[..4] != b"RTS1" {
+    if raw.len() < 6
+        || raw
+            .get(..4)
+            .is_none_or(|header| header != b"RTS1".as_slice())
+    {
         return Err(Error::Media(format!("corrupt sample asset for {codec:?}")));
     }
-    let count = u16::from_le_bytes([raw[4], raw[5]]) as usize;
+    let count = u16::from_le_bytes([
+        raw.get(4).copied().unwrap_or(0),
+        raw.get(5).copied().unwrap_or(0),
+    ]) as usize;
     let mut samples = Vec::with_capacity(count);
     let mut offset = 6usize;
     for _ in 0..count {
         if offset + 5 > raw.len() {
             return Err(Error::Media(format!("short sample asset for {codec:?}")));
         }
-        let keyframe = raw[offset] & 1 != 0;
+        let keyframe = raw.get(offset).copied().unwrap_or(0) & 1 != 0;
         let length = u32::from_le_bytes([
-            raw[offset + 1],
-            raw[offset + 2],
-            raw[offset + 3],
-            raw[offset + 4],
+            raw.get(offset + 1).copied().unwrap_or(0),
+            raw.get(offset + 2).copied().unwrap_or(0),
+            raw.get(offset + 3).copied().unwrap_or(0),
+            raw.get(offset + 4).copied().unwrap_or(0),
         ]) as usize;
         offset += 5;
         if offset + length > raw.len() {
@@ -65,7 +72,7 @@ pub(crate) fn load(codec: Codec) -> Result<Option<Vec<Sample>>> {
         }
         samples.push(Sample {
             keyframe,
-            data: Bytes::copy_from_slice(&raw[offset..offset + length]),
+            data: Bytes::copy_from_slice(raw.get(offset..offset + length).unwrap_or(&[])),
         });
         offset += length;
     }

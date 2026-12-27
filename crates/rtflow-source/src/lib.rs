@@ -7,6 +7,7 @@
 //! independent and decoders see a normal stream instead of codec-shaped
 //! placeholder bytes.
 
+#![deny(clippy::indexing_slicing)]
 mod assets;
 
 use rtflow_core::error::{Error, Result};
@@ -109,8 +110,10 @@ impl Emitter {
                 self.index = self.index.wrapping_add(1);
                 position
             };
-            let sample = &samples[index];
-            (sample.data.clone(), sample.keyframe || forced)
+            match samples.get(index) {
+                Some(sample) => (sample.data.clone(), sample.keyframe || forced),
+                None => (bytes::Bytes::new(), forced),
+            }
         } else {
             (assets::g711_tone(self.track.codec, self.units), true)
         };

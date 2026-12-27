@@ -25,7 +25,9 @@ pub async fn send_batch(
         // syscall per packet, which is what the callers used to do.
         let mut sent = 0usize;
         while sent < packets.len() {
-            let rest = &packets[sent..];
+            let Some(rest) = packets.get(sent..) else {
+                break;
+            };
             match sendmmsg_once(socket, rest, target) {
                 Ok(count) => {
                     if count == 0 {

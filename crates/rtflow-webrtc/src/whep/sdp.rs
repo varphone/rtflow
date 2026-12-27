@@ -107,8 +107,9 @@ fn replace_profile_level_id(fmtp: &str, actual: &str) -> String {
     while let Some(at) = rest.find(KEY) {
         // Only replace a whole parameter name (guards against a future
         // `x-profile-level-id=` style key).
-        let boundary =
-            at == 0 || rest.as_bytes()[at - 1] == b';' || rest.as_bytes()[at - 1] == b' ';
+        let boundary = at == 0
+            || rest.as_bytes().get(at - 1) == Some(&b';')
+            || rest.as_bytes().get(at - 1) == Some(&b' ');
         if !boundary {
             out.push_str(&rest[..at + KEY.len()]);
             rest = &rest[at + KEY.len()..];

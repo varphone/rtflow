@@ -7,6 +7,7 @@
 //! The crate is standalone; the `rtflow` facade re-exports it as
 //! `rtflow::onvif` behind the `onvif` feature, and `rtflow-server` enables that
 //! feature with `--features onvif`.
+#![deny(clippy::indexing_slicing)]
 #![warn(missing_docs)]
 use base64::Engine as _;
 use md5::{Digest, Md5};
@@ -109,7 +110,7 @@ pub async fn discover(timeout: Duration) -> Result<Vec<OnvifDevice>, String> {
         }
         match tokio::time::timeout(remaining, socket.recv_from(&mut buffer)).await {
             Ok(Ok((len, _peer))) => {
-                let xml = String::from_utf8_lossy(&buffer[..len]);
+                let xml = String::from_utf8_lossy(buffer.get(..len).unwrap_or(&[]));
                 for device in parse_probe_matches(&xml) {
                     let key = if device.xaddr.is_empty() {
                         device.endpoint.clone()
@@ -486,7 +487,7 @@ fn percent_decode(value: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
+        if bytes.get(index) == Some(&b'%') && index + 2 < bytes.len() {
             let hex = &value[index + 1..index + 3];
             if let Ok(byte) = u8::from_str_radix(hex, 16) {
                 out.push(byte);
@@ -494,7 +495,9 @@ fn percent_decode(value: &str) -> String {
                 continue;
             }
         }
-        out.push(bytes[index]);
+        if let Some(byte) = bytes.get(index) {
+            out.push(*byte);
+        }
         index += 1;
     }
     String::from_utf8_lossy(&out).into_owned()

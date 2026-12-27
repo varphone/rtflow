@@ -3,6 +3,7 @@
 //! A *mount* is a named stream endpoint that can be published to and subscribed
 //! from. All protocol servers (RTSP, RTMP, SRT, WebRTC) share the same mount
 //! registry, enabling cross-protocol interop.
+#![deny(clippy::indexing_slicing)]
 mod config;
 pub mod continuity;
 pub mod derived;

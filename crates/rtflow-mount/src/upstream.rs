@@ -140,7 +140,11 @@ impl UpstreamSelector for PolicySelector {
         };
         (0..endpoints.len())
             .map(|offset| (start + offset) % endpoints.len())
-            .find(|index| health[*index].is_available(now))
+            .find(|index| {
+                health
+                    .get(*index)
+                    .is_some_and(|entry| entry.is_available(now))
+            })
     }
 }
 

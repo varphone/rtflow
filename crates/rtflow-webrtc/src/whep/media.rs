@@ -47,11 +47,14 @@ impl SentPackets {
 
     fn insert(&mut self, packet: RtpPacket) {
         let index = Self::index(packet.header.sequence_number);
-        self.slots[index] = Some(packet);
+        if let Some(slot) = self.slots.get_mut(index) {
+            *slot = Some(packet);
+        }
     }
 
     fn get(&self, sequence: u16) -> Option<&RtpPacket> {
-        self.slots[Self::index(sequence)]
+        self.slots
+            .get(Self::index(sequence))?
             .as_ref()
             .filter(|packet| packet.header.sequence_number == sequence)
     }

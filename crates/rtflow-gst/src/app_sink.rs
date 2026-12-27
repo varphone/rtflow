@@ -210,8 +210,10 @@ pub fn setup_push_callback_with_clock(
 fn strip_adts(data: bytes::Bytes) -> bytes::Bytes {
     const SYNC_MASK: u8 = 0xF6;
     const SYNC_PATTERN: u8 = 0xF0;
-    if data.len() >= 7 && data[0] == 0xFF && (data[1] & SYNC_MASK) == SYNC_PATTERN {
-        let header = if data[1] & 0x01 == 0 { 9 } else { 7 };
+    let first = data.first().copied().unwrap_or(0);
+    let second = data.get(1).copied().unwrap_or(0);
+    if data.len() >= 7 && first == 0xFF && (second & SYNC_MASK) == SYNC_PATTERN {
+        let header = if second & 0x01 == 0 { 9 } else { 7 };
         if data.len() > header {
             return data.slice(header..);
         }

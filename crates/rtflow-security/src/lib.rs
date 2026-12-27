@@ -1,4 +1,5 @@
 //! Network admission controls independent of a particular management plane.
+#![deny(clippy::indexing_slicing)]
 pub mod guard;
 pub use guard::{Guard, GuardConfig, GuardSnapshot, MediaKind};
 #[cfg(feature = "tls")]

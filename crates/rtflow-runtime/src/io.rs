@@ -67,7 +67,7 @@ impl AsyncRead for ControlConnection {
     ) -> Poll<io::Result<()>> {
         if !self.read_ahead.is_empty() && buffer.remaining() > 0 {
             let length = self.read_ahead.len().min(buffer.remaining());
-            buffer.put_slice(&self.read_ahead[..length]);
+            buffer.put_slice(self.read_ahead.get(..length).unwrap_or(&[]));
             self.read_ahead.advance(length);
             return Poll::Ready(Ok(()));
         }

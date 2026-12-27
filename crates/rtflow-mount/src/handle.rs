@@ -94,7 +94,9 @@ pub struct Mount {
 pub fn codec_lookup_table(description: &MediaDescription) -> [Option<Codec>; 256] {
     let mut table = [None; 256];
     for track in &description.tracks {
-        table[track.id as usize] = Some(track.codec);
+        if let Some(slot) = table.get_mut(track.id as usize) {
+            *slot = Some(track.codec);
+        }
     }
     table
 }
@@ -137,13 +139,15 @@ impl StartupDedup {
     /// True when this live frame is a replay of a startup snapshot frame.
     pub fn is_duplicate(&mut self, track_id: u8, rtp_timestamp: u32) -> bool {
         let track = track_id as usize;
-        if self.finished[track] {
+        if self.finished.get(track).copied().unwrap_or(false) {
             return false;
         }
         if self.keys.contains(&(track_id, rtp_timestamp)) {
             return true;
         }
-        self.finished[track] = true;
+        if let Some(finished) = self.finished.get_mut(track) {
+            *finished = true;
+        }
         false
     }
 }
@@ -372,8 +376,9 @@ impl Mount {
                 rtflow_media::Codec::H264 | rtflow_media::Codec::H265
             ) || frame.is_keyframe)
             && let Ok(mut bootstrap) = self.bootstrap.try_lock()
+            && let Some(slot) = bootstrap.get_mut(frame.track_id as usize)
         {
-            bootstrap[frame.track_id as usize] = Some(frame.clone());
+            *slot = Some(frame.clone());
         }
     }
 
@@ -455,7 +460,11 @@ impl Mount {
                         frames
                             .iter()
                             .rposition(|f| f.is_keyframe && f.pts <= cutoff)
-                            .filter(|&idx| last_pts.saturating_sub(frames[idx].pts) <= max_span)
+                            .filter(|&idx| {
+                                frames.get(idx).is_some_and(|frame| {
+                                    last_pts.saturating_sub(frame.pts) <= max_span
+                                })
+                            })
                             .or_else(|| {
                                 frames.iter().position(|f| {
                                     f.is_keyframe && f.pts >= last_pts.saturating_sub(max_span)
@@ -476,7 +485,8 @@ impl Mount {
                             .map(|t| t.id)
                             .map(|video_id| cache.snapshot(video_id))
                             .and_then(|video_frames| {
-                                choose_start(&video_frames).map(|idx| video_frames[idx].pts)
+                                choose_start(&video_frames)
+                                    .and_then(|idx| video_frames.get(idx).map(|frame| frame.pts))
                             })
                     } else {
                         None

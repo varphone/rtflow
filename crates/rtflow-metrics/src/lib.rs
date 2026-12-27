@@ -3,6 +3,7 @@
 //! The counter/histogram registry and the event sink live in
 //! `rtflow_core::metrics`; this module adds the Prometheus exporter and the
 //! HTTP handlers (`/metrics`, `/stats`, `/health`).
+#![deny(clippy::indexing_slicing)]
 #![warn(missing_docs)]
 
 pub use rtflow_core::metrics::{Histogram, MetricsEventSink, MetricsRegistry, registry_from_sink};
@@ -56,7 +57,7 @@ impl MetricsExporter {
                     else {
                         return;
                     };
-                    let request = std::str::from_utf8(&buf[..n]).unwrap_or("");
+                    let request = std::str::from_utf8(buf.get(..n).unwrap_or(&[])).unwrap_or("");
                     let response = if request.starts_with("GET /health") {
                         health_response(&registry)
                     } else if request.starts_with("GET /metrics") {
@@ -363,8 +364,8 @@ fn metrics_response(registry: &MetricsRegistry) -> String {
     ];
     out.push_str("# HELP rtflow_errors_total Total errors by error code\n");
     out.push_str("# TYPE rtflow_errors_total counter\n");
-    for (i, name) in code_names.iter().enumerate() {
-        let value = registry.errors_by_code[i].load(Ordering::Relaxed);
+    for (name, counter) in code_names.iter().zip(registry.errors_by_code.iter()) {
+        let value = counter.load(Ordering::Relaxed);
         if value > 0 {
             out.push_str(&format!("rtflow_errors_total{{code=\"{name}\"}} {value}\n"));
         }

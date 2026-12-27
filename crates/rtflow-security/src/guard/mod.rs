@@ -354,7 +354,7 @@ impl Guard {
         };
         // 按**本类**连接数比上限，而不是该 IP 的连接总数：播放器同时开 RTSP+FLV+WHEP、
         // 或者浏览器已开着十几条 HTTP 连接时，拿总数比小上限会把不同协议互相顶掉。
-        if state.per_kind[kind.index()] >= cap_ip {
+        if state.per_kind.get(kind.index()).copied().unwrap_or(0) >= cap_ip {
             self.rejected_per_ip.fetch_add(1, Ordering::Relaxed);
             return Err("单 IP 并发连接已达上限");
         }
@@ -397,9 +397,13 @@ impl Guard {
         state.strikes = 0;
         state.strikes_at = None;
         state.conns += 1;
-        state.per_kind[kind.index()] += 1;
-        if let Ok(mut conns) = self.media_conns.lock() {
-            conns[kind.index()] = conns[kind.index()].saturating_add(1);
+        if let Some(count) = state.per_kind.get_mut(kind.index()) {
+            *count = count.saturating_add(1);
+        }
+        if let Ok(mut conns) = self.media_conns.lock()
+            && let Some(count) = conns.get_mut(kind.index())
+        {
+            *count = count.saturating_add(1);
         }
         Ok(())
     }
@@ -414,10 +418,14 @@ impl Guard {
             && let Some(state) = peers.get_mut(&peer)
         {
             state.conns = state.conns.saturating_sub(1);
-            state.per_kind[kind.index()] = state.per_kind[kind.index()].saturating_sub(1);
+            if let Some(count) = state.per_kind.get_mut(kind.index()) {
+                *count = count.saturating_sub(1);
+            }
         }
-        if let Ok(mut conns) = self.media_conns.lock() {
-            conns[kind.index()] = conns[kind.index()].saturating_sub(1);
+        if let Ok(mut conns) = self.media_conns.lock()
+            && let Some(count) = conns.get_mut(kind.index())
+        {
+            *count = count.saturating_sub(1);
         }
     }
 

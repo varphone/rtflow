@@ -43,7 +43,9 @@ impl Histogram {
             .iter()
             .position(|&b| value <= b)
             .unwrap_or(self.boundaries.len());
-        self.buckets[bucket].fetch_add(1, Ordering::Relaxed);
+        if let Some(bucket_counter) = self.buckets.get(bucket) {
+            bucket_counter.fetch_add(1, Ordering::Relaxed);
+        }
         // Store value * 1000 for microsecond precision in the sum.
         self.sum
             .fetch_add((value * 1000.0) as u64, Ordering::Relaxed);
@@ -73,13 +75,15 @@ impl Histogram {
     /// Get the count for each bucket (including the +Inf bucket).
     pub fn bucket_counts(&self) -> Vec<(f64, u64)> {
         let mut result = Vec::with_capacity(self.buckets.len());
-        for (i, boundary) in self.boundaries.iter().enumerate() {
-            result.push((*boundary, self.buckets[i].load(Ordering::Relaxed)));
+        for (boundary, bucket) in self.boundaries.iter().zip(self.buckets.iter()) {
+            result.push((*boundary, bucket.load(Ordering::Relaxed)));
         }
         // +Inf bucket.
         result.push((
             f64::INFINITY,
-            self.buckets[self.boundaries.len()].load(Ordering::Relaxed),
+            self.buckets
+                .get(self.boundaries.len())
+                .map_or(0, |bucket| bucket.load(Ordering::Relaxed)),
         ));
         result
     }
@@ -89,11 +93,14 @@ impl Histogram {
     pub fn cumulative_counts(&self) -> Vec<(f64, u64)> {
         let mut result = Vec::with_capacity(self.buckets.len());
         let mut cumulative = 0u64;
-        for (i, boundary) in self.boundaries.iter().enumerate() {
-            cumulative += self.buckets[i].load(Ordering::Relaxed);
+        for (boundary, bucket) in self.boundaries.iter().zip(self.buckets.iter()) {
+            cumulative += bucket.load(Ordering::Relaxed);
             result.push((*boundary, cumulative));
         }
-        cumulative += self.buckets[self.boundaries.len()].load(Ordering::Relaxed);
+        cumulative += self
+            .buckets
+            .get(self.boundaries.len())
+            .map_or(0, |bucket| bucket.load(Ordering::Relaxed));
         result.push((f64::INFINITY, cumulative));
         result
     }

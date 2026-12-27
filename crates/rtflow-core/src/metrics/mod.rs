@@ -186,7 +186,9 @@ impl MetricsRegistry {
     /// Record an error code into the errors_by_code counter.
     pub fn record_error(&self, code: ErrorCode) {
         let index = error_code_index(code);
-        self.errors_by_code[index].fetch_add(1, Ordering::Relaxed);
+        if let Some(counter) = self.errors_by_code.get(index) {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
