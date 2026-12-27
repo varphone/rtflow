@@ -193,7 +193,7 @@ cargo build --examples
 `tests/fixtures` 覆盖 MP4/MOV/fMP4、MKV、TS/M2TS、WAV 与裸流；重新生成：
 
 ```bash
-./scripts/regenerate-fixtures.sh
+cargo xtask fixtures
 (cd tests/fixtures && sha256sum -c SHA256SUMS)
 ```
 

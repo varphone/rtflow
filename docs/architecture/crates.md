@@ -75,7 +75,7 @@
 ## 发布顺序
 
 发布由 [scripts/publish-crates.sh](../../scripts/publish-crates.sh) 完成：按内部依赖拓扑序
-（[scripts/publish-order.py](../../scripts/publish-order.py)）逐个 `cargo publish`，
+（`cargo xtask publish-order` 内部命令）逐个 `cargo publish`，
 跳过已发布版本、按 60 s 节奏并回退 429（crates.io 对新 crate 限速）。`rtflow-server`
 （二进制应用）与 `rtflow-testkit`（dev 线束）为 `publish = false`，不参与发布；
 其余 31 个 crate 发布。

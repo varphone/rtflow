@@ -84,6 +84,22 @@ jobs:
       - name: Smoke test the binary
         run: ./target/release/rtflow-server.exe --version
 
+  # macOS mirror of the windows job: same portable-workspace expectations
+  # (Unix-only paths are cfg-gated; rtflow-gst excluded for the same reason).
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Workspace check
+        run: cargo check --workspace --exclude rtflow-gst --all-targets
+      - name: Unit tests
+        run: cargo test --workspace --exclude rtflow-gst --lib --no-fail-fast
+      - name: Release build
+        run: cargo build --release -p rtflow-server
+      - name: Smoke test the binary
+        run: ./target/release/rtflow-server --version
   arm64:
     runs-on: ubuntu-latest
     steps:
