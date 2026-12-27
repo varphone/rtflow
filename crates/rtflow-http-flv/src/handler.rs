@@ -281,20 +281,20 @@ pub(crate) fn h265_vcl_nal_type(data: &[u8]) -> Option<u8> {
 fn h265_nal_types(data: &[u8]) -> Vec<u8> {
     let mut starts = Vec::new();
     let mut index: usize = 0;
-    while index.saturating_add(3) <= data.len() {
+    while index.wrapping_add(3) <= data.len() {
         let length = if data
             .get(index..)
             .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
         {
             3
-        } else if index.saturating_add(4) <= data.len()
+        } else if index.wrapping_add(4) <= data.len()
             && data
                 .get(index..)
                 .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
         {
             4
         } else {
-            index = index.saturating_add(1);
+            index = index.wrapping_add(1);
             continue;
         };
         starts.push(index.saturating_add(length));

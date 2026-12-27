@@ -278,7 +278,7 @@ pub(crate) fn annex_b_nals(data: &[u8]) -> impl Iterator<Item = &[u8]> {
             let end = marks
                 .get(index.saturating_add(1))
                 .map_or(data.len(), |mark| mark.0);
-            index = index.saturating_add(1);
+            index = index.wrapping_add(1);
             if start < end
                 && let Some(nal) = data.get(start..end)
             {
@@ -292,13 +292,13 @@ pub(crate) fn annex_b_nals(data: &[u8]) -> impl Iterator<Item = &[u8]> {
 fn start_codes(data: &[u8]) -> Vec<(usize, usize)> {
     let mut result = Vec::new();
     let mut index: usize = 0;
-    while index.saturating_add(3) <= data.len() {
+    while index.wrapping_add(3) <= data.len() {
         let size = if data
             .get(index..)
             .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
         {
             3
-        } else if index.saturating_add(4) <= data.len()
+        } else if index.wrapping_add(4) <= data.len()
             && data
                 .get(index..)
                 .is_some_and(|rest| rest.starts_with(START_CODE))

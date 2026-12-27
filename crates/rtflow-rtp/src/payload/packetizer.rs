@@ -546,20 +546,20 @@ pub(super) fn annex_b_nals(data: &Bytes) -> Vec<Bytes> {
     let mut marks = Vec::new();
     let b = &data[..];
     let mut i: usize = 0;
-    while i.saturating_add(3) <= b.len() {
+    while i.wrapping_add(3) <= b.len() {
         let l = if b.get(i..).is_some_and(|rest| rest.starts_with(&[0, 0, 1])) {
             3
-        } else if i.saturating_add(4) <= b.len()
+        } else if i.wrapping_add(4) <= b.len()
             && b.get(i..)
                 .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
         {
             4
         } else {
-            i = i.saturating_add(1);
+            i = i.wrapping_add(1);
             continue;
         };
         marks.push((i, l));
-        i = i.saturating_add(l);
+        i = i.wrapping_add(l);
     }
     let mut n = Vec::new();
     for ix in 0..marks.len() {
@@ -585,7 +585,7 @@ fn jpeg_scan(data: &[u8]) -> &[u8] {
         return data;
     }
     let mut index = 2usize;
-    while index.saturating_add(3) < data.len() {
+    while index.wrapping_add(3) < data.len() {
         if data.get(index).copied().unwrap_or(0) != 0xff {
             break;
         }
@@ -594,18 +594,18 @@ fn jpeg_scan(data: &[u8]) -> &[u8] {
             break;
         }
         if (0xd0..=0xd7).contains(&marker) || marker == 0x01 {
-            index = index.saturating_add(2);
+            index = index.wrapping_add(2);
             continue;
         }
         let length = usize::from(u16::from_be_bytes([
-            data.get(index.saturating_add(2)).copied().unwrap_or(0),
+            data.get(index.wrapping_add(2)).copied().unwrap_or(0),
             data.get(index.saturating_add(3)).copied().unwrap_or(0),
         ]));
         if length < 2 {
             break;
         }
         if marker == 0xda {
-            let start = index.saturating_add(2).saturating_add(length);
+            let start = index.wrapping_add(2).saturating_add(length);
             if start >= data.len() {
                 break;
             }
@@ -618,7 +618,7 @@ fn jpeg_scan(data: &[u8]) -> &[u8] {
             }
             return data.get(start..end).unwrap_or(data);
         }
-        index = index.saturating_add(2).saturating_add(length);
+        index = index.wrapping_add(2).wrapping_add(length);
     }
     data
 }

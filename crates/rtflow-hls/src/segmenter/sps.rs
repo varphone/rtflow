@@ -21,7 +21,7 @@ impl<'a> BitReader<'a> {
                         7u32.saturating_sub(self.bit.checked_rem(8).unwrap_or(0) as u32),
                     )) & 1,
                 );
-            self.bit = self.bit.saturating_add(1);
+            self.bit = self.bit.wrapping_add(1);
         }
         Some(value)
     }

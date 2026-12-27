@@ -563,14 +563,14 @@ fn is_h264_keyframe(data: &[u8]) -> bool {
     // front, so cap the scan window.
     let limit = data.len().min(2048).saturating_sub(4);
     for i in 0..limit {
-        if data.get(i) == Some(&0) && data.get(i.saturating_add(1)) == Some(&0) {
-            let start = if data.get(i.saturating_add(2)) == Some(&1) {
-                i.saturating_add(3)
-            } else if data.get(i.saturating_add(2)) == Some(&0)
-                && i.saturating_add(3) < data.len()
-                && data.get(i.saturating_add(3)) == Some(&1)
+        if data.get(i) == Some(&0) && data.get(i.wrapping_add(1)) == Some(&0) {
+            let start = if data.get(i.wrapping_add(2)) == Some(&1) {
+                i.wrapping_add(3)
+            } else if data.get(i.wrapping_add(2)) == Some(&0)
+                && i.wrapping_add(3) < data.len()
+                && data.get(i.wrapping_add(3)) == Some(&1)
             {
-                i.saturating_add(4)
+                i.wrapping_add(4)
             } else {
                 continue;
             };
@@ -591,14 +591,14 @@ fn is_h265_keyframe(data: &[u8]) -> bool {
     // (VPS/SPS/IDR) carry the answer, so only scan the frame head.
     let limit = data.len().min(2048).saturating_sub(4);
     for i in 0..limit {
-        if data.get(i) == Some(&0) && data.get(i.saturating_add(1)) == Some(&0) {
-            let start = if data.get(i.saturating_add(2)) == Some(&1) {
-                i.saturating_add(3)
-            } else if data.get(i.saturating_add(2)) == Some(&0)
-                && i.saturating_add(3) < data.len()
-                && data.get(i.saturating_add(3)) == Some(&1)
+        if data.get(i) == Some(&0) && data.get(i.wrapping_add(1)) == Some(&0) {
+            let start = if data.get(i.wrapping_add(2)) == Some(&1) {
+                i.wrapping_add(3)
+            } else if data.get(i.wrapping_add(2)) == Some(&0)
+                && i.wrapping_add(3) < data.len()
+                && data.get(i.wrapping_add(3)) == Some(&1)
             {
-                i.saturating_add(4)
+                i.wrapping_add(4)
             } else {
                 continue;
             };

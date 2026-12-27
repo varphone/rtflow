@@ -123,7 +123,7 @@ impl<'a> Av1BitReader<'a> {
                 .wrapping_shr(7u32.saturating_sub(self.pos.checked_rem(8).unwrap_or(0) as u32)))
                 & 1;
             value = value.wrapping_shl(1) | u32::from(bit);
-            self.pos = self.pos.saturating_add(1);
+            self.pos = self.pos.wrapping_add(1);
         }
         Some(value)
     }
@@ -410,7 +410,7 @@ impl<'a> Vp9BitReader<'a> {
                 .wrapping_shr(7u32.saturating_sub(self.pos.checked_rem(8).unwrap_or(0) as u32)))
                 & 1;
             value = value.wrapping_shl(1) | u32::from(bit);
-            self.pos = self.pos.saturating_add(1);
+            self.pos = self.pos.wrapping_add(1);
         }
         Some(value)
     }

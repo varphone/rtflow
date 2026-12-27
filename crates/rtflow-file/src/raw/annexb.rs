@@ -65,21 +65,21 @@ impl AnnexBReader {
 
 fn find_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     let mut index = from;
-    while index.saturating_add(3) <= data.len() {
+    while index.wrapping_add(3) <= data.len() {
         if data
             .get(index..)
             .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
         {
             return Some((index, 3));
         }
-        if index.saturating_add(4) <= data.len()
+        if index.wrapping_add(4) <= data.len()
             && data
                 .get(index..)
                 .is_some_and(|rest| rest.starts_with(START_CODE))
         {
             return Some((index, 4));
         }
-        index = index.saturating_add(1);
+        index = index.wrapping_add(1);
     }
     None
 }
@@ -310,7 +310,7 @@ pub(super) fn first_mb_in_slice_is_zero(ebsp: &[u8]) -> bool {
         }
         rbsp.push(*byte);
         zero_count = if *byte == 0 {
-            zero_count.saturating_add(1)
+            zero_count.wrapping_add(1)
         } else {
             0
         };
