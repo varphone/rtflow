@@ -143,7 +143,9 @@ impl Mp4Demuxer {
                     }
                     "tx3g" => (
                         Codec::Text,
-                        samples.timescale,
+                        // T.140 text RTP runs on a fixed 1 kHz clock;
+                        // sample pts/duration still use the track timescale.
+                        1_000,
                         None,
                         None,
                         None,

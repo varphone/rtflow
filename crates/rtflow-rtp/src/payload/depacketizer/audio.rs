@@ -223,6 +223,64 @@ impl Depacketizer {
                 self.current_timestamp = None;
                 Ok(())
             }
+            Codec::Text => {
+                // T.140 text (RFC 4103): live555 sends the raw cue bytes
+                // with no redundancy header; strict senders prepend one
+                // primary-block header octet (0x01), stripped below on
+                // the first fragment of a cue. Fragments of one cue share
+                // a timestamp; a cue ends on the marker or when the
+                // timestamp changes (live555 sets the marker on the
+                // first packet after an idle period instead of the last).
+                // Empty unmarked packets are idle keepalives.
+                if self
+                    .current_timestamp
+                    .is_some_and(|current| current != timestamp)
+                {
+                    let first_ts = self.current_timestamp.unwrap_or(timestamp);
+                    let pts = self.pts_from_timestamp(first_ts);
+                    out.push(AccessUnit {
+                        nal_offsets: None,
+                        track_id: self.track_id,
+                        codec: self.codec,
+                        pts,
+                        dts: None,
+                        rtp_timestamp: first_ts,
+                        is_keyframe: true,
+                        data: std::mem::take(&mut self.au).freeze(),
+                    });
+                    self.current_timestamp = None;
+                }
+                let mut data: &[u8] = &p.payload;
+                if self.au.is_empty()
+                    && self.current_timestamp.is_none()
+                    && data.first() == Some(&0x01)
+                {
+                    data = data.get(1..).unwrap_or(&[]);
+                }
+                if data.is_empty() && self.au.is_empty() && !p.header.marker {
+                    return Ok(());
+                }
+                self.current_timestamp = Some(timestamp);
+                self.reserve_au(data.len())?;
+                self.au.extend_from_slice(data);
+                if !p.header.marker {
+                    return Ok(());
+                }
+                let first_ts = self.current_timestamp.unwrap_or(timestamp);
+                let pts = self.pts_from_timestamp(first_ts);
+                out.push(AccessUnit {
+                    nal_offsets: None,
+                    track_id: self.track_id,
+                    codec: self.codec,
+                    pts,
+                    dts: None,
+                    rtp_timestamp: first_ts,
+                    is_keyframe: true,
+                    data: std::mem::take(&mut self.au).freeze(),
+                });
+                self.current_timestamp = None;
+                Ok(())
+            }
             Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::G722 => {
                 let pts = self.pts_from_timestamp(timestamp);
                 out.push(AccessUnit {

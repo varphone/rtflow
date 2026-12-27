@@ -141,6 +141,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
             let kind = match fields.first().copied() {
                 Some("video") => MediaKind::Video,
                 Some("audio") => MediaKind::Audio,
+                Some("text") => MediaKind::Subtitle,
                 _ => continue,
             };
             // RTSP uses RTP/AVP; RTP/SAVP appears when SRTP is offered. Other
@@ -181,6 +182,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                 (MediaKind::Video, 26) => (Codec::Jpeg, 90_000, None),
                 (MediaKind::Video, value) if value >= 96 => (Codec::H264, 90_000, None),
                 (MediaKind::Audio, value) if value >= 96 => (Codec::Aac, 48_000, Some(2)),
+                (MediaKind::Subtitle, _) => (Codec::Text, 1_000, None),
                 _ => {
                     return Err(Error::Rtsp(format!(
                         "unsupported static RTP payload type {payload_type} for {kind:?}"
@@ -245,6 +247,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                     "JPEG" => Codec::Jpeg,
                     "H263-1998" | "H263" | "H263-2000" => Codec::H263,
                     "MP4V-ES" => Codec::Mpeg4,
+                    "T140" | "TEXT" => Codec::Text,
                     _ => return Err(Error::Rtsp("unsupported SDP codec".into())),
                 };
                 track.clock_rate = parts
@@ -623,6 +626,7 @@ fn encode_with_options(
         let media = match track.kind {
             MediaKind::Video => "video",
             MediaKind::Audio => "audio",
+            MediaKind::Subtitle => "text",
             _ => continue,
         };
         let codec = match track.codec {
@@ -646,6 +650,7 @@ fn encode_with_options(
             Codec::Jpeg => "JPEG",
             Codec::H263 => "H263",
             Codec::Mpeg4 => "MP4V-ES",
+            Codec::Text => "T140",
             // `Codec` is `#[non_exhaustive]`: unknown codecs fall back to a
             // dynamic payload name so the SDP stays parseable.
             _ => "unknown",
@@ -679,10 +684,14 @@ fn encode_with_options(
                 "a=rtpmap:{} {codec}/{}{}\r\n",
                 track.payload_type,
                 track.clock_rate,
-                track
-                    .channels
-                    .map(|value| format!("/{value}"))
-                    .unwrap_or_default()
+                if track.kind == MediaKind::Subtitle {
+                    String::new()
+                } else {
+                    track
+                        .channels
+                        .map(|value| format!("/{value}"))
+                        .unwrap_or_default()
+                }
             ));
         }
         if let Some(bandwidth) = track.bandwidth_as {

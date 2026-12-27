@@ -79,6 +79,7 @@ impl Packetizer {
             Codec::Mp3 => self.mpa(frame),
             Codec::Ac3 => self.ac3(frame, false),
             Codec::Eac3 => self.ac3(frame, true),
+            Codec::Text => self.text(frame),
             Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {
                 let frame_bytes = match self.codec {
                     Codec::G726_16 => 40,
@@ -121,6 +122,27 @@ impl Packetizer {
         Ok(())
     }
 
+    /// T.140 text (RFC 4103 as sent by live555): the cue text bytes
+    /// go out raw (UTF-8), fragmented at the MTU, marker on the last
+    /// fragment. Subtitle `rtp_timestamp` values are 1000 Hz ticks
+    /// (subtitle tracks run at a 1 kHz RTP clock). An empty cue is a
+    /// single empty payload packet (cue clear).
+    fn text(&mut self, f: &AccessUnit) -> Result<Vec<RtpPacket>> {
+        let max_payload = self.mtu.saturating_sub(12);
+        if max_payload == 0 {
+            return Err(Error::Media("MTU too small for text payload".into()));
+        }
+        if f.data.is_empty() {
+            return Ok(vec![self.packet(Bytes::new(), f.rtp_timestamp, true)]);
+        }
+        let total = f.data.len().div_ceil(max_payload);
+        let mut out = Vec::with_capacity(total);
+        for (index, chunk) in f.data.chunks(max_payload).enumerate() {
+            let last = index.saturating_add(1) == total;
+            out.push(self.packet(Bytes::copy_from_slice(chunk), f.rtp_timestamp, last));
+        }
+        Ok(out)
+    }
     /// VP9 payload descriptor (draft-ietf-payload-vp9, the format used by
     /// WebRTC and ffmpeg): octet 0 = `I P L F B E V Z`, with I=1 followed
     /// by a 16-bit picture ID. B marks the first fragment of a frame, E

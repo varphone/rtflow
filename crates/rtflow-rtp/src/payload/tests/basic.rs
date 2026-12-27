@@ -646,3 +646,64 @@ fn first_timestamp_anchors_pts_relatively_on_both_sides_of_i32max() {
         );
     }
 }
+
+#[test]
+fn text_cues_round_trip_fragmented() {
+    let cue: Vec<u8> = (0..200u32)
+        .map(|i| b'a'.wrapping_add((i % 26) as u8))
+        .collect();
+    let f = AccessUnit {
+        nal_offsets: None,
+        track_id: 2,
+        codec: Codec::Text,
+        pts: Duration::from_millis(1500),
+        dts: None,
+        rtp_timestamp: 1500,
+        is_keyframe: true,
+        data: Bytes::copy_from_slice(&cue),
+    };
+    let mut p = Packetizer::new(Codec::Text, 97, 1, 64).unwrap();
+    let packets = p.packetize(&f).unwrap();
+    assert!(packets.len() > 1, "cue must fragment at the small MTU");
+    assert!(
+        packets[..packets.len().saturating_sub(1)]
+            .iter()
+            .all(|x| !x.header.marker)
+    );
+    assert!(packets.last().expect("last").header.marker);
+    let mut d = Depacketizer::new(Codec::Text, 2, 1000);
+    let mut out = Vec::new();
+    for x in packets {
+        out.extend(d.push(x).unwrap());
+    }
+    assert_eq!(out.len(), 1);
+    assert_eq!(&out[0].data[..], &cue[..]);
+    assert_eq!(out[0].rtp_timestamp, 1500);
+    assert_eq!(out[0].codec, Codec::Text);
+}
+#[test]
+fn text_depacketizer_strips_rfc4103_header_and_skips_idle() {
+    let packet = |seq: u16, ts: u32, marker: bool, payload: &'static [u8]| RtpPacket {
+        header: RtpHeader {
+            marker,
+            payload_type: 97,
+            sequence: seq,
+            timestamp: ts,
+            ssrc: 3,
+        },
+        payload: Bytes::from_static(payload),
+    };
+    let mut d = Depacketizer::new(Codec::Text, 0, 1000);
+    // RFC 4103 primary-block header octet 0x01 precedes the cue text.
+    let out = d.push(packet(0, 2000, true, &[0x01, b'H', b'i'])).unwrap();
+    assert_eq!(out.len(), 1);
+    assert_eq!(&out[0].data[..], b"Hi");
+    // Empty unmarked packet: idle keepalive, no cue.
+    let out = d.push(packet(1, 3000, false, &[])).unwrap();
+    assert!(out.is_empty());
+    // Empty marked packet: cue clear.
+    let out = d.push(packet(2, 4000, true, &[])).unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(out[0].data.is_empty());
+    assert_eq!(out[0].rtp_timestamp, 4000);
+}

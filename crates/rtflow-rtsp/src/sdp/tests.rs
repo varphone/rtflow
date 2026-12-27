@@ -473,3 +473,40 @@ fn ssrc_attributes_are_encoded_per_track_and_round_trip() {
     assert_eq!(cname.as_deref(), Some("rtflow@cam-68692d01"));
     assert_eq!(parsed.tracks.len(), 2);
 }
+
+#[test]
+fn subtitle_text_track_round_trip() {
+    let track = TrackDescription {
+        extradata: Default::default(),
+        id: 2,
+        kind: MediaKind::Subtitle,
+        codec: Codec::Text,
+        clock_rate: 1_000,
+        channels: None,
+        payload_type: 97,
+        fmtp: None,
+        control: Arc::from("trackID=2"),
+        width: None,
+        height: None,
+        frame_rate: None,
+        crypto: None,
+        direction: None,
+        ptime: None,
+        rtcp: None,
+        bandwidth_as: None,
+        rtx: None,
+    };
+    let description = MediaDescription {
+        session_name: Arc::from("subs"),
+        tracks: vec![track],
+        connection: None,
+    };
+    let encoded = encode(&description);
+    assert!(encoded.contains("m=text"), "{encoded}");
+    assert!(encoded.contains("T140/1000"), "{encoded}");
+    let parsed = parse(encoded.as_bytes()).unwrap();
+    assert_eq!(parsed.tracks.len(), 1);
+    assert_eq!(parsed.tracks[0].kind, MediaKind::Subtitle);
+    assert_eq!(parsed.tracks[0].codec, Codec::Text);
+    assert_eq!(parsed.tracks[0].clock_rate, 1_000);
+}
