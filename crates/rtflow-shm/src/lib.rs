@@ -9,6 +9,7 @@
 //! The ring layout is a stable, versioned ABI (`protocol::RING_VERSION`);
 //! all multi-byte fields are little-endian with explicit offsets.
 
+#![deny(clippy::indexing_slicing)]
 #![warn(missing_docs)]
 
 pub mod protocol;

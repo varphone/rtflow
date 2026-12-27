@@ -461,14 +461,17 @@ impl InterleavedFrame {
         if buf.len() < 4 {
             return Ok(None);
         }
-        let len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+        let len = u16::from_be_bytes([
+            buf.get(2).copied().unwrap_or(0),
+            buf.get(3).copied().unwrap_or(0),
+        ]) as usize;
         if len > max {
             return Err(Error::Limit("interleaved RTP frame"));
         }
         if buf.len() < len + 4 {
             return Ok(None);
         }
-        let channel = buf[1];
+        let channel = buf.get(1).copied().unwrap_or(0);
         buf.advance(4);
         let payload = buf.split_to(len).freeze();
         Ok(Some(Self { channel, payload }))

@@ -259,13 +259,14 @@ impl SrtSupervisor {
                             .pull_status
                             .as_ref()
                             .and_then(|status| status.lock().ok()?.first().cloned())
+                            && let Some(object) = value.as_object_mut()
                         {
-                            value["connected"] = json!(status.connected);
-                            value["encrypted"] = json!(status.encrypted);
-                            value["bytes"] = json!(status.bytes);
-                            value["rtt_us"] = json!(status.rtt_us);
-                            value["skipped"] = json!(status.skipped);
-                            value["last_error"] = json!(status.last_error);
+                            object.insert("connected".into(), json!(status.connected));
+                            object.insert("encrypted".into(), json!(status.encrypted));
+                            object.insert("bytes".into(), json!(status.bytes));
+                            object.insert("rtt_us".into(), json!(status.rtt_us));
+                            object.insert("skipped".into(), json!(status.skipped));
+                            object.insert("last_error".into(), json!(status.last_error));
                         }
                     }
                     SrtDirection::Push => {
@@ -273,12 +274,13 @@ impl SrtSupervisor {
                             .push_status
                             .as_ref()
                             .and_then(|status| status.lock().ok()?.first().cloned())
+                            && let Some(object) = value.as_object_mut()
                         {
-                            value["connected"] = json!(status.connected);
-                            value["encrypted"] = json!(status.encrypted);
-                            value["bytes"] = json!(status.bytes_sent);
-                            value["rtt_us"] = json!(status.rtt_us);
-                            value["last_error"] = json!(status.last_error);
+                            object.insert("connected".into(), json!(status.connected));
+                            object.insert("encrypted".into(), json!(status.encrypted));
+                            object.insert("bytes".into(), json!(status.bytes_sent));
+                            object.insert("rtt_us".into(), json!(status.rtt_us));
+                            object.insert("last_error".into(), json!(status.last_error));
                         }
                     }
                 }

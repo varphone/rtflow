@@ -418,7 +418,9 @@ fn proxy_restart(
         .status(&mount.path)
         .map(|status| proxy_status_value(&status))
         .unwrap_or_else(|| serde_json::json!({"path": mount.path, "state": "describing"}));
-    value["pending"] = serde_json::json!(pending);
+    if let Some(object) = value.as_object_mut() {
+        object.insert("pending".into(), serde_json::json!(pending));
+    }
     Ok(value)
 }
 

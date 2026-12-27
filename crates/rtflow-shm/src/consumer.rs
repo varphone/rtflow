@@ -594,13 +594,19 @@ async fn read_describe_blob(
         .await
         .ok()?
         .ok()?;
-    let count = u16::from_le_bytes([head[0], head[1]]) as usize;
+    let count = u16::from_le_bytes([
+        head.first().copied().unwrap_or(0),
+        head.get(1).copied().unwrap_or(0),
+    ]) as usize;
     if count == 0 || count > crate::protocol::MAX_TRACKS {
         return None;
     }
     let mut blob = vec![0u8; 4 + count * crate::protocol::TRACK_DESC_SIZE];
-    blob[..4].copy_from_slice(&head);
-    tokio::time::timeout(Duration::from_secs(5), read_half.read_exact(&mut blob[4..]))
+    if let Some(dst) = blob.get_mut(..4) {
+        dst.copy_from_slice(&head);
+    }
+    let rest = blob.get_mut(4..)?;
+    tokio::time::timeout(Duration::from_secs(5), read_half.read_exact(rest))
         .await
         .ok()?
         .ok()?;

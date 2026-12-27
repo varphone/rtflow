@@ -43,12 +43,16 @@ impl SecretBox {
     }
 
     pub(crate) fn open(&self, aad: &str, payload: &[u8]) -> Option<Vec<u8>> {
-        if payload.len() < 1 + 12 || payload[0] != 1 {
+        if payload.len() < 1 + 12 || payload.first() != Some(&1) {
             return None;
         }
         let mut nonce = [0u8; 12];
-        nonce.copy_from_slice(&payload[1..13]);
-        let ciphertext = &payload[13..];
+        if let Some(source) = payload.get(1..13)
+            && source.len() == nonce.len()
+        {
+            nonce.copy_from_slice(source);
+        }
+        let ciphertext = payload.get(13..)?;
         let cipher = Aes256Gcm::new_from_slice(self.key.as_ref()).ok()?;
         cipher
             .decrypt(

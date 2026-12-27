@@ -431,7 +431,14 @@ fn track_spec(track: &TrackDescription) -> Option<TrackSpec> {
                 let sps = nals.next()?;
                 let pps = nals.next()?;
                 let mut config = Vec::with_capacity(sps.len() + pps.len() + 16);
-                config.extend_from_slice(&[1, sps[1], sps[2], sps[3], 0xff, 0xe1]);
+                config.extend_from_slice(&[
+                    1,
+                    sps.get(1).copied().unwrap_or(0),
+                    sps.get(2).copied().unwrap_or(0),
+                    sps.get(3).copied().unwrap_or(0),
+                    0xff,
+                    0xe1,
+                ]);
                 config.extend_from_slice(&(sps.len() as u16).to_be_bytes());
                 config.extend_from_slice(&sps);
                 config.push(1);

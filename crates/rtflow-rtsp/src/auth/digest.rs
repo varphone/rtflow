@@ -96,7 +96,11 @@ impl DigestNonceManager {
             return NonceStatus::Invalid;
         }
         let mut authenticated = [0u8; 16];
-        authenticated.copy_from_slice(&raw[..16]);
+        if let Some(source) = raw.get(..16)
+            && source.len() == authenticated.len()
+        {
+            authenticated.copy_from_slice(source);
+        }
         let issued_at = u64::from_be_bytes([
             authenticated[0],
             authenticated[1],
@@ -108,7 +112,10 @@ impl DigestNonceManager {
             authenticated[7],
         ]);
         let expected = hmac_sha256(&self.inner.secret, &authenticated);
-        if !bool::from(expected.ct_eq(&raw[16..])) {
+        if !raw
+            .get(16..)
+            .is_some_and(|signature| bool::from(expected.ct_eq(signature)))
+        {
             return NonceStatus::Invalid;
         }
         if issued_at > now.saturating_add(5)

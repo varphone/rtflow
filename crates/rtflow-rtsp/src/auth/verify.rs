@@ -355,8 +355,12 @@ pub(super) fn md5_hex(value: &str) -> String {
     let digest = Md5::digest(value.as_bytes());
     let mut encoded = String::with_capacity(digest.len() * 2);
     for &byte in digest.iter() {
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        encoded.push(char::from(
+            HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0'),
+        ));
+        encoded.push(char::from(
+            HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0'),
+        ));
     }
     encoded
 }
@@ -377,15 +381,25 @@ pub(super) fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut normalized = [0u8; BLOCK_SIZE];
     if key.len() > BLOCK_SIZE {
         let digest = Sha256::digest(key);
-        normalized[..32].copy_from_slice(&digest);
-    } else {
-        normalized[..key.len()].copy_from_slice(key);
+        if let Some(dst) = normalized.get_mut(..32)
+            && dst.len() == digest.len()
+        {
+            dst.copy_from_slice(&digest);
+        }
+    } else if let Some(dst) = normalized.get_mut(..key.len())
+        && dst.len() == key.len()
+    {
+        dst.copy_from_slice(key);
     }
     let mut inner_pad = [0x36; BLOCK_SIZE];
     let mut outer_pad = [0x5c; BLOCK_SIZE];
-    for index in 0..BLOCK_SIZE {
-        inner_pad[index] ^= normalized[index];
-        outer_pad[index] ^= normalized[index];
+    for ((inner, outer), &key_byte) in inner_pad
+        .iter_mut()
+        .zip(outer_pad.iter_mut())
+        .zip(normalized.iter())
+    {
+        *inner ^= key_byte;
+        *outer ^= key_byte;
     }
     let mut inner = Sha256::new();
     ShaDigest::update(&mut inner, inner_pad);

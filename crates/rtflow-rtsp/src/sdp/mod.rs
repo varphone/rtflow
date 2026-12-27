@@ -138,18 +138,22 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
             if fields.len() < 4 {
                 continue;
             }
-            let kind = match fields[0] {
-                "video" => MediaKind::Video,
-                "audio" => MediaKind::Audio,
+            let kind = match fields.first().copied() {
+                Some("video") => MediaKind::Video,
+                Some("audio") => MediaKind::Audio,
                 _ => continue,
             };
             // RTSP uses RTP/AVP; RTP/SAVP appears when SRTP is offered. Other
             // profiles (e.g. WebRTC UDP/TLS/RTP/SAVPF) are not RTSP media.
-            let protocol = fields[2].to_ascii_uppercase();
+            let protocol = fields
+                .get(2)
+                .map_or_else(String::new, |value| value.to_ascii_uppercase());
             if !matches!(protocol.as_str(), "RTP/AVP" | "RTP/SAVP") {
                 continue;
             }
-            let payloads: Vec<u8> = fields[3..]
+            let payloads: Vec<u8> = fields
+                .get(3..)
+                .unwrap_or_default()
                 .iter()
                 .filter_map(|value| value.parse::<u8>().ok())
                 .filter(|payload| *payload <= 127)
@@ -160,8 +164,10 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
             if let Some(connection) = connection.as_mut()
                 && connection.address.is_multicast()
                 && connection.port.is_none()
-                && let Ok(port) = fields[1].parse::<u16>()
-                && port > 0
+                && let Some(port) = fields
+                    .get(1)
+                    .and_then(|value| value.parse::<u16>().ok())
+                    .filter(|port| *port > 0)
             {
                 connection.port = Some(port);
             }
@@ -212,12 +218,13 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
             if let Some(track) = current.as_mut()
                 && payload_candidates.contains(&pt)
             {
-                if parts[0].eq_ignore_ascii_case("RTX") {
+                let encoding_name = parts.first().copied().unwrap_or("");
+                if encoding_name.eq_ignore_ascii_case("RTX") {
                     track.rtx = Some(RtxConfig::new(pt, 0, 0));
                     continue;
                 }
                 track.payload_type = pt;
-                track.codec = match parts[0].to_ascii_uppercase().as_str() {
+                track.codec = match encoding_name.to_ascii_uppercase().as_str() {
                     "H264" => Codec::H264,
                     "H265" | "HEVC" => Codec::H265,
                     "MPEG4-GENERIC" => Codec::Aac,
@@ -464,8 +471,15 @@ fn parse_connection(value: &str) -> Result<SdpConnection> {
     if parts.len() < 3 {
         return Err(Error::Rtsp("SDP c= line too short".into()));
     }
-    let addr_type = parts[1].to_owned();
-    let addr_part = parts[2];
+    let addr_type = parts
+        .get(1)
+        .copied()
+        .ok_or_else(|| Error::Rtsp("SDP c= line too short".into()))?
+        .to_owned();
+    let addr_part = parts
+        .get(2)
+        .copied()
+        .ok_or_else(|| Error::Rtsp("SDP c= line too short".into()))?;
     let (addr_str, ttl) = if let Some((addr, ttl_str)) = addr_part.split_once('/') {
         let ttl: u8 = ttl_str
             .parse()

@@ -374,17 +374,18 @@ pub fn encode_describe_blob(tracks: &[TrackDesc]) -> Vec<u8> {
     out.extend_from_slice(&count.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     for t in tracks {
-        let mut d = [0u8; TRACK_DESC_SIZE];
-        d[0] = t.track_id;
-        d[1] = codec_to_wire(t.codec);
-        d[2] = t.channels.unwrap_or(0);
-        d[4..8].copy_from_slice(&t.clock_rate.to_le_bytes());
-        d[8..12].copy_from_slice(&t.width.unwrap_or(0).to_le_bytes());
-        d[12..16].copy_from_slice(&t.height.unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(&[
+            t.track_id,
+            codec_to_wire(t.codec),
+            t.channels.unwrap_or(0),
+            0,
+        ]);
+        out.extend_from_slice(&t.clock_rate.to_le_bytes());
+        out.extend_from_slice(&t.width.unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(&t.height.unwrap_or(0).to_le_bytes());
         let (n, dn) = t.frame_rate.unwrap_or((0, 0));
-        d[16..20].copy_from_slice(&n.to_le_bytes());
-        d[20..24].copy_from_slice(&dn.to_le_bytes());
-        out.extend_from_slice(&d);
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&dn.to_le_bytes());
     }
     out
 }
@@ -394,7 +395,10 @@ pub fn decode_describe_blob(blob: &[u8]) -> Option<Vec<TrackDesc>> {
     if blob.len() < 4 {
         return None;
     }
-    let count = u16::from_le_bytes([blob[0], blob[1]]) as usize;
+    let count = u16::from_le_bytes([
+        blob.first().copied().unwrap_or(0),
+        blob.get(1).copied().unwrap_or(0),
+    ]) as usize;
     if count == 0 || count > MAX_TRACKS {
         return None;
     }
@@ -403,21 +407,24 @@ pub fn decode_describe_blob(blob: &[u8]) -> Option<Vec<TrackDesc>> {
     }
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let d = &blob[4 + i * TRACK_DESC_SIZE..4 + (i + 1) * TRACK_DESC_SIZE];
-        if out.iter().any(|t: &TrackDesc| t.track_id == d[0]) {
+        let start = 4 + i * TRACK_DESC_SIZE;
+        let d = blob.get(start..start + TRACK_DESC_SIZE)?;
+        let byte = |index: usize| d.get(index).copied().unwrap_or(0);
+        let track_id = byte(0);
+        if out.iter().any(|t: &TrackDesc| t.track_id == track_id) {
             return None;
         }
-        let codec = wire_to_codec(d[1])?;
-        let clock_rate = u32::from_le_bytes([d[4], d[5], d[6], d[7]]);
+        let codec = wire_to_codec(byte(1))?;
+        let clock_rate = u32::from_le_bytes([byte(4), byte(5), byte(6), byte(7)]);
         if clock_rate == 0 {
             return None;
         }
-        let width = u32::from_le_bytes([d[8], d[9], d[10], d[11]]);
-        let height = u32::from_le_bytes([d[12], d[13], d[14], d[15]]);
-        let fps_n = u32::from_le_bytes([d[16], d[17], d[18], d[19]]);
-        let fps_d = u32::from_le_bytes([d[20], d[21], d[22], d[23]]);
+        let width = u32::from_le_bytes([byte(8), byte(9), byte(10), byte(11)]);
+        let height = u32::from_le_bytes([byte(12), byte(13), byte(14), byte(15)]);
+        let fps_n = u32::from_le_bytes([byte(16), byte(17), byte(18), byte(19)]);
+        let fps_d = u32::from_le_bytes([byte(20), byte(21), byte(22), byte(23)]);
         out.push(TrackDesc {
-            track_id: d[0],
+            track_id,
             codec,
             clock_rate,
             width: (width != 0).then_some(width),
@@ -427,7 +434,7 @@ pub fn decode_describe_blob(blob: &[u8]) -> Option<Vec<TrackDesc>> {
             } else {
                 None
             },
-            channels: (d[2] != 0).then_some(d[2]),
+            channels: (byte(2) != 0).then_some(byte(2)),
         });
     }
     Some(out)

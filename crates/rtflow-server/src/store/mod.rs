@@ -246,8 +246,8 @@ fn decode_key(text: &str) -> StoreResult<[u8; 32]> {
         let mut bytes = Vec::with_capacity(32);
         let raw = text.as_bytes();
         for index in (0..64).step_by(2) {
-            let high = hex_digit(raw[index]);
-            let low = hex_digit(raw[index + 1]);
+            let high = hex_digit(raw.get(index).copied().unwrap_or(0));
+            let low = hex_digit(raw.get(index + 1).copied().unwrap_or(0));
             bytes.push(high.unwrap_or(0) << 4 | low.unwrap_or(0));
         }
         bytes
@@ -275,8 +275,15 @@ fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        output.push(DIGITS[(byte >> 4) as usize] as char);
-        output.push(DIGITS[(byte & 0x0f) as usize] as char);
+        output.push(char::from(
+            DIGITS.get(usize::from(byte >> 4)).copied().unwrap_or(b'0'),
+        ));
+        output.push(char::from(
+            DIGITS
+                .get(usize::from(byte & 0x0f))
+                .copied()
+                .unwrap_or(b'0'),
+        ));
     }
     output
 }

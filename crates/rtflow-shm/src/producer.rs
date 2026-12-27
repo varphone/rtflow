@@ -291,7 +291,7 @@ fn validate_connect_args(
             if codec_to_wire(track.codec) == 0 {
                 return Err(ShmError::InvalidArgument("track codec has no wire id"));
             }
-            if description.tracks[..i].iter().any(|t| t.id == track.id) {
+            if description.tracks.iter().take(i).any(|t| t.id == track.id) {
                 return Err(ShmError::InvalidArgument(
                     "duplicate track id in description",
                 ));

@@ -106,7 +106,7 @@ fn parse_clock(value: &str) -> Result<u64> {
     let value = value.trim();
     let bytes = value.as_bytes();
     let invalid = || Error::Rtsp("invalid clock timestamp".into());
-    if bytes.len() != 16 || bytes[8] != b'T' || bytes[15] != b'Z' {
+    if bytes.len() != 16 || bytes.get(8) != Some(&b'T') || bytes.get(15) != Some(&b'Z') {
         return Err(invalid());
     }
     let number = |range: std::ops::Range<usize>| -> Result<i64> {

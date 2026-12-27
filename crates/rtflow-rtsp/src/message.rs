@@ -102,7 +102,7 @@ pub enum Message {
 /// newer client shows up.
 pub fn peek_version(input: &[u8]) -> Option<String> {
     let line_end = input.windows(2).position(|window| window == b"\r\n")?;
-    let line = std::str::from_utf8(&input[..line_end]).ok()?;
+    let line = std::str::from_utf8(input.get(..line_end)?).ok()?;
     let parts: Vec<&str> = line.split_whitespace().collect();
     let version = if parts.first()?.starts_with("RTSP/") {
         parts.first()?
@@ -122,8 +122,11 @@ pub fn parse(input: &mut BytesMut, max_header: usize, max_body: usize) -> Result
     if end > max_header {
         return Err(Error::Limit("RTSP header"));
     }
-    let text = std::str::from_utf8(&input[..pos])
-        .map_err(|_| Error::Rtsp("header is not UTF-8".into()))?;
+    let header_slice = input
+        .get(..pos)
+        .ok_or_else(|| Error::Rtsp("header is not UTF-8".into()))?;
+    let text =
+        std::str::from_utf8(header_slice).map_err(|_| Error::Rtsp("header is not UTF-8".into()))?;
     let mut lines = text.split("\r\n");
     let start = lines
         .next()
@@ -157,30 +160,48 @@ pub fn parse(input: &mut BytesMut, max_header: usize, max_body: usize) -> Result
     if len > max_body {
         return Err(Error::Limit("RTSP body"));
     }
-    if input.len() < end + len {
+    let Some(total) = end.checked_add(len) else {
+        return Err(Error::Rtsp("bad Content-Length".into()));
+    };
+    if input.len() < total {
         return Ok(None);
     }
-    let body = input[end..end + len].to_vec();
-    input.advance(end + len);
+    let Some(body_slice) = input.get(end..total) else {
+        return Ok(None);
+    };
+    let body = body_slice.to_vec();
+    input.advance(total);
     let p: Vec<_> = start.split_whitespace().collect();
     if p.first() == Some(&"RTSP/1.0") {
         if p.len() < 3 {
             return Err(Error::Rtsp("bad status line".into()));
         }
-        let status = p[1].parse().map_err(|_| Error::Rtsp("bad status".into()))?;
+        let status = p
+            .get(1)
+            .ok_or_else(|| Error::Rtsp("bad status".into()))?
+            .parse()
+            .map_err(|_| Error::Rtsp("bad status".into()))?;
         Ok(Some(Message::Response(Response {
             status,
-            reason: p[2..].join(" "),
+            reason: p.get(2..).unwrap_or(&[]).join(" "),
             headers,
             body,
         })))
     } else {
-        if p.len() != 3 || p[2] != "RTSP/1.0" {
+        if p.len() != 3 || p.get(2) != Some(&"RTSP/1.0") {
             return Err(Error::Rtsp("bad request line".into()));
         }
         Ok(Some(Message::Request(Request {
-            method: p[0].parse()?,
-            uri: p[1].into(),
+            method: p
+                .first()
+                .copied()
+                .ok_or_else(|| Error::Rtsp("bad request line".into()))?
+                .parse()?,
+            uri: p
+                .get(1)
+                .copied()
+                .ok_or_else(|| Error::Rtsp("bad request line".into()))?
+                .into(),
             headers,
             body,
         })))
@@ -243,8 +264,14 @@ fn http_date_at(secs: u64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let weekday = WEEKDAYS[usize::try_from(days.rem_euclid(7)).unwrap_or(0)];
-    let month = MONTHS[usize::try_from(month - 1).unwrap_or(0)];
+    let weekday = WEEKDAYS
+        .get(usize::try_from(days.rem_euclid(7)).unwrap_or(0))
+        .copied()
+        .unwrap_or("Thu");
+    let month = MONTHS
+        .get(usize::try_from(month - 1).unwrap_or(0))
+        .copied()
+        .unwrap_or("Jan");
     format!(
         "{weekday}, {day:02} {month} {year:04} {:02}:{:02}:{:02} GMT",
         rem / 3_600,
