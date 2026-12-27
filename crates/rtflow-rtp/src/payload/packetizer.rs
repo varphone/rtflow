@@ -240,7 +240,7 @@ impl Packetizer {
             if nal.len() < 2 {
                 return Err(Error::Media("short H264 NAL".into()));
             }
-            let hdr = nal[0];
+            let hdr = nal.first().copied().unwrap_or(0);
             let size = max - 2;
             let mut pos = 1;
             while pos < nal.len() {
@@ -249,7 +249,7 @@ impl Packetizer {
                     (hdr & 0xe0) | 28,
                     ((pos == 1) as u8) << 7 | ((end == nal.len()) as u8) << 6 | (hdr & 0x1f),
                 ]);
-                buffer.extend_from_slice(&nal[pos..end]);
+                buffer.extend_from_slice(nal.get(pos..end).unwrap_or(&[]));
                 let length = buffer.len();
                 let payload = buffer.split_to(length).freeze();
                 out.push(self.packet(payload, f.rtp_timestamp, end == nal.len() && i + 1 == total));
@@ -311,8 +311,8 @@ impl Packetizer {
                 out.push(self.packet(payload, f.rtp_timestamp, index + 1 == total));
                 continue;
             }
-            let h0 = nal[0];
-            let h1 = nal[1];
+            let h0 = nal.first().copied().unwrap_or(0);
+            let h1 = nal.get(1).copied().unwrap_or(0);
             let size = max - 3;
             let mut pos = 2;
             while pos < nal.len() {
@@ -322,7 +322,7 @@ impl Packetizer {
                     h1,
                     ((pos == 2) as u8) << 7 | ((end == nal.len()) as u8) << 6 | ((h0 >> 1) & 0x3f),
                 ]);
-                buffer.extend_from_slice(&nal[pos..end]);
+                buffer.extend_from_slice(nal.get(pos..end).unwrap_or(&[]));
                 let length = buffer.len();
                 let payload = buffer.split_to(length).freeze();
                 out.push(self.packet(
@@ -493,7 +493,10 @@ pub(super) fn split_by_offsets(f: &AccessUnit) -> Option<Vec<Bytes>> {
     tracing::trace!(nals = offs.len() - 1, "packetize via nal_offsets");
     let mut out = Vec::with_capacity(offs.len() - 1);
     for w in offs.windows(2) {
-        let (a, b) = (w[0] as usize, w[1] as usize);
+        let (a, b) = (
+            w.first().copied().unwrap_or(0) as usize,
+            w.get(1).copied().unwrap_or(0) as usize,
+        );
         if b <= a || b > f.data.len() {
             return None;
         }
@@ -517,9 +520,12 @@ pub(super) fn annex_b_nals(data: &Bytes) -> Vec<Bytes> {
     let b = &data[..];
     let mut i = 0;
     while i + 3 <= b.len() {
-        let l = if b[i..].starts_with(&[0, 0, 1]) {
+        let l = if b.get(i..).is_some_and(|rest| rest.starts_with(&[0, 0, 1])) {
             3
-        } else if i + 4 <= b.len() && b[i..].starts_with(&[0, 0, 0, 1]) {
+        } else if i + 4 <= b.len()
+            && b.get(i..)
+                .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
+        {
             4
         } else {
             i += 1;
@@ -530,7 +536,10 @@ pub(super) fn annex_b_nals(data: &Bytes) -> Vec<Bytes> {
     }
     let mut n = Vec::new();
     for ix in 0..marks.len() {
-        let start = marks[ix].0 + marks[ix].1;
+        let Some(&(mark_pos, mark_len)) = marks.get(ix) else {
+            continue;
+        };
+        let start = mark_pos + mark_len;
         let end = marks.get(ix + 1).map(|x| x.0).unwrap_or(b.len());
         if start < end {
             n.push(data.slice(start..end))
@@ -542,15 +551,15 @@ pub(super) fn annex_b_nals(data: &Bytes) -> Vec<Bytes> {
 /// Return the entropy-coded scan of a complete JPEG frame (after SOS), with
 /// the trailing EOI removed. Inputs that are already scan data pass through.
 fn jpeg_scan(data: &[u8]) -> &[u8] {
-    if data.len() < 4 || data[0] != 0xff || data[1] != 0xd8 {
+    if data.len() < 4 || data.first() != Some(&0xff) || data.get(1) != Some(&0xd8) {
         return data;
     }
     let mut index = 2usize;
     while index + 3 < data.len() {
-        if data[index] != 0xff {
+        if data.get(index).copied().unwrap_or(0) != 0xff {
             break;
         }
-        let marker = data[index + 1];
+        let marker = data.get(index + 1).copied().unwrap_or(0);
         if marker == 0xd9 {
             break;
         }
@@ -558,7 +567,10 @@ fn jpeg_scan(data: &[u8]) -> &[u8] {
             index += 2;
             continue;
         }
-        let length = usize::from(u16::from_be_bytes([data[index + 2], data[index + 3]]));
+        let length = usize::from(u16::from_be_bytes([
+            data.get(index + 2).copied().unwrap_or(0),
+            data.get(index + 3).copied().unwrap_or(0),
+        ]));
         if length < 2 {
             break;
         }
@@ -568,10 +580,10 @@ fn jpeg_scan(data: &[u8]) -> &[u8] {
                 break;
             }
             let mut end = data.len();
-            if end >= 2 && data[end - 2] == 0xff && data[end - 1] == 0xd9 {
+            if end >= 2 && data.get(end - 2) == Some(&0xff) && data.get(end - 1) == Some(&0xd9) {
                 end -= 2;
             }
-            return &data[start..end];
+            return data.get(start..end).unwrap_or(data);
         }
         index += 2 + length;
     }

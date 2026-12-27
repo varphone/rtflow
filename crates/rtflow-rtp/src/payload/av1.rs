@@ -53,7 +53,9 @@ pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>>
     let mut offset = 0usize;
     let mut out = Vec::new();
     while offset < data.len() {
-        let header = data[offset];
+        let Some(header) = data.get(offset).copied() else {
+            break;
+        };
         offset += 1;
         if header & 0x80 != 0 {
             return Err(Error::Media("AV1 forbidden OBU bit".into()));
@@ -71,7 +73,9 @@ pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>>
         };
         let has_size = header & 0x02 != 0;
         let (size, used) = if has_size {
-            let (size, used) = leb(&data[offset..])?;
+            let (size, used) = leb(data
+                .get(offset..)
+                .ok_or_else(|| Error::Media("short AV1 OBU payload".into()))?)?;
             (size as usize, used)
         } else {
             (data.len() - offset, 0)
@@ -80,7 +84,12 @@ pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>>
         if offset + size > data.len() {
             return Err(Error::Media("short AV1 OBU payload".into()));
         }
-        let payload = &data[offset..offset + size];
+        let Some(payload) = offset
+            .checked_add(size)
+            .and_then(|end| data.get(offset..end))
+        else {
+            return Err(Error::Media("short AV1 OBU payload".into()));
+        };
         offset += size;
         if obu_type == 15 {
             continue;
@@ -117,7 +126,9 @@ pub(crate) fn packetize(
         let mut group_count = 0usize;
         let mut used = 1usize;
         while index + group_count < elements.len() && group_count < 3 {
-            let element = &elements[index + group_count];
+            let Some(element) = elements.get(index + group_count) else {
+                break;
+            };
             let prefix = if group_count == 0 {
                 0
             } else {
@@ -132,7 +143,9 @@ pub(crate) fn packetize(
         if group_count == 0 {
             // Fragment one OBU element across packets, slicing the virtual
             // element (head bytes + payload) without materializing it.
-            let element = &elements[index];
+            let Some(element) = elements.get(index) else {
+                break;
+            };
             let head_len = 1 + usize::from(element.extension.is_some());
             let total_len = head_len + element.payload.len();
             let chunk = max_payload - 1;
@@ -167,10 +180,12 @@ pub(crate) fn packetize(
                     }
                 }
                 let payload_start = start.max(head_len);
-                if end > payload_start {
-                    payload.extend_from_slice(
-                        &element.payload[payload_start - head_len..end - head_len],
-                    );
+                if end > payload_start
+                    && let Some(slice) = element
+                        .payload
+                        .get(payload_start - head_len..end - head_len)
+                {
+                    payload.extend_from_slice(slice);
                 }
                 let marker = index + 1 == elements.len() && part_index + 1 == total;
                 out.push((Bytes::from(payload), marker));
@@ -187,7 +202,9 @@ pub(crate) fn packetize(
         let mut payload = Vec::with_capacity(used);
         payload.push(header);
         for position in 0..group_count {
-            let element = &elements[index + position];
+            let Some(element) = elements.get(index + position) else {
+                break;
+            };
             if position + 1 < group_count {
                 put_leb(&mut payload, element.element_len());
             }
@@ -248,7 +265,9 @@ impl Av1State {
         if element.len() < payload_offset {
             return Err(Error::Media("short AV1 OBU element".into()));
         }
-        let payload = &element[payload_offset..];
+        let payload = element
+            .get(payload_offset..)
+            .ok_or_else(|| Error::Media("short AV1 OBU element".into()))?;
         let restored_len = payload_offset + leb_size(payload.len()) + payload.len();
         if self.frame.len().saturating_add(restored_len) > MAX_ASSEMBLY_BYTES {
             self.reset();
@@ -267,7 +286,7 @@ impl Av1State {
         }
         self.frame.push(header | 0x02);
         if extension {
-            self.frame.push(element[1]);
+            self.frame.push(element.get(1).copied().unwrap_or(0));
         }
         put_leb(&mut self.frame, payload.len());
         self.frame.extend_from_slice(payload);
@@ -289,8 +308,8 @@ impl Av1State {
         if payload.len() < 2 {
             return Err(Error::Media("short AV1 RTP payload".into()));
         }
-        let aggregation = payload[0];
-        let body = &payload[1..];
+        let aggregation = payload.first().copied().unwrap_or(0);
+        let body = payload.get(1..).unwrap_or(&[]);
         let continuation = aggregation & 0x80 != 0;
         let last_fragment = aggregation & 0x40 != 0;
         let count = (aggregation >> 4) & 0x03;
@@ -320,7 +339,9 @@ impl Av1State {
                 !(is_last && count > 0)
             };
             let length = if has_length {
-                let (length, used) = leb(&body[offset..])?;
+                let (length, used) = leb(body
+                    .get(offset..)
+                    .ok_or_else(|| Error::Media("short AV1 OBU element".into()))?)?;
                 offset += used;
                 length as usize
             } else {
@@ -329,7 +350,12 @@ impl Av1State {
             if offset + length > body.len() {
                 return Err(Error::Media("short AV1 OBU element".into()));
             }
-            let element = &body[offset..offset + length];
+            let Some(element) = offset
+                .checked_add(length)
+                .and_then(|end| body.get(offset..end))
+            else {
+                return Err(Error::Media("short AV1 OBU element".into()));
+            };
             offset += length;
             if is_first && continuation {
                 let Some(fragment) = self.fragment.as_mut() else {

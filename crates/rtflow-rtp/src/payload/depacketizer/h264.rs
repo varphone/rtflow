@@ -22,21 +22,28 @@ impl Depacketizer {
         if p.is_empty() {
             return Err(Error::Media("empty H264 RTP payload".into()));
         }
-        let typ = p[0] & 0x1f;
+        let first_byte = p.first().copied().unwrap_or(0);
+        let typ = first_byte & 0x1f;
         if typ == 24 {
             let mut offset = 1;
             let mut keyframe = false;
             let mut nals = 0usize;
             while offset + 2 <= p.len() {
-                let size = u16::from_be_bytes([p[offset], p[offset + 1]]) as usize;
+                let size = u16::from_be_bytes([
+                    p.get(offset).copied().unwrap_or(0),
+                    p.get(offset + 1).copied().unwrap_or(0),
+                ]) as usize;
                 offset += 2;
                 if size == 0 || offset + size > p.len() {
                     return Err(Error::Media("invalid H264 STAP-A".into()));
                 }
                 self.reserve_au(size + 4)?;
                 self.append_nal_start();
-                self.au.extend_from_slice(&p[offset..offset + size]);
-                keyframe |= (p[offset] & 0x1F) == 5;
+                let Some(segment) = p.get(offset..offset + size) else {
+                    return Err(Error::Media("invalid H264 STAP-A".into()));
+                };
+                self.au.extend_from_slice(segment);
+                keyframe |= (segment.first().copied().unwrap_or(0) & 0x1F) == 5;
                 nals += 1;
                 offset += size;
             }
@@ -50,29 +57,31 @@ impl Depacketizer {
             self.reserve_au(p.len() + 4)?;
             self.append_nal_start();
             self.au.extend_from_slice(&p);
-            return Ok(Some((p[0] & 0x1F) == 5));
+            return Ok(Some((first_byte & 0x1F) == 5));
         }
         // FU-A fragmentation unit.
         if p.len() < 2 {
             return Err(Error::Media("short H264 FU-A".into()));
         }
-        let start = p[1] & 0x80 != 0;
-        let end = p[1] & 0x40 != 0;
+        let second_byte = p.get(1).copied().unwrap_or(0);
+        let start = second_byte & 0x80 != 0;
+        let end = second_byte & 0x40 != 0;
         if start {
             self.reserve_au(p.len() + 4)?;
             self.append_nal_start();
-            self.au.extend_from_slice(&[(p[0] & 0xe0) | (p[1] & 0x1f)]);
-            self.au.extend_from_slice(&p[2..]);
+            self.au
+                .extend_from_slice(&[(first_byte & 0xe0) | (second_byte & 0x1f)]);
+            self.au.extend_from_slice(p.get(2..).unwrap_or(&[]));
             // Latch the keyframe flag: continuation packets do not carry the
             // NAL type, so it must survive until the FU end packet.
-            self.fu_is_keyframe = (p[1] & 0x1f) == 5;
+            self.fu_is_keyframe = (second_byte & 0x1f) == 5;
             self.fu_in_flight = true;
         } else {
             if !self.fu_in_flight {
                 return Err(Error::Media("H264 FU continuation without start".into()));
             }
             self.reserve_au(p.len() - 2)?;
-            self.au.extend_from_slice(&p[2..]);
+            self.au.extend_from_slice(p.get(2..).unwrap_or(&[]));
         }
         if end {
             self.fu_in_flight = false;

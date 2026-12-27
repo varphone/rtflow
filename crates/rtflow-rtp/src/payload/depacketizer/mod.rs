@@ -299,8 +299,8 @@ impl Depacketizer {
                     return Err(Error::Media("short AV1 payload".into()));
                 }
                 self.reserve_au(payload.len() - 1)?;
-                self.au.extend_from_slice(&payload[1..]);
-                self.assembled_is_keyframe |= payload[0] & 0x40 != 0;
+                self.au.extend_from_slice(payload.get(1..).unwrap_or(&[]));
+                self.assembled_is_keyframe |= payload.first().is_some_and(|byte| byte & 0x40 != 0);
             }
             Codec::Jpeg => {
                 // RFC 2435: the 8-byte RTP payload header is stripped and
@@ -313,7 +313,7 @@ impl Depacketizer {
                     return Err(Error::Media("short JPEG payload header".into()));
                 }
                 self.reserve_au(payload.len() - 8)?;
-                self.au.extend_from_slice(&payload[8..]);
+                self.au.extend_from_slice(payload.get(8..).unwrap_or(&[]));
                 self.assembled_is_keyframe = true;
             }
             Codec::H263 => {
@@ -325,7 +325,11 @@ impl Depacketizer {
                 // dialect so fragmented continuation packets (whose RFC 2190
                 // header is all zeros) are stripped by the same length as
                 // their start packet.
-                let first = u16::from_be_bytes([payload[0], payload[1]]);
+                let first = u16::from_be_bytes([
+                    payload.first().copied().unwrap_or(0),
+                    payload.get(1).copied().unwrap_or(0),
+                ]);
+                let first_byte = payload.first().copied().unwrap_or(0);
                 if first & 0xF800 != 0 {
                     self.h263_rfc2190 = Some(true);
                 } else if self.h263_rfc2190.is_none() {
@@ -337,12 +341,12 @@ impl Depacketizer {
                     }
                     // F=1 selects modes B/C; SBIT/EBIT are bit-level
                     // offsets. We only implement byte-aligned mode A.
-                    if payload[0] & 0x80 != 0 {
+                    if first_byte & 0x80 != 0 {
                         return Err(Error::Media(
                             "H.263 RFC 2190 mode B/C is unsupported".into(),
                         ));
                     }
-                    if payload[0] & 0x3f != 0 {
+                    if first_byte & 0x3f != 0 {
                         return Err(Error::Media(
                             "H.263 RFC 2190 bit offsets are unsupported".into(),
                         ));
@@ -350,7 +354,7 @@ impl Depacketizer {
                     // Mode A has the picture/GOB start code in-band; strip
                     // only the 4-byte RTP payload header.
                     self.reserve_au(payload.len() - 4)?;
-                    self.au.extend_from_slice(&payload[4..]);
+                    self.au.extend_from_slice(payload.get(4..).unwrap_or(&[]));
                 } else {
                     let startcode = first & 0x0400 != 0;
                     let mut offset = 2usize;
@@ -365,13 +369,15 @@ impl Depacketizer {
                     if startcode {
                         self.au.extend_from_slice(&[0, 0]);
                     }
-                    self.au.extend_from_slice(&payload[offset..]);
+                    self.au
+                        .extend_from_slice(payload.get(offset..).unwrap_or(&[]));
                 }
                 self.assembled_is_keyframe = true;
             }
             Codec::Mpeg4 => {
-                let keyframe =
-                    payload.len() >= 5 && payload[..4] == [0, 0, 1, 0xb6] && payload[4] >> 6 == 0;
+                let keyframe = payload.len() >= 5
+                    && payload.get(..4) == Some([0, 0, 1, 0xb6].as_slice())
+                    && payload.get(4).is_some_and(|byte| byte >> 6 == 0);
                 self.reserve_au(payload.len())?;
                 self.au.extend_from_slice(&payload);
                 self.assembled_is_keyframe |= keyframe;
@@ -398,8 +404,11 @@ impl Depacketizer {
 fn mpeg4_is_keyframe(data: &[u8]) -> bool {
     let mut index = 0;
     while index + 5 <= data.len() {
-        if data[index..].starts_with(&[0, 0, 1, 0xb6]) {
-            return data[index + 4] >> 6 == 0;
+        if data
+            .get(index..)
+            .is_some_and(|rest| rest.starts_with(&[0, 0, 1, 0xb6]))
+        {
+            return data.get(index + 4).is_some_and(|byte| byte >> 6 == 0);
         }
         index += 1;
     }

@@ -8,22 +8,29 @@ impl Depacketizer {
         if p.len() < 2 {
             return Err(Error::Media("short H265 RTP payload".into()));
         }
-        let typ = (p[0] >> 1) & 0x3f;
+        let first_byte = p.first().copied().unwrap_or(0);
+        let second_byte = p.get(1).copied().unwrap_or(0);
+        let typ = (first_byte >> 1) & 0x3f;
         if typ == 48 {
             let mut offset = 2;
             let mut keyframe = false;
             let mut nals = 0usize;
             while offset + 2 <= p.len() {
-                let size = u16::from_be_bytes([p[offset], p[offset + 1]]) as usize;
+                let size = u16::from_be_bytes([
+                    p.get(offset).copied().unwrap_or(0),
+                    p.get(offset + 1).copied().unwrap_or(0),
+                ]) as usize;
                 offset += 2;
                 if size < 2 || offset + size > p.len() {
                     return Err(Error::Media("invalid H265 AP".into()));
                 }
                 self.reserve_au(size + 4)?;
                 self.append_nal_start();
-                self.au.extend_from_slice(&p[offset..offset + size]);
-                keyframe |=
-                    rtflow_media::bitstream::is_h265_random_access(&p[offset..offset + size]);
+                let Some(segment) = p.get(offset..offset + size) else {
+                    return Err(Error::Media("invalid H265 AP".into()));
+                };
+                self.au.extend_from_slice(segment);
+                keyframe |= rtflow_media::bitstream::is_h265_random_access(segment);
                 nals += 1;
                 offset += size;
             }
@@ -37,30 +44,33 @@ impl Depacketizer {
             self.append_nal_start();
             self.au.extend_from_slice(&p);
             return Ok(Some(rtflow_media::bitstream::is_h265_random_access(
-                &p[..2.min(p.len())],
+                p.get(..2.min(p.len())).unwrap_or(&[]),
             )));
         }
         // FU fragmentation unit.
         if p.len() < 3 {
             return Err(Error::Media("short H265 FU".into()));
         }
-        let start = p[2] & 0x80 != 0;
-        let end = p[2] & 0x40 != 0;
+        let third_byte = p.get(2).copied().unwrap_or(0);
+        let start = third_byte & 0x80 != 0;
+        let end = third_byte & 0x40 != 0;
         if start {
             self.reserve_au(p.len() + 4)?;
             self.append_nal_start();
-            self.au
-                .extend_from_slice(&[(p[0] & 0x81) | ((p[2] & 0x3f) << 1), p[1]]);
-            self.au.extend_from_slice(&p[3..]);
+            self.au.extend_from_slice(&[
+                (first_byte & 0x81) | ((third_byte & 0x3f) << 1),
+                second_byte,
+            ]);
+            self.au.extend_from_slice(p.get(3..).unwrap_or(&[]));
             // Latch the keyframe flag (see the H.264 FU-A handling).
-            self.fu_is_keyframe = matches!(p[2] & 0x3f, 16..=21);
+            self.fu_is_keyframe = matches!(third_byte & 0x3f, 16..=21);
             self.fu_in_flight = true;
         } else {
             if !self.fu_in_flight {
                 return Err(Error::Media("H265 FU continuation without start".into()));
             }
             self.reserve_au(p.len() - 3)?;
-            self.au.extend_from_slice(&p[3..]);
+            self.au.extend_from_slice(p.get(3..).unwrap_or(&[]));
         }
         if end {
             self.fu_in_flight = false;

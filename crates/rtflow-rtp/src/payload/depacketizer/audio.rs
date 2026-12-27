@@ -11,7 +11,10 @@ impl Depacketizer {
                 if p.payload.len() < 4 {
                     return Err(Error::Media("short AAC AU header".into()));
                 }
-                let header_bits = u16::from_be_bytes([p.payload[0], p.payload[1]]) as usize;
+                let header_bits = u16::from_be_bytes([
+                    p.payload.first().copied().unwrap_or(0),
+                    p.payload.get(1).copied().unwrap_or(0),
+                ]) as usize;
                 if !header_bits.is_multiple_of(16) || header_bits == 0 {
                     return Err(Error::Media("invalid AAC AU-headers-length".into()));
                 }
@@ -22,7 +25,10 @@ impl Depacketizer {
                 }
                 let mut data_offset = header_end;
                 for i in 0..au_count {
-                    let ah = u16::from_be_bytes([p.payload[2 + i * 2], p.payload[2 + i * 2 + 1]]);
+                    let Some(ah_slice) = p.payload.get(2 + i * 2..2 + i * 2 + 2) else {
+                        return Err(Error::Media("AAC AU headers exceed payload".into()));
+                    };
+                    let ah = u16::from_be_bytes(ah_slice.try_into().unwrap_or_default());
                     let size = (ah >> 3) as usize;
                     if data_offset + size > p.payload.len() {
                         return Err(Error::Media("AAC AU-size exceeds payload".into()));
@@ -83,8 +89,11 @@ impl Depacketizer {
                 if p.payload.len() < 4 {
                     return Err(Error::Media("short MPEG audio payload".into()));
                 }
-                let offset = usize::from(u16::from_be_bytes([p.payload[2], p.payload[3]]));
-                let data = &p.payload[4..];
+                let offset = usize::from(u16::from_be_bytes([
+                    p.payload.get(2).copied().unwrap_or(0),
+                    p.payload.get(3).copied().unwrap_or(0),
+                ]));
+                let data = p.payload.get(4..).unwrap_or(&[]);
                 if offset == 0 {
                     if !self.au.is_empty() {
                         let first_ts = self.current_timestamp.unwrap_or(timestamp);

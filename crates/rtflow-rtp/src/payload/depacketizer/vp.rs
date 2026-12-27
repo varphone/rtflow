@@ -38,7 +38,7 @@ impl Depacketizer {
             data,
             keyframe: keyframe_fn,
         } = if self.codec == Codec::Vp8 {
-            let first = payload[0];
+            let first = payload.first().copied().unwrap_or(0);
             let start_bit = first & 0x10 != 0;
             let mut offset = 1usize;
             // RFC 7741 extended control bits: X I L T K RSV. Skip the
@@ -48,13 +48,13 @@ impl Depacketizer {
                 if payload.len() <= offset {
                     return Err(Error::Media("short VP8 payload descriptor".into()));
                 }
-                let ext = payload[offset];
+                let ext = payload.get(offset).copied().unwrap_or(0);
                 offset += 1;
                 if ext & 0x80 != 0 {
                     if payload.len() <= offset {
                         return Err(Error::Media("short VP8 payload descriptor".into()));
                     }
-                    let long = payload[offset] & 0x80 != 0;
+                    let long = payload.get(offset).is_some_and(|byte| byte & 0x80 != 0);
                     offset += 1;
                     if long {
                         if payload.len() <= offset {
@@ -82,11 +82,11 @@ impl Depacketizer {
             VpFragment {
                 start_bit,
                 end_bit: false,
-                data: &payload[offset..],
+                data: payload.get(offset..).unwrap_or(&[]),
                 keyframe: |data| data.first().is_some_and(|byte| byte & 0x01 == 0),
             }
         } else {
-            let first = payload[0];
+            let first = payload.first().copied().unwrap_or(0);
             let mut offset = 1usize;
             // I=1: PictureID follows; the M bit of its first octet selects 7
             // or 15 bits (1 or 2 bytes).
@@ -94,7 +94,7 @@ impl Depacketizer {
                 if payload.len() <= offset {
                     return Err(Error::Media("short VP9 payload descriptor".into()));
                 }
-                let long = payload[offset] & 0x80 != 0;
+                let long = payload.get(offset).is_some_and(|byte| byte & 0x80 != 0);
                 offset += 1;
                 if long {
                     if payload.len() <= offset {
@@ -128,7 +128,7 @@ impl Depacketizer {
             VpFragment {
                 start_bit: first & 0x08 != 0,
                 end_bit: first & 0x04 != 0,
-                data: &payload[offset..],
+                data: payload.get(offset..).unwrap_or(&[]),
                 // VP9 uncompressed header (MSB-first): frame_marker(2),
                 // profile_low(1), profile_high(1), show_existing_frame(1),
                 // frame_type(1). Keyframe iff show_existing == 0 and

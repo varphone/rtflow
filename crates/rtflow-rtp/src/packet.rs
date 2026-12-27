@@ -20,7 +20,7 @@ impl RtpPacket {
         if data.len() < 12 {
             return Err(Error::Media("short RTP packet".into()));
         }
-        let b0 = data[0];
+        let b0 = data.first().copied().unwrap_or(0);
         if b0 >> 6 != 2 {
             return Err(Error::Media("unsupported RTP version".into()));
         }
@@ -33,7 +33,10 @@ impl RtpPacket {
             if data.len() < offset + 4 {
                 return Err(Error::Media("truncated RTP extension".into()));
             }
-            let n = u16::from_be_bytes([data[offset + 2], data[offset + 3]]) as usize;
+            let n = u16::from_be_bytes([
+                data.get(offset + 2).copied().unwrap_or(0),
+                data.get(offset + 3).copied().unwrap_or(0),
+            ]) as usize;
             offset += 4 + n * 4;
             if data.len() < offset {
                 return Err(Error::Media("truncated RTP extension data".into()));
@@ -51,13 +54,27 @@ impl RtpPacket {
         } else {
             data.len()
         };
+        let byte1 = data.get(1).copied().unwrap_or(0);
         Ok(Self {
             header: RtpHeader {
-                marker: data[1] & 0x80 != 0,
-                payload_type: data[1] & 0x7f,
-                sequence: u16::from_be_bytes([data[2], data[3]]),
-                timestamp: u32::from_be_bytes([data[4], data[5], data[6], data[7]]),
-                ssrc: u32::from_be_bytes([data[8], data[9], data[10], data[11]]),
+                marker: byte1 & 0x80 != 0,
+                payload_type: byte1 & 0x7f,
+                sequence: u16::from_be_bytes([
+                    data.get(2).copied().unwrap_or(0),
+                    data.get(3).copied().unwrap_or(0),
+                ]),
+                timestamp: u32::from_be_bytes([
+                    data.get(4).copied().unwrap_or(0),
+                    data.get(5).copied().unwrap_or(0),
+                    data.get(6).copied().unwrap_or(0),
+                    data.get(7).copied().unwrap_or(0),
+                ]),
+                ssrc: u32::from_be_bytes([
+                    data.get(8).copied().unwrap_or(0),
+                    data.get(9).copied().unwrap_or(0),
+                    data.get(10).copied().unwrap_or(0),
+                    data.get(11).copied().unwrap_or(0),
+                ]),
             },
             payload: data.slice(offset..end),
         })

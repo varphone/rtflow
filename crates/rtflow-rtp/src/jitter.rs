@@ -69,7 +69,8 @@ impl JitterBuffer {
     }
 
     fn slot(&self, sequence: u16) -> Option<&Pending> {
-        self.slots[self.index(sequence)]
+        self.slots
+            .get(self.index(sequence))?
             .as_ref()
             .filter(|pending| pending.sequence == sequence)
     }
@@ -116,21 +117,25 @@ impl JitterBuffer {
         if distance >= 0x8000 || self.contains(sequence) {
             return;
         }
-        let deadline = arrival + self.config.max_delay;
+        let deadline = arrival
+            .checked_add(self.config.max_delay)
+            .unwrap_or(arrival);
         if !self.earliest_dirty && self.earliest.is_none_or(|(current, _)| deadline < current) {
             self.earliest = Some((deadline, sequence));
         }
         let index = self.index(sequence);
         // The ring is ordered by sequence, so the slot being replaced always
         // holds the packet one full window older.
-        if self.slots[index].is_none() {
-            self.pending += 1;
+        if let Some(slot) = self.slots.get_mut(index) {
+            if slot.is_none() {
+                self.pending += 1;
+            }
+            *slot = Some(Pending {
+                sequence,
+                arrival,
+                packet,
+            });
         }
-        self.slots[index] = Some(Pending {
-            sequence,
-            arrival,
-            packet,
-        });
         if self.pending > self.config.max_packets
             || distance > self.config.max_reorder_window
             || (!self.contains(expected) && self.is_expired())
@@ -210,11 +215,11 @@ impl JitterBuffer {
 
     fn take(&mut self, sequence: u16) -> Option<RtpPacket> {
         let index = self.index(sequence);
-        let slot = self.slots[index].as_ref()?;
+        let slot = self.slots.get(index)?.as_ref()?;
         if slot.sequence != sequence {
             return None;
         }
-        let pending = self.slots[index].take()?;
+        let pending = self.slots.get_mut(index)?.take()?;
         self.pending = self.pending.saturating_sub(1);
         Some(pending.packet)
     }

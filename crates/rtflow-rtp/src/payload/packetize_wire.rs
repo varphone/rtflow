@@ -254,7 +254,7 @@ impl Packetizer {
             if nal.len() < 2 {
                 return Err(Error::Media("short H264 NAL".into()));
             }
-            let hdr = nal[0];
+            let hdr = nal.first().copied().unwrap_or(0);
             let size = max - 2;
             let mut pos = 1;
             while pos < nal.len() {
@@ -265,7 +265,7 @@ impl Packetizer {
                 ];
                 sink.emit(
                     &descriptor,
-                    &nal[pos..end],
+                    nal.get(pos..end).unwrap_or(&[]),
                     end == nal.len() && i + 1 == total,
                 );
                 pos = end;
@@ -321,8 +321,8 @@ impl Packetizer {
                 sink.emit(&[], &nal, index + 1 == total);
                 continue;
             }
-            let h0 = nal[0];
-            let h1 = nal[1];
+            let h0 = nal.first().copied().unwrap_or(0);
+            let h1 = nal.get(1).copied().unwrap_or(0);
             let size = max - 3;
             let mut pos = 2;
             while pos < nal.len() {
@@ -334,7 +334,7 @@ impl Packetizer {
                 ];
                 sink.emit(
                     &descriptor,
-                    &nal[pos..end],
+                    nal.get(pos..end).unwrap_or(&[]),
                     end == nal.len() && index + 1 == total,
                 );
                 pos = end;
