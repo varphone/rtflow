@@ -39,6 +39,7 @@ socket_dir = ""            # 空 = state_dir/shm
 [[shm.mounts]]
 path = "/live/cam1"
 enabled = true
+dynamic = false            # false=静态(配置为准)；true=握手描述为准，tracks 可省略
 slots = 32                 # 环槽数 2..=1024
 slot_size = 524288         # 每槽字节（含 48B 槽头），总映射上限 256MiB
 
@@ -109,6 +110,38 @@ ffprobe rtsp://127.0.0.1:8554/live/cam1
 - 校验不通过的槽（track 不存在、codec 与声明不一致、长度越界）丢弃并计入
   `consumer_dropped`，不影响后续帧。
 
+## 格式变化与重连协商
+
+配置轨道集只是默认值，生产者也可在握手时声明自己的格式
+（C：`rtfs_connect_ex` 传 `rtfs_track_desc[]`；Rust：
+`ShmProducer::connect_with_description`）。声明内容含每轨
+codec / clock / 宽高 / 帧率 / 声道数，与轨道描述（SDP）一一对应。
+
+- 静态模式（`dynamic = false`，默认）：配置为准。生产者不声明、
+  或声明与配置一致时正常推流；声明的轨道数、id、codec 或 clock
+  与配置不一致时 server 在握手期回 `RTFS_MISMATCH` / `STATUS_MISMATCH`
+  拒绝连接（宽高、声道数一方未指明时放行）。适合格式恒定、
+  希望 server 强校验的设备。
+- 动态模式（`dynamic = true`）：握手声明为准，配置 `tracks` 可省略。
+  每次会话接受时 server 用声明调用 `update_description` 更新挂载描述：
+  已在播的会话 SDP 不变，新建会话拿到新描述（与 RTSP 发布替换描述的
+  语义一致）。
+
+格式变化的具体处理（以 h264→h265、分辨率/帧率变化、音频轨消失为例）：
+
+1. 换 codec 或增删轨道（包括去掉音频轨）：生产者断开并以新描述重连——
+   C：`rtfs_close()` 后 `rtfs_connect_ex(..., 新描述, ...)`；
+   Rust：drop 旧 `ShmProducer` 后 `connect_with_description(新描述)`。
+   动态模式下新会话即按新 codec/轨道集分发；静态模式须先改配置重启，
+   或把挂载改成 `dynamic = true`。
+2. 仅改分辨率/帧率（同 codec、同轨道数）：不断线也能继续推流，帧本身
+   高动态变化；但 SDP 里的宽高/帧率元数据要到下次重连（带新描述）才刷新。
+   在意元数据正确性时，同样走“断开—以新描述重连”。
+3. 示例程序已带参数演示声明：`shm_producer <socket> <mount> <file> [fps]
+   [h264|h265] [width height]`，给定宽高时走带描述连接。
+
+本期不支持会话中途 in-band 换描述（需新会话语义），也不支持多生产者。
+
 ## 安全模型
 
 - socket 目录权限 0700、socket 文件 0600：默认只有与 server 同 uid 的进程
@@ -123,7 +156,8 @@ ffprobe rtsp://127.0.0.1:8554/live/cam1
 - 仅 Linux（memfd/eventfd/SCM_RIGHTS）；其他平台 `rtflow-shm` 为存根，
   `[shm]` 段会被忽略并打 warn 日志。
 - 一个挂载单生产者；多路输入请配置多个挂载。
-- 轨道集由配置声明，生产者不能动态增删轨道（演进方向：握手协商描述）。
+- 轨道集默认由配置声明；`dynamic = true` 时以握手描述为准，格式变化
+  通过断开重连生效（见「格式变化与重连协商」），会话中途不换描述。
 - 首版载荷在环槽与 AccessUnit 间拷贝一次（延迟可忽略量级）；二期可用
   mmap 引用做零拷贝 `Bytes`。
 
