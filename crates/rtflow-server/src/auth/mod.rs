@@ -291,6 +291,7 @@ impl AppAuth {
         let permitted = match role {
             AccessRole::Publish => record.publish,
             AccessRole::Read => record.read,
+            _ => false,
         };
         if !permitted {
             return false;
@@ -622,6 +623,7 @@ impl Authenticator for AppAuth {
             let kind = match request.role {
                 AccessRole::Publish => HookKind::PublishAuth,
                 AccessRole::Read => HookKind::PlayAuth,
+                _ => return AuthDecision::Deny,
             };
             let path = request.path.split('?').next().unwrap_or(request.path);
             let hook_request = HookRequest {
@@ -686,6 +688,7 @@ fn role_name(role: AccessRole) -> &'static str {
     match role {
         AccessRole::Publish => "publish",
         AccessRole::Read => "read",
+        _ => "unknown",
     }
 }
 

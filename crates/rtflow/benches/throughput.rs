@@ -147,7 +147,7 @@ fn bench_sdp_parse(c: &mut Criterion) {
 
     c.bench_function("sdp_parse", |b| {
         b.iter(|| {
-            black_box(rtflow::protocol::sdp::parse(black_box(sdp)).unwrap());
+            black_box(rtflow::rtsp::sdp::parse(black_box(sdp)).unwrap());
         })
     });
 }

@@ -283,6 +283,7 @@ pub enum DataChannelErrorKind {
 
 /// Negotiated state of a data channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum DataChannelState {
     /// Channel is connecting.
     Connecting,

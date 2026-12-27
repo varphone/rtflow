@@ -14,7 +14,7 @@ use rtflow_rtp::{Depacketizer, JitterBuffer, JitterBufferConfig, RtpPacket};
 use rtflow_rtsp::auth::{Credentials, authorization_from_challenge, basic_authorization};
 use rtflow_rtsp::range::NptRange;
 /// Transport selection for RTSP client connections (re-exported here so
-/// callers do not need to reach into `rtflow::proxy`/`rtflow::transport`).
+/// callers do not need to reach into transport internals).
 pub use rtflow_rtsp::transport::UpstreamTransport;
 use rtflow_rtsp::{self as rtsp, Message, Method, Response, sdp};
 use rtflow_runtime::io::{ControlConnection, ControlWriteHalf};

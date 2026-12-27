@@ -3,6 +3,7 @@ use super::*;
 
 /// Outcome of validating a client-supplied Digest nonce.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum NonceStatus {
     Valid,
     /// Signature is ours, but the nonce is outside its TTL (answer 401 stale=true).

@@ -248,9 +248,9 @@ async fn handle_connection(
                     dropping_h265_cra_leading_pictures = false;
                     continue;
                 }
-                Err(rtflow_mount::FrameRecvError::Closed) => {
-                    // Mount unloaded: tell the client before closing the
-                    // TCP connection (RFC 6455 §5.5.1).
+                Err(_) => {
+                    // Mount unloaded (or receiver error): tell the client
+                    // before closing the TCP connection (RFC 6455 §5.5.1).
                     send_close = true;
                     break;
                 }

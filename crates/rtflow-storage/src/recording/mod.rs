@@ -62,6 +62,7 @@ impl Default for RecordingConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum RecordOutcome {
     Accepted,
     QueueFull,

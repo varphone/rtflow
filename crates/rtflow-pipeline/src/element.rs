@@ -24,6 +24,7 @@ pub struct StateTransition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum OverflowPolicy {
     /// Preserve every frame and propagate backpressure to the upstream element.
     Block,
@@ -49,6 +50,7 @@ impl Default for QueueConfig {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum ElementOutput {
     Drop,
     One(AccessUnit),

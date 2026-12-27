@@ -53,6 +53,7 @@ const FLV_INTERFRAME: u8 = 2;
 
 /// Parsed video data from an FLV video tag body.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum VideoData {
     /// AVC/H.264 sequence header (SPS/PPS in AVCC format)
     AvcSequenceHeader(Bytes),
@@ -90,6 +91,7 @@ pub enum VideoData {
 
 /// Parsed audio data from an FLV audio tag body.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum AudioData {
     /// AAC sequence header (AudioSpecificConfig)
     AacSequenceHeader(Bytes),

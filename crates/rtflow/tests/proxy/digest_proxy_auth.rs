@@ -2,8 +2,9 @@ use futures::future::BoxFuture;
 use rtflow::{
     AuthDecision, Authenticator, Codec, Credentials, MountConfig, RtspServer, ServerConfig,
     auth::{AuthRequest, verify_digest},
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::{UpstreamConfig, UpstreamTransport},
+    mount::upstream::UpstreamConfig,
 };
 use rtflow_testkit::{description, unit, wait_until, within};
 use std::{sync::Arc, time::Duration};

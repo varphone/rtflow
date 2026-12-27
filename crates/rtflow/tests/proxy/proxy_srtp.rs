@@ -6,7 +6,7 @@ use rtflow::{
     MountConfig,
     client::{ClientOptions, RtspClient, UpstreamTransport},
     media::{Codec, crypto::SdpCrypto},
-    proxy::UpstreamConfig,
+    mount::upstream::UpstreamConfig,
     server::{RtspServer, ServerConfig},
 };
 use std::{sync::Arc, time::Duration};

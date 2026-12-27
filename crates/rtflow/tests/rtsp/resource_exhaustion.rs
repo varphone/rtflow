@@ -1,7 +1,7 @@
 use rtflow::{
     Codec, MountConfig, RtspServer, ServerConfig,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::UpstreamTransport,
 };
 use rtflow_testkit::{RawRtsp, description};
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};

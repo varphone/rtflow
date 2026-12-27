@@ -1,3 +1,8 @@
+//! RTSP 1.0 server.
+//!
+//! Session handling (OPTIONS/DESCRIBE/SETUP/PLAY/RECORD and friends),
+//! mount publishing and subscribing, proxy mounts and timed writers.
+
 mod proxy_runtime;
 pub mod proxy_service;
 pub use proxy_service::{ProxyPolicy, ProxyService, ProxyStatus};
@@ -19,17 +24,6 @@ impl Drop for GuardLease {
 #[cfg(feature = "multicast")]
 use tasks::{MediaCrypto, SenderInput, spawn_udp_sender_from};
 
-// Re-export mount types for backward compatibility (deprecated in 0.3).
-#[cfg(feature = "multicast")]
-pub(crate) use rtflow_mount::Mount;
-#[deprecated(
-    since = "0.3.0",
-    note = "use `rtflow::mount::{LocalPublisher, MountConfig, MountHandle, MountSnapshot, PushResult, StreamStats}`"
-)]
-pub use rtflow_mount::{
-    LocalPublisher, MountConfig, MountHandle, MountSnapshot, PushResult, StreamStats,
-};
-
 use rtflow_core::{
     error::{Error, Operation, Result},
     identity::{MountId, SessionId},
@@ -38,7 +32,11 @@ use rtflow_core::{
         ServerEvent, SessionEvent, emit,
     },
 };
-use rtflow_mount::{MountOptions, MountRegistry, continuity::StartupCacheConfig};
+#[cfg(feature = "multicast")]
+pub(crate) use rtflow_mount::Mount;
+use rtflow_mount::{
+    MountConfig, MountHandle, MountOptions, MountRegistry, continuity::StartupCacheConfig,
+};
 use rtflow_rtsp::auth::{AllowAll, Authenticator};
 use rtflow_runtime::{ShutdownReport, TaskSpec, TaskSupervisor, io::ControlConnection};
 #[cfg(feature = "tls")]

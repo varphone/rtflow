@@ -1,3 +1,8 @@
+//! Minimal HTTP/1.1 server primitives.
+//!
+//! Shared by rtflow's HTTP-based protocols: request/response types, a
+//! small router, and auth/CORS middleware.
+
 pub mod auth_middleware;
 pub mod cors;
 mod request;

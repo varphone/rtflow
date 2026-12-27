@@ -329,6 +329,7 @@ pub fn create_dash_handlers(
                             continue;
                         }
                         Err(rtflow_mount::FrameRecvError::Closed) => break,
+                        Err(_) => break,
                     },
                 }
             };

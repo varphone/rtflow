@@ -33,6 +33,7 @@ impl PipelineIngress {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum IngressOutcome {
     Accepted,
     DroppedQueueFull,

@@ -3,6 +3,7 @@ use bytes::{Buf, BytesMut};
 use rtflow_core::error::{Error, Result};
 use std::{collections::BTreeMap, str::FromStr};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Method {
     Options,
     Describe,
@@ -89,6 +90,7 @@ impl Response {
     }
 }
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Message {
     Request(Request),
     Response(Response),

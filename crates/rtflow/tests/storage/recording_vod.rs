@@ -2,9 +2,9 @@ use rtflow::{
     Codec, Demuxer, MountConfig, Mp4Muxer, Muxer, RecordOutcome, RecordingCatalog, RecordingConfig,
     RecordingDemuxer, RecordingFormat, RecordingVodSource, RtspServer, SegmentRecorder,
     ServerConfig,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    protocol::range::{NptPosition, NptRange},
-    proxy::UpstreamTransport,
+    rtsp::range::{NptPosition, NptRange},
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 

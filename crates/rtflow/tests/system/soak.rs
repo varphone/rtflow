@@ -1,7 +1,7 @@
 use rtflow::{
     Codec, MountConfig, RtspServer, ServerConfig,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::UpstreamTransport,
 };
 use std::{sync::Arc, time::Duration};
 

@@ -2,8 +2,8 @@ use bytes::Bytes;
 use rtflow::{
     AccessUnit, Codec, MediaDescription, MediaKind, MountConfig, RtspServer, ServerConfig,
     TrackDescription,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::UpstreamTransport,
 };
 use std::{sync::Arc, time::Duration};
 

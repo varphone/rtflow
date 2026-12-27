@@ -62,6 +62,7 @@ async fn fanout_threads_delivery() {
                             counter.fetch_add(dropped, Ordering::Release);
                         }
                         Err(FrameRecvError::Closed) => return,
+                        Err(_) => return,
                     }
                 }
             }));

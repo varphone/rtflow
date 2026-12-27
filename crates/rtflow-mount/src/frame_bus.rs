@@ -19,6 +19,7 @@ use std::{
 use tokio::sync::Notify;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum FrameRecvError {
     /// Number of frames evicted before the receiver could read them.
     Lagged(usize),

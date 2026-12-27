@@ -179,6 +179,7 @@ pub struct DashRings {
 
 /// Track selected by an init/segment request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum DashTrackSelector {
     /// `None` means the first audio track (legacy `audio-N.m4s` names).
     Audio(Option<u8>),

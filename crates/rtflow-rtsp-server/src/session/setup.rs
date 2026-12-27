@@ -186,6 +186,7 @@ pub(super) async fn handle_setup(
         None => true,
         Some(rtflow_rtsp::transport::TransportMode::Record) => publisher_mount,
         Some(rtflow_rtsp::transport::TransportMode::Play) => !publisher_mount,
+        Some(_) => false,
     };
     if !mode_allowed {
         writer

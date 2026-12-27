@@ -1,3 +1,8 @@
+//! HTTP-FLV and WebSocket-FLV distribution.
+//!
+//! FLV muxing (enhanced RTMP) plus the HTTP and WebSocket handlers that
+//! stream mount publications to browsers and players.
+
 pub mod handler;
 pub mod mux;
 pub mod web;

@@ -245,6 +245,7 @@ async fn pump(
                 Ok(unit) => unit,
                 Err(rtflow::FrameRecvError::Lagged(_)) => continue,
                 Err(rtflow::FrameRecvError::Closed) => return Ok(()),
+                Err(_) => return Ok(()),
             },
         };
         if !started {
@@ -308,6 +309,7 @@ impl TsMuxer {
                     })
                     .unwrap_or(3_000),
                 MediaKind::Audio => 1024,
+                _ => 3_000,
             };
             durations.insert(track.id, duration.max(1));
         }

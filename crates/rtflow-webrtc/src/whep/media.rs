@@ -240,6 +240,7 @@ pub(super) async fn spawn_play_task(
                                 continue;
                             }
                             Err(rtflow_mount::FrameRecvError::Closed) => break,
+                            Err(_) => break,
                         };
 
                         // The receiver is filtered to this track already; keep

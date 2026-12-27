@@ -6,6 +6,7 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 /// An AMF0 value.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AmfValue {
     Number(f64),
     Boolean(bool),
@@ -65,6 +66,7 @@ const MARKER_LONG_STRING: u8 = 0x0C;
 
 /// AMF0 encoding error.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AmfError {
     UnexpectedEof,
     InvalidMarker(u8),

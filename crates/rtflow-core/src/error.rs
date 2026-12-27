@@ -22,6 +22,7 @@ pub enum ErrorCode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum RetryClass {
     Never,
     Immediate,

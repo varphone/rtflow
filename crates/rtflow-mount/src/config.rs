@@ -5,6 +5,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum MountConfig {
     Local {
         description: MediaDescription,
@@ -26,6 +27,7 @@ pub enum MountConfig {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum PushResult {
     Accepted,
     /// No active subscriber/broadcast receiver; the frame was cached only.

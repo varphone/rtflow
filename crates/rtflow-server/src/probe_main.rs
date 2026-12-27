@@ -55,7 +55,7 @@ async fn main() -> ExitCode {
 fn track_json(track: &rtflow::TrackDescription) -> serde_json::Value {
     serde_json::json!({
         "id": track.id,
-        "kind": match track.kind { MediaKind::Video => "video", MediaKind::Audio => "audio" },
+        "kind": match track.kind { MediaKind::Video => "video", MediaKind::Audio => "audio", _ => "unknown" },
         "codec": format!("{:?}", track.codec).to_lowercase(),
         "clock_rate": track.clock_rate,
         "channels": track.channels,
@@ -188,6 +188,7 @@ async fn rtsp_exchange(
                     })
                 }
                 rtflow::rtsp::Message::Request(_) => Err(Error::Rtsp("unexpected request".into())),
+                _ => Err(Error::Rtsp("unexpected message".into())),
             };
         }
         let read = tokio::time::timeout(timeout, stream.read(&mut scratch))

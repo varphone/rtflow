@@ -20,6 +20,7 @@ pub const DEFAULT_FPS: u32 = 30;
 
 /// Pixel format requested from the camera.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
+#[non_exhaustive]
 pub enum CameraFormat {
     /// Motion-JPEG: every buffer is a complete JPEG image (default).
     #[default]

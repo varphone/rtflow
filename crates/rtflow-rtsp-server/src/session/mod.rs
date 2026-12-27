@@ -314,6 +314,7 @@ pub(super) async fn serve_connection(
                     .await?;
                     continue;
                 }
+                _ => continue,
             };
             let Message::Request(req) = msg else {
                 return Err(Error::Rtsp("client sent response".into()));

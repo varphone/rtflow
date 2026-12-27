@@ -121,6 +121,7 @@ pub(crate) async fn authorize_request(
             Some(response)
         }
         AuthDecision::Deny => Some(simple_response(403, "Forbidden", cseq)),
+        _ => Some(simple_response(403, "Forbidden", cseq)),
     }
 }
 

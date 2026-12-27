@@ -146,6 +146,7 @@ pub(super) fn kind_id(kind: MediaKind) -> u8 {
     match kind {
         MediaKind::Video => 1,
         MediaKind::Audio => 2,
+        _ => 0,
     }
 }
 pub(super) fn kind_from_id(id: u8) -> Result<MediaKind> {

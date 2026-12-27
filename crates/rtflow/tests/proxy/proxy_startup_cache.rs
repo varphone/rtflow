@@ -1,8 +1,9 @@
 use bytes::Bytes;
 use rtflow::{
     AccessUnit, Codec, MountConfig, RtspServer, ServerConfig,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::{UpstreamConfig, UpstreamTransport},
+    mount::upstream::UpstreamConfig,
 };
 use rtflow_testkit::description;
 use std::{sync::Arc, time::Duration};

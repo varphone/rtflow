@@ -1,7 +1,7 @@
 use rtflow::{
     Codec, Error, MountConfig, RtspServer, ServerConfig,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::UpstreamTransport,
 };
 use rtflow_testkit::{description, unit};
 use std::{sync::Arc, time::Duration};
@@ -66,7 +66,7 @@ async fn invalid_capacities_and_mount_operations_fail_explicitly() {
     ));
     assert_eq!(
         publisher.try_push(unit(0, Codec::H264, 1)).unwrap(),
-        rtflow::server::PushResult::DroppedNoSubscribers
+        rtflow::mount::PushResult::DroppedNoSubscribers
     );
     assert_eq!(mount.snapshot().stats.dropped_frames, 1);
     server.unregister_mount("/limits").await.unwrap();

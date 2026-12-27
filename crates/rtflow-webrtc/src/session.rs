@@ -33,6 +33,7 @@ pub enum SessionType {
 
 /// WebRTC session state, driven by the ICE/peer-connection state machine.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum SessionState {
     /// SDP exchange in progress.
     Connecting,

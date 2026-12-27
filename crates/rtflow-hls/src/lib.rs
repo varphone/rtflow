@@ -1,3 +1,8 @@
+//! HLS (HTTP Live Streaming) distribution.
+//!
+//! Live segmenter (MPEG-TS and fMP4/CMAF, including LL-HLS parts), VOD
+//! playlists and the segment ring buffer fed from mount broadcasts.
+
 pub mod handler;
 pub mod live;
 pub mod ll;
@@ -182,6 +187,7 @@ fn create_hls_handlers_inner(
                             continue;
                         }
                         Err(rtflow_mount::FrameRecvError::Closed) => break,
+                        Err(_) => break,
                     },
                 }
             };

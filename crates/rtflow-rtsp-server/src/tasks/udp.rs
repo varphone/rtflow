@@ -243,6 +243,7 @@ pub(crate) fn spawn_udp_sender_from(
                             continue;
                         }
                         Err(rtflow_mount::FrameRecvError::Closed) => break,
+                        Err(_) => break,
                     };
                     // Skip broadcast duplicates of snapshot frames only;
                     // snapshot frames themselves are delivered as replayed.

@@ -1,8 +1,8 @@
 use bytes::{Bytes, BytesMut};
 use rtflow::{
     Codec, MediaDescription, MediaKind, MountConfig, RtspServer, ServerConfig, TrackDescription,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::UpstreamTransport,
     rtp::{RtpHeader, RtpPacket},
     rtsp::{self as wire_rtsp, Message, Response},
     transport::InterleavedFrame,

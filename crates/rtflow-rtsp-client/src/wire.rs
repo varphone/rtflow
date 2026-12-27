@@ -409,6 +409,7 @@ pub(super) async fn send_request_body(
                         .await
                         .map_err(|_| Error::Rtsp("RTSP write timeout".into()))??;
                 }
+                _ => {}
             }
         }
         let size = timeout(wait, stream.read_transport(&mut temporary))

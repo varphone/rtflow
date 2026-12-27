@@ -4,7 +4,7 @@ use rtflow::transport::UpstreamTransport;
 use rtflow::{
     AccessUnit, Codec, MediaDescription, MediaKind, MountConfig, RtspServer, ServerConfig,
     TrackDescription,
-    protocol::range::{NptPosition, NptRange},
+    rtsp::range::{NptPosition, NptRange},
 };
 use std::{sync::Arc, time::Duration};
 #[tokio::test]

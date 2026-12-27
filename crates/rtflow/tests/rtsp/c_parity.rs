@@ -174,6 +174,7 @@ impl RtspConn {
                 match wire_rtsp::parse(&mut self.input, MAX_HEADER, MAX_BODY).unwrap() {
                     Some(Message::Response(response)) => return response,
                     Some(Message::Request(_)) => panic!("server sent a request"),
+                    Some(_) => panic!("unexpected message from server"),
                     None => {}
                 }
             }

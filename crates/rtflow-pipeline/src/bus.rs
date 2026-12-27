@@ -2,6 +2,7 @@
 use rtflow_media::AccessUnit;
 use tokio::sync::broadcast;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum FanoutOutcome {
     Delivered,
     NoConsumers,

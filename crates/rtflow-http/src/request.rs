@@ -4,6 +4,7 @@ use std::collections::HashMap;
 const MAX_HEADERS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Method {
     Get,
     Post,
@@ -53,6 +54,7 @@ impl HttpRequest {
     }
 }
 
+#[non_exhaustive]
 pub enum ParseError {
     Incomplete,
     TooLarge,

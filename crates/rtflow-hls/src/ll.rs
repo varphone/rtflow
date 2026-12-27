@@ -90,6 +90,7 @@ fn layout_of(description: &MediaDescription) -> Option<(Vec<TrackSpec>, Layout)>
                 })
                 .unwrap_or(3_000),
             MediaKind::Audio => 1024,
+            _ => 3_000,
         };
         durations.insert(track.id, duration.max(1));
         if matches!(track.kind, MediaKind::Video) && video_fmtp.is_none() {

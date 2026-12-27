@@ -210,6 +210,7 @@ pub enum WhepDataChannelErrorKind {
 
 /// Negotiated state of a data channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum WhepDataChannelState {
     /// Channel is connecting.
     Connecting,

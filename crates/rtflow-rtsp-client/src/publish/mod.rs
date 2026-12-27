@@ -318,7 +318,8 @@ pub(super) async fn connect(
     let interleaved = match options.transport {
         rtflow_rtsp::transport::UpstreamTransport::TcpInterleaved => true,
         rtflow_rtsp::transport::UpstreamTransport::Udp
-        | rtflow_rtsp::transport::UpstreamTransport::Auto => false,
+        | rtflow_rtsp::transport::UpstreamTransport::Auto
+        | _ => false,
     };
     let (stream, uri) = super::rtsp_client::open_control(url, options).await?;
     let mut stream = stream;

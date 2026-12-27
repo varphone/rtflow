@@ -21,6 +21,7 @@ use verify::{IdentityBucket, auth_identity_rate_from_env, auth_rate_from_env};
 
 /// 媒体入口类型。控制面（网页/API）不属于媒体，不参与出口码率准入与封禁。
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum MediaKind {
     Rtsp,
     Whep,

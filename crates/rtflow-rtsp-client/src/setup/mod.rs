@@ -149,7 +149,7 @@ pub(super) async fn connect(
             )
             .await
         }
-        rtflow_rtsp::transport::UpstreamTransport::Auto => Err(Box::new(SetupFailure {
+        rtflow_rtsp::transport::UpstreamTransport::Auto | _ => Err(Box::new(SetupFailure {
             error: Error::Rtsp(
                 "automatic transport selection must be resolved before SETUP".into(),
             ),

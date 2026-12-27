@@ -195,6 +195,7 @@ impl TsPipeline {
                     // AAC frame = 1024 samples; the track timescale is the
                     // sample rate, so its duration is exactly 1024 ticks.
                     MediaKind::Audio => 1024,
+                    _ => 3_000,
                 };
                 durations.insert(track.id, duration.max(1));
                 specs.push(spec);

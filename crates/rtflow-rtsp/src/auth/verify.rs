@@ -172,6 +172,7 @@ pub fn verify_digest(
 /// correct but the nonce expired, which the server should answer with
 /// `401 stale=true` so the client retries instead of giving up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum DigestStatus {
     Valid,
     StaleNonce,

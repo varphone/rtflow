@@ -7,8 +7,8 @@ use rtflow::{
 #[cfg(feature = "third-party")]
 use rtflow::{
     ContainerFormat, RawFormat,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::UpstreamTransport,
 };
 #[cfg(feature = "third-party")]
 use std::{collections::HashSet, path::Path};

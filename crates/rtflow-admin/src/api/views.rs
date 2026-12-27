@@ -41,6 +41,7 @@ pub(super) fn track_view(track: &TrackDescription) -> TrackView {
         kind: match track.kind {
             MediaKind::Video => "video",
             MediaKind::Audio => "audio",
+            _ => "unknown",
         },
         codec: format!("{:?}", track.codec),
         width: track.width,

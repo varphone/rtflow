@@ -109,35 +109,6 @@ pub use protocols::srt;
 #[cfg(feature = "webrtc")]
 pub use protocols::webrtc;
 
-/// Compatibility facade for the pre-0.3 `rtflow::protocol::*` module paths.
-#[deprecated(since = "0.3.0", note = "use `rtflow::rtsp` instead")]
-pub mod protocol {
-    pub use crate::rtsp::message as rtsp;
-    pub use crate::rtsp::{auth, range, sdp, token_auth, transport};
-}
-
-/// Compatibility facade for upstream proxy configuration.
-#[deprecated(
-    since = "0.3.0",
-    note = "use `rtflow::mount::{upstream, continuity}` instead"
-)]
-pub mod proxy {
-    pub use crate::mount::continuity::*;
-    pub use crate::mount::upstream::*;
-    pub use crate::rtsp::transport::UpstreamTransport;
-}
-
-/// Compatibility alias for the pre-0.3 protocol-adapter traits.
-#[deprecated(since = "0.3.0", note = "use `rtflow::gateway::protocol` instead")]
-pub use rtflow_gateway::protocol as protocol_trait;
-pub use rtflow_gateway::protocol::{IngestProtocol, OutputProtocol};
-/// Compatibility facade combining [`pipeline`] and [`rtp`].
-#[deprecated(since = "0.3.0", note = "use `rtflow::pipeline` and `rtflow::rtp`")]
-pub mod media_pipeline {
-    pub use crate::pipeline::*;
-    pub use crate::rtp::*;
-}
-
 pub use rtflow_core::error::{Error, ErrorCode, Operation, Result, RetryClass};
 pub use rtflow_core::identity::{MountId, SessionId, StreamEpoch, TaskId};
 pub use rtflow_core::observe::{EventSink, FrameworkEvent, NoopEventSink, TracingEventSink};

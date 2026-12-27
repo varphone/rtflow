@@ -26,6 +26,7 @@ pub const MAX_CHUNK_STREAMS: usize = 4096;
 /// RTMP message type IDs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum MessageType {
     SetChunkSize = 1,
     Abort = 2,

@@ -5,7 +5,7 @@ use rtflow::{
     MountConfig,
     client::{ClientOptions, RtspClient, UpstreamTransport},
     media::Codec,
-    proxy::UpstreamConfig,
+    mount::upstream::UpstreamConfig,
     rtsp::sdp::SdpConnection,
     server::{RtspServer, ServerConfig},
 };

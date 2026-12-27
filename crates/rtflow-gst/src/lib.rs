@@ -297,6 +297,7 @@ impl GStreamerSource {
             let sink_name = match track.kind {
                 MediaKind::Video => "video-sink",
                 MediaKind::Audio => "audio-sink",
+                _ => "data-sink",
             };
             let appsink = self
                 .pipeline

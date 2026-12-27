@@ -272,6 +272,7 @@ pub(super) fn write_hdlr(buf: &mut BytesMut, track: &rtflow_media::TrackDescript
     let handler = match track.kind {
         MediaKind::Video => b"vide".as_ref(),
         MediaKind::Audio => b"soun".as_ref(),
+        _ => b"data".as_ref(),
     };
     let name = b"rtflow\0";
     let box_size = 32 + name.len(); // hdlr v0
@@ -311,6 +312,11 @@ pub(super) fn write_minf(
             buf.put_slice(b"smhd");
             buf.put_u32(0); // version + flags
             buf.put_u32(0); // balance + reserved
+        }
+        _ => {
+            buf.put_u32(12); // size
+            buf.put_slice(b"nmhd");
+            buf.put_u64(0); // version + flags + pre_defined
         }
     }
 
@@ -402,6 +408,7 @@ pub(super) fn write_stsd(
     match track.kind {
         MediaKind::Video => write_video_entry(buf, track, codec_config, dimensions),
         MediaKind::Audio => write_audio_entry(buf, track),
+        _ => {}
     }
 
     let stsd_size = (buf.len() - stsd_start) as u32;

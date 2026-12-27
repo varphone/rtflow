@@ -110,6 +110,7 @@ pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
                     continue;
                 }
                 Err(rtflow_mount::FrameRecvError::Closed) => break,
+                Err(_) => break,
             }
         };
         // Skip broadcast replays of frames the startup snapshot already

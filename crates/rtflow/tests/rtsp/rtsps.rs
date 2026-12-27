@@ -1,8 +1,9 @@
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rtflow::{
     Codec, MountConfig, RtspServer, ServerConfig, TlsClientConfig, TlsServerConfig,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::{UpstreamConfig, UpstreamTransport},
+    mount::upstream::UpstreamConfig,
 };
 use std::{sync::Arc, time::Duration};
 

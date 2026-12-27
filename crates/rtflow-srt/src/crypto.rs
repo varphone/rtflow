@@ -39,6 +39,7 @@ pub enum KmState {
 
 /// Errors from KM processing or data decryption.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum CryptoError {
     #[error("malformed KM message: {0}")]
     BadKm(&'static str),

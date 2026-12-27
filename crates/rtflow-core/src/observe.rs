@@ -54,6 +54,7 @@ pub enum SessionEvent {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum RejectReason {
     GlobalLimit,
     PeerLimit,

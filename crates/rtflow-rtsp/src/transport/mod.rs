@@ -12,6 +12,7 @@ use tokio::net::UdpSocket;
 
 /// RTSP `Transport: mode=` parameter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum TransportMode {
     Play,
     Record,
@@ -606,6 +607,7 @@ impl UdpPair {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum PeerTransport {
     Udp(SocketAddr),
     Interleaved { rtp_channel: u8, rtcp_channel: u8 },
@@ -613,6 +615,7 @@ pub enum PeerTransport {
 
 /// Upstream transport selection for proxy and client connections.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum UpstreamTransport {
     /// Attempt UDP first, then reconnect and use TCP interleaving if SETUP fails.
     Auto,

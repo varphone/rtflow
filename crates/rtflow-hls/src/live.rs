@@ -158,6 +158,7 @@ impl HlsLiveManager {
                                 continue;
                             }
                             Err(FrameRecvError::Closed) => break,
+                            Err(_) => break,
                         },
                     }
                 };

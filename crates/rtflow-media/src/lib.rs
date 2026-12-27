@@ -59,6 +59,7 @@ pub enum Codec {
     Mpeg4,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum MediaKind {
     Video,
     Audio,

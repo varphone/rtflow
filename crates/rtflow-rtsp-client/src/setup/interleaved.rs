@@ -691,6 +691,7 @@ pub(super) async fn connect_interleaved(
                                     return;
                                 }
                             }
+                            Ok(Some(_)) => {}
                             Ok(None) => break,
                             Err(error) => {
                                 let _ = tx.try_send(Err(error));

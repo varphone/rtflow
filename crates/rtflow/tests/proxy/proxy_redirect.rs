@@ -38,7 +38,7 @@ async fn proxy_follows_cross_origin_redirect() {
     let proxy = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();
-    let mut upstream_config = rtflow::proxy::UpstreamConfig::new(
+    let mut upstream_config = rtflow::mount::upstream::UpstreamConfig::new(
         url::Url::parse(&format!("rtsp://{}/start", redirect.address())).unwrap(),
         UpstreamTransport::TcpInterleaved,
     );

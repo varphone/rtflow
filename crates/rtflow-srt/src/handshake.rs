@@ -162,6 +162,7 @@ impl HsExtFields {
 
 /// One handshake extension block.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum HsExtension {
     HsReq(HsExtFields),
     HsRsp(HsExtFields),

@@ -13,6 +13,7 @@ use esds::esds_box;
 pub use muxer::Mp4Muxer;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum RecordingFormat {
     #[default]
     Native,

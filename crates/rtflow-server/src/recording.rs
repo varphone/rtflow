@@ -393,6 +393,7 @@ impl RecordingSupervisor {
                             tracing::warn!(path = %feed_path, count, "recording lagged");
                         }
                         Err(rtflow::FrameRecvError::Closed) => break,
+                        Err(_) => break,
                     },
                 }
             }

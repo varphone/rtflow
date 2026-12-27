@@ -3,7 +3,7 @@ use rtflow::{
     MountConfig,
     client::UpstreamTransport,
     media::Codec,
-    proxy::UpstreamConfig,
+    mount::upstream::UpstreamConfig,
     server::{RtspServer, ServerConfig},
 };
 use std::{process::Command, sync::Arc, time::Duration};

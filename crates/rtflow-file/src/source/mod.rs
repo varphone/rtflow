@@ -17,6 +17,7 @@ use tokio::{sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum RawFormat {
     H264,
     H265,
@@ -26,6 +27,7 @@ pub enum RawFormat {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ContainerFormat {
     Auto,
     #[cfg(feature = "mp4")]

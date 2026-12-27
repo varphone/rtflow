@@ -167,6 +167,7 @@ pub(crate) fn spawn_interleaved_sender_from(
                             continue;
                         }
                         Err(rtflow_mount::FrameRecvError::Closed) => break,
+                        Err(_) => break,
                     }
                 }
             };

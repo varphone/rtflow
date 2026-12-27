@@ -13,6 +13,7 @@ pub(super) fn status_of(path: &Arc<str>, entry: &Arc<Mutex<Entry>>) -> ProxyStat
                 ProxyState::Streaming => "streaming",
                 ProxyState::BackingOff { .. } => "backoff",
                 ProxyState::Stopped => "stopped",
+                _ => "unknown",
             };
             (
                 state,

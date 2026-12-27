@@ -1,7 +1,7 @@
 use clap::Parser;
 use rtflow::{
     MountConfig, RtspServer, ServerConfig,
-    proxy::{ReconnectPolicy, UpstreamConfig},
+    mount::upstream::{ReconnectPolicy, UpstreamConfig},
 };
 use rtflow_testkit::example::{
     TransportArg, advertised_url, credentials, init_tracing, mount_path,

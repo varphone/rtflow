@@ -1,7 +1,7 @@
 use rtflow::{
     Codec, MountConfig, RtspServer, ServerConfig,
+    client::UpstreamTransport,
     client::{ClientOptions, RtspClient},
-    proxy::UpstreamTransport,
 };
 use rtflow_testkit::{description, wait_until, within};
 use std::{collections::HashSet, process::Stdio, sync::Arc, time::Duration};

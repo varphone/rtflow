@@ -608,6 +608,7 @@ fn encode_with_options(
         let media = match track.kind {
             MediaKind::Video => "video",
             MediaKind::Audio => "audio",
+            _ => continue,
         };
         let codec = match track.codec {
             Codec::H264 => "H264",

@@ -62,6 +62,7 @@ impl Default for SegmenterConfig {
 
 /// Container written for a completed segment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum SegmentFormat {
     /// fMP4 (init + moof/mdat), used by VOD and static HLS.
     Fmp4,

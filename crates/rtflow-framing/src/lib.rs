@@ -1,7 +1,13 @@
+//! Carrier framing for RTSP control streams.
+//!
+//! Demultiplexes a single TCP stream carrying RTSP messages and binary
+//! interleaved frames into [`InboundFrame`] values.
+
 use bytes::BytesMut;
 use rtflow_core::error::Result;
 use rtflow_rtsp::{self as rtsp, InterleavedFrame, Message};
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum InboundFrame {
     Rtsp(Message),
     Interleaved(InterleavedFrame),

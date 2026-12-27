@@ -76,6 +76,7 @@ pub async fn handle_whep_post(
                 Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::Aac
             )
         }
+        _ => false,
     });
     if !playable {
         return respond_plain(writer, 404, "no playable track on mount").await;

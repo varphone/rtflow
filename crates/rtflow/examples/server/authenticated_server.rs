@@ -29,6 +29,7 @@ impl Authenticator for RoleAuthenticator {
             let credentials = match request.role {
                 AccessRole::Read => &self.read,
                 AccessRole::Publish => &self.publish,
+                _ => return AuthDecision::Deny,
             };
             let allowed = request.authorization.is_some_and(|header| match self.mode {
                 AuthMode::Basic => verify_basic(header, credentials),

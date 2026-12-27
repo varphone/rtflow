@@ -53,6 +53,7 @@ impl UpstreamEndpoint {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum FailoverStrategy {
     Ordered,
     RoundRobin,
@@ -200,6 +201,7 @@ impl Default for ReconnectPolicy {
     }
 }
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum ProxyState {
     Idle,
     Connecting,

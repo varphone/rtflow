@@ -36,6 +36,7 @@ impl fmt::Debug for Credentials {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum AccessRole {
     Read,
     Publish,
@@ -54,6 +55,7 @@ pub struct AuthRequest<'a> {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum AuthDecision {
     Allow,
     Challenge {
