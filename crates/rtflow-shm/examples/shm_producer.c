@@ -22,28 +22,31 @@ static int nal_type(const unsigned char *p, size_t remain, int is265, size_t *hd
     if (p[0] == 0 && p[1] == 0 && p[2] == 1) { *hdr_len = 3; }
     else if (remain >= 4 && p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 1) { *hdr_len = 4; }
     else return -1;
+    if (remain <= *hdr_len) return -1; /* no room for the NAL header byte */
     if (is265) return (p[*hdr_len] >> 1) & 0x3F;
     return p[*hdr_len] & 0x1F;
 }
 
-static int au_starts(const unsigned char *p, size_t hdr, int is265) {
-    int t = nal_type(p, 8, is265, &hdr);
+static int au_starts(const unsigned char *p, size_t remain, int is265) {
+    size_t hdr = 0;
+    int t = nal_type(p, remain, is265, &hdr);
     if (t < 0) return 0;
+    if (!is265 && t == 9) return 1;   /* AUD */
+    if (is265 && t == 35) return 1;   /* AUD */
     size_t payload = hdr + (is265 ? 2 : 1);
+    if (payload >= remain) return 0;
     unsigned char b = p[payload];
     if (!is265) {
-        if (t == 9) return 1;                    /* AUD */
         if (t == 1 || t == 5) return (b >> 7) & 1; /* first_mb_in_slice == 0 */
         return 0;
     }
-    if (t == 35) return 1;                       /* AUD */
     if (t == 19 || t == 20 || t == 21) return (b >> 7) & 1; /* first slice */
     return 0;
 }
 
-static int nal_is_idr(const unsigned char *p, int is265) {
+static int nal_is_idr(const unsigned char *p, size_t remain, int is265) {
     size_t hdr = 0;
-    int t = nal_type(p, 8, is265, &hdr);
+    int t = nal_type(p, remain, is265, &hdr);
     if (!is265) return t == 5;
     return t == 19 || t == 20 || t == 21;
 }
@@ -72,14 +75,15 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i + 4 < (size_t)flen; i++) {
         size_t hdr = 0;
         if (nal_type(buf + i, (size_t)flen - i, is265, &hdr) < 0) continue;
-        if (au_starts(buf + i, hdr, is265)) {
+        (void)hdr;
+        if (au_starts(buf + i, (size_t)flen - i, is265)) {
             if (started) {
                 if (nau == cap) { cap *= 2; aus = realloc(aus, cap * sizeof(au_t)); }
                 aus[nau++] = (au_t){ au_start, i - au_start, au_key };
             }
             au_start = i; au_key = 0; started = 1;
         }
-        if (nal_is_idr(buf + i, is265)) au_key = 1;
+        if (nal_is_idr(buf + i, (size_t)flen - i, is265)) au_key = 1;
     }
     if (started && au_start < (size_t)flen) {
         if (nau == cap) { cap *= 2; aus = realloc(aus, cap * sizeof(au_t)); }

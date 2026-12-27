@@ -22,8 +22,8 @@ pub mod producer;
 pub use consumer::ShmConsumer;
 #[cfg(target_os = "linux")]
 pub use consumer::{ServePublisherParams, serve_publisher};
-pub use producer::{PushOutcome, ShmProducer};
-pub use ring::{PushFrame, SlotFrame};
+pub use producer::{ConnectOptions, PushOutcome, ShmProducer};
+pub use ring::{PushFrame, RingStats, SlotFrame};
 
 /// Errors returned by rtflow-shm operations.
 #[derive(Debug)]

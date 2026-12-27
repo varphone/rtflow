@@ -76,6 +76,54 @@ pub const STATUS_MISMATCH: i32 = -4;
 pub const TRACK_DESC_SIZE: usize = 24;
 /// Maximum tracks in one describe blob.
 pub const MAX_TRACKS: usize = 8;
+/// Maximum ring slots in one mapping.
+pub const MAX_SLOTS: u32 = 1024;
+/// Minimum slot size in bytes (slot header plus room to stay 8-aligned).
+pub const MIN_SLOT_SIZE: u32 = 64;
+/// Maximum total ring mapping size per mount (256 MiB).
+pub const MAX_MAPPING_BYTES: u64 = 256 * 1024 * 1024;
+/// Internal handshake status: reply malformed (bad magic / short / bad geometry).
+pub const STATUS_BAD_REPLY: i32 = -100;
+/// Internal handshake status: ring header magic/version mismatch.
+pub const STATUS_BAD_RING: i32 = -101;
+/// Internal handshake status: handshake request malformed.
+pub const STATUS_BAD_REQUEST: i32 = -102;
+
+/// Total mapping length for a ring geometry, `None` on arithmetic overflow.
+pub fn ring_total_len(slots: u32, slot_size: u32) -> Option<usize> {
+    (slots as usize)
+        .checked_mul(slot_size as usize)
+        .and_then(|payload| payload.checked_add(HEADER_SIZE as usize))
+}
+
+/// Validate ring geometry shared by the mapping creator, both consumers of
+/// the header and the server config. `Err` carries a static explanation.
+///
+/// Slot size must be a multiple of 8 so every 8-byte atomic field inside a
+/// slot stays naturally aligned regardless of slot index.
+pub fn validate_ring_geometry(
+    slots: u32,
+    slot_size: u32,
+    header_size: u32,
+) -> Result<(), &'static str> {
+    if header_size != HEADER_SIZE {
+        return Err("header_size must be 4096");
+    }
+    if slots == 0 || slots > MAX_SLOTS {
+        return Err("slot_count must be in 1..=1024");
+    }
+    if slot_size < MIN_SLOT_SIZE {
+        return Err("slot_size below minimum (64)");
+    }
+    if !slot_size.is_multiple_of(8) {
+        return Err("slot_size must be a multiple of 8");
+    }
+    match ring_total_len(slots, slot_size) {
+        Some(total) if (total as u64) <= MAX_MAPPING_BYTES => Ok(()),
+        Some(_) => Err("ring mapping exceeds 256MiB"),
+        None => Err("ring mapping size overflow"),
+    }
+}
 
 /// One track descriptor from a describe blob (decoded, native types).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +143,46 @@ pub struct TrackDesc {
     pub frame_rate: Option<(u32, u32)>,
     /// Audio channels (None = unspecified).
     pub channels: Option<u8>,
+}
+
+impl TrackDesc {
+    /// Create a descriptor with only id/codec/clock specified.
+    pub fn new(track_id: u8, codec: Codec, clock_rate: u32) -> Self {
+        Self {
+            track_id,
+            codec,
+            clock_rate,
+            width: None,
+            height: None,
+            frame_rate: None,
+            channels: None,
+        }
+    }
+
+    /// Set video dimensions (0 on either axis clears both to unspecified).
+    pub fn with_dimensions(mut self, width: u32, height: u32) -> Self {
+        if width != 0 && height != 0 {
+            self.width = Some(width);
+            self.height = Some(height);
+        }
+        self
+    }
+
+    /// Set frame rate ratio (a zero component clears it to unspecified).
+    pub fn with_frame_rate(mut self, num: u32, den: u32) -> Self {
+        self.frame_rate = if num != 0 && den != 0 {
+            Some((num, den))
+        } else {
+            None
+        };
+        self
+    }
+
+    /// Set audio channel count (0 = unspecified).
+    pub fn with_channels(mut self, channels: u8) -> Self {
+        self.channels = (channels != 0).then_some(channels);
+        self
+    }
 }
 
 /// Media kind for a codec (video set mirrors rtflow-media AccessUnit::kind).
@@ -282,6 +370,9 @@ pub fn decode_describe_blob(blob: &[u8]) -> Option<Vec<TrackDesc>> {
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
         let d = &blob[4 + i * TRACK_DESC_SIZE..4 + (i + 1) * TRACK_DESC_SIZE];
+        if out.iter().any(|t: &TrackDesc| t.track_id == d[0]) {
+            return None;
+        }
         let codec = wire_to_codec(d[1])?;
         let clock_rate = u32::from_le_bytes([d[4], d[5], d[6], d[7]]);
         if clock_rate == 0 {
@@ -321,6 +412,27 @@ mod tests {
         }
         assert_eq!(wire_to_codec(0), None);
         assert_eq!(wire_to_codec(200), None);
+    }
+
+    #[test]
+    fn ring_geometry_validation() {
+        assert!(validate_ring_geometry(32, 512 * 1024, HEADER_SIZE).is_ok());
+        assert!(validate_ring_geometry(0, 4096, HEADER_SIZE).is_err());
+        assert!(validate_ring_geometry(MAX_SLOTS + 1, 4096, HEADER_SIZE).is_err());
+        assert!(validate_ring_geometry(2, 1002, HEADER_SIZE).is_err()); // not multiple of 8
+        assert!(validate_ring_geometry(2, 32, HEADER_SIZE).is_err()); // below minimum
+        assert!(validate_ring_geometry(2, 4096, 2048).is_err()); // header size
+        assert!(validate_ring_geometry(1024, 512 * 1024, HEADER_SIZE).is_err()); // >256MiB
+        assert_eq!(ring_total_len(2, 4096), Some(HEADER_SIZE as usize + 8192));
+    }
+
+    #[test]
+    fn track_desc_new_roundtrips_and_duplicates_rejected() {
+        let t = TrackDesc::new(1, Codec::Aac, 48000).with_channels(2);
+        let blob = encode_describe_blob(&[t]);
+        assert_eq!(decode_describe_blob(&blob), Some(vec![t]));
+        let dup = encode_describe_blob(&[t, t]);
+        assert_eq!(decode_describe_blob(&dup), None);
     }
 
     #[test]

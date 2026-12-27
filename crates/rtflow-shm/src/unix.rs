@@ -32,7 +32,11 @@ pub(crate) fn send_fds(stream: &UnixStream, payload: &[u8], fds: &[RawFd]) -> io
         }
         let n = unsafe { libc::sendmsg(stream.as_raw_fd(), &msg, 0) };
         if n < 0 {
-            return Err(io::Error::last_os_error());
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(err);
         }
         sent += n as usize;
     }
@@ -57,10 +61,17 @@ pub(crate) fn recv_fds(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize
     msg.msg_iovlen = 1;
     msg.msg_control = control.as_mut_ptr() as *mut libc::c_void;
     msg.msg_controllen = control.len();
-    let n = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut msg, 0) };
-    if n < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let n = loop {
+        let n = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut msg, 0) };
+        if n >= 0 {
+            break n;
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EINTR) {
+            return Err(err);
+        }
+    };
+    let truncated = msg.msg_flags & libc::MSG_CTRUNC != 0;
     let mut fds = Vec::new();
     let mut cmsg = unsafe { libc::CMSG_FIRSTHDR(&msg) };
     while !cmsg.is_null() {
@@ -76,6 +87,12 @@ pub(crate) fn recv_fds(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize
             break;
         }
         cmsg = unsafe { libc::CMSG_NXTHDR(&msg, hdr) };
+    }
+    if truncated {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ancillary fd data truncated",
+        ));
     }
     Ok((n as usize, fds))
 }

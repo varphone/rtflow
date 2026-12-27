@@ -102,10 +102,17 @@ async fn producer_frames_reach_subscriber_and_reconnect_resumes() {
     for i in 0..3u64 {
         let payload = frame(i);
         let outcome = producer
-            .push(&PushFrame::new(0, Codec::H264, i * 33_333_333, &payload).with_keyframe(i == 0))
+            .push_wait(
+                &PushFrame::new(0, Codec::H264, i * 33_333_333, &payload).with_keyframe(i == 0),
+                Some(Duration::from_secs(5)),
+            )
             .unwrap();
         assert_eq!(outcome, rtflow_shm::PushOutcome::Accepted);
     }
+    let stats = producer.stats();
+    assert_eq!(stats.producer_seq, 3);
+    assert_eq!(stats.dropped_frames, 0);
+    assert!(producer.slot_capacity() > frame(0).len());
     for i in 0..3u64 {
         let unit = tokio::time::timeout(Duration::from_secs(5), rx.recv())
             .await

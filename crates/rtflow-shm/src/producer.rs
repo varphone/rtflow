@@ -18,6 +18,21 @@ pub enum PushOutcome {
     DroppedTooLarge,
 }
 
+/// Options for [`ShmProducer::connect_with_options`].
+#[derive(Clone, Copy, Debug)]
+pub struct ConnectOptions {
+    /// Socket timeout applied to the handshake request/reply exchange.
+    pub handshake_timeout: Duration,
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        Self {
+            handshake_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
 /// Connected shm producer: owns the ring mapping and both eventfds.
 #[cfg(target_os = "linux")]
 pub struct ShmProducer {
@@ -35,7 +50,7 @@ impl ShmProducer {
     /// a connect timeout around this on application threads if needed (the
     /// socket itself is given a 10s read/write timeout for the handshake).
     pub fn connect(socket_path: &std::path::Path, mount_path: &str) -> Result<Self, ShmError> {
-        Self::connect_inner(socket_path, mount_path, None)
+        Self::connect_inner(socket_path, mount_path, None, &ConnectOptions::default())
     }
 
     /// Connect and declare the stream's media description (codec, clock,
@@ -51,19 +66,36 @@ impl ShmProducer {
         mount_path: &str,
         description: &rtflow_media::MediaDescription,
     ) -> Result<Self, ShmError> {
-        Self::connect_inner(socket_path, mount_path, Some(description))
+        Self::connect_inner(
+            socket_path,
+            mount_path,
+            Some(description),
+            &ConnectOptions::default(),
+        )
+    }
+
+    /// Connect with explicit options (e.g. a shorter handshake timeout).
+    pub fn connect_with_options(
+        socket_path: &std::path::Path,
+        mount_path: &str,
+        description: Option<&rtflow_media::MediaDescription>,
+        options: &ConnectOptions,
+    ) -> Result<Self, ShmError> {
+        Self::connect_inner(socket_path, mount_path, description, options)
     }
 
     fn connect_inner(
         socket_path: &std::path::Path,
         mount_path: &str,
         description: Option<&rtflow_media::MediaDescription>,
+        options: &ConnectOptions,
     ) -> Result<Self, ShmError> {
         use crate::unix::{get_u32, put_u32, recv_fds, send_fds};
         use std::io::Write;
+        validate_connect_args(mount_path, description)?;
         let mut sock = std::os::unix::net::UnixStream::connect(socket_path)?;
-        sock.set_read_timeout(Some(Duration::from_secs(10)))?;
-        sock.set_write_timeout(Some(Duration::from_secs(10)))?;
+        sock.set_read_timeout(Some(options.handshake_timeout))?;
+        sock.set_write_timeout(Some(options.handshake_timeout))?;
         let mut req = [0u8; 16];
         put_u32(&mut req, 0, HANDSHAKE_MAGIC);
         put_u32(&mut req, 4, RING_VERSION);
@@ -92,7 +124,7 @@ impl ShmProducer {
         let mut buf = [0u8; 64];
         let (n, fds) = recv_fds(&sock, &mut buf)?;
         if n < 24 || get_u32(&buf, 0) != HANDSHAKE_MAGIC {
-            return Err(ShmError::Handshake(-100));
+            return Err(ShmError::Handshake(STATUS_BAD_REPLY));
         }
         let status = get_u32(&buf, 8) as i32;
         if status != STATUS_OK {
@@ -104,14 +136,16 @@ impl ShmProducer {
         let slot_count = get_u32(&buf, 12);
         let slot_size = get_u32(&buf, 16);
         let header_size = get_u32(&buf, 20);
-        let total = header_size as usize + slot_count as usize * slot_size as usize;
+        validate_ring_geometry(slot_count, slot_size, header_size)
+            .map_err(|_| ShmError::Handshake(STATUS_BAD_REPLY))?;
+        let total =
+            ring_total_len(slot_count, slot_size).ok_or(ShmError::Handshake(STATUS_BAD_REPLY))?;
         let mut it = fds.into_iter();
         let (memfd, data_ev, space_ev) =
             (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+        // Mapping::from_fd re-validates magic/version/geometry/length
+        // against the shared header itself (STATUS_BAD_RING on mismatch).
         let map = crate::ring::Mapping::from_fd(memfd, total)?;
-        if map.read_u32(RH_MAGIC) != RING_MAGIC || map.read_u32(RH_VERSION) != RING_VERSION {
-            return Err(ShmError::Handshake(-101));
-        }
         Ok(Self {
             writer: crate::ring::RingWriter::new(map),
             data_ev,
@@ -129,6 +163,46 @@ impl ShmProducer {
         Ok(outcome)
     }
 
+    /// Push, waiting for consumer space while the ring is full.
+    ///
+    /// Retries [`push`](Self::push) after each space signal until the frame
+    /// is accepted, proves too large, the deadline passes (`DroppedFull`
+    /// is returned), or an IO error occurs. `None` waits forever.
+    /// Note the frame may already be committed if the signalling write
+    /// after a successful ring push itself fails.
+    pub fn push_wait(
+        &mut self,
+        frame: &PushFrame<'_>,
+        timeout: Option<Duration>,
+    ) -> Result<PushOutcome, ShmError> {
+        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        loop {
+            match self.push(frame)? {
+                PushOutcome::Accepted => return Ok(PushOutcome::Accepted),
+                PushOutcome::DroppedTooLarge => return Ok(PushOutcome::DroppedTooLarge),
+                PushOutcome::DroppedFull => {}
+            }
+            let remaining = match deadline {
+                Some(at) => match at.checked_duration_since(std::time::Instant::now()) {
+                    Some(left) => Some(left),
+                    None => return Ok(PushOutcome::DroppedFull),
+                },
+                None => None,
+            };
+            self.wait_space(remaining)?;
+        }
+    }
+
+    /// Snapshot of the shared ring counters (drops, sequences, heartbeat).
+    pub fn stats(&self) -> crate::ring::RingStats {
+        self.writer.stats()
+    }
+
+    /// Payload capacity of one ring slot in bytes.
+    pub fn slot_capacity(&self) -> usize {
+        self.writer.capacity()
+    }
+
     /// Block until the consumer signals free space (or `timeout` elapses).
     ///
     /// Returns true when at least one space signal was consumed. Simple
@@ -140,7 +214,7 @@ impl ShmProducer {
             events: libc::POLLIN,
             revents: 0,
         };
-        let ms = timeout.map(|d| d.as_millis() as i32).unwrap_or(-1);
+        let ms = timeout.map_or(-1, |d| d.as_millis().min(i32::MAX as u128) as i32);
         let n = unsafe { libc::poll(&mut pfd, 1, ms) };
         if n < 0 {
             let e = std::io::Error::last_os_error();
@@ -169,6 +243,39 @@ impl std::fmt::Debug for ShmProducer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ShmProducer").finish_non_exhaustive()
     }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_connect_args(
+    mount_path: &str,
+    description: Option<&rtflow_media::MediaDescription>,
+) -> Result<(), ShmError> {
+    if mount_path.is_empty() || mount_path.len() > 1024 {
+        return Err(ShmError::InvalidArgument(
+            "mount path length must be in 1..=1024",
+        ));
+    }
+    if let Some(description) = description {
+        if description.tracks.is_empty() || description.tracks.len() > MAX_TRACKS {
+            return Err(ShmError::InvalidArgument(
+                "described track count must be in 1..=8",
+            ));
+        }
+        for (i, track) in description.tracks.iter().enumerate() {
+            if track.clock_rate == 0 {
+                return Err(ShmError::InvalidArgument("track clock_rate is zero"));
+            }
+            if codec_to_wire(track.codec) == 0 {
+                return Err(ShmError::InvalidArgument("track codec has no wire id"));
+            }
+            if description.tracks[..i].iter().any(|t| t.id == track.id) {
+                return Err(ShmError::InvalidArgument(
+                    "duplicate track id in description",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -204,9 +311,38 @@ impl ShmProducer {
         Err(ShmError::Unsupported)
     }
 
+    /// Connect with options (always `Unsupported` off Linux).
+    pub fn connect_with_options(
+        _socket_path: &std::path::Path,
+        _mount_path: &str,
+        _description: Option<&rtflow_media::MediaDescription>,
+        _options: &ConnectOptions,
+    ) -> Result<Self, ShmError> {
+        Err(ShmError::Unsupported)
+    }
+
     /// Push one frame (always `Unsupported` off Linux).
     pub fn push(&mut self, _frame: &PushFrame<'_>) -> Result<PushOutcome, ShmError> {
         Err(ShmError::Unsupported)
+    }
+
+    /// Push with waiting (always `Unsupported` off Linux).
+    pub fn push_wait(
+        &mut self,
+        _frame: &PushFrame<'_>,
+        _timeout: Option<Duration>,
+    ) -> Result<PushOutcome, ShmError> {
+        Err(ShmError::Unsupported)
+    }
+
+    /// Ring counters snapshot (all zero off Linux).
+    pub fn stats(&self) -> crate::ring::RingStats {
+        crate::ring::RingStats::default()
+    }
+
+    /// Slot payload capacity (0 off Linux).
+    pub fn slot_capacity(&self) -> usize {
+        0
     }
 
     /// Wait for consumer space signal (always `Unsupported` off Linux).

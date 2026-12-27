@@ -9,7 +9,7 @@ use rtflow_media::Codec;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 #[cfg(target_os = "linux")]
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 
 /// One frame as written by a producer (payload borrowed, copied into a slot).
 #[derive(Debug, Clone, Copy)]
@@ -85,27 +85,46 @@ pub struct SlotFrame {
     pub payload: Bytes,
 }
 
+/// Snapshot of the shared ring counters (all fields read from the header).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RingStats {
+    /// Last committed producer sequence (0 = nothing pushed yet).
+    pub producer_seq: u64,
+    /// Last consumed sequence (0 = nothing consumed yet).
+    pub consumer_seq: u64,
+    /// Frames dropped by the producer (ring full or larger than one slot).
+    pub dropped_frames: u64,
+    /// Frames rejected by the consumer (corrupt or non-matching slots).
+    pub consumer_dropped: u64,
+    /// Producer monotonic heartbeat (ns); updated on every accepted push.
+    pub heartbeat_ns: u64,
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) struct Mapping {
     ptr: *mut u8,
     len: usize,
     pub(crate) fd: OwnedFd,
+    // Geometry cached at map time. The shared header is writable by the
+    // producer process, so hot paths must never re-derive offsets from it.
+    pub(crate) slot_count: u32,
+    pub(crate) slot_size: u32,
+    pub(crate) header_size: u32,
 }
 
 #[cfg(target_os = "linux")]
 impl Mapping {
-    pub(crate) fn create(slots: u32, slot_size: u32) -> Result<(Self, OwnedFd, OwnedFd), ShmError> {
-        if slots == 0 {
-            return Err(ShmError::InvalidArgument("slot_count must be >= 1"));
-        }
-        if slot_size <= SLOT_HEADER_SIZE {
-            return Err(ShmError::InvalidArgument(
-                "slot_size too small for slot header",
-            ));
-        }
-        let total = HEADER_SIZE as usize + slots as usize * slot_size as usize;
-        let name = std::ffi::CString::new("rtflow-shm").expect("static name");
-        let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
+    pub(crate) fn create_named(
+        slots: u32,
+        slot_size: u32,
+        name: &str,
+    ) -> Result<(Self, OwnedFd, OwnedFd), ShmError> {
+        validate_ring_geometry(slots, slot_size, HEADER_SIZE).map_err(ShmError::InvalidArgument)?;
+        let total = ring_total_len(slots, slot_size)
+            .ok_or(ShmError::InvalidArgument("ring mapping size overflow"))?;
+        let cname = std::ffi::CString::new(name)
+            .map_err(|_| ShmError::InvalidArgument("ring name contains NUL"))?;
+        let fd = unsafe { libc::memfd_create(cname.as_ptr(), libc::MFD_CLOEXEC) };
         if fd < 0 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -113,7 +132,7 @@ impl Mapping {
         if unsafe { libc::ftruncate(fd.as_raw_fd(), total as libc::off_t) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
-        let map = Self::map_fd(&fd, total)?;
+        let mut map = Self::map_raw(&fd, total)?;
         map.write_u32(RH_MAGIC, RING_MAGIC);
         map.write_u32(RH_VERSION, RING_VERSION);
         map.write_u32(RH_SLOT_COUNT, slots);
@@ -129,16 +148,41 @@ impl Mapping {
         ] {
             map.atomic_u64(off).store(0, Ordering::Relaxed);
         }
+        map.slot_count = slots;
+        map.slot_size = slot_size;
+        map.header_size = HEADER_SIZE;
         let data_ev = make_eventfd()?;
         let space_ev = make_eventfd()?;
         Ok((map, data_ev, space_ev))
     }
 
     pub(crate) fn from_fd(fd: OwnedFd, len: usize) -> Result<Self, ShmError> {
-        Self::map_fd(&fd, len)
+        if len < HEADER_SIZE as usize {
+            return Err(ShmError::InvalidArgument(
+                "mapping shorter than ring header",
+            ));
+        }
+        let mut map = Self::map_raw(&fd, len)?;
+        if map.read_u32(RH_MAGIC) != RING_MAGIC || map.read_u32(RH_VERSION) != RING_VERSION {
+            return Err(ShmError::Handshake(STATUS_BAD_RING));
+        }
+        let slot_count = map.read_u32(RH_SLOT_COUNT);
+        let slot_size = map.read_u32(RH_SLOT_SIZE);
+        let header_size = map.read_u32(RH_HEADER_SIZE);
+        validate_ring_geometry(slot_count, slot_size, header_size)
+            .map_err(ShmError::InvalidArgument)?;
+        if ring_total_len(slot_count, slot_size) != Some(len) {
+            return Err(ShmError::InvalidArgument(
+                "mapping length does not match ring header",
+            ));
+        }
+        map.slot_count = slot_count;
+        map.slot_size = slot_size;
+        map.header_size = header_size;
+        Ok(map)
     }
 
-    fn map_fd(fd: &OwnedFd, len: usize) -> Result<Self, ShmError> {
+    fn map_raw(fd: &OwnedFd, len: usize) -> Result<Self, ShmError> {
         let ptr = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -155,10 +199,22 @@ impl Mapping {
         Ok(Self {
             ptr: ptr as *mut u8,
             len,
-            fd: unsafe { BorrowedFd::borrow_raw(fd.as_raw_fd()) }
-                .try_clone_to_owned()
-                .map_err(ShmError::from)?,
+            fd: fd.try_clone()?,
+            slot_count: 0,
+            slot_size: 0,
+            header_size: 0,
         })
+    }
+
+    /// Snapshot of the shared ring counters.
+    pub(crate) fn stats(&self) -> RingStats {
+        RingStats {
+            producer_seq: self.atomic_u64(RH_PRODUCER_SEQ).load(Ordering::Relaxed),
+            consumer_seq: self.atomic_u64(RH_CONSUMER_SEQ).load(Ordering::Relaxed),
+            dropped_frames: self.atomic_u64(RH_DROPPED_FRAMES).load(Ordering::Relaxed),
+            consumer_dropped: self.atomic_u64(RH_CONSUMER_DROPPED).load(Ordering::Relaxed),
+            heartbeat_ns: self.atomic_u64(RH_HEARTBEAT_NS).load(Ordering::Relaxed),
+        }
     }
 
     pub(crate) fn atomic_u64(&self, offset: usize) -> &AtomicU64 {
@@ -188,7 +244,7 @@ impl Mapping {
         };
     }
     pub(crate) fn slot_offset(&self, index: u32) -> usize {
-        HEADER_SIZE as usize + index as usize * self.read_u32(RH_SLOT_SIZE) as usize
+        self.header_size as usize + index as usize * self.slot_size as usize
     }
 }
 
@@ -235,18 +291,31 @@ impl RingWriter {
         Self { map, next_seq }
     }
 
+    pub(crate) fn capacity(&self) -> usize {
+        (self.map.slot_size as usize).saturating_sub(SLOT_HEADER_SIZE as usize)
+    }
+
+    pub(crate) fn stats(&self) -> RingStats {
+        self.map.stats()
+    }
+
     pub(crate) fn push(&mut self, frame: &PushFrame<'_>) -> PushOutcome {
-        let slot_size = self.map.read_u32(RH_SLOT_SIZE) as usize;
-        let capacity = slot_size.saturating_sub(SLOT_HEADER_SIZE as usize);
+        let capacity = self.capacity();
         if frame.payload.len() > capacity {
             self.map
                 .atomic_u64(RH_DROPPED_FRAMES)
                 .fetch_add(1, Ordering::Relaxed);
             return PushOutcome::DroppedTooLarge;
         }
-        let slot_count = self.map.read_u32(RH_SLOT_COUNT) as u64;
+        let slot_count = self.map.slot_count as u64;
         let consumer = self.map.atomic_u64(RH_CONSUMER_SEQ).load(Ordering::Acquire);
-        if self.next_seq - consumer > slot_count {
+        // checked_sub: a consumer_seq ahead of next_seq means the shared
+        // counters were corrupted; treat the ring as full, never wrap.
+        if self
+            .next_seq
+            .checked_sub(consumer)
+            .is_none_or(|in_flight| in_flight > slot_count)
+        {
             self.map
                 .atomic_u64(RH_DROPPED_FRAMES)
                 .fetch_add(1, Ordering::Relaxed);
@@ -280,7 +349,6 @@ impl RingWriter {
             flags |= SLOT_FLAG_HAS_DTS;
         }
         self.map.put_u8(off + SH_FLAGS, flags);
-        std::sync::atomic::fence(Ordering::Release);
         self.map
             .atomic_u64(off + SH_SEQ)
             .store(seq, Ordering::Release);
@@ -304,43 +372,47 @@ impl RingReader {
 
     /// Pop the next committed frame in sequence order, if any.
     pub(crate) fn poll_frame(&mut self) -> Option<SlotFrame> {
-        let slot_count = self.map.read_u32(RH_SLOT_COUNT) as u64;
-        if slot_count == 0 {
-            return None;
-        }
-        let off = self
-            .map
-            .slot_offset(((self.next_seq - 1) % slot_count) as u32);
-        if self.map.atomic_u64(off + SH_SEQ).load(Ordering::Acquire) != self.next_seq {
-            return None;
-        }
-        let len = self.map.atomic_u32(off + SH_LEN).load(Ordering::Relaxed) as usize;
-        let slot_size = self.map.read_u32(RH_SLOT_SIZE) as usize;
-        if len > slot_size.saturating_sub(SLOT_HEADER_SIZE as usize) {
-            // Corrupt length from a misbehaving producer: skip this seq so
-            // the stream can resync on the next committed frame.
-            self.note_invalid();
+        let slot_count = self.map.slot_count as u64;
+        let capacity = (self.map.slot_size as usize).saturating_sub(SLOT_HEADER_SIZE as usize);
+        loop {
+            let off = self
+                .map
+                .slot_offset(((self.next_seq - 1) % slot_count) as u32);
+            if self.map.atomic_u64(off + SH_SEQ).load(Ordering::Acquire) != self.next_seq {
+                return None;
+            }
+            let len = self.map.atomic_u32(off + SH_LEN).load(Ordering::Relaxed) as usize;
+            if len > capacity {
+                // Corrupt length from a misbehaving producer: skip this seq so
+                // the stream can resync on the next committed frame. Loop,
+                // never recurse (a corrupt ring could be slot_count deep).
+                self.note_invalid();
+                self.advance();
+                continue;
+            }
+            let flags = self.map.u8_at(off + SH_FLAGS);
+            let frame = SlotFrame {
+                track_id: self.map.u8_at(off + SH_TRACK_ID),
+                codec_wire: self.map.u8_at(off + SH_CODEC),
+                pts_ns: self.map.atomic_u64(off + SH_PTS_NS).load(Ordering::Relaxed),
+                dts_ns: if flags & SLOT_FLAG_HAS_DTS != 0 {
+                    Some(self.map.atomic_u64(off + SH_DTS_NS).load(Ordering::Relaxed) as i64)
+                } else {
+                    None
+                },
+                rtp_ts: self.map.atomic_u32(off + SH_RTP_TS).load(Ordering::Relaxed),
+                keyframe: flags & SLOT_FLAG_KEYFRAME != 0,
+                payload: Bytes::copy_from_slice(
+                    self.map.payload_bytes(off + SLOT_HEADER_SIZE as usize, len),
+                ),
+            };
             self.advance();
-            return self.poll_frame();
+            return Some(frame);
         }
-        let flags = self.map.u8_at(off + SH_FLAGS);
-        let frame = SlotFrame {
-            track_id: self.map.u8_at(off + SH_TRACK_ID),
-            codec_wire: self.map.u8_at(off + SH_CODEC),
-            pts_ns: self.map.atomic_u64(off + SH_PTS_NS).load(Ordering::Relaxed),
-            dts_ns: if flags & SLOT_FLAG_HAS_DTS != 0 {
-                Some(self.map.atomic_u64(off + SH_DTS_NS).load(Ordering::Relaxed) as i64)
-            } else {
-                None
-            },
-            rtp_ts: self.map.atomic_u32(off + SH_RTP_TS).load(Ordering::Relaxed),
-            keyframe: flags & SLOT_FLAG_KEYFRAME != 0,
-            payload: Bytes::copy_from_slice(
-                self.map.payload_bytes(off + SLOT_HEADER_SIZE as usize, len),
-            ),
-        };
-        self.advance();
-        Some(frame)
+    }
+
+    pub(crate) fn stats(&self) -> RingStats {
+        self.map.stats()
     }
 
     fn advance(&mut self) {
@@ -370,7 +442,7 @@ pub(crate) fn monotonic_ns() -> u64 {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn total_len(slots: u32, slot_size: u32) -> usize {
-    HEADER_SIZE as usize + slots as usize * slot_size as usize
+    ring_total_len(slots, slot_size).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -380,7 +452,7 @@ mod tests {
     fn ring_roundtrip_and_full() {
         use super::*;
         use rtflow_media::Codec;
-        let (map, _d, _s) = Mapping::create(2, 4096).unwrap();
+        let (map, _d, _s) = Mapping::create_named(2, 4096, "test-ring").unwrap();
         let fd = map.fd.try_clone().unwrap();
         let mut writer = RingWriter::new(map);
         let reader_map = Mapping::from_fd(fd, total_len(2, 4096)).unwrap();
@@ -406,5 +478,21 @@ mod tests {
         let third = reader.poll_frame().unwrap();
         assert_eq!(third.pts_ns, 66);
         assert!(reader.poll_frame().is_none());
+        let stats = writer.stats();
+        assert_eq!(stats.producer_seq, 3);
+        assert_eq!(stats.consumer_seq, 3);
+        assert_eq!(stats.dropped_frames, 1);
+        assert!(stats.heartbeat_ns > 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn from_fd_rejects_length_mismatch() {
+        use super::*;
+        let (map, _d, _s) = Mapping::create_named(2, 4096, "test-ring").unwrap();
+        let short = Mapping::from_fd(map.fd.try_clone().unwrap(), total_len(2, 4096) - 4096);
+        assert!(matches!(short, Err(ShmError::InvalidArgument(_))));
+        let tiny = Mapping::from_fd(map.fd.try_clone().unwrap(), 16);
+        assert!(matches!(tiny, Err(ShmError::InvalidArgument(_))));
     }
 }

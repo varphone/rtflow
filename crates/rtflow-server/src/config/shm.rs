@@ -7,7 +7,7 @@
 
 use super::ConfigError;
 use bytes::Bytes;
-use rtflow::media::{Codec, MediaDescription, MediaKind, TrackDescription};
+use rtflow::media::{MediaDescription, TrackDescription};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -69,7 +69,8 @@ pub struct ShmMount {
     /// Ring slot count (2..=1024).
     pub slots: u32,
     /// Bytes per slot including the slot header (payload capacity is
-    /// `slot_size - 48`); total mapping is capped at 256 MiB per mount.
+    /// `slot_size - 48`, must be a multiple of 8); total mapping is
+    /// capped at 256 MiB per mount.
     pub slot_size: u32,
     /// Declared media tracks (ids are assigned in order).
     pub tracks: Vec<ShmTrack>,
@@ -118,20 +119,6 @@ fn parse_frame_rate(raw: &str) -> Option<(u32, u32)> {
     }
 }
 
-fn kind_of(codec: Codec) -> MediaKind {
-    match codec {
-        Codec::H264
-        | Codec::H265
-        | Codec::Vp8
-        | Codec::Vp9
-        | Codec::Av1
-        | Codec::Jpeg
-        | Codec::H263
-        | Codec::Mpeg4 => MediaKind::Video,
-        _ => MediaKind::Audio,
-    }
-}
-
 impl ShmMount {
     fn validate(&self) -> Result<(), ConfigError> {
         if !self.enabled {
@@ -141,16 +128,21 @@ impl ShmMount {
         if !self.path.starts_with('/') || self.path.len() < 2 || self.path.contains("..") {
             return Err(bad("path must be an absolute-like mount path"));
         }
-        if !(2..=1024).contains(&self.slots) {
+        if !(2..=rtflow_shm::protocol::MAX_SLOTS).contains(&self.slots) {
             return Err(bad("slots must be in 2..=1024"));
         }
         if self.slot_size < 1024 {
             return Err(bad("slot_size must be >= 1024"));
         }
-        let total =
-            rtflow_shm::protocol::HEADER_SIZE as u64 + self.slots as u64 * self.slot_size as u64;
-        if total > 256 * 1024 * 1024 {
-            return Err(bad("ring mapping exceeds 256MiB"));
+        if !self.slot_size.is_multiple_of(8) {
+            return Err(bad("slot_size must be a multiple of 8"));
+        }
+        match rtflow_shm::protocol::ring_total_len(self.slots, self.slot_size) {
+            Some(total) if (total as u64) <= rtflow_shm::protocol::MAX_MAPPING_BYTES => {}
+            _ => return Err(bad("ring mapping exceeds 256MiB")),
+        }
+        if self.tracks.len() > rtflow_shm::protocol::MAX_TRACKS {
+            return Err(bad("at most 8 tracks per mount"));
         }
         if self.tracks.is_empty() && !self.dynamic {
             return Err(bad("tracks must not be empty unless dynamic is enabled"));
@@ -161,6 +153,9 @@ impl ShmMount {
             }
             if track.clock_rate == 0 {
                 return Err(bad("clock_rate is zero"));
+            }
+            if track.width == Some(0) || track.height == Some(0) {
+                return Err(bad("width/height must be nonzero when set"));
             }
             if let Some(fr) = &track.frame_rate
                 && parse_frame_rate(fr).is_none()
@@ -187,7 +182,7 @@ impl ShmMount {
                 })?;
                 Ok(TrackDescription {
                     id: i as u8,
-                    kind: kind_of(codec),
+                    kind: rtflow_shm::protocol::kind_of_codec(codec),
                     codec,
                     clock_rate: t.clock_rate,
                     channels: t.channels,

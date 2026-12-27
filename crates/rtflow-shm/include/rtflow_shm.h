@@ -1,6 +1,7 @@
 #ifndef RTFLOW_SHM_H
 #define RTFLOW_SHM_H
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -67,6 +68,9 @@ typedef struct rtfs_slot_header {
 #define RTFS_NO_MOUNT (-2)
 #define RTFS_BAD_VERSION (-3)
 #define RTFS_MISMATCH (-4) /* described tracks != configured (static mode) */
+/* Local/protocol errors (never sent by the server as handshake status). */
+#define RTFS_PROTOCOL_ERROR (-100) /* malformed reply: bad magic/geometry/fd count */
+#define RTFS_BAD_ARG (-101)        /* invalid argument (path, track count, NULL) */
 
 /* One track descriptor in a handshake describe blob (24 bytes, LE fields
  * in declaration order). width/height 0 = unspecified, fps 0/0 = unspecified. */
@@ -81,6 +85,23 @@ typedef struct rtfs_track_desc {
     uint32_t fps_num;
     uint32_t fps_den;
 } rtfs_track_desc;
+
+/* ABI layout guards: fail compilation if a platform pads these structs
+ * differently from the mirrored Rust protocol layout. */
+#ifdef __cplusplus
+#define RTFS_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
+#else
+#define RTFS_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#endif
+RTFS_STATIC_ASSERT(sizeof(rtfs_ring_header) == 4096, "ring header must be 4096 bytes");
+RTFS_STATIC_ASSERT(sizeof(rtfs_slot_header) == 48, "slot header must be 48 bytes");
+RTFS_STATIC_ASSERT(sizeof(rtfs_track_desc) == 24, "track desc must be 24 bytes");
+RTFS_STATIC_ASSERT(offsetof(rtfs_ring_header, producer_seq) == 24, "producer_seq offset");
+RTFS_STATIC_ASSERT(offsetof(rtfs_ring_header, consumer_seq) == 32, "consumer_seq offset");
+RTFS_STATIC_ASSERT(offsetof(rtfs_slot_header, seq) == 0, "slot seq offset");
+RTFS_STATIC_ASSERT(offsetof(rtfs_slot_header, pts_ns) == 8, "slot pts offset");
+RTFS_STATIC_ASSERT(offsetof(rtfs_slot_header, len) == 28, "slot len offset");
+RTFS_STATIC_ASSERT(offsetof(rtfs_slot_header, track_id) == 32, "slot track offset");
 
 /* rtfs_push() results. */
 #define RTFS_PUSH_ACCEPTED 0
@@ -117,65 +138,122 @@ static inline void rtfs_wr32(void *buf, size_t off, uint32_t v) {
     memcpy((char *)buf + off, &v, 4);
 }
 
+static inline int rtfs_send_all(int fd, const void *buf, size_t len) {
+    const unsigned char *p = (const unsigned char *)buf;
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = send(fd, p + done, len - done, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) return -1;
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+static inline void rtfs_close_fds(int *fds, int n) {
+    for (int i = 0; i < n; i++) {
+        if (fds[i] >= 0) close(fds[i]);
+    }
+}
+
 /* Connect to the server socket for `mount_path`, receive ring fds and map
  * the ring. When `tracks` is non-NULL, declares the stream format in the
  * handshake: on dynamic mounts it becomes the mount description for this
  * session (format changes = reconnect with a new description); on static
  * mounts it must match the configured tracks or RTFS_MISMATCH is returned.
- * Returns RTFS_OK (0) or a negative status / -1 on OS error. */
+ * Returns RTFS_OK (0), a negative handshake status, RTFS_PROTOCOL_ERROR /
+ * RTFS_BAD_ARG for local validation failures, or -1 on OS error (a 10s
+ * socket timeout bounds the whole handshake). */
 static inline int rtfs_connect_ex(const char *socket_path, const char *mount_path,
                                   const rtfs_track_desc *tracks, uint32_t ntracks,
                                   rtfs_producer *out) {
+    if (!out || !socket_path || !mount_path) return RTFS_BAD_ARG;
+    size_t mount_len = strlen(mount_path);
+    if (mount_len == 0 || mount_len > 1024) return RTFS_BAD_ARG;
+    if (tracks && (ntracks == 0 || ntracks > 8)) return RTFS_BAD_ARG;
     memset(out, 0, sizeof(*out));
-    out->sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (out->sock < 0) return -1;
+    int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (sock < 0) return -1;
     struct sockaddr_un addr; memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    if (strlen(socket_path) >= sizeof(addr.sun_path)) return -1;
+    if (strlen(socket_path) >= sizeof(addr.sun_path)) { close(sock); return RTFS_BAD_ARG; }
     memcpy(addr.sun_path, socket_path, strlen(socket_path));
-    if (connect(out->sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) return -1;
+    if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) { close(sock); return -1; }
+    struct timeval tv; tv.tv_sec = 10; tv.tv_usec = 0;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     unsigned char req[16]; memset(req, 0, sizeof(req));
     rtfs_wr32(req, 0, 0x48535452u); /* 'RTSH' */
     rtfs_wr32(req, 4, RTFS_VERSION);
-    rtfs_wr32(req, 8, (uint32_t)strlen(mount_path));
+    rtfs_wr32(req, 8, (uint32_t)mount_len);
     if (tracks) rtfs_wr32(req, 12, 1u); /* HANDSHAKE_FLAG_DESCRIBE */
-    if (send(out->sock, req, sizeof(req), 0) != (ssize_t)sizeof(req)) return -1;
-    if (send(out->sock, mount_path, strlen(mount_path), 0) != (ssize_t)strlen(mount_path)) return -1;
+    if (rtfs_send_all(sock, req, sizeof(req)) != 0) { close(sock); return -1; }
+    if (rtfs_send_all(sock, mount_path, mount_len) != 0) { close(sock); return -1; }
     if (tracks) {
         unsigned char blob_hdr[4];
         uint16_t cnt = (uint16_t)ntracks;
         memcpy(blob_hdr, &cnt, 2); memset(blob_hdr + 2, 0, 2);
-        if (send(out->sock, blob_hdr, sizeof(blob_hdr), 0) != (ssize_t)sizeof(blob_hdr)) return -1;
-        if (ntracks && send(out->sock, tracks, ntracks * sizeof(rtfs_track_desc), 0) != (ssize_t)(ntracks * sizeof(rtfs_track_desc))) return -1;
+        if (rtfs_send_all(sock, blob_hdr, sizeof(blob_hdr)) != 0) { close(sock); return -1; }
+        if (ntracks && rtfs_send_all(sock, tracks, ntracks * sizeof(rtfs_track_desc)) != 0) { close(sock); return -1; }
     }
     unsigned char resp[64];
-    char ctrl[CMSG_SPACE(3 * sizeof(int))];
-    struct iovec iov = { .iov_base = resp, .iov_len = sizeof(resp) };
-    struct msghdr msg; memset(&msg, 0, sizeof(msg));
-    msg.msg_iov = &iov; msg.msg_iovlen = 1;
-    msg.msg_control = ctrl; msg.msg_controllen = sizeof(ctrl);
-    ssize_t n = recvmsg(out->sock, &msg, 0);
-    if (n < 24 || rtfs_rd32(resp, 0) != 0x48535452u) return -1;
-    int status = (int)rtfs_rd32(resp, 8);
-    if (status != RTFS_OK) return status;
-    int fds[3]; int nfd = 0;
-    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
-            int cnt = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
-            memcpy(fds, CMSG_DATA(c), (size_t)cnt * sizeof(int));
-            nfd = cnt;
+    int fds[3] = { -1, -1, -1 };
+    int nfd = 0;
+    size_t got = 0;
+    while (got < 24) {
+        char ctrl[CMSG_SPACE(3 * sizeof(int))];
+        struct iovec iov = { .iov_base = resp + got, .iov_len = sizeof(resp) - got };
+        struct msghdr msg; memset(&msg, 0, sizeof(msg));
+        msg.msg_iov = &iov; msg.msg_iovlen = 1;
+        msg.msg_control = ctrl; msg.msg_controllen = sizeof(ctrl);
+        ssize_t n;
+        do { n = recvmsg(sock, &msg, 0); } while (n < 0 && errno == EINTR);
+        if (n <= 0) { rtfs_close_fds(fds, nfd); close(sock); return -1; }
+        if (nfd == 0) {
+            for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+                if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+                if (c->cmsg_len < CMSG_LEN(0)) {
+                    rtfs_close_fds(fds, nfd); close(sock); return RTFS_PROTOCOL_ERROR;
+                }
+                int cnt = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+                int *data = (int *)CMSG_DATA(c);
+                for (int i = 3; i < cnt; i++) close(data[i]); /* never overflow fds[3] */
+                if (cnt > 3) {
+                    for (int i = 0; i < 3; i++) close(data[i]);
+                    close(sock); return RTFS_PROTOCOL_ERROR;
+                }
+                for (int i = 0; i < cnt; i++) fds[i] = data[i];
+                nfd = cnt;
+            }
         }
+        got += (size_t)n;
     }
-    if (nfd != 3) return -1;
+    if (rtfs_rd32(resp, 0) != 0x48535452u) {
+        rtfs_close_fds(fds, nfd); close(sock); return RTFS_PROTOCOL_ERROR;
+    }
+    int status = (int)rtfs_rd32(resp, 8);
+    if (status != RTFS_OK) { rtfs_close_fds(fds, nfd); close(sock); return status; }
+    if (nfd != 3) { rtfs_close_fds(fds, nfd); close(sock); return RTFS_PROTOCOL_ERROR; }
     uint32_t slot_count = rtfs_rd32(resp, 12);
     uint32_t slot_size = rtfs_rd32(resp, 16);
     uint32_t header_size = rtfs_rd32(resp, 20);
-    size_t total = (size_t)header_size + (size_t)slot_count * slot_size;
+    uint64_t total64 = (uint64_t)header_size + (uint64_t)slot_count * (uint64_t)slot_size;
+    if (header_size != RTFS_HEADER_SIZE || slot_count == 0 || slot_count > 1024 ||
+        slot_size < 64 || (slot_size % 8u) != 0 || total64 > 256u * 1024u * 1024u) {
+        rtfs_close_fds(fds, nfd); close(sock); return RTFS_PROTOCOL_ERROR;
+    }
+    size_t total = (size_t)total64;
     void *map = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_SHARED, fds[0], 0);
-    if (map == MAP_FAILED) return -1;
+    if (map == MAP_FAILED) { rtfs_close_fds(fds, nfd); close(sock); return -1; }
     rtfs_ring_header *h = (rtfs_ring_header *)map;
-    if (__atomic_load_n(&h->magic, __ATOMIC_ACQUIRE) != RTFS_MAGIC || h->version != RTFS_VERSION) return -1;
-    out->map = map; out->map_len = total;
+    if (__atomic_load_n(&h->magic, __ATOMIC_ACQUIRE) != RTFS_MAGIC || h->version != RTFS_VERSION ||
+        h->slot_count != slot_count || h->slot_size != slot_size || h->header_size != header_size) {
+        munmap(map, total); rtfs_close_fds(fds, nfd); close(sock); return RTFS_PROTOCOL_ERROR;
+    }
+    out->map = map; out->map_len = total; out->sock = sock;
     out->data_ev = fds[1]; out->space_ev = fds[2];
     out->slot_count = slot_count; out->slot_size = slot_size;
     out->next_seq = __atomic_load_n(&h->producer_seq, __ATOMIC_ACQUIRE) + 1;
@@ -191,6 +269,7 @@ static inline int rtfs_connect(const char *socket_path, const char *mount_path, 
  * error (eventfd write failure). Never blocks and never overwrites an
  * unconsumed slot. */
 static inline int rtfs_push(rtfs_producer *p, const rtfs_frame *frame) {
+    if (!p || !frame || !p->map || p->map == MAP_FAILED || p->slot_count == 0) return -1;
     rtfs_ring_header *h = (rtfs_ring_header *)p->map;
     uint32_t capacity = p->slot_size - RTFS_SLOT_HEADER_SIZE;
     if (frame->len > capacity) {
@@ -228,8 +307,10 @@ static inline int rtfs_push(rtfs_producer *p, const rtfs_frame *frame) {
 /* Wait (up to timeout_ms, -1 = forever) for the consumer to free a slot.
  * Returns 1 when a space signal was consumed, 0 on timeout, -1 on error. */
 static inline int rtfs_wait_space(rtfs_producer *p, int timeout_ms) {
+    if (!p) return -1;
     struct pollfd pfd = { .fd = p->space_ev, .events = POLLIN, .revents = 0 };
-    int r = poll(&pfd, 1, timeout_ms);
+    int r;
+    do { r = poll(&pfd, 1, timeout_ms); } while (r < 0 && errno == EINTR);
     if (r < 0) return -1;
     if (r == 0) return 0;
     uint64_t v = 0;
