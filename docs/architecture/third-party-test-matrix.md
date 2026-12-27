@@ -25,7 +25,7 @@
 
 ## 性能对比
 
-- `cargo xtask bench` 是竞品性能对比入口（glass 绝对延时、裸 RTP 首包、HLS 加入、CPU 采样），竞品二进制（SRS/ZLMediaKit/MediaMTX）从环境变量/约定路径取得，见 `scripts/third-party/README.md` 前置条件；历史结果见 [竞品基准报告](../audits/2026-12-26-competitor-benchmark.md)。
+- `cargo xtask bench` 是竞品性能对比入口（glass 绝对延时、裸 RTP 首包、HLS 加入、CPU 采样），竞品二进制（SRS/ZLMediaKit/MediaMTX）从环境变量/约定路径取得，见下文「前置条件」；历史结果见 [竞品基准报告](../audits/2026-12-26-competitor-benchmark.md)。
 - `cargo xtask perf` 跑 Criterion 热路径基准（RTP 发送、挂载扇出、FLV 编码、解包）并保存基线，走 `cargo bench`，不进 `cargo test`。
 
 ## 已知预期失败（XFAIL）
@@ -39,5 +39,15 @@
 ## 运行方式
 
 - 全部兼容性套件一键调度：`cargo xtask test third-party`（cross + live555；`RUN_RUST_THIRD_PARTY=1` 追加 Rust 门控套件）。
+### 前置条件
+
+| 工具 | 获取方式 | 相关环境变量 |
+| --- | --- | --- |
+| FFmpeg | 工作区自备静态构建 `~/.local/opt/ffmpeg/` 或系统 ffmpeg | `FFMPEG_BIN` / `FFPROBE_BIN` |
+| live555 | 官网源码包构建 testProgs（`live555MediaServer`、`openRTSP`） | `LIVE555_DIR`（缺失时 harness 自动从官网 tarball 下载构建） |
+| MediaMTX | 二进制放 `/tmp/mtx/mediamtx`、`$TMPDIR/mtx/mediamtx` 或 PATH | `MEDIAMTX_BIN` |
+| GStreamer | 系统 gst-launch-1.0 与基础插件 | `GST_LAUNCH` |
+| Chrome 无头壳 | Chrome for Testing 无头壳二进制 | `CHROME_BIN` |
+| SRS / ZLMediaKit | 竞品性能对比需各自构建的服务端二进制（约定路径） | 见 `cargo xtask bench --help` |
 - Rust 门控套件单独运行：`cargo test -p rtflow --features third-party --test interop -- --ignored`；`cargo test -p rtflow-server --features third-party --test dash --test srt_pull --test srt_push --test srt_encryption --test streaming`；`cargo test -p rtflow-gst --features third-party --test transcoder -- --ignored`。server 的 ffmpeg 系列测试内部自带「无 ffmpeg 则跳过」，但默认仍不编译。
 - 维护规则：新增第三方场景先进本矩阵与 `xtask/`，禁止给默认 `cargo test` 引入外部二进制依赖；仓库内夹具可覆盖场景应优先沉淀为 hermetic 测试。
