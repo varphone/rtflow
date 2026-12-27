@@ -62,12 +62,19 @@ ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `car
 | `crates/rtflow/examples/<area>/` | 示例：`server`/`client`/`protocols`/`gateway`/`embedded`，资源在 `examples/assets/` |
 | `crates/rtflow-testkit/` | 不发布的 dev 线束（测试与示例共用） |
 | `tests/fixtures/` | 全仓库共用的媒体夹具 |
-| `scripts/` | 布局校验、示例冒烟、fixture 生成与发布检查 |
+| `scripts/` | 发布流程脚本（`publish-crates.sh`、`release-check.sh`）与 xtask 使用的配置夹具；布局校验、示例冒烟、fixture 生成等开发工具统一收进 `xtask/` |
 | `docs/` | `architecture`（含 ADR）、`guides`、`audits`、`roadmap`、`archive` |
 | `benches/`、`fuzz/` | 性能基线与模糊测试（fuzz 为独立 workspace） |
 
 布局规则由 `cargo xtask check layering`、`check tree`、`check docs` 在 CI 中强制；单文件硬上限 800 行（软目标 600 行），超限文件
 登记在 `scripts/tree-baseline.json` 且只允许减少。
+
+## API 稳定性约定（迈向 1.0）
+
+- 会增长的公开枚举（错误、事件、编解码/容器格式、结果与状态类）标 `#[non_exhaustive]`；由协议规范固定集合的枚举保持穷尽，以示该集合是长期承诺。
+- 公开 trait（`Muxer`/`Demuxer`/`Element`/`Authenticator` 等）新增方法视为破坏性变更；确需扩展时优先加带默认实现的方法。
+- 配置与选项结构体新增字段时保持 `Default` 可用，构造点优先用 `..Default::default()`。
+- 破坏性变更仍集中在 minor 发布，并同步记入 `docs/guides/migration/` 与 CHANGELOG。
 
 ## 数据面与所有权
 

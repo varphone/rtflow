@@ -244,7 +244,8 @@ cargo build --examples
 
 ## 状态与许可
 
-- 版本：`0.13.0`（0.x 语义：破坏性变更集中在 minor，迁移指南随版本提供）。
+- 版本：`0.13.0`（0.x 语义：破坏性变更集中在 minor，迁移指南随版本提供）。MSRV 为
+  Rust 1.95（edition 2024），以 CI 的 `msrv` job 为准。
 - 平台：Linux 为主要目标；Windows 提供 `rtflow-server` 预编译二进制；嵌入式 Linux/Yocto
   使用 `embedded-gateway` profile。
 - 许可：[MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。

@@ -39,7 +39,10 @@ jobs:
           sudo apt-get install -y pkg-config \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libasound2-dev libclang-dev
-      - run: cargo check --workspace --no-default-features --lib
+      - name: Workspace check (no default features)
+        run: cargo check --workspace --no-default-features --lib
+      - name: Workspace check (all features)
+        run: cargo check --workspace --all-features --lib
 
   dependency-audit:
     runs-on: ubuntu-latest
@@ -214,10 +217,10 @@ jobs:
   semver:
     runs-on: ubuntu-latest
     # cargo-semver-checks compares against the latest crates.io release.
-    # 0.x minor releases may contain intentional breaking changes, so keep
-    # this advisory until the 0.8 -> 0.9 report has been reviewed and the
-    # repository variable CI_SEMVER_BASELINE is set.
-    if: vars.CI_SEMVER_BASELINE == 'true'
+    # Pre-1.0 this runs advisory-only (0.x minors may contain intentional
+    # breaking changes); the report is reviewed on every PR. When 1.0.0 is
+    # published, remove continue-on-error so this gates merges against the
+    # 1.0 baseline.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
