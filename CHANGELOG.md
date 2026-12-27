@@ -47,8 +47,11 @@
 - 全框架可靠性审查（panic-free，第十二阶段·算术收尾）：剩余 20 个 crate（capture/mount/media/webrtc/source/server/rtsp-client/srtp/shm/rtsp/http/rtsp-server/rtcp/storage/http-flv/dash/file/rtmp/srt/hls/rtp）收敛 `arithmetic_side_effects` 并启用同样的 crate 级 deny——至此全部 27 个核心库 crate 均同时启用 indexing 与 arithmetic deny。转换按语义分类：计数器/已发送字节/序号类改 saturating_add（序号掩码字段保留原掩码语义）、索引与偏移类改 saturating_add/sub、容量乘法改 checked_mul 回退 0、除法/取模改 checked_div/checked_rem（变量分母逐处确认非零守卫，零分母回退 0）、移位改 wrapping_shl/shr（变长移位量另以 checked_shl 回退 0）、Instant/SystemTime/Duration 加法改 checked_add 回退当前时刻、日期算法（civil_from_days/days_from_civil 等 5 份）改 saturating 链加 checked_div。真风险修复：rtp packetizer 的 div_ceil/chunks 分母在 mtu 下界时 saturating_sub 并 max(1) 防零除/零步长死循环；srtp 的 pad_len 与 len-ext_end 改 saturating_sub（扩展头可声明超长）；mount 上行选择器对 endpoints.len() 取模改 checked_rem；media 时钟换算在 rate 为 0 时 checked_div 回退；dash/hls 多处 base+timestamp、segment 序号类加法饱和。全仓默认与 all-features clippy、测试与 cross 统一验证通过。其后以 Criterion A/B 复测（基线为第二阶段提交）发现逐字节扫描循环中 saturating_add 的循环依赖链使 rtp packetize 基准回退约 30%，该类恒受 len 界的索引位置改 wrapping_add 后恢复至基线内（1200B/15000B/150000B 三个尺寸与基线差 <3%），解包路径 FU/single-NAL 与基线差在 ±3% 噪声内。
 
 - 文件目录点播（server `[vod]`）：配置 `[[vod.directories]]`（mount 前缀 + root + recursive）把目录内媒体文件（mp4/mov/m4v/m4a/mkv/ts/m2ts/wav）按相对路径直接上架，无需逐文件预配置：HLS `/vod/{mount}/{相对路径}/index.m3u8`、DASH `/dash-vod/{mount}/{相对路径}/manifest.mpd`、RTSP `/{mount}/{相对路径}`（同步注册为 Vod 挂载，`Range: npt=` seek），条目清单（含 RTSP 路径）见 `GET /api/v1/vods`；后台每 2 秒刷新增删与指纹变更，符号链接逃逸不暴露。并发模型：HLS/DASH 分片按条目生成一次缓存共享；RTSP 解复用改为固定 ≤8 线程的 IO 线程池批读取（替代每会话 `spawn_blocking` 线程），会话只保留异步节拍任务，worker 按源有界缓存 demuxer。RTSP URI 路径补百分号解码（空格/中文文件名）。
+- 点播与配置面补强：管理台配置可编辑保存（`PUT /admin/api/v1/config` 校验后原子写回 rtflow.toml 并自发 SIGHUP 重载，含 <redacted> 守卫与审计；系统页配置区改为可编辑文本框）；MPEG-TS 新增 MP3 支持（PMT 0x03/0x04 映射、帧头 probe 定采样率/声道、Layer I/II/III 分帧缓冲）；目录白名单补裸流扩展名（h264/h265/aac/adts 等）；RTSP VOD 支持 Scale/Speed 变速节拍（VOD 挂载生效，非法值仍回 551）；HLS/DASH 条目新增播放计数（`plays`），文件条目上架后后台预生成分片（并发上限 2）；MP4 多样本条目轨道跳过并告警。
+
 
 ### Fixed
+- mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
 - HLS 直播：入口关键帧门控由 H.264/H.265 泛化到 VP8/VP9/AV1，此前 VP9/AV1 直播永远等不到关键帧（播放列表 503）。
 - HLS/DASH fMP4：从首关键帧学习画面尺寸（AV1 序列头/VP8 起始码/VP9 帧头），无 SDP framesize 时 tkhd/stsd 不再为 0；ftyp 补 `av01`/`vp09`/`vp08`/`hvc1`/`avc1` 品牌。

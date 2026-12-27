@@ -24,7 +24,7 @@ bounded prefetch (default 8 samples)
 | WAV | PCMA、PCMU | RIFF chunk 扫描，格式 tag 6/7，按采样率切帧 |
 | 裸流 | Annex-B H.264/H.265、ADTS AAC、PCMA、PCMU | 视频访问单元聚合；ADTS 去头；帧率/采样参数由 options 提供 |
 
-WebM 容器可以被 Matroska parser 识别，但第一期 RTP 编码集合不含 WebM 常用的 VP8/VP9/AV1/Opus；这类文件会明确返回“不含受支持轨道”，不会把未知编码误发为 H.264/AAC。
+Matroska/WebM 与 MP4 的 VP8/VP9/AV1/Opus/MP3 条目均已映射到对应 RTP 编码；MPEG-TS 支持 H.264/H.265、ADTS AAC、MP3（Layer I/II/III 分帧）、G.711，AC3 与字幕/数据轨不输出。MP4 多样本条目轨道会被跳过并告警。
 
 ## 公开接口
 
