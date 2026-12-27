@@ -11,3 +11,6 @@
 # [target.armv7-unknown-linux-gnueabihf]
 # linker = "arm-linux-gnueabihf-gcc"
 # rustflags = ["-C", "link-arg=-s"]
+
+[alias]
+xtask = "run --quiet --package xtask --bin xtask --"

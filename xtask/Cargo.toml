@@ -1,0 +1,17 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cross-platform third-party compatibility harnesses and repo tooling (cargo xtask)"
+publish = false
+
+[dependencies]
+base64.workspace = true
+clap.workspace = true
+md-5.workspace = true
+rustls.workspace = true
+sha1.workspace = true
+serde_json.workspace = true
