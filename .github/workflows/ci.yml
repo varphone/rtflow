@@ -63,7 +63,7 @@ jobs:
       - name: Repository tree
         run: python3 scripts/check-tree.py
       - name: Documentation paths
-        run: ./scripts/check-docs-paths.sh
+        run: python3 scripts/check_docs_paths.py
 
   # Windows is expected to be portable: the Linux `sendmmsg` path has a
   # portable fallback and every Unix-only code path is `cfg`-gated. The
@@ -130,7 +130,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --all-features
       - name: Examples
-        run: ./scripts/check-examples.sh
+        run: python3 scripts/check_examples.py
 
   feature-matrix:
     runs-on: ubuntu-latest

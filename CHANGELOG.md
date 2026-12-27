@@ -23,6 +23,7 @@
 - 整理第三方工具测试矩阵：依赖 FFmpeg/GStreamer 等外部工具的兼容性测试移出默认 `cargo test`（`third-party` feature 门控 + 既有 ignored），统一索引与入口见 `docs/architecture/third-party-test-matrix.md` 与 `scripts/third-party/run-all.sh`。
 - 新增输出侧接口 `Muxer`（`rtflow::Muxer`，与 `Demuxer` 对称）及 `Mp4Muxer`/`FlvMuxerAdapter` 适配器；`TrackDescription` 新增 `extradata` 归一化字段，由 SDP/RTMP/文件解复用边界一次性填充标准解码配置记录。
 - 管理 API 新增配置自描述与重载反馈：`GET /admin/api/v1/config/schema` 由默认配置生成字段/类型/默认值，`GET /admin/api/v1/config/reloads` 返回最近一次 SIGHUP 重载的应用清单、需重启清单或失败原因。
+- 测试/工具脚本统一 Python 化：cross-check、live555 harness、chrome-smoke、第三方调度器、docs/examples 检查与 perf 基线脚本的规范实现改为跨平台 Python（原 `.sh` 保留为兼容垫片），Windows/macOS/Linux 可直接运行 `python3 scripts/...`。
 
 ### Fixed
 
