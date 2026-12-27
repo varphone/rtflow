@@ -295,3 +295,128 @@ async fn dynamic_reconnect_updates_description_and_static_mismatch_rejected() {
     let _ = tokio::time::timeout(Duration::from_secs(5), serve2).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+fn raw_request_header(magic: u32, version: u32, path: &str) -> [u8; 16] {
+    let mut head = [0u8; 16];
+    head[0..4].copy_from_slice(&magic.to_le_bytes());
+    head[4..8].copy_from_slice(&version.to_le_bytes());
+    head[8..12].copy_from_slice(&(path.len() as u32).to_le_bytes());
+    head
+}
+
+fn raw_handshake_status(socket_path: &std::path::Path, header: [u8; 16], extra: &[u8]) -> i32 {
+    use std::io::{Read as _, Write as _};
+    let mut stream = std::os::unix::net::UnixStream::connect(socket_path).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream.write_all(&header).unwrap();
+    stream.write_all(extra).unwrap();
+    let mut resp = [0u8; 24];
+    stream.read_exact(&mut resp).unwrap();
+    i32::from_le_bytes([resp[8], resp[9], resp[10], resp[11]])
+}
+
+async fn connect_retry(socket_path: &std::path::Path) -> ShmProducer {
+    for _ in 0..100 {
+        match ShmProducer::connect(socket_path, "/live/cam") {
+            Ok(p) => return p,
+            Err(ShmError::Handshake(-1)) => tokio::time::sleep(Duration::from_millis(50)).await,
+            Err(e) => panic!("connect failed: {e:?}"),
+        }
+    }
+    panic!("producer never got the ring (BUSY storm)");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_handshakes_rejected_and_reconnect_storm_survives() {
+    let dir = std::env::temp_dir().join(format!("rtflow-shm-bad-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = rtflow_shm::protocol::socket_path_for(&dir, "/live/cam");
+    let registry = MountRegistry::new(16);
+    let description = h264_description();
+    let handle = registry
+        .register(
+            Arc::from("/live/cam"),
+            MountConfig::Local {
+                description: description.clone(),
+            },
+        )
+        .unwrap();
+    let (mut rx, _startup) = handle.mount().subscribe_with_all_startup();
+    let cancel = CancellationToken::new();
+    let serve_task = tokio::spawn(rtflow_shm::serve_publisher(
+        rtflow_shm::ServePublisherParams {
+            socket_path: sock.clone(),
+            mount_path: "/live/cam".to_string(),
+            slots: 8,
+            slot_size: 65536,
+            handle: handle.clone(),
+            description,
+            dynamic: false,
+            cancel: cancel.clone(),
+        },
+    ));
+    for _ in 0..50 {
+        if sock.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(sock.exists());
+    use std::io::Write as _;
+    // Wrong protocol version: immediate BAD_VERSION status reply (-3),
+    // not a producer-side read timeout.
+    let status = raw_handshake_status(
+        &sock,
+        raw_request_header(rtflow_shm::protocol::HANDSHAKE_MAGIC, 99, "/live/cam"),
+        b"/live/cam",
+    );
+    assert_eq!(status, -3);
+    // Wrong magic: BAD_REQUEST status reply (-102).
+    let status = raw_handshake_status(
+        &sock,
+        raw_request_header(0xDEAD_BEEF, rtflow_shm::protocol::RING_VERSION, "/live/cam"),
+        b"/live/cam",
+    );
+    assert_eq!(status, rtflow_shm::protocol::STATUS_BAD_REQUEST);
+    // Truncated header then vanish: session dies, server must survive.
+    {
+        let mut raw = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        raw.write_all(&[1, 2, 3, 4, 5]).unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Valid producer works after the garbage.
+    let mut producer = connect_retry(&sock).await;
+    producer
+        .push(&PushFrame::new(0, Codec::H264, 0, &frame(1)).with_keyframe(true))
+        .unwrap();
+    let unit = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("timeout")
+        .unwrap();
+    assert_eq!(&unit.data[5..], b"frame-1");
+    // Reconnect storm: drop + reconnect + one frame, ten times.
+    for i in 0..10u64 {
+        drop(producer);
+        producer = connect_retry(&sock).await;
+        let payload = frame(100 + i);
+        producer
+            .push(
+                &PushFrame::new(0, Codec::H264, (i + 1) * 33_333_333, &payload).with_keyframe(true),
+            )
+            .unwrap();
+        let unit = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("storm timeout")
+            .unwrap();
+        assert_eq!(&unit.data[5..], format!("frame-{}", 100 + i).as_bytes());
+    }
+    drop(producer);
+    cancel.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(5), serve_task).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

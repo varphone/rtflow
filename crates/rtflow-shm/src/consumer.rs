@@ -151,6 +151,8 @@ impl ShmConsumer {
 
 /// Convert a raw slot into an `AccessUnit` for `description`, or `None`
 /// when the slot's track/codec does not match (counted by the caller).
+/// Negative producer dts values have no `Duration` representation and
+/// are dropped to `None` (pts is still carried through).
 #[cfg(target_os = "linux")]
 fn slot_to_unit(frame: SlotFrame, description: &MediaDescription) -> Option<AccessUnit> {
     let codec = crate::protocol::wire_to_codec(frame.codec_wire)?;

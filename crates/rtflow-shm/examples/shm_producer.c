@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
         fr.pts_ns = frame_idx * 1000000000ull / (uint64_t)fps;
         fr.data = buf + au->off; fr.len = (uint32_t)au->len;
         int r = rtfs_push(&prod, &fr);
-        if (r == RTFS_PUSH_FULL) { dropped++; struct timespec ts = { 0, 2000000 }; nanosleep(&ts, NULL); continue; }
+        if (r == RTFS_PUSH_FULL) { dropped++; rtfs_wait_space(&prod, 5); continue; }
         if (r != RTFS_PUSH_ACCEPTED) { fprintf(stderr, "push result %d (len %zu)\n", r, au->len); }
         pushed++; frame_idx++;
         struct timespec target = t0;

@@ -91,7 +91,7 @@ impl ShmProducer {
         options: &ConnectOptions,
     ) -> Result<Self, ShmError> {
         use crate::unix::{get_u32, put_u32, recv_fds, send_fds};
-        use std::io::Write;
+        use std::io::{Read as _, Write as _};
         validate_connect_args(mount_path, description)?;
         let mut sock = std::os::unix::net::UnixStream::connect(socket_path)?;
         sock.set_read_timeout(Some(options.handshake_timeout))?;
@@ -123,7 +123,12 @@ impl ShmProducer {
         }
         let mut buf = [0u8; 64];
         let (n, fds) = recv_fds(&sock, &mut buf)?;
-        if n < 24 || get_u32(&buf, 0) != HANDSHAKE_MAGIC {
+        if n < 24 {
+            // The ancillary segment normally arrives whole; top up a
+            // short first read with plain reads for the remaining bytes.
+            sock.read_exact(&mut buf[n..24])?;
+        }
+        if get_u32(&buf, 0) != HANDSHAKE_MAGIC {
             return Err(ShmError::Handshake(STATUS_BAD_REPLY));
         }
         let status = get_u32(&buf, 8) as i32;
@@ -209,32 +214,41 @@ impl ShmProducer {
     /// producers may skip this and just drop frames on `DroppedFull`.
     pub fn wait_space(&self, timeout: Option<Duration>) -> Result<bool, ShmError> {
         use std::os::fd::AsRawFd;
-        let mut pfd = libc::pollfd {
-            fd: self.space_ev.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let ms = timeout.map_or(-1, |d| d.as_millis().min(i32::MAX as u128) as i32);
-        let n = unsafe { libc::poll(&mut pfd, 1, ms) };
-        if n < 0 {
-            let e = std::io::Error::last_os_error();
-            if e.kind() == std::io::ErrorKind::Interrupted {
+        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        loop {
+            let mut pfd = libc::pollfd {
+                fd: self.space_ev.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ms = match deadline {
+                Some(at) => match at.checked_duration_since(std::time::Instant::now()) {
+                    Some(left) => left.as_millis().min(i32::MAX as u128) as i32,
+                    None => return Ok(false),
+                },
+                None => -1,
+            };
+            let n = unsafe { libc::poll(&mut pfd, 1, ms) };
+            if n < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    continue; // recompute remaining time against the deadline
+                }
+                return Err(e.into());
+            }
+            if n == 0 {
                 return Ok(false);
             }
-            return Err(e.into());
+            let mut v = [0u8; 8];
+            let read = unsafe {
+                libc::read(
+                    self.space_ev.as_raw_fd(),
+                    v.as_mut_ptr() as *mut libc::c_void,
+                    8,
+                )
+            };
+            return Ok(read == 8);
         }
-        if n == 0 {
-            return Ok(false);
-        }
-        let mut v = [0u8; 8];
-        let read = unsafe {
-            libc::read(
-                self.space_ev.as_raw_fd(),
-                v.as_mut_ptr() as *mut libc::c_void,
-                8,
-            )
-        };
-        Ok(read == 8)
     }
 }
 

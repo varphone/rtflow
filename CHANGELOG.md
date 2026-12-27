@@ -31,6 +31,7 @@
 - 共享内存推流（Linux）：新增 `rtflow-shm` crate 与 server `[shm]` 配置——server 预建 memfd 环并经 Unix socket + SCM_RIGHTS 交 fd 给进程外生产者，生产者把 Annex-B/音频帧写环由 eventfd 信令，server 摄入为本地挂载；附单头 C ABI（`include/rtflow_shm.h`）与 C/Rust 示例生产者，cross-check 新增 shm-push 端到端场景，非 Linux 平台为存根。嵌入式设备可不集成框架、仅部署 rtflow-server 即获得低延迟推流入口。
 - 共享内存动态格式协商：握手可携带轨道描述 blob（codec/clock/宽高/帧率/声道）；静态挂载下与配置不一致回 `STATUS_MISMATCH` 拒绝，`dynamic = true` 时以声明为准并在会话接受时更新挂载描述。换 codec（264→265）、增删轨道或改尺寸走「断开—以新描述重连」；仅改分辨率/帧率可不断线推流、SDP 元数据随下次重连刷新。C 侧新增 `rtfs_connect_ex`/`rtfs_track_desc`，Rust 侧新增 `ShmProducer::connect_with_description`，两个示例均支持可选宽高参数声明格式。
 - 共享内存架构审核加固：环几何（槽数/槽大小/总映射）在协议层统一校验（`validate_ring_geometry`，槽大小须 8 对齐保原子字段自然对齐）并于映射时缓存到消费者/生产者本地，热路径不再回读生产者可写的共享头计算偏移；坏帧跳过由递归改为循环、序列差改 checked 减法防绕回。生产者新增 `push_wait`（满则等空槽重试）、`stats()`/`slot_capacity()` 与 `ConnectOptions` 握手超时，握手参数本地校验（轨道数 1..=8、clock 非零、重复轨道 id 拒绝）；消费者会话错误（如 fd 克隆失败、accept 失败退避、版本不符立即回状态码）不再杀死整个摄入任务，关机时回收会话句柄、socket 被在用实例占用时拒绝覆盖绑定。C 头加固：发送全量循环与 EINTR 重试、回复分段接收、fd 数量边界防溢出、`RTFS_PROTOCOL_ERROR`/`RTFS_BAD_ARG` 区分本地错误、错误路径关 fd 不泄漏、ABI 布局静态断言；server 配置校验与协议常量统一（轨道数上限、宽高非零、槽对齐）。
+- 共享内存协议第二轮深挖：协议模块文档补齐提交顺序/序列作用域/满环/heartbeat/保留字节/几何信任语义；heartbeat 改为每次 push 尝试刷新（原仅成功时），槽头保留字节由生产者显式清零，`wait_space` 对 EINTR 按截止时间重试，握手回复短读补齐、memfd 命名截断防超长挂载路径。新增端到端 bench 示例 `shm_bench`（真实 socket+ring+eventfd 链路测吞吐，本机 debug 基线：8KiB 帧约 16.8 万 fps、256KiB 帧约 1.21 万 fps / 3.17 GB/s，媒体码率余量百倍以上）与压力测试组（双线程 3 万帧环并发无丢失、坏 len 跳过重同步、未提交槽崩溃覆写、坏魔数/错版本/截断握手的存活、10 次重连风暴）。Rust/C 示例分别改用 `push_wait`/`rtfs_wait_space` 演示背压接口。
 
 ### Fixed
 

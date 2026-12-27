@@ -271,6 +271,11 @@ static inline int rtfs_connect(const char *socket_path, const char *mount_path, 
 static inline int rtfs_push(rtfs_producer *p, const rtfs_frame *frame) {
     if (!p || !frame || !p->map || p->map == MAP_FAILED || p->slot_count == 0) return -1;
     rtfs_ring_header *h = (rtfs_ring_header *)p->map;
+    /* Heartbeat on every attempt: age measures producer-loop liveness. */
+    {
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+        __atomic_store_n(&h->heartbeat_ns, (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec, __ATOMIC_RELAXED);
+    }
     uint32_t capacity = p->slot_size - RTFS_SLOT_HEADER_SIZE;
     if (frame->len > capacity) {
         __atomic_fetch_add(&h->dropped_frames, 1, __ATOMIC_RELAXED);
@@ -293,10 +298,10 @@ static inline int rtfs_push(rtfs_producer *p, const rtfs_frame *frame) {
     s->track_id = frame->track_id;
     s->codec = frame->codec;
     s->flags = (frame->keyframe ? RTFS_FLAG_KEYFRAME : 0) | (frame->has_dts ? RTFS_FLAG_HAS_DTS : 0);
+    s->reserved8 = 0;
+    s->reserved32[0] = s->reserved32[1] = s->reserved32[2] = 0;
     __atomic_store_n(&s->seq, seq, __ATOMIC_RELEASE);
     __atomic_store_n(&h->producer_seq, seq, __ATOMIC_RELEASE);
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    __atomic_store_n(&h->heartbeat_ns, (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec, __ATOMIC_RELAXED);
     p->next_seq = seq + 1;
     uint64_t one = 1;
     ssize_t w = write(p->data_ev, &one, sizeof(one));

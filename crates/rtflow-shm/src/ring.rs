@@ -92,11 +92,12 @@ pub struct RingStats {
     pub producer_seq: u64,
     /// Last consumed sequence (0 = nothing consumed yet).
     pub consumer_seq: u64,
-    /// Frames dropped by the producer (ring full or larger than one slot).
+    /// Failed producer push attempts (ring full or larger than one
+    /// slot); a retrying producer (e.g. `push_wait`) counts each attempt.
     pub dropped_frames: u64,
     /// Frames rejected by the consumer (corrupt or non-matching slots).
     pub consumer_dropped: u64,
-    /// Producer monotonic heartbeat (ns); updated on every accepted push.
+    /// Producer monotonic heartbeat (ns); refreshed on every push attempt.
     pub heartbeat_ns: u64,
 }
 
@@ -122,7 +123,8 @@ impl Mapping {
         validate_ring_geometry(slots, slot_size, HEADER_SIZE).map_err(ShmError::InvalidArgument)?;
         let total = ring_total_len(slots, slot_size)
             .ok_or(ShmError::InvalidArgument("ring mapping size overflow"))?;
-        let cname = std::ffi::CString::new(name)
+        let truncated: String = name.chars().take(240).collect();
+        let cname = std::ffi::CString::new(truncated)
             .map_err(|_| ShmError::InvalidArgument("ring name contains NUL"))?;
         let fd = unsafe { libc::memfd_create(cname.as_ptr(), libc::MFD_CLOEXEC) };
         if fd < 0 {
@@ -300,6 +302,11 @@ impl RingWriter {
     }
 
     pub(crate) fn push(&mut self, frame: &PushFrame<'_>) -> PushOutcome {
+        // Heartbeat on every attempt (accepted or dropped): its age
+        // measures producer-loop liveness, not just deliveries.
+        self.map
+            .atomic_u64(RH_HEARTBEAT_NS)
+            .store(monotonic_ns(), Ordering::Relaxed);
         let capacity = self.capacity();
         if frame.payload.len() > capacity {
             self.map
@@ -349,15 +356,18 @@ impl RingWriter {
             flags |= SLOT_FLAG_HAS_DTS;
         }
         self.map.put_u8(off + SH_FLAGS, flags);
+        self.map.put_u8(off + SH_RESERVED8, 0);
+        for word in 0..3 {
+            self.map
+                .atomic_u32(off + SH_RESERVED32 + word * 4)
+                .store(0, Ordering::Relaxed);
+        }
         self.map
             .atomic_u64(off + SH_SEQ)
             .store(seq, Ordering::Release);
         self.map
             .atomic_u64(RH_PRODUCER_SEQ)
             .store(seq, Ordering::Release);
-        self.map
-            .atomic_u64(RH_HEARTBEAT_NS)
-            .store(monotonic_ns(), Ordering::Relaxed);
         self.next_seq += 1;
         PushOutcome::Accepted
     }
@@ -494,5 +504,138 @@ mod tests {
         assert!(matches!(short, Err(ShmError::InvalidArgument(_))));
         let tiny = Mapping::from_fd(map.fd.try_clone().unwrap(), 16);
         assert!(matches!(tiny, Err(ShmError::InvalidArgument(_))));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn too_large_and_corrupt_len_handling() {
+        use super::*;
+        use rtflow_media::Codec;
+        let (map, _d, _s) = Mapping::create_named(4, 4096, "corrupt").unwrap();
+        let fd = map.fd.try_clone().unwrap();
+        let mut writer = RingWriter::new(map);
+        let mut reader = RingReader::new(Mapping::from_fd(fd, total_len(4, 4096)).unwrap());
+        let big = vec![0u8; 8192];
+        let too_large = PushFrame {
+            track_id: 0,
+            codec: Codec::H264,
+            pts_ns: 0,
+            dts_ns: None,
+            rtp_ts: 0,
+            keyframe: true,
+            payload: &big,
+        };
+        assert_eq!(writer.push(&too_large), PushOutcome::DroppedTooLarge);
+        for (pts, payload) in [(0u64, &b"bad!"[..]), (33, &b"good"[..])] {
+            let f = PushFrame {
+                track_id: 0,
+                codec: Codec::H264,
+                pts_ns: pts,
+                dts_ns: None,
+                rtp_ts: 0,
+                keyframe: pts == 0,
+                payload,
+            };
+            assert_eq!(writer.push(&f), PushOutcome::Accepted);
+        }
+        // Corrupt the first slot's length after commit: reader must skip
+        // it (counted) and resync on the next committed frame.
+        let off = writer.map.slot_offset(0);
+        writer
+            .map
+            .atomic_u32(off + SH_LEN)
+            .store(999_999, Ordering::Relaxed);
+        let frame = reader.poll_frame().expect("resync frame");
+        assert_eq!(frame.pts_ns, 33);
+        assert_eq!(&frame.payload[..], b"good");
+        assert_eq!(reader.stats().consumer_dropped, 1);
+        assert!(writer.stats().heartbeat_ns > 0, "heartbeat on attempts");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn partial_push_without_commit_overwritten_after_crash() {
+        use super::*;
+        use rtflow_media::Codec;
+        let (map, _d, _s) = Mapping::create_named(4, 4096, "crash").unwrap();
+        let fd_reader = map.fd.try_clone().unwrap();
+        let fd_writer2 = map.fd.try_clone().unwrap();
+        let crashed = RingWriter::new(map);
+        let off = crashed.map.slot_offset(0);
+        crashed
+            .map
+            .write_payload(off + SLOT_HEADER_SIZE as usize, b"partial-garbage");
+        crashed
+            .map
+            .atomic_u32(off + SH_LEN)
+            .store(16, Ordering::Relaxed);
+        drop(crashed); // died before the seq commit store
+        let mut writer = RingWriter::new(Mapping::from_fd(fd_writer2, total_len(4, 4096)).unwrap());
+        let f = PushFrame {
+            track_id: 0,
+            codec: Codec::H264,
+            pts_ns: 7,
+            dts_ns: None,
+            rtp_ts: 0,
+            keyframe: true,
+            payload: b"real",
+        };
+        assert_eq!(writer.push(&f), PushOutcome::Accepted);
+        let mut reader = RingReader::new(Mapping::from_fd(fd_reader, total_len(4, 4096)).unwrap());
+        let frame = reader.poll_frame().expect("committed frame");
+        assert_eq!(&frame.payload[..], b"real");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn concurrent_producer_consumer_no_loss() {
+        use super::*;
+        use rtflow_media::Codec;
+        use std::time::{Duration, Instant};
+        const N: u64 = 30_000;
+        let (map, _d, _s) = Mapping::create_named(64, 8192, "stress").unwrap();
+        let fd = map.fd.try_clone().unwrap();
+        let mut writer = RingWriter::new(map);
+        let mut reader = RingReader::new(Mapping::from_fd(fd, total_len(64, 8192)).unwrap());
+        let producer = std::thread::spawn(move || {
+            let payload = [0xabu8; 32];
+            for i in 0..N {
+                let f = PushFrame {
+                    track_id: 0,
+                    codec: Codec::H264,
+                    pts_ns: i * 1000,
+                    dts_ns: None,
+                    rtp_ts: 0,
+                    keyframe: i == 0,
+                    payload: &payload,
+                };
+                loop {
+                    match writer.push(&f) {
+                        PushOutcome::Accepted => break,
+                        PushOutcome::DroppedFull => std::thread::yield_now(),
+                        other => panic!("unexpected push outcome {other:?}"),
+                    }
+                }
+            }
+            writer
+        });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut received = 0u64;
+        while received < N {
+            match reader.poll_frame() {
+                Some(frame) => {
+                    assert_eq!(frame.pts_ns, received * 1000);
+                    assert_eq!(&frame.payload[..], &[0xabu8; 32][..]);
+                    received += 1;
+                }
+                None => {
+                    assert!(Instant::now() < deadline, "stress deadline at {received}");
+                    std::thread::yield_now();
+                }
+            }
+        }
+        let writer = producer.join().expect("producer thread");
+        assert_eq!(reader.stats().consumer_seq, N);
+        assert_eq!(writer.stats().producer_seq, N);
     }
 }

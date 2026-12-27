@@ -131,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (off, len, keyframe) = aus[(idx as usize) % aus.len()];
         let pts_ns = idx * 1_000_000_000 / fps;
         let frame = PushFrame::new(0, codec, pts_ns, &buf[off..off + len]).with_keyframe(keyframe);
-        match producer.push(&frame) {
+        match producer.push_wait(&frame, Some(Duration::from_millis(100))) {
             Ok(rtflow_shm::PushOutcome::Accepted) => idx += 1,
             Ok(_) => std::thread::sleep(Duration::from_millis(2)),
             Err(e) => return Err(Box::new(e)),

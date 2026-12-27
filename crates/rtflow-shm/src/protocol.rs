@@ -2,6 +2,34 @@
 //! and the C header (`include/rtflow_shm.h`). All multi-byte fields are
 //! little-endian; offsets below are byte offsets from the mapping base and
 //! are part of the stable ABI (versioned by [`RING_VERSION`]).
+//!
+//! Semantics both sides must honor:
+//!
+//! - **Commit order**: the producer writes payload and slot-header fields
+//!   first, then release-stores the slot `seq`. The consumer acquire-loads
+//!   `seq` and only then reads the rest of the slot. A producer crashing
+//!   mid-write leaves the old `seq` in place, so the partial slot is
+//!   invisible and is overwritten after reconnect.
+//! - **Sequence scope**: `seq` starts at 1 and increases by 1 per accepted
+//!   frame for the lifetime of one ring mapping. Dropped frames (full /
+//!   oversized) never consume a sequence number, so committed seqs are
+//!   gapless. Reconnecting to the same server ring continues the sequence
+//!   (it is read back from the ring header); recreating the ring (server
+//!   restart) restarts it at 1, which producers already handle because
+//!   they derive their next seq from the header at connect time.
+//! - **Full ring**: at most `slot_count` unconsumed frames exist at any
+//!   time; a push beyond that drops the new frame, it never overwrites an
+//!   unconsumed slot.
+//! - **Heartbeat**: `heartbeat_ns` is refreshed on every push *attempt*
+//!   (accepted or dropped), so its age measures producer-loop liveness,
+//!   not delivery.
+//! - **Reserved bytes** (slot header byte 35 and u32s at 36..48, ring
+//!   header flags/reserved area) are written as zero by producers and
+//!   ignored by consumers.
+//! - **Geometry trust**: the ring header lives in producer-writable
+//!   memory. Implementations must parse and cache geometry
+//!   (slot_count/slot_size/header_size) once at mapping time after
+//!   validation, never re-derive slot offsets from the shared header.
 
 use rtflow_media::Codec;
 
@@ -65,6 +93,10 @@ pub const SH_TRACK_ID: usize = 32;
 pub const SH_CODEC: usize = 33;
 /// SlotHeader.flags offset.
 pub const SH_FLAGS: usize = 34;
+/// SlotHeader.reserved8 offset (must be written as zero).
+pub const SH_RESERVED8: usize = 35;
+/// SlotHeader.reserved32[0] offset (three u32s, must be written as zero).
+pub const SH_RESERVED32: usize = 36;
 
 /// Handshake request flag (offset 12): a track-description blob follows
 /// the mount path bytes (see [`TRACK_DESC_SIZE`]).

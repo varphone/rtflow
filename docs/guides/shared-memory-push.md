@@ -115,7 +115,8 @@ ffprobe rtsp://127.0.0.1:8554/live/cam1
 
 ## 帧与时间戳语义
 
-- `pts_ns`/`dts_ns`：单调媒体时间线纳秒（`dts_ns` 可选，has_dts 标志位决定）。
+- `pts_ns`/`dts_ns`：单调媒体时间线纳秒（`dts_ns` 可选，has_dts 标志位决定）；
+  负的 `dts_ns` 没有 `Duration` 表示，会被当作无 dts（pts 照常传递）。
 - `rtp_ts = 0` 时 server 按 `pts_ns × clock_rate / 1e9` 推导（回绕 u32）。
 - 视频载荷用 Annex-B 访问单元即可；不需要在帧间插参数集——与普通 RTSP
   发布相同，mount 会从关键帧学习 SPS/PPS 并维护启动缓存。
@@ -175,6 +176,31 @@ codec / clock / 宽高 / 帧率 / 声道数，与轨道描述（SDP）一一对�
 - 首版载荷在环槽与 AccessUnit 间拷贝一次（延迟可忽略量级）；二期可用
   mmap 引用做零拷贝 `Bytes`。
 
+## 性能与压力验证
+
+端到端 bench 示例（真实 socket + memfd + eventfd + mount 分发链路，
+生产者线程全速推、订阅端全速收）：
+
+```bash
+cargo run -p rtflow-shm --example shm_bench -- 50000 65536
+# 参数: [frames] [payload_bytes] [slot_size]，输出 fps / MB·s⁻¹ /
+# accepted / received / dropped attempts（push_wait 重试计次，无丢帧时
+# accepted == received == frames）
+```
+
+本机 debug 构建参考值（仅作量级参考，机器相关）：256B 帧约 37.9 万 fps、
+8KiB 约 16.8 万 fps（1.37 GB/s）、64KiB 约 4.05 万 fps（2.66 GB/s）、
+256KiB 约 1.21 万 fps（3.17 GB/s）。媒体码率（视频 ≤240fps、音频 ≤1000/s）
+相对该吞吐有百倍以上余量，瓶颈在载荷拷贝而非信令。
+
+刻意不做「攒批才写 eventfd」的优化：省下的是每次推送一次约微秒级的
+写系统调用，但要引入「消费者已就绪」共享标志位与生产者之间的一对
+同步操作，存在丢唤醒竞态，收益与风险不匹配（见协议模块文档）。
+
+仓内自动化压力覆盖（`cargo test -p rtflow-shm`）：双线程环并发
+30000 帧无丢失、坏 len 槽跳过重同步、半途崩溃的未提交槽在重连后被
+正确覆写、坏魔数/错版本/截断握手不杀摄入任务、10 次断开重连风暴帧连续。
+
 ## 排查
 
 - 生产者连不上：先看 socket 文件是否存在（`state_dir/shm/`），再看 server
@@ -186,6 +212,6 @@ codec / clock / 宽高 / 帧率 / 声道数，与轨道描述（SDP）一一对�
 - 丢帧定位：生产者 `stats().dropped_frames` 是环满/超槽丢弃，
   `consumer_dropped` 是服务端拒收（track/codec 不符、len 越界、mount
   拒推）；`heartbeat_ns` 长时间不变说明生产者已停写（进程卡死时
-  socket 可能仍连接着）。
+  socket 可能仍连接着；它在每次 push 尝试时刷新，含被丢弃的尝试）。
 - 拉流能播但花屏/帧长异常：多为槽太小导致关键帧被丢（看 `dropped_frames`）
   或 Annex-B 切分把一个 AU 拆碎——示例的 AUD/首宏块切分逻辑可参考。
