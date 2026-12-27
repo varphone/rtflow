@@ -47,17 +47,23 @@ impl TsReader {
         let mut packet = vec![0u8; self.packet_size];
         let mut read = 0;
         while read < packet.len() {
-            match self.reader.read(&mut packet[read..])? {
+            let Some(dst) = packet.get_mut(read..) else {
+                return Err(Error::Media("truncated MPEG-TS packet".into()));
+            };
+            match self.reader.read(dst)? {
                 0 if read == 0 => return Ok(None),
                 0 => return Err(Error::Media("truncated MPEG-TS packet".into())),
                 count => read += count,
             }
         }
-        let data = &packet[self.sync_offset..self.sync_offset + TS_SIZE];
-        if data[0] != 0x47 {
+        let Some(data) = packet.get(self.sync_offset..self.sync_offset + TS_SIZE) else {
+            return Err(Error::Media("truncated MPEG-TS packet".into()));
+        };
+        if data.first() != Some(&0x47) {
             return Err(Error::Media("MPEG-TS sync byte lost".into()));
         }
-        if data[1] & 0x80 != 0 {
+        let byte1 = data.get(1).copied().unwrap_or(0);
+        if byte1 & 0x80 != 0 {
             return Ok(Some(TsPacket {
                 pid: 0x1fff,
                 payload_unit_start: false,
@@ -67,9 +73,10 @@ impl TsReader {
                 payload: Vec::new(),
             }));
         }
-        let payload_unit_start = data[1] & 0x40 != 0;
-        let pid = (u16::from(data[1] & 0x1f) << 8) | u16::from(data[2]);
-        let adaptation_control = (data[3] >> 4) & 3;
+        let payload_unit_start = byte1 & 0x40 != 0;
+        let pid = (u16::from(byte1 & 0x1f) << 8) | u16::from(data.get(2).copied().unwrap_or(0));
+        let byte3 = data.get(3).copied().unwrap_or(0);
+        let adaptation_control = (byte3 >> 4) & 3;
         if adaptation_control == 0 {
             return Err(Error::Media("reserved MPEG-TS adaptation control".into()));
         }
@@ -77,23 +84,26 @@ impl TsReader {
         let mut offset = 4usize;
         let mut discontinuity = false;
         if adaptation_control & 2 != 0 {
-            let length = usize::from(data[offset]);
+            let Some(length_byte) = data.get(offset).copied() else {
+                return Err(Error::Media("invalid MPEG-TS adaptation field".into()));
+            };
+            let length = usize::from(length_byte);
             if offset + 1 + length > TS_SIZE {
                 return Err(Error::Media("invalid MPEG-TS adaptation field".into()));
             }
             if length > 0 {
-                discontinuity = data[offset + 1] & 0x80 != 0;
+                discontinuity = data.get(offset + 1).is_some_and(|byte| byte & 0x80 != 0);
             }
             offset += 1 + length;
         }
         Ok(Some(TsPacket {
             pid,
             payload_unit_start,
-            continuity_counter: data[3] & 0x0f,
+            continuity_counter: byte3 & 0x0f,
             discontinuity,
             has_payload,
             payload: if has_payload {
-                data[offset..].to_vec()
+                data.get(offset..).unwrap_or(&[]).to_vec()
             } else {
                 Vec::new()
             },

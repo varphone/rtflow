@@ -20,12 +20,15 @@ pub(super) fn split_adts(
         if track.aac_buffer.len() < 2 {
             return Ok(());
         }
-        if !(track.aac_buffer[0] == 0xff && track.aac_buffer[1] & 0xf6 == 0xf0) {
-            let Some(sync) = track
+        if !(track.aac_buffer.first() == Some(&0xff)
+            && track
                 .aac_buffer
-                .windows(2)
-                .position(|value| value[0] == 0xff && value[1] & 0xf6 == 0xf0)
-            else {
+                .get(1)
+                .is_some_and(|byte| byte & 0xf6 == 0xf0))
+        {
+            let Some(sync) = track.aac_buffer.windows(2).position(|value| {
+                value.first() == Some(&0xff) && value.get(1).is_some_and(|byte| byte & 0xf6 == 0xf0)
+            }) else {
                 let keep = usize::from(track.aac_buffer.last() == Some(&0xff));
                 let tail = track.aac_buffer.split_off(track.aac_buffer.len() - keep);
                 track.aac_buffer = tail;
@@ -62,7 +65,10 @@ pub(super) fn split_adts(
                 rtp_timestamp: audio_ticks as u32,
                 is_keyframe: true,
                 data: Bytes::copy_from_slice(
-                    &track.aac_buffer[header.header_size..header.frame_length],
+                    track
+                        .aac_buffer
+                        .get(header.header_size..header.frame_length)
+                        .unwrap_or(&[]),
                 ),
             },
             duration: Some(duration_from_ticks(1024, u64::from(track.clock_rate))),
@@ -108,9 +114,12 @@ pub(super) fn probe_aac(
             continue;
         }
         for position in 0..packet.payload.len().saturating_sub(6) {
-            if packet.payload[position] == 0xff
-                && packet.payload[position + 1] & 0xf6 == 0xf0
-                && let Ok(header) = parse_adts_header(&packet.payload[position..])
+            if packet.payload.get(position) == Some(&0xff)
+                && packet
+                    .payload
+                    .get(position + 1)
+                    .is_some_and(|byte| byte & 0xf6 == 0xf0)
+                && let Ok(header) = parse_adts_header(packet.payload.get(position..).unwrap_or(&[]))
             {
                 found.entry(packet.pid).or_insert(header);
                 break;
@@ -124,24 +133,31 @@ pub(super) fn probe_aac(
 }
 
 pub(super) fn parse_adts_header(data: &[u8]) -> Result<AdtsProbe> {
-    if data.len() < 7 || data[0] != 0xff || data[1] & 0xf6 != 0xf0 {
+    if data.len() < 7
+        || data.first() != Some(&0xff)
+        || data.get(1).is_none_or(|byte| byte & 0xf6 != 0xf0)
+    {
         return Err(Error::Media("invalid ADTS header".into()));
     }
-    let frequency_index = (data[2] >> 2) & 0x0f;
+    let byte2 = data.get(2).copied().unwrap_or(0);
+    let byte3 = data.get(3).copied().unwrap_or(0);
+    let frequency_index = (byte2 >> 2) & 0x0f;
     let sample_rate = aac_sample_rate(frequency_index)
         .ok_or_else(|| Error::Media("unsupported ADTS sample rate".into()))?;
-    let channels = ((data[2] & 1) << 2) | (data[3] >> 6);
+    let channels = ((byte2 & 1) << 2) | (byte3 >> 6);
     if channels == 0 {
         return Err(Error::Media("ADTS PCE channels are unsupported".into()));
     }
-    let frame_length =
-        (usize::from(data[3] & 3) << 11) | (usize::from(data[4]) << 3) | usize::from(data[5] >> 5);
-    let header_size = if data[1] & 1 != 0 { 7 } else { 9 };
+    let frame_length = (usize::from(byte3 & 3) << 11)
+        | (usize::from(data.get(4).copied().unwrap_or(0)) << 3)
+        | usize::from(data.get(5).copied().unwrap_or(0) >> 5);
+    let byte1 = data.get(1).copied().unwrap_or(0);
+    let header_size = if byte1 & 1 != 0 { 7 } else { 9 };
     if frame_length < header_size {
         return Err(Error::Media("invalid ADTS frame length".into()));
     }
     Ok(AdtsProbe {
-        profile: (data[2] >> 6) + 1,
+        profile: (byte2 >> 6) + 1,
         frequency_index,
         sample_rate,
         channels,

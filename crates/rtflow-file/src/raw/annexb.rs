@@ -28,7 +28,8 @@ impl AnnexBReader {
                     if second > self.max_nal_size + first_size {
                         return Err(Error::Limit("raw video NAL size"));
                     }
-                    let nal = Bytes::copy_from_slice(&self.buffer[first_size..second]);
+                    let nal =
+                        Bytes::copy_from_slice(self.buffer.get(first_size..second).unwrap_or(&[]));
                     self.buffer.drain(..second);
                     if !nal.is_empty() {
                         return Ok(Some(nal));
@@ -36,7 +37,7 @@ impl AnnexBReader {
                     continue;
                 }
                 if self.eof {
-                    let nal = Bytes::copy_from_slice(&self.buffer[first_size..]);
+                    let nal = Bytes::copy_from_slice(self.buffer.get(first_size..).unwrap_or(&[]));
                     self.buffer.clear();
                     return Ok((!nal.is_empty()).then_some(nal));
                 }
@@ -55,7 +56,8 @@ impl AnnexBReader {
             if read == 0 {
                 self.eof = true;
             } else {
-                self.buffer.extend_from_slice(&chunk[..read]);
+                self.buffer
+                    .extend_from_slice(chunk.get(..read).unwrap_or(&[]));
             }
         }
     }
@@ -64,10 +66,17 @@ impl AnnexBReader {
 fn find_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     let mut index = from;
     while index + 3 <= data.len() {
-        if data[index..].starts_with(&[0, 0, 1]) {
+        if data
+            .get(index..)
+            .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
+        {
             return Some((index, 3));
         }
-        if index + 4 <= data.len() && data[index..].starts_with(START_CODE) {
+        if index + 4 <= data.len()
+            && data
+                .get(index..)
+                .is_some_and(|rest| rest.starts_with(START_CODE))
+        {
             return Some((index, 4));
         }
         index += 1;
@@ -298,7 +307,7 @@ pub(super) fn first_mb_in_slice_is_zero(ebsp: &[u8]) -> bool {
         zero_count = if *byte == 0 { zero_count + 1 } else { 0 };
     }
     for (leading_zeros, bit_index) in (0..rbsp.len() * 8).enumerate() {
-        let bit = (rbsp[bit_index / 8] >> (7 - bit_index % 8)) & 1;
+        let bit = (rbsp.get(bit_index / 8).copied().unwrap_or(0) >> (7 - bit_index % 8)) & 1;
         if bit == 1 {
             return leading_zeros == 0;
         }

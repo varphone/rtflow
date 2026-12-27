@@ -23,12 +23,12 @@ pub(crate) struct VideoConfig {
 
 #[cfg(any(feature = "mp4", feature = "mkv"))]
 pub(crate) fn avcc_config(data: &[u8]) -> Result<VideoConfig> {
-    if data.len() < 7 || data[0] != 1 {
+    if data.len() < 7 || data.first() != Some(&1) {
         return Err(Error::Media("invalid AVCDecoderConfigurationRecord".into()));
     }
-    let length_size = usize::from((data[4] & 3) + 1);
+    let length_size = usize::from((data.get(4).copied().unwrap_or(0) & 3) + 1);
     let mut position = 6;
-    let sps_count = usize::from(data[5] & 0x1f);
+    let sps_count = usize::from(data.get(5).copied().unwrap_or(0) & 0x1f);
     let mut parameter_sets = Vec::new();
     for _ in 0..sps_count {
         parameter_sets.push(read_config_nal(data, &mut position)?);
@@ -49,9 +49,9 @@ pub(crate) fn avcc_config(data: &[u8]) -> Result<VideoConfig> {
     let fmtp = match (sps, pps) {
         (Some(sps), Some(pps)) if sps.len() >= 4 => Some(Arc::from(format!(
             "packetization-mode=1;profile-level-id={:02X}{:02X}{:02X};sprop-parameter-sets={},{}",
-            sps[1],
-            sps[2],
-            sps[3],
+            sps.get(1).copied().unwrap_or(0),
+            sps.get(2).copied().unwrap_or(0),
+            sps.get(3).copied().unwrap_or(0),
             STANDARD.encode(sps),
             STANDARD.encode(pps)
         ))),
@@ -67,13 +67,13 @@ pub(crate) fn avcc_config(data: &[u8]) -> Result<VideoConfig> {
 
 #[cfg(any(feature = "mp4", feature = "mkv"))]
 pub(crate) fn hvcc_config(data: &[u8]) -> Result<VideoConfig> {
-    if data.len() < 23 || data[0] != 1 {
+    if data.len() < 23 || data.first() != Some(&1) {
         return Err(Error::Media(
             "invalid HEVCDecoderConfigurationRecord".into(),
         ));
     }
-    let length_size = usize::from((data[21] & 3) + 1);
-    let array_count = usize::from(data[22]);
+    let length_size = usize::from((data.get(21).copied().unwrap_or(0) & 3) + 1);
+    let array_count = usize::from(data.get(22).copied().unwrap_or(0));
     let mut position = 23;
     let mut parameter_sets = Vec::new();
     for _ in 0..array_count {
@@ -119,7 +119,10 @@ fn read_config_nal(data: &[u8], position: &mut usize) -> Result<Bytes> {
         .checked_add(length)
         .filter(|end| *end <= data.len())
         .ok_or_else(|| Error::Media("truncated codec parameter set".into()))?;
-    let nal = Bytes::copy_from_slice(&data[*position..end]);
+    let Some(nal_slice) = data.get(*position..end) else {
+        return Err(Error::Media("truncated codec parameter set".into()));
+    };
+    let nal = Bytes::copy_from_slice(nal_slice);
     *position = end;
     Ok(nal)
 }
@@ -130,7 +133,10 @@ fn read_u16(data: &[u8], position: &mut usize) -> Result<usize> {
         .checked_add(2)
         .filter(|end| *end <= data.len())
         .ok_or_else(|| Error::Media("truncated codec configuration".into()))?;
-    let value = u16::from_be_bytes([data[*position], data[*position + 1]]) as usize;
+    let value = u16::from_be_bytes([
+        data.get(*position).copied().unwrap_or(0),
+        data.get(*position + 1).copied().unwrap_or(0),
+    ]) as usize;
     *position = end;
     Ok(value)
 }
@@ -154,7 +160,7 @@ pub(crate) fn length_prefixed_to_annex_b(
             return Err(Error::Media("truncated length-prefixed NAL unit".into()));
         }
         let mut length = 0usize;
-        for byte in &data[position..position + length_size] {
+        for byte in data.get(position..position + length_size).unwrap_or(&[]) {
             length = (length << 8) | usize::from(*byte);
         }
         position += length_size;
@@ -170,8 +176,11 @@ pub(crate) fn length_prefixed_to_annex_b(
     if ranges.is_empty() {
         return Err(Error::Media("sample contains no NAL units".into()));
     }
-    if !inject_parameter_sets && ranges.len() == 1 {
-        return Ok(data.slice(ranges[0].clone()));
+    if !inject_parameter_sets
+        && ranges.len() == 1
+        && let Some(range) = ranges.first()
+    {
+        return Ok(data.slice(range.clone()));
     }
     let capacity = ranges
         .iter()
@@ -194,7 +203,7 @@ pub(crate) fn length_prefixed_to_annex_b(
     }
     for range in ranges {
         output.extend_from_slice(START_CODE);
-        output.extend_from_slice(&data[range]);
+        output.extend_from_slice(data.get(range.clone()).unwrap_or(&[]));
     }
     Ok(output.freeze())
 }
@@ -259,12 +268,14 @@ pub(crate) fn annex_b_nals(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut index = 0usize;
     std::iter::from_fn(move || {
         while index < marks.len() {
-            let (offset, size) = marks[index];
+            let &(offset, size) = marks.get(index)?;
             let start = offset + size;
             let end = marks.get(index + 1).map_or(data.len(), |mark| mark.0);
             index += 1;
-            if start < end {
-                return Some(&data[start..end]);
+            if start < end
+                && let Some(nal) = data.get(start..end)
+            {
+                return Some(nal);
             }
         }
         None
@@ -275,9 +286,16 @@ fn start_codes(data: &[u8]) -> Vec<(usize, usize)> {
     let mut result = Vec::new();
     let mut index = 0;
     while index + 3 <= data.len() {
-        let size = if data[index..].starts_with(&[0, 0, 1]) {
+        let size = if data
+            .get(index..)
+            .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
+        {
             3
-        } else if index + 4 <= data.len() && data[index..].starts_with(START_CODE) {
+        } else if index + 4 <= data.len()
+            && data
+                .get(index..)
+                .is_some_and(|rest| rest.starts_with(START_CODE))
+        {
             4
         } else {
             index += 1;
@@ -341,7 +359,11 @@ impl<'a> BitReader<'a> {
         let mut value = 0u32;
         for _ in 0..count {
             value = (value << 1)
-                | u32::from((self.data[self.position / 8] >> (7 - self.position % 8)) & 1);
+                | u32::from(
+                    (self.data.get(self.position / 8).copied().unwrap_or(0)
+                        >> (7 - self.position % 8))
+                        & 1,
+                );
             self.position += 1;
         }
         Ok(value)

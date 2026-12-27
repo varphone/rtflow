@@ -316,9 +316,20 @@ fn parse_wave_format(private: Option<&[u8]>) -> Result<ParsedTrack> {
     if private.len() < 16 {
         return Ok(None);
     }
-    let tag = u16::from_le_bytes([private[0], private[1]]);
-    let channels = u16::from_le_bytes([private[2], private[3]]);
-    let sample_rate = u32::from_le_bytes(private[4..8].try_into().unwrap_or_default());
+    let tag = u16::from_le_bytes([
+        private.first().copied().unwrap_or(0),
+        private.get(1).copied().unwrap_or(0),
+    ]);
+    let channels = u16::from_le_bytes([
+        private.get(2).copied().unwrap_or(0),
+        private.get(3).copied().unwrap_or(0),
+    ]);
+    let sample_rate = u32::from_le_bytes(
+        private
+            .get(4..8)
+            .and_then(|slice| slice.try_into().ok())
+            .unwrap_or_default(),
+    );
     if channels == 0 || channels > u16::from(u8::MAX) || sample_rate == 0 {
         return Ok(None);
     }

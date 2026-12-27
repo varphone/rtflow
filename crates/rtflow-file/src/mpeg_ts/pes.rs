@@ -10,17 +10,25 @@ pub(super) fn parse_pes(data: &[u8]) -> Result<Option<ParsedPes<'_>>> {
     if data.len() < 9 || !data.starts_with(&[0, 0, 1]) {
         return Ok(None);
     }
-    let declared = u16::from_be_bytes([data[4], data[5]]) as usize;
+    let declared = u16::from_be_bytes(
+        data.get(4..6)
+            .and_then(|s| s.try_into().ok())
+            .unwrap_or_default(),
+    ) as usize;
     let total = if declared == 0 {
         data.len()
     } else {
         (declared + 6).min(data.len())
     };
+    let header_byte = data
+        .get(8)
+        .copied()
+        .ok_or_else(|| Error::Media("truncated MPEG-TS PES header".into()))?;
     let header_end = 9usize
-        .checked_add(usize::from(data[8]))
+        .checked_add(usize::from(header_byte))
         .filter(|end| *end <= total)
         .ok_or_else(|| Error::Media("truncated MPEG-TS PES header".into()))?;
-    let flags = data[7];
+    let flags = data.get(7).copied().unwrap_or(0);
     let pts = if flags & 0x80 != 0 {
         Some(parse_pts(
             data.get(9..14)
@@ -37,22 +45,25 @@ pub(super) fn parse_pes(data: &[u8]) -> Result<Option<ParsedPes<'_>>> {
     } else {
         None
     };
-    Ok(Some(ParsedPes {
-        pts,
-        dts,
-        payload: &data[header_end..total],
-    }))
+    let payload = data
+        .get(header_end..total)
+        .ok_or_else(|| Error::Media("truncated MPEG-TS PES header".into()))?;
+    Ok(Some(ParsedPes { pts, dts, payload }))
 }
 
 pub(super) fn parse_pts(data: &[u8]) -> Result<u64> {
-    if data.len() < 5 || data[0] & 1 == 0 || data[2] & 1 == 0 || data[4] & 1 == 0 {
+    let bytes: [u8; 5] = data
+        .get(..5)
+        .and_then(|s| s.try_into().ok())
+        .unwrap_or_default();
+    if data.len() < 5 || bytes[0] & 1 == 0 || bytes[2] & 1 == 0 || bytes[4] & 1 == 0 {
         return Err(Error::Media("invalid PES timestamp marker bits".into()));
     }
-    Ok((u64::from((data[0] >> 1) & 7) << 30)
-        | (u64::from(data[1]) << 22)
-        | (u64::from(data[2] >> 1) << 15)
-        | (u64::from(data[3]) << 7)
-        | u64::from(data[4] >> 1))
+    Ok((u64::from((bytes[0] >> 1) & 7) << 30)
+        | (u64::from(bytes[1]) << 22)
+        | (u64::from(bytes[2] >> 1) << 15)
+        | (u64::from(bytes[3]) << 7)
+        | u64::from(bytes[4] >> 1))
 }
 
 pub(super) fn unwrap_timestamp(value: u64, previous: Option<u64>) -> u64 {
@@ -76,6 +87,10 @@ pub(super) fn pes_total_size(data: &[u8]) -> Option<usize> {
     if data.len() < 6 || !data.starts_with(&[0, 0, 1]) {
         return None;
     }
-    let declared = u16::from_be_bytes([data[4], data[5]]) as usize;
+    let declared = u16::from_be_bytes(
+        data.get(4..6)
+            .and_then(|s| s.try_into().ok())
+            .unwrap_or_default(),
+    ) as usize;
     (declared != 0).then_some(declared + 6)
 }

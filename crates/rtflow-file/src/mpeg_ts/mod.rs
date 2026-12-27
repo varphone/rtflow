@@ -180,8 +180,10 @@ impl MpegTsDemuxer {
             if packet.discontinuity {
                 self.pes.remove(&packet.pid);
                 self.continuity.remove(&packet.pid);
-                self.tracks[track_index].aac_buffer.clear();
-                self.tracks[track_index].aac_next_tick = None;
+                if let Some(track) = self.tracks.get_mut(track_index) {
+                    track.aac_buffer.clear();
+                    track.aac_next_tick = None;
+                }
             }
             if let Some(previous) = self
                 .continuity
@@ -190,8 +192,10 @@ impl MpegTsDemuxer {
                 let expected = previous.wrapping_add(1) & 0x0f;
                 if expected != packet.continuity_counter {
                     self.pes.remove(&packet.pid);
-                    self.tracks[track_index].aac_buffer.clear();
-                    self.tracks[track_index].aac_next_tick = None;
+                    if let Some(track) = self.tracks.get_mut(track_index) {
+                        track.aac_buffer.clear();
+                        track.aac_next_tick = None;
+                    }
                     continue;
                 }
             }
@@ -231,7 +235,9 @@ impl MpegTsDemuxer {
             .pts
             .or(parsed.dts)
             .ok_or_else(|| Error::Media("MPEG-TS PES has no PTS".into()))?;
-        let track = &mut self.tracks[track_index];
+        let Some(track) = self.tracks.get_mut(track_index) else {
+            return Ok(());
+        };
         let pts_unwrapped = unwrap_timestamp(raw_pts, track.last_pts);
         track.last_pts = Some(pts_unwrapped);
         let dts_unwrapped = parsed

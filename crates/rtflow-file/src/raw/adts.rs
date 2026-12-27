@@ -133,7 +133,10 @@ pub(super) fn read_adts_header(reader: &mut impl Read) -> Result<Option<AdtsHead
     let mut bytes = [0u8; 7];
     let mut read = 0;
     while read < bytes.len() {
-        match reader.read(&mut bytes[read..])? {
+        let Some(dst) = bytes.get_mut(read..) else {
+            return Err(Error::Media("truncated ADTS header".into()));
+        };
+        match reader.read(dst)? {
             0 if read == 0 => return Ok(None),
             0 => return Err(Error::Media("truncated ADTS header".into())),
             count => read += count,

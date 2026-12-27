@@ -234,8 +234,12 @@ impl Mp4Demuxer {
         let Some(index) = selected else {
             return Ok(None);
         };
-        let track = &mut self.tracks[index];
-        let sample = track.samples[track.next_sample].clone();
+        let Some(track) = self.tracks.get_mut(index) else {
+            return Ok(None);
+        };
+        let Some(sample) = track.samples.get(track.next_sample).cloned() else {
+            return Ok(None);
+        };
         track.next_sample += 1;
         let size = sample.size as usize;
         if size > self.max_sample_size
@@ -418,7 +422,7 @@ fn read_aac_config(reader: &mut BufReader<File>, trak: &IsoBox) -> Result<Vec<u8
 
 fn find_decoder_specific_info(data: &[u8]) -> Option<Vec<u8>> {
     for position in 0..data.len() {
-        if data[position] != 5 {
+        if data.get(position).copied().unwrap_or(0) != 5 {
             continue;
         }
         let (length, header) = descriptor_length(data.get(position + 1..)?)?;
