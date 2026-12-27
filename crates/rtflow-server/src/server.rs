@@ -388,6 +388,7 @@ impl ServerApp {
             &config,
             vod_manager.clone(),
             dash_vod_manager.clone(),
+            mounts.clone(),
         ));
         vod.refresh();
 

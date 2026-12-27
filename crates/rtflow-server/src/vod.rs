@@ -1,12 +1,17 @@
-//! Recording directories to HLS VOD catalog.
-use crate::{config::Config, recording::recording_directories};
+//! Recording directories and file directories to HLS/DASH/RTSP VOD catalogs.
+use crate::{
+    config::{Config, VodDirectory},
+    recording::recording_directories,
+};
 use rtflow::{
+    MountConfig, MountRegistry,
     dash::vod::{DashVodEntry, DashVodManager},
+    file::{FileSourceOptions, FileVodSource},
     hls::vod::{HlsVodEntry, HlsVodManager},
     storage::{RecordingCatalog, RecordingVodSource},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
     time::Duration,
@@ -19,24 +24,57 @@ pub struct VodStatus {
     pub duration_seconds: f64,
     pub playlist: String,
     pub dash: String,
+    /// RTSP mount path for file-backed entries (`/media/sub/movie.mp4`);
+    /// recording-directory entries are HLS/DASH-only and carry `None`.
+    pub rtsp: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KnownState {
+    /// Watched filesystem path (recording dir or canonical media file).
+    watch: PathBuf,
+    fingerprint: String,
+    duration: Duration,
+    /// Path the entry is authorized against (`vod` tokens / read rules).
+    auth_path: String,
+    rtsp_mount: Option<String>,
 }
 
 pub struct VodCatalog {
     manager: Arc<HlsVodManager>,
     dash: Arc<DashVodManager>,
+    mounts: Arc<MountRegistry>,
     root: PathBuf,
+    directories: Vec<VodDirectory>,
     max_sample_size: usize,
-    known: RwLock<HashMap<String, (PathBuf, usize, Duration)>>,
+    known: RwLock<HashMap<String, KnownState>>,
+    /// File ids whose current fingerprint failed to open (warn once).
+    failed: RwLock<HashMap<String, String>>,
+    /// RTSP mount paths currently registered by this catalog.
+    rtsp_mounted: RwLock<HashSet<String>>,
 }
 
 impl VodCatalog {
-    pub fn new(config: &Config, manager: Arc<HlsVodManager>, dash: Arc<DashVodManager>) -> Self {
+    pub fn new(
+        config: &Config,
+        manager: Arc<HlsVodManager>,
+        dash: Arc<DashVodManager>,
+        mounts: Arc<MountRegistry>,
+    ) -> Self {
         Self {
             manager,
             dash,
+            mounts,
             root: config.recording.root.clone(),
+            directories: if config.vod.enabled {
+                config.vod.directories.clone()
+            } else {
+                Vec::new()
+            },
             max_sample_size: 8 * 1024 * 1024,
             known: RwLock::new(HashMap::new()),
+            failed: RwLock::new(HashMap::new()),
+            rtsp_mounted: RwLock::new(HashSet::new()),
         }
     }
 
@@ -47,22 +85,20 @@ impl VodCatalog {
     /// Original mount path for a VOD id, so playback can be authorized
     /// against the path's read policy instead of a synthetic `vod` namespace.
     pub fn source_path(&self, id: &str) -> Option<String> {
-        let directory = self
-            .known
+        self.known
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
-            .map(|(directory, _, _)| directory.clone())?;
-        let relative = directory.strip_prefix(&self.root).ok()?;
-        let parts: Vec<String> = relative
-            .parent()?
-            .components()
-            .filter_map(|component| component.as_os_str().to_str().map(str::to_owned))
-            .collect();
-        (!parts.is_empty()).then(|| parts.join("/"))
+            .map(|state| state.auth_path.clone())
+            .filter(|auth_path| !auth_path.is_empty())
     }
 
     pub fn list(&self) -> Vec<VodStatus> {
+        let known = self
+            .known
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         self.manager
             .entries()
             .into_iter()
@@ -75,12 +111,15 @@ impl VodCatalog {
                     .unwrap_or(0.0),
                 playlist: format!("/vod/{}/index.m3u8", entry.id),
                 dash: format!("/dash-vod/{}/manifest.mpd", entry.id),
+                rtsp: known
+                    .get(&entry.id)
+                    .and_then(|state| state.rtsp_mount.clone()),
             })
             .collect()
     }
 
-    /// Scan recordings and upsert/remove HLS VOD entries. Returns the
-    /// number of entries now known.
+    /// Scan recordings and file directories, upsert/remove HLS/DASH entries
+    /// and keep RTSP file mounts in sync. Returns entries now known.
     pub fn refresh(&self) -> usize {
         let mut found: HashMap<String, PathBuf> = HashMap::new();
         for directory in recording_directories(&self.root) {
@@ -112,10 +151,13 @@ impl VodCatalog {
                 duration: Some(duration),
                 source,
             };
-            // Keep the entry's duration and playlist current while the
-            // recording is still being written: a rename-only comparison
-            // leaves the first (short) snapshot in the catalog forever.
-            let state = (directory.clone(), catalog.segments.len(), duration);
+            let state = KnownState {
+                watch: directory.clone(),
+                fingerprint: format!("{}:{duration:?}", catalog.segments.len()),
+                duration,
+                auth_path: recording_auth_path(&self.root, &directory).unwrap_or_default(),
+                rtsp_mount: None,
+            };
             let changed = self
                 .known
                 .read()
@@ -131,27 +173,154 @@ impl VodCatalog {
             }
             found.insert(id, directory);
         }
-        let stale: Vec<String> = {
+        let file_found = self.refresh_file_directories();
+        let stale: Vec<(String, Option<String>)> = {
             let known = self
                 .known
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             known
-                .keys()
-                .filter(|id| !found.contains_key(*id))
-                .cloned()
+                .iter()
+                .filter(|(id, _)| !found.contains_key(*id) && !file_found.contains(*id))
+                .map(|(id, state)| (id.clone(), state.rtsp_mount.clone()))
                 .collect()
         };
-        for id in stale {
+        for (id, rtsp_mount) in stale {
             self.manager.remove_entry(&id);
             self.dash.remove_entry(&id);
+            if let Some(mount_path) = rtsp_mount {
+                self.mounts.unregister(&mount_path);
+                self.rtsp_mounted
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&mount_path);
+            }
         }
         let mut known = self
             .known
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        known.retain(|id, _| found.contains_key(id));
-        known.len()
+        known.retain(|id, _| found.contains_key(id) || file_found.contains(id));
+        drop(known);
+        self.failed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|id, _| file_found.contains(id));
+        self.known
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    fn refresh_file_directories(&self) -> HashSet<String> {
+        let mut found: HashSet<String> = HashSet::new();
+        for directory in &self.directories {
+            let Ok(root) = std::fs::canonicalize(&directory.root) else {
+                tracing::debug!(root = %directory.root.display(), "vod directory missing, skipping");
+                continue;
+            };
+            let mut files = Vec::new();
+            collect_media_files(&root, directory.recursive, 0, &mut files);
+            files.sort();
+            for path in files {
+                let Some((id, rtsp_mount, canon)) =
+                    file_vod_identity(&root, &directory.mount, &path)
+                else {
+                    continue;
+                };
+                found.insert(id.clone());
+                let Ok(metadata) = std::fs::metadata(&canon) else {
+                    continue;
+                };
+                let fingerprint = file_fingerprint(&canon, &metadata);
+                let unchanged = self
+                    .known
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .is_some_and(|state| state.watch == canon && state.fingerprint == fingerprint);
+                if unchanged {
+                    continue;
+                }
+                let already_failed = self
+                    .failed
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .is_some_and(|failed| failed == &fingerprint);
+                if already_failed {
+                    continue;
+                }
+                let opened = FileVodSource::open(
+                    &canon,
+                    FileSourceOptions {
+                        max_sample_size: self.max_sample_size,
+                        ..Default::default()
+                    },
+                );
+                let source = match opened {
+                    Ok(source) => source,
+                    Err(error) => {
+                        self.failed
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .insert(id, fingerprint);
+                        tracing::warn!(path = %canon.display(), %error, "skipping unplayable VOD file");
+                        continue;
+                    }
+                };
+                let duration = source.duration();
+                let source: Arc<dyn rtflow::storage::VodSource> = Arc::new(source);
+                let title = rtsp_mount.trim_start_matches('/').to_owned();
+                self.dash.upsert_entry(DashVodEntry {
+                    id: id.clone(),
+                    title: title.clone(),
+                    duration,
+                    source: source.clone(),
+                });
+                self.manager.upsert_entry(HlsVodEntry {
+                    id: id.clone(),
+                    title,
+                    duration,
+                    source: source.clone(),
+                });
+                if self.mounts.get(&rtsp_mount).is_some() {
+                    self.mounts.unregister(&rtsp_mount);
+                }
+                match self
+                    .mounts
+                    .register(Arc::from(rtsp_mount.as_str()), MountConfig::Vod { source })
+                {
+                    Ok(_) => {
+                        self.rtsp_mounted
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .insert(rtsp_mount.clone());
+                    }
+                    Err(error) => {
+                        tracing::debug!(mount = %rtsp_mount, %error, "RTSP VOD mount register failed");
+                    }
+                }
+                self.known
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(
+                        id.clone(),
+                        KnownState {
+                            watch: canon,
+                            fingerprint,
+                            duration: duration.unwrap_or_default(),
+                            auth_path: rtsp_mount.trim_start_matches('/').to_owned(),
+                            rtsp_mount: Some(rtsp_mount),
+                        },
+                    );
+                self.failed
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id);
+            }
+        }
+        found
     }
 
     pub fn remove(&self, id: &str) -> bool {
@@ -192,6 +361,16 @@ fn vod_id(root: &Path, directory: &Path) -> Option<String> {
     Some(format!("{prefix}@{timestamp}"))
 }
 
+fn recording_auth_path(root: &Path, directory: &Path) -> Option<String> {
+    let relative = directory.strip_prefix(root).ok()?;
+    let parts: Vec<String> = relative
+        .parent()?
+        .components()
+        .filter_map(|component| component.as_os_str().to_str().map(str::to_owned))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
 fn relative_title(root: &Path, directory: &Path) -> String {
     directory
         .strip_prefix(root)
@@ -200,6 +379,77 @@ fn relative_title(root: &Path, directory: &Path) -> String {
         .unwrap_or_else(|| directory.display().to_string())
 }
 
+fn has_media_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "mp4" | "mov" | "m4v" | "m4a" | "mkv" | "ts" | "m2ts" | "wav"
+            )
+        })
+}
+
+fn collect_media_files(root: &Path, recursive: bool, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 8 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            if recursive && !entry.file_name().to_string_lossy().starts_with('.') {
+                collect_media_files(&path, recursive, depth.saturating_add(1), out);
+            }
+        } else if (file_type.is_file() || file_type.is_symlink()) && has_media_extension(&path) {
+            out.push(path);
+        }
+    }
+}
+
+fn posix_rel(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| component.as_os_str().to_str())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Map a candidate file to its catalog id and RTSP mount path, rejecting
+/// symlinks that escape the canonical vod root.
+fn file_vod_identity(
+    canonical_root: &Path,
+    mount: &str,
+    path: &Path,
+) -> Option<(String, String, PathBuf)> {
+    let canon = std::fs::canonicalize(path).ok()?;
+    if !canon.starts_with(canonical_root) || !canon.is_file() {
+        return None;
+    }
+    let relative = canon.strip_prefix(canonical_root).ok()?;
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+    let mut without_ext = relative.to_path_buf();
+    without_ext.set_extension("");
+    let id = format!("{}/{}", mount, posix_rel(&without_ext));
+    let rtsp_mount = format!("/{}/{}", mount, posix_rel(relative));
+    Some((id, rtsp_mount, canon))
+}
+
+fn file_fingerprint(path: &Path, metadata: &std::fs::Metadata) -> String {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{}:{}:{}", metadata.len(), modified, path.display())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +463,66 @@ mod tests {
             id.chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '@'))
         );
+    }
+
+    #[test]
+    fn scan_registers_file_vod_and_rtsp_mount() {
+        let unique = format!(
+            "rtflow-vod-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let base = std::env::temp_dir().join(unique);
+        let root = base.join("media");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/h264-aac.mp4");
+        std::fs::copy(&fixture, root.join("sub/movie.mp4")).unwrap();
+        std::fs::copy(&fixture, outside.join("secret.mp4")).unwrap();
+        std::fs::write(root.join("broken.mp4"), b"not media").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.join("secret.mp4"), root.join("link.mp4")).unwrap();
+        let mounts = Arc::new(MountRegistry::new(1024));
+        let hls = Arc::new(HlsVodManager::new(
+            Vec::new(),
+            rtflow::hls::vod::HlsVodConfig::new(Duration::from_secs(1), base.join("hls-cache")),
+        ));
+        let dash = Arc::new(DashVodManager::new(
+            Vec::new(),
+            rtflow::dash::vod::DashVodConfig::new(Duration::from_secs(1), base.join("dash-cache")),
+        ));
+        let mut config = crate::config::Config::default();
+        config.vod.enabled = true;
+        config.vod.directories = vec![crate::config::VodDirectory {
+            mount: "media".to_owned(),
+            root: root.clone(),
+            recursive: true,
+        }];
+        let catalog = VodCatalog::new(&config, hls, dash, mounts.clone());
+        assert!(catalog.refresh() >= 1);
+        let list = catalog.list();
+        let entry = list
+            .iter()
+            .find(|entry| entry.id == "media/sub/movie")
+            .expect("scanned file entry");
+        assert_eq!(entry.rtsp.as_deref(), Some("/media/sub/movie.mp4"));
+        assert!(mounts.get("/media/sub/movie.mp4").is_some());
+        assert!(!list.iter().any(|entry| entry.id.contains("broken")));
+        assert!(!list.iter().any(|entry| entry.id.contains("link")));
+        std::fs::remove_file(root.join("sub/movie.mp4")).unwrap();
+        catalog.refresh();
+        assert!(
+            !catalog
+                .list()
+                .iter()
+                .any(|entry| entry.id == "media/sub/movie")
+        );
+        assert!(mounts.get("/media/sub/movie.mp4").is_none());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

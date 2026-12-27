@@ -50,6 +50,7 @@ pub struct Config {
     pub dash: DashSection,
     pub flv: FlvSection,
     pub recording: RecordingSection,
+    pub vod: VodSection,
     pub auth: AuthSection,
     pub keys: KeysSection,
     pub hooks: HooksSection,
@@ -410,6 +411,34 @@ impl Default for RecordingSection {
     }
 }
 
+// File-directory VOD: media files under each root become addressable by
+// relative path (HLS /vod/{mount}/{relative}/index.m3u8, RTSP /{mount}/{relative}).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct VodSection {
+    pub enabled: bool,
+    pub directories: Vec<VodDirectory>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VodDirectory {
+    /// Single-segment URL prefix for this root (HLS and RTSP).
+    #[serde(default = "default_vod_mount")]
+    pub mount: String,
+    pub root: PathBuf,
+    #[serde(default = "default_true")]
+    pub recursive: bool,
+}
+
+fn default_vod_mount() -> String {
+    "media".to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct AuthSection {
@@ -656,6 +685,36 @@ impl Config {
                 return Err(ConfigError::Invalid(
                     "recording.max_disk_bytes is zero".into(),
                 ));
+            }
+        }
+        if self.vod.enabled {
+            for (index, directory) in self.vod.directories.iter().enumerate() {
+                let mount_ok = !directory.mount.is_empty()
+                    && directory.mount != "."
+                    && directory.mount != ".."
+                    && directory
+                        .mount
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'));
+                if !mount_ok {
+                    return Err(ConfigError::Invalid(format!(
+                        "vod.directories[{index}].mount {:?} must be one URL-safe segment",
+                        directory.mount
+                    )));
+                }
+                if directory.root.as_os_str().is_empty() {
+                    return Err(ConfigError::Invalid(format!(
+                        "vod.directories[{index}].root is empty"
+                    )));
+                }
+                for other in self.vod.directories.iter().skip(index.saturating_add(1)) {
+                    if other.mount == directory.mount {
+                        return Err(ConfigError::Invalid(format!(
+                            "vod.directories: duplicate mount {:?}",
+                            directory.mount
+                        )));
+                    }
+                }
             }
         }
         if let Some(passphrase) = &self.srt.passphrase

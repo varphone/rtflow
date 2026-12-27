@@ -65,3 +65,23 @@ cargo run --example recording_vod_server -- recordings --mount /archive
 生成段并原子写入 `cache_dir/vod/{id}`，之后直接服务 playlist/segment。
 生成失败不会暴露半成品；VOD playlist 使用 `EXT-X-ENDLIST`。
 支持 `/vod/{id}/index.m3u8`、`init.m4s`、`{seq}.m4s`，播放器按段 seek。
+
+### 服务端目录点播（rtflow-server `[vod]`）
+
+服务端可把一个或多个文件目录挂载为点播源，客户端按相对路径直达，不需要为每个文件预配置发布路径：
+
+```toml
+[vod]
+enabled = true
+
+[[vod.directories]]
+mount = "media"          # URL 前缀段（单个安全段，默认 media）
+root = "./media"         # 本地目录
+recursive = true         # 是否递归子目录（默认 true，深度上限 8）
+```
+
+- 扫描识别的扩展名：`.mp4/.mov/.m4v/.m4a/.mkv/.ts/.m2ts/.wav`；打不开的文件（损坏或编码不支持，如 WebM/VP9 第一期不支持）跳过并告警一次；
+- 播放地址：HLS `/vod/{mount}/{相对路径去扩展名}/index.m3u8`、DASH `/dash-vod/{mount}/{相对路径去扩展名}/manifest.mpd`、RTSP `/{mount}/{相对路径}`（如 `rtsp://host:8554/media/sub/movie.mp4`，支持 `Range: npt=` seek）；条目清单（含 RTSP 路径）可通过 `GET /api/v1/vods` 查询；
+- 扫描根会 canonicalize，符号链接逃逸出根的文件不会被暴露；子目录相对路径保持不变（空格/中文名建议按标准 URL 百分号编码访问，服务端会解码）；
+- 后台每 2 秒刷新：新文件自动上架、删除自动下架，文件内容变化（mtime+大小指纹）会重建 HLS/DASH 缓存并替换 RTSP 挂载；播放鉴权遵循 `[paths]` 规则（无规则时默认放行，与现有行为一致）；
+- 并发模型：HLS/DASH 分片由管理器按条目生成一次并缓存、所有客户端共享同一份分片文件；RTSP 每会话的同步解复用集中在固定数量（≤8）的 IO 线程池中批量读取（会话本身只是异步节拍任务，不再每会话占一个阻塞线程），线程池按源缓存已打开的 demuxer（每 worker 上限 32），顺序批次通常无需 seek；裸流等顺序格式的随机 seek 语义较弱（从头重新解析到目标位置）。

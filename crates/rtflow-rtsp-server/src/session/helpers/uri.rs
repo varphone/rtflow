@@ -12,7 +12,7 @@ pub(crate) fn track_for_uri(
             if let Ok(control) = url::Url::parse(&track.control) {
                 return requested.as_ref() == Some(&control);
             }
-            let requested_path = requested.as_ref().map(url::Url::path).unwrap_or(uri);
+            let requested_path = uri_path(uri);
             let control = track.control.trim_start_matches('/');
             requested_path == track.control.as_ref()
                 || requested_path.ends_with(&format!("/{control}"))
@@ -39,7 +39,50 @@ pub(crate) async fn registered_mount_for_uri(
         .map(|(path, mount)| (path.to_string(), mount))
 }
 pub(crate) fn uri_path(uri: &str) -> String {
-    url::Url::parse(uri)
+    let raw = url::Url::parse(uri)
         .map(|u| u.path().to_owned())
-        .unwrap_or_else(|_| uri.to_owned())
+        .unwrap_or_else(|_| uri.to_owned());
+    percent_decode_path(&raw)
+}
+
+/// Decode `%XX` escapes in a URL path (filenames with spaces or non-ASCII
+/// names arrive percent-encoded). `+` is a literal in paths, not a space.
+fn percent_decode_path(value: &str) -> String {
+    let bytes = value.as_bytes();
+    if !bytes.contains(&b'%') {
+        return value.to_owned();
+    }
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes.get(index).copied() {
+            Some(b'%') if index.saturating_add(2) < bytes.len() => {
+                let hex = |byte: u8| match byte {
+                    b'0'..=b'9' => Some(byte.saturating_sub(b'0')),
+                    b'a'..=b'f' => Some(byte.saturating_sub(b'a').saturating_add(10)),
+                    b'A'..=b'F' => Some(byte.saturating_sub(b'A').saturating_add(10)),
+                    _ => None,
+                };
+                match (
+                    hex(bytes.get(index.saturating_add(1)).copied().unwrap_or(0)),
+                    hex(bytes.get(index.saturating_add(2)).copied().unwrap_or(0)),
+                ) {
+                    (Some(high), Some(low)) => {
+                        output.push(high.wrapping_shl(4) | low);
+                        index = index.saturating_add(3);
+                    }
+                    _ => {
+                        output.push(b'%');
+                        index = index.saturating_add(1);
+                    }
+                }
+            }
+            Some(byte) => {
+                output.push(byte);
+                index = index.saturating_add(1);
+            }
+            None => break,
+        }
+    }
+    String::from_utf8_lossy(&output).into_owned()
 }

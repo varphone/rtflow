@@ -357,3 +357,43 @@ fn dash_section_parses_and_validates() {
     invalid.dash.time_shift_buffer_depth = Some(Duration::ZERO);
     assert!(invalid.validate().is_err());
 }
+
+#[test]
+fn vod_directories_parse_and_validate() {
+    let config = Config::from_toml(
+        r#"
+[vod]
+enabled = true
+[[vod.directories]]
+mount = "media"
+root = "./media"
+[[vod.directories]]
+mount = "clips"
+root = "./clips"
+recursive = false
+"#,
+    )
+    .unwrap();
+    assert!(config.vod.enabled);
+    assert_eq!(config.vod.directories.len(), 2);
+    assert_eq!(config.vod.directories[0].mount, "media");
+    assert!(config.vod.directories[0].recursive);
+    assert_eq!(config.vod.directories[1].mount, "clips");
+    assert!(!config.vod.directories[1].recursive);
+    config.validate().unwrap();
+    let mut invalid = Config::default();
+    invalid.vod.enabled = true;
+    invalid.vod.directories.push(VodDirectory {
+        mount: "a/b".to_owned(),
+        root: "./x".into(),
+        recursive: true,
+    });
+    assert!(invalid.validate().is_err());
+    invalid.vod.directories[0].mount = "media".to_owned();
+    invalid.vod.directories.push(VodDirectory {
+        mount: "media".to_owned(),
+        root: "./y".into(),
+        recursive: true,
+    });
+    assert!(invalid.validate().is_err());
+}

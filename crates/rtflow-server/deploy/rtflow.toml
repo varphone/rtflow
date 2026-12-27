@@ -129,6 +129,17 @@ retention = "7d"
 max_disk_bytes = 53687091200
 auto_start = true
 
+# File-directory VOD: clients address files by relative path, e.g.
+#   HLS  /vod/media/sub/movie/index.m3u8
+#   RTSP rtsp://host:8554/media/sub/movie.mp4  (Range: npt= seek)
+#[vod]
+#enabled = true
+#
+#[[vod.directories]]
+#mount = "media"
+#root = "./media"
+#recursive = true
+
 [auth]
 # none | basic | digest | token
 mode = "none"

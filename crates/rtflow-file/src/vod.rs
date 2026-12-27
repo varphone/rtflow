@@ -11,6 +11,7 @@ pub struct FileVodSource {
     path: PathBuf,
     options: FileSourceOptions,
     description: MediaDescription,
+    duration: Option<std::time::Duration>,
 }
 
 impl FileVodSource {
@@ -18,15 +19,22 @@ impl FileVodSource {
         let path = path.as_ref().to_owned();
         let source = FileSource::open(&path, options.clone())?;
         let description = source.description().clone();
+        let duration = source.duration();
         Ok(Self {
             path,
             options,
             description,
+            duration,
         })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Total media duration when the container reports one.
+    pub fn duration(&self) -> Option<std::time::Duration> {
+        self.duration
     }
 }
 
