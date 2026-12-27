@@ -6,9 +6,13 @@ mod checks;
 mod chrome;
 mod common;
 mod cross_check;
+mod dash_smoke;
+mod demo;
 mod dialog;
+mod fixtures;
 mod layout;
 mod live555;
+mod publish;
 mod rtmps;
 mod thirdparty;
 
@@ -19,6 +23,8 @@ mod thirdparty;
 ///   test   third-party interoperability suites (opt-in, not in `cargo test`)
 ///   bench  latency / CPU pullers against a running server
 ///   perf   criterion hot-path baselines
+///   demo   multi-protocol gateway demo (build, publish, verify, play commands)
+///   fixtures  regenerate test fixtures / built-in test-source samples
 #[derive(Parser)]
 #[command(name = "xtask", version, arg_required_else_help = true)]
 struct Cli {
@@ -48,6 +54,22 @@ enum Cmd {
         /// Baseline label (default: current local time, YYYYMMDD-HHMM).
         label: Option<String>,
     },
+    /// Multi-protocol gateway demo: build, start, publish a test signal,
+    /// verify endpoints and print playback commands.
+    Demo {
+        /// Run for this many seconds then exit (default: until stopped).
+        #[arg(long)]
+        duration: Option<u64>,
+    },
+    /// Regenerate media fixtures (default) or built-in test-source samples
+    /// (`fixtures test-source`).
+    Fixtures {
+        #[command(subcommand)]
+        what: Option<FixturesCmd>,
+    },
+    /// Internal crate publish-order printer used by the release script.
+    #[command(name = "publish-order", hide = true)]
+    PublishOrder,
     /// Internal RTMPS publisher used by `test cross` (not a user entry point).
     #[command(name = "rtmps-publish", hide = true)]
     RtmpsPublish {
@@ -92,6 +114,8 @@ enum TestCmd {
     Live555,
     /// Headless-Chrome browser playback smoke (WHEP/HLS).
     Chrome,
+    /// DASH example smoke: dash_server + fixture push + segment decode checks.
+    DashSmoke,
     /// Dispatcher: run the cross/live555 suites, plus opt-in rust/bench extras.
     ThirdParty {
         /// Which suites to run (default: all).
@@ -123,6 +147,13 @@ impl Only {
     }
 }
 
+#[derive(Subcommand)]
+enum FixturesCmd {
+    /// Regenerate tests/fixtures media files and SHA256SUMS.
+    Regen,
+    /// Regenerate the built-in test-source samples (src/source/assets).
+    TestSource,
+}
 #[derive(Subcommand)]
 pub enum BenchCmd {
     /// RTSP pull latency (RTP timestamps + frame numbers).
@@ -169,10 +200,17 @@ fn main() -> ExitCode {
             TestCmd::Cross => cross_check::run(),
             TestCmd::Live555 => live555::run(),
             TestCmd::Chrome => chrome::run(),
+            TestCmd::DashSmoke => dash_smoke::run(),
             TestCmd::ThirdParty { only } => thirdparty::run(only),
         },
         Cmd::Bench { mode } => bench::run(&mode),
         Cmd::Perf { label } => checks::perf_baseline(label),
+        Cmd::Demo { duration } => demo::run(duration),
+        Cmd::Fixtures { what } => match what {
+            Some(FixturesCmd::TestSource) => fixtures::test_source(),
+            _ => fixtures::regen(),
+        },
+        Cmd::PublishOrder => publish::order(),
         Cmd::RtmpsPublish { host, port, stream } => rtmps::run(&host, port, &stream),
     };
     ExitCode::from(code.clamp(0, 255) as u8)

@@ -41,7 +41,7 @@ published() {
 # transient errors (rate limits), not for ordering.
 mapfile -t crates < <(
     cargo metadata --no-deps --format-version 1 \
-        | python3 "$repo_dir/scripts/publish-order.py"
+        | cargo xtask publish-order
 )
 echo "publish-crates: $version, ${#crates[@]} crates, registry $registry"
 
