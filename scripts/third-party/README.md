@@ -4,8 +4,8 @@
 
 ## 调度
 
-- `bash scripts/third-party/run-all.sh`：依次跑 cross-check 与 live555 两套 shell harness；`RUN_RUST_THIRD_PARTY=1` 时追加 Rust 门控套件（interop、server ffmpeg 系列、gst transcoder）。
-- 单跑：`bash scripts/cross-check/run.sh`；`bash scripts/rtsp-live555-check/run.sh`。
+- `python3 scripts/third-party/run_all.py`：依次跑 cross-check 与 live555 两套 shell harness；`RUN_RUST_THIRD_PARTY=1` 时追加 Rust 门控套件（interop、server ffmpeg 系列、gst transcoder）。
+- 单跑：`python3 scripts/cross-check/run.py`；`python3 scripts/rtsp-live555-check/run.py`。
 
 ## 前置条件
 
