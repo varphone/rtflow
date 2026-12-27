@@ -2,7 +2,8 @@
  * server-owned shared-memory ring. No rtflow linkage required — the whole
  * client side is the single header ../include/rtflow_shm.h.
  *
- * Usage: shm_producer <socket> <mount> <annexb-file> [fps] [h264|h265]
+ * Usage: shm_producer <socket> <mount> <annexb-file> [fps] [h264|h265] [width height]
+ * With width/height the format is declared in the handshake (rtfs_connect_ex);
  * AU splitting: new access unit at AUD NAL or slice NAL with first_mb == 0
  * (h264) / first_slice_segment_in_pic (h265). Frames loop forever at the
  * target fps; Ctrl-C stops. */
@@ -52,7 +53,7 @@ static void sleep_until(struct timespec *target) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 4) { fprintf(stderr, "usage: %s <socket> <mount> <annexb-file> [fps] [h264|h265]\n", argv[0]); return 2; }
+    if (argc < 4) { fprintf(stderr, "usage: %s <socket> <mount> <annexb-file> [fps] [h264|h265] [width height]\n", argv[0]); return 2; }
     const char *socket_path = argv[1];
     const char *mount = argv[2];
     int fps = argc > 4 ? atoi(argv[4]) : 25;
@@ -86,7 +87,20 @@ int main(int argc, char **argv) {
     }
     if (nau == 0) { fprintf(stderr, "no access units found\n"); return 1; }
     rtfs_producer prod;
-    int rc = rtfs_connect(socket_path, mount, &prod);
+    int rc;
+    if (argc > 7) {
+        rtfs_track_desc t = { 0 };
+        t.track_id = 0;
+        t.codec = is265 ? 2 : 1;
+        t.clock_rate = 90000;
+        t.width = (uint32_t)atoi(argv[6]);
+        t.height = (uint32_t)atoi(argv[7]);
+        t.fps_num = (uint32_t)fps;
+        t.fps_den = 1;
+        rc = rtfs_connect_ex(socket_path, mount, &t, 1, &prod);
+    } else {
+        rc = rtfs_connect(socket_path, mount, &prod);
+    }
     if (rc != RTFS_OK) { fprintf(stderr, "rtfs_connect failed: %d\n", rc); return 1; }
     uint8_t wire = is265 ? 2 : 1;
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);

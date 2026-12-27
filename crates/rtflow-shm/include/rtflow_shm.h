@@ -66,6 +66,21 @@ typedef struct rtfs_slot_header {
 #define RTFS_BUSY (-1)
 #define RTFS_NO_MOUNT (-2)
 #define RTFS_BAD_VERSION (-3)
+#define RTFS_MISMATCH (-4) /* described tracks != configured (static mode) */
+
+/* One track descriptor in a handshake describe blob (24 bytes, LE fields
+ * in declaration order). width/height 0 = unspecified, fps 0/0 = unspecified. */
+typedef struct rtfs_track_desc {
+    uint8_t track_id;
+    uint8_t codec;      /* wire codec id */
+    uint8_t channels;   /* 0 = unspecified */
+    uint8_t reserved8;
+    uint32_t clock_rate;
+    uint32_t width;
+    uint32_t height;
+    uint32_t fps_num;
+    uint32_t fps_den;
+} rtfs_track_desc;
 
 /* rtfs_push() results. */
 #define RTFS_PUSH_ACCEPTED 0
@@ -103,8 +118,14 @@ static inline void rtfs_wr32(void *buf, size_t off, uint32_t v) {
 }
 
 /* Connect to the server socket for `mount_path`, receive ring fds and map
- * the ring. Returns RTFS_OK (0) or a negative status / -1 on OS error. */
-static inline int rtfs_connect(const char *socket_path, const char *mount_path, rtfs_producer *out) {
+ * the ring. When `tracks` is non-NULL, declares the stream format in the
+ * handshake: on dynamic mounts it becomes the mount description for this
+ * session (format changes = reconnect with a new description); on static
+ * mounts it must match the configured tracks or RTFS_MISMATCH is returned.
+ * Returns RTFS_OK (0) or a negative status / -1 on OS error. */
+static inline int rtfs_connect_ex(const char *socket_path, const char *mount_path,
+                                  const rtfs_track_desc *tracks, uint32_t ntracks,
+                                  rtfs_producer *out) {
     memset(out, 0, sizeof(*out));
     out->sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (out->sock < 0) return -1;
@@ -117,8 +138,16 @@ static inline int rtfs_connect(const char *socket_path, const char *mount_path, 
     rtfs_wr32(req, 0, 0x48535452u); /* 'RTSH' */
     rtfs_wr32(req, 4, RTFS_VERSION);
     rtfs_wr32(req, 8, (uint32_t)strlen(mount_path));
+    if (tracks) rtfs_wr32(req, 12, 1u); /* HANDSHAKE_FLAG_DESCRIBE */
     if (send(out->sock, req, sizeof(req), 0) != (ssize_t)sizeof(req)) return -1;
     if (send(out->sock, mount_path, strlen(mount_path), 0) != (ssize_t)strlen(mount_path)) return -1;
+    if (tracks) {
+        unsigned char blob_hdr[4];
+        uint16_t cnt = (uint16_t)ntracks;
+        memcpy(blob_hdr, &cnt, 2); memset(blob_hdr + 2, 0, 2);
+        if (send(out->sock, blob_hdr, sizeof(blob_hdr), 0) != (ssize_t)sizeof(blob_hdr)) return -1;
+        if (ntracks && send(out->sock, tracks, ntracks * sizeof(rtfs_track_desc), 0) != (ssize_t)(ntracks * sizeof(rtfs_track_desc))) return -1;
+    }
     unsigned char resp[64];
     char ctrl[CMSG_SPACE(3 * sizeof(int))];
     struct iovec iov = { .iov_base = resp, .iov_len = sizeof(resp) };
@@ -151,6 +180,11 @@ static inline int rtfs_connect(const char *socket_path, const char *mount_path, 
     out->slot_count = slot_count; out->slot_size = slot_size;
     out->next_seq = __atomic_load_n(&h->producer_seq, __ATOMIC_ACQUIRE) + 1;
     return RTFS_OK;
+}
+
+/* Connect without declaring a description (static mounts). */
+static inline int rtfs_connect(const char *socket_path, const char *mount_path, rtfs_producer *out) {
+    return rtfs_connect_ex(socket_path, mount_path, NULL, 0, out);
 }
 
 /* Commit one frame into the next ring slot. RTFS_PUSH_* result; -1 on OS

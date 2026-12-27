@@ -66,6 +66,52 @@ pub const SH_CODEC: usize = 33;
 /// SlotHeader.flags offset.
 pub const SH_FLAGS: usize = 34;
 
+/// Handshake request flag (offset 12): a track-description blob follows
+/// the mount path bytes (see [`TRACK_DESC_SIZE`]).
+pub const HANDSHAKE_FLAG_DESCRIBE: u32 = 0x01;
+/// Handshake reply status: described tracks do not match the configured
+/// (static) mount description.
+pub const STATUS_MISMATCH: i32 = -4;
+/// Bytes per track descriptor in a describe blob (24, see rtflow_shm.h).
+pub const TRACK_DESC_SIZE: usize = 24;
+/// Maximum tracks in one describe blob.
+pub const MAX_TRACKS: usize = 8;
+
+/// One track descriptor from a describe blob (decoded, native types).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TrackDesc {
+    /// Track id assigned by the producer (usually sequential from 0).
+    pub track_id: u8,
+    /// Media codec.
+    pub codec: rtflow_media::Codec,
+    /// RTP clock rate in Hz.
+    pub clock_rate: u32,
+    /// Video width in pixels (None = producer did not specify).
+    pub width: Option<u32>,
+    /// Video height in pixels (None = producer did not specify).
+    pub height: Option<u32>,
+    /// Frame rate as (num, den) when specified and non-zero.
+    pub frame_rate: Option<(u32, u32)>,
+    /// Audio channels (None = unspecified).
+    pub channels: Option<u8>,
+}
+
+/// Media kind for a codec (video set mirrors rtflow-media AccessUnit::kind).
+pub fn kind_of_codec(codec: rtflow_media::Codec) -> rtflow_media::MediaKind {
+    match codec {
+        rtflow_media::Codec::H264
+        | rtflow_media::Codec::H265
+        | rtflow_media::Codec::Vp8
+        | rtflow_media::Codec::Vp9
+        | rtflow_media::Codec::Av1
+        | rtflow_media::Codec::Jpeg
+        | rtflow_media::Codec::H263
+        | rtflow_media::Codec::Mpeg4 => rtflow_media::MediaKind::Video,
+        _ => rtflow_media::MediaKind::Audio,
+    }
+}
+
 /// Slot flag: payload is a keyframe (access-unit type) frame.
 pub const SLOT_FLAG_KEYFRAME: u8 = 0x01;
 /// Slot flag: `dts_ns` is present.
@@ -197,6 +243,69 @@ pub fn socket_stem(mount_path: &str) -> String {
 /// Socket file path for a mount inside the shm socket directory.
 pub fn socket_path_for(socket_dir: &std::path::Path, mount_path: &str) -> std::path::PathBuf {
     socket_dir.join(format!("{}.sock", socket_stem(mount_path)))
+}
+
+/// Encode track descriptors into a describe blob: u16 count, u16 reserved,
+/// then TRACK_DESC_SIZE bytes per track.
+pub fn encode_describe_blob(tracks: &[TrackDesc]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + tracks.len() * TRACK_DESC_SIZE);
+    out.extend_from_slice(&(tracks.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    for t in tracks {
+        let mut d = [0u8; TRACK_DESC_SIZE];
+        d[0] = t.track_id;
+        d[1] = codec_to_wire(t.codec);
+        d[2] = t.channels.unwrap_or(0);
+        d[4..8].copy_from_slice(&t.clock_rate.to_le_bytes());
+        d[8..12].copy_from_slice(&t.width.unwrap_or(0).to_le_bytes());
+        d[12..16].copy_from_slice(&t.height.unwrap_or(0).to_le_bytes());
+        let (n, dn) = t.frame_rate.unwrap_or((0, 0));
+        d[16..20].copy_from_slice(&n.to_le_bytes());
+        d[20..24].copy_from_slice(&dn.to_le_bytes());
+        out.extend_from_slice(&d);
+    }
+    out
+}
+
+/// Decode a describe blob; `None` on truncation, unknown codec or zero clock.
+pub fn decode_describe_blob(blob: &[u8]) -> Option<Vec<TrackDesc>> {
+    if blob.len() < 4 {
+        return None;
+    }
+    let count = u16::from_le_bytes([blob[0], blob[1]]) as usize;
+    if count == 0 || count > MAX_TRACKS {
+        return None;
+    }
+    if blob.len() < 4 + count * TRACK_DESC_SIZE {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let d = &blob[4 + i * TRACK_DESC_SIZE..4 + (i + 1) * TRACK_DESC_SIZE];
+        let codec = wire_to_codec(d[1])?;
+        let clock_rate = u32::from_le_bytes([d[4], d[5], d[6], d[7]]);
+        if clock_rate == 0 {
+            return None;
+        }
+        let width = u32::from_le_bytes([d[8], d[9], d[10], d[11]]);
+        let height = u32::from_le_bytes([d[12], d[13], d[14], d[15]]);
+        let fps_n = u32::from_le_bytes([d[16], d[17], d[18], d[19]]);
+        let fps_d = u32::from_le_bytes([d[20], d[21], d[22], d[23]]);
+        out.push(TrackDesc {
+            track_id: d[0],
+            codec,
+            clock_rate,
+            width: (width != 0).then_some(width),
+            height: (height != 0).then_some(height),
+            frame_rate: if fps_n != 0 && fps_d != 0 {
+                Some((fps_n, fps_d))
+            } else {
+                None
+            },
+            channels: (d[2] != 0).then_some(d[2]),
+        });
+    }
+    Some(out)
 }
 
 #[cfg(test)]

@@ -61,6 +61,11 @@ pub struct ShmMount {
     pub path: String,
     /// Whether this mount is registered at startup.
     pub enabled: bool,
+    /// Accept the producer's handshake description as authoritative
+    /// (format changes take effect on reconnect) instead of requiring it
+    /// to match `tracks` below. With `false` (default) the configured
+    /// tracks are authoritative and mismatched descriptions are rejected.
+    pub dynamic: bool,
     /// Ring slot count (2..=1024).
     pub slots: u32,
     /// Bytes per slot including the slot header (payload capacity is
@@ -75,6 +80,7 @@ impl Default for ShmMount {
         Self {
             path: String::new(),
             enabled: true,
+            dynamic: false,
             slots: 32,
             slot_size: 512 * 1024,
             tracks: Vec::new(),
@@ -146,8 +152,8 @@ impl ShmMount {
         if total > 256 * 1024 * 1024 {
             return Err(bad("ring mapping exceeds 256MiB"));
         }
-        if self.tracks.is_empty() {
-            return Err(bad("tracks must not be empty"));
+        if self.tracks.is_empty() && !self.dynamic {
+            return Err(bad("tracks must not be empty unless dynamic is enabled"));
         }
         for track in &self.tracks {
             if rtflow_shm::protocol::codec_from_name(&track.codec).is_none() {

@@ -1,10 +1,14 @@
 //! Rust rtflow-shm producer example: loop Annex-B frames from a file into
 //! a server shm mount. Usage:
-//!   shm_producer <socket> <mount> <annexb-file> [fps] [h264|h265]
+//!   shm_producer <socket> <mount> <annexb-file> [fps] [h264|h265] [width height]
+//! With width/height the format is declared in the handshake
+//! (`connect_with_description`); otherwise the static configured format is used.
 //! The C twin is shm_producer.c next to this file (single-header client).
 
-use rtflow_media::Codec;
+use bytes::Bytes;
+use rtflow_media::{Codec, MediaDescription, MediaKind, TrackDescription};
 use rtflow_shm::{PushFrame, ShmProducer};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn nal_type(buf: &[u8], is265: bool) -> Option<(usize, u8)> {
@@ -43,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
         eprintln!(
-            "usage: {} <socket> <mount> <annexb-file> [fps] [h264|h265]",
+            "usage: {} <socket> <mount> <annexb-file> [fps] [h264|h265] [width height]",
             args[0]
         );
         std::process::exit(2);
@@ -83,7 +87,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if aus.is_empty() {
         return Err("no access units found".into());
     }
-    let mut producer = ShmProducer::connect(std::path::Path::new(&args[1]), &args[2])?;
+    let mut producer = match (args.get(6), args.get(7)) {
+        (Some(w), Some(h)) => {
+            let (w, h) = (w.parse::<u32>().unwrap_or(0), h.parse::<u32>().unwrap_or(0));
+            if w == 0 || h == 0 {
+                ShmProducer::connect(std::path::Path::new(&args[1]), &args[2])?
+            } else {
+                let desc = MediaDescription::new(
+                    args[2].as_str(),
+                    vec![TrackDescription {
+                        id: 0,
+                        kind: MediaKind::Video,
+                        codec,
+                        clock_rate: 90000,
+                        channels: None,
+                        payload_type: 96,
+                        fmtp: None,
+                        control: Arc::from("track0"),
+                        width: Some(w),
+                        height: Some(h),
+                        frame_rate: Some((fps as u32, 1)),
+                        direction: None,
+                        ptime: None,
+                        rtcp: None,
+                        bandwidth_as: None,
+                        rtx: None,
+                        crypto: None,
+                        extradata: Bytes::new(),
+                    }],
+                );
+                ShmProducer::connect_with_description(
+                    std::path::Path::new(&args[1]),
+                    &args[2],
+                    &desc,
+                )?
+            }
+        }
+        _ => ShmProducer::connect(std::path::Path::new(&args[1]), &args[2])?,
+    };
     let t0 = Instant::now();
     let mut idx: u64 = 0;
     loop {

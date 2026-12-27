@@ -140,9 +140,12 @@ fn slot_to_unit(frame: &SlotFrame, description: &MediaDescription) -> Option<Acc
 /// Serve one shm mount: bind the socket, create the ring, then loop
 /// accepting producer sessions until `cancel` fires. Only one producer
 /// session is active at a time; later connects get a BUSY handshake reply.
-/// Each session's frames are pushed into the mount's LocalPublisher;
-/// disconnects simply return to accepting.
+/// Each session's frames are pushed into the mount via `handle`; in
+/// `dynamic` mode the producer's handshake description replaces the
+/// mount description for the session, otherwise it must match it.
+/// Disconnects simply return to accepting.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 pub async fn serve_publisher(
     socket_path: std::path::PathBuf,
     mount_path: String,
@@ -150,6 +153,7 @@ pub async fn serve_publisher(
     slot_size: u32,
     handle: rtflow_mount::MountHandle,
     description: MediaDescription,
+    dynamic: bool,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<(), ShmError> {
     if let Some(parent) = socket_path.parent() {
@@ -208,6 +212,8 @@ pub async fn serve_publisher(
                 &publisher,
                 &desc2,
                 &path2,
+                &handle2,
+                dynamic,
                 session_cancel,
             )
             .await
@@ -258,6 +264,8 @@ async fn run_session(
     publisher: &rtflow_mount::LocalPublisher,
     description: &MediaDescription,
     mount_path: &str,
+    handle: &rtflow_mount::MountHandle,
+    dynamic: bool,
     session_cancel: tokio_util::sync::CancellationToken,
 ) -> Result<(), ShmError> {
     use crate::unix::{get_u32, put_u32, send_fds};
@@ -287,11 +295,30 @@ async fn run_session(
         _ => return Err(ShmError::Handshake(-102)),
     }
     let claimed = String::from_utf8_lossy(&path_buf).into_owned();
-    let status = if claimed == mount_path {
+    let mut status = if claimed == mount_path {
         STATUS_OK
     } else {
         STATUS_NO_MOUNT
     };
+    let mut effective = description.clone();
+    let mut described = false;
+    if status == STATUS_OK && get_u32(&head, 12) & HANDSHAKE_FLAG_DESCRIBE != 0 {
+        described = true;
+        match read_describe_blob(&mut read_half).await {
+            Some(tracks) if dynamic => {
+                effective = description_from_tracks(mount_path, &tracks);
+            }
+            Some(tracks) if descriptions_match(description, &tracks) => {}
+            _ => status = STATUS_MISMATCH,
+        }
+    }
+    if status == STATUS_OK
+        && dynamic
+        && described
+        && handle.update_description(effective.clone()).is_err()
+    {
+        status = STATUS_MISMATCH;
+    }
     let mut resp = [0u8; 24];
     put_u32(&mut resp, 0, HANDSHAKE_MAGIC);
     put_u32(&mut resp, 4, RING_VERSION);
@@ -339,7 +366,7 @@ async fn run_session(
             let Some(frame) = consumer.poll_frame() else {
                 break;
             };
-            match slot_to_unit(&frame, description) {
+            match slot_to_unit(&frame, &effective) {
                 Some(unit) => {
                     if let Err(e) = publisher.try_push(unit) {
                         consumer.note_invalid();
@@ -354,4 +381,74 @@ async fn run_session(
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn read_describe_blob(
+    read_half: &mut tokio::io::ReadHalf<tokio::net::UnixStream>,
+) -> Option<Vec<crate::protocol::TrackDesc>> {
+    use tokio::io::AsyncReadExt as _;
+    let mut head = [0u8; 4];
+    tokio::time::timeout(Duration::from_secs(5), read_half.read_exact(&mut head))
+        .await
+        .ok()?
+        .ok()?;
+    let count = u16::from_le_bytes([head[0], head[1]]) as usize;
+    if count == 0 || count > crate::protocol::MAX_TRACKS {
+        return None;
+    }
+    let mut blob = vec![0u8; 4 + count * crate::protocol::TRACK_DESC_SIZE];
+    blob[..4].copy_from_slice(&head);
+    tokio::time::timeout(Duration::from_secs(5), read_half.read_exact(&mut blob[4..]))
+        .await
+        .ok()?
+        .ok()?;
+    crate::protocol::decode_describe_blob(&blob)
+}
+
+#[cfg(target_os = "linux")]
+fn description_from_tracks(
+    mount_path: &str,
+    tracks: &[crate::protocol::TrackDesc],
+) -> MediaDescription {
+    let built = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| rtflow_media::TrackDescription {
+            id: t.track_id,
+            kind: crate::protocol::kind_of_codec(t.codec),
+            codec: t.codec,
+            clock_rate: t.clock_rate,
+            channels: t.channels,
+            payload_type: 96 + i as u8,
+            fmtp: None,
+            control: std::sync::Arc::from(format!("track{}", t.track_id)),
+            width: t.width,
+            height: t.height,
+            frame_rate: t.frame_rate,
+            direction: None,
+            ptime: None,
+            rtcp: None,
+            bandwidth_as: None,
+            rtx: None,
+            crypto: None,
+            extradata: bytes::Bytes::new(),
+        })
+        .collect();
+    MediaDescription::new(mount_path, built)
+}
+
+#[cfg(target_os = "linux")]
+fn descriptions_match(config: &MediaDescription, tracks: &[crate::protocol::TrackDesc]) -> bool {
+    if config.tracks.len() != tracks.len() {
+        return false;
+    }
+    config.tracks.iter().zip(tracks).all(|(c, t)| {
+        c.id == t.track_id
+            && c.codec == t.codec
+            && c.clock_rate == t.clock_rate
+            && (c.width.is_none() || t.width.is_none() || c.width == t.width)
+            && (c.height.is_none() || t.height.is_none() || c.height == t.height)
+            && (c.channels.is_none() || t.channels.is_none() || c.channels == t.channels)
+    })
 }

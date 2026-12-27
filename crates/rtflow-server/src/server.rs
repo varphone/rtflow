@@ -209,6 +209,7 @@ impl ServerApp {
                 )?;
                 let sock_path = rtflow_shm::protocol::socket_path_for(&socket_dir, &mount_cfg.path);
                 let shm_path = mount_cfg.path.clone();
+                let dynamic = mount_cfg.dynamic;
                 let (slots, slot_size) = (mount_cfg.slots, mount_cfg.slot_size);
                 let shm_cancel = cancel.clone();
                 tasks.push(tokio::spawn(async move {
@@ -219,6 +220,7 @@ impl ServerApp {
                         slot_size,
                         handle,
                         description,
+                        dynamic,
                         shm_cancel,
                     )
                     .await
