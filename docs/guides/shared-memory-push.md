@@ -41,7 +41,7 @@ path = "/live/cam1"
 enabled = true
 dynamic = false            # false=静态(配置为准)；true=握手描述为准，tracks 可省略
 slots = 32                 # 环槽数 2..=1024
-slot_size = 524288         # 每槽字节（含 48B 槽头），总映射上限 256MiB
+slot_size = 524288         # 每槽字节（含 48B 槽头，须为 8 的倍数），总映射上限 256MiB
 
 [[shm.mounts.tracks]]
 codec = "h264"             # 名称与 codec 字符串往返一致（见下）
@@ -58,7 +58,8 @@ channels = 2
 
 轨道 id 按声明顺序从 0 分配，payload type 从 96 起；`extradata` 留空，
 mount 会在首个带参数集的关键帧时自动学习（与无参数集的 RTSP 发布一致）。
-启动期校验 path 唯一、codec 可解析、clock_rate 非零、总映射不超限，
+启动期校验 path 唯一、codec 可解析、clock_rate 非零、宽高非零、
+轨道数不超过 8、槽大小对齐与总映射不超限，
 任一失败整机启动报错（与其他配置段一致）。
 
 支持的 codec 名：`h264`、`h265`/`hevc`、`aac`、`pcma`/`alaw`、
@@ -100,6 +101,17 @@ ffprobe rtsp://127.0.0.1:8554/live/cam1
 
 依赖 `rtflow-shm` 后用 `ShmProducer::connect` + `PushFrame::new(...)`，
 示例见 `crates/rtflow-shm/examples/shm_producer.rs`，语义与 C 版一致。
+
+易用性与可观测性接口：
+
+- `push_wait(frame, timeout)`：环满时等消费者释放空槽再重试（示例里
+  手写的「满则睡一会重试」循环可直接换成它）；`push` 仍是非阻塞语义。
+- `stats()` / 消费者 `stats()` 返回 `RingStats` 快照（producer/consumer
+  序号、`dropped_frames`、`consumer_dropped`、`heartbeat_ns`），排查丢帧
+  与生产者存活直接看它，不必翻日志。
+- `slot_capacity()` 查单槽可用载荷字节；`connect_with_options` 可调
+  握手超时（默认 10s）；`ServePublisherParams::new(...)` 带默认环尺寸
+  与链式 `with_slots/with_dynamic/with_cancel`，免去逐字段字面量。
 
 ## 帧与时间戳语义
 
@@ -144,10 +156,12 @@ codec / clock / 宽高 / 帧率 / 声道数，与轨道描述（SDP）一一对�
 
 ## 安全模型
 
-- socket 目录权限 0700、socket 文件 0600：默认只有与 server 同 uid 的进程
+- 新建 socket 目录权限 0700（预置目录不改动其权限）、socket 文件 0600：默认只有与 server 同 uid 的进程
   能连接；跨用户部署时用 `socket_dir` 指到受控目录并收紧目录权限。
-- 环内字段全部按不可信输入校验（magic/version/len/seq 单调性，映射长度
-  恒定、只按槽内偏移读），生产者数据错误最多造成丢帧。
+- 环头按不可信输入校验（magic/version/几何在映射时一次性校验并缓存，
+  热路径只用缓存几何计算偏移，从不回读共享头；len 越界的槽按坏帧跳过），
+  生产者数据错误最多造成丢帧。C/Rust 客户端对回复的 fd 数、几何与
+  映射长度同样在 mmap 前校验，错误路径不泄漏 fd。
 - 本机制不走 server 鉴权体系（与本机文件源同属本地信任域）；不要把 socket
   目录暴露给不可信进程。
 
@@ -166,5 +180,12 @@ codec / clock / 宽高 / 帧率 / 声道数，与轨道描述（SDP）一一对�
 - 生产者连不上：先看 socket 文件是否存在（`state_dir/shm/`），再看 server
   启动日志 `shm mount registered` 是否出现；配置段错误会在启动期直接退出。
 - 一直 BUSY：旧生产者进程未退出（或其 socket 未释放），杀掉后即可重连。
+- `socket already in use`：已有 server 实例在用同一 socket 路径，
+  新实例不会再覆盖它；先停旧实例。残留 socket 文件（旧进程已死）会被
+  自动清理后重新绑定。
+- 丢帧定位：生产者 `stats().dropped_frames` 是环满/超槽丢弃，
+  `consumer_dropped` 是服务端拒收（track/codec 不符、len 越界、mount
+  拒推）；`heartbeat_ns` 长时间不变说明生产者已停写（进程卡死时
+  socket 可能仍连接着）。
 - 拉流能播但花屏/帧长异常：多为槽太小导致关键帧被丢（看 `dropped_frames`）
   或 Annex-B 切分把一个 AU 拆碎——示例的 AUD/首宏块切分逻辑可参考。
