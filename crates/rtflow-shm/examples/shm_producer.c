@@ -65,12 +65,15 @@ int main(int argc, char **argv) {
     FILE *f = fopen(argv[3], "rb");
     if (!f) { perror("fopen"); return 1; }
     fseek(f, 0, SEEK_END); long flen = ftell(f); fseek(f, 0, SEEK_SET);
-    unsigned char *buf = malloc((size_t)flen);
+    if (flen < 0) { fprintf(stderr, "ftell failed\n"); return 1; }
+    unsigned char *buf = malloc(flen > 0 ? (size_t)flen : 1);
+    if (!buf) { perror("malloc"); return 1; }
     if (fread(buf, 1, (size_t)flen, f) != (size_t)flen) { fprintf(stderr, "short read\n"); return 1; }
     fclose(f);
     /* Split into access units. */
     size_t cap = 1024, nau = 0;
     au_t *aus = malloc(cap * sizeof(au_t));
+    if (!aus) { perror("malloc"); return 1; }
     size_t au_start = 0; int au_key = 0; int started = 0;
     for (size_t i = 0; i + 4 < (size_t)flen; i++) {
         size_t hdr = 0;
@@ -78,7 +81,7 @@ int main(int argc, char **argv) {
         (void)hdr;
         if (au_starts(buf + i, (size_t)flen - i, is265)) {
             if (started) {
-                if (nau == cap) { cap *= 2; aus = realloc(aus, cap * sizeof(au_t)); }
+                if (nau == cap) { cap *= 2; au_t *tmp = realloc(aus, cap * sizeof(au_t)); if (!tmp) { perror("realloc"); return 1; } aus = tmp; }
                 aus[nau++] = (au_t){ au_start, i - au_start, au_key };
             }
             au_start = i; au_key = 0; started = 1;
@@ -86,7 +89,7 @@ int main(int argc, char **argv) {
         if (nal_is_idr(buf + i, (size_t)flen - i, is265)) au_key = 1;
     }
     if (started && au_start < (size_t)flen) {
-        if (nau == cap) { cap *= 2; aus = realloc(aus, cap * sizeof(au_t)); }
+        if (nau == cap) { cap *= 2; au_t *tmp = realloc(aus, cap * sizeof(au_t)); if (!tmp) { perror("realloc"); return 1; } aus = tmp; }
         aus[nau++] = (au_t){ au_start, (size_t)flen - au_start, au_key };
     }
     if (nau == 0) { fprintf(stderr, "no access units found\n"); return 1; }

@@ -126,15 +126,25 @@ async fn producer_frames_reach_subscriber_and_reconnect_resumes() {
         }
     }
 
+    // Absurd timeouts must not overflow Instant arithmetic: they degrade
+    // to "no deadline" and return promptly on the pending space signal.
+    assert!(producer.wait_space(Some(Duration::MAX)).unwrap());
+
     // Producer disconnects; a fresh producer resumes(seq continuity is
     // internal, frames keep flowing).
     drop(producer);
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut producer2 = ShmProducer::connect(&sock, "/live/cam").unwrap();
     let payload = frame(99);
-    producer2
-        .push(&PushFrame::new(0, Codec::H264, 99_000_000, &payload).with_keyframe(true))
-        .unwrap();
+    assert_eq!(
+        producer2
+            .push_wait(
+                &PushFrame::new(0, Codec::H264, 99_000_000, &payload).with_keyframe(true),
+                Some(Duration::MAX)
+            )
+            .unwrap(),
+        rtflow_shm::PushOutcome::Accepted
+    );
     let unit = tokio::time::timeout(Duration::from_secs(5), rx.recv())
         .await
         .expect("reconnect frame timeout")

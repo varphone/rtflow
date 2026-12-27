@@ -126,7 +126,10 @@ impl ShmProducer {
         if n < 24 {
             // The ancillary segment normally arrives whole; top up a
             // short first read with plain reads for the remaining bytes.
-            sock.read_exact(&mut buf[n..24])?;
+            let Some(rest) = buf.get_mut(n..24) else {
+                return Err(ShmError::Handshake(STATUS_BAD_REPLY));
+            };
+            sock.read_exact(rest)?;
         }
         if get_u32(&buf, 0) != HANDSHAKE_MAGIC {
             return Err(ShmError::Handshake(STATUS_BAD_REPLY));
@@ -146,8 +149,10 @@ impl ShmProducer {
         let total =
             ring_total_len(slot_count, slot_size).ok_or(ShmError::Handshake(STATUS_BAD_REPLY))?;
         let mut it = fds.into_iter();
-        let (memfd, data_ev, space_ev) =
-            (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+        let (memfd, data_ev, space_ev) = match (it.next(), it.next(), it.next()) {
+            (Some(memfd), Some(data_ev), Some(space_ev)) => (memfd, data_ev, space_ev),
+            _ => return Err(ShmError::Closed),
+        };
         // Mapping::from_fd re-validates magic/version/geometry/length
         // against the shared header itself (STATUS_BAD_RING on mismatch).
         let map = crate::ring::Mapping::from_fd(memfd, total)?;
@@ -180,7 +185,9 @@ impl ShmProducer {
         frame: &PushFrame<'_>,
         timeout: Option<Duration>,
     ) -> Result<PushOutcome, ShmError> {
-        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        // checked_add: an absurd timeout becomes "no deadline" instead
+        // of overflowing Instant arithmetic.
+        let deadline = timeout.and_then(|t| std::time::Instant::now().checked_add(t));
         loop {
             match self.push(frame)? {
                 PushOutcome::Accepted => return Ok(PushOutcome::Accepted),
@@ -214,7 +221,9 @@ impl ShmProducer {
     /// producers may skip this and just drop frames on `DroppedFull`.
     pub fn wait_space(&self, timeout: Option<Duration>) -> Result<bool, ShmError> {
         use std::os::fd::AsRawFd;
-        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        // checked_add: an absurd timeout becomes "no deadline" instead
+        // of overflowing Instant arithmetic.
+        let deadline = timeout.and_then(|t| std::time::Instant::now().checked_add(t));
         loop {
             let mut pfd = libc::pollfd {
                 fd: self.space_ev.as_raw_fd(),

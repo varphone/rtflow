@@ -368,8 +368,10 @@ pub fn socket_path_for(socket_dir: &std::path::Path, mount_path: &str) -> std::p
 /// Encode track descriptors into a describe blob: u16 count, u16 reserved,
 /// then TRACK_DESC_SIZE bytes per track.
 pub fn encode_describe_blob(tracks: &[TrackDesc]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4 + tracks.len() * TRACK_DESC_SIZE);
-    out.extend_from_slice(&(tracks.len() as u16).to_le_bytes());
+    let capacity = 4usize.saturating_add(tracks.len().saturating_mul(TRACK_DESC_SIZE));
+    let mut out = Vec::with_capacity(capacity);
+    let count: u16 = u16::try_from(tracks.len()).unwrap_or(u16::MAX);
+    out.extend_from_slice(&count.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     for t in tracks {
         let mut d = [0u8; TRACK_DESC_SIZE];
@@ -465,6 +467,14 @@ mod tests {
         assert_eq!(decode_describe_blob(&blob), Some(vec![t]));
         let dup = encode_describe_blob(&[t, t]);
         assert_eq!(decode_describe_blob(&dup), None);
+    }
+
+    #[test]
+    fn encode_blob_huge_count_saturates_without_panic() {
+        let many = vec![TrackDesc::new(0, Codec::H264, 90000); 70_000];
+        let blob = encode_describe_blob(&many);
+        assert_eq!(u16::from_le_bytes([blob[0], blob[1]]), u16::MAX);
+        assert_eq!(decode_describe_blob(&blob), None); // > MAX_TRACKS
     }
 
     #[test]

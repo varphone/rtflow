@@ -286,10 +286,17 @@ pub(crate) struct RingReader {
     next_seq: u64,
 }
 
+/// Next sequence after `last`: checked, wrapping to 1 (skipping the
+/// invalid 0) instead of overflowing on a corrupt/clamped header value.
+#[cfg(target_os = "linux")]
+fn seq_after(last: u64) -> u64 {
+    last.checked_add(1).unwrap_or(1)
+}
+
 #[cfg(target_os = "linux")]
 impl RingWriter {
     pub(crate) fn new(map: Mapping) -> Self {
-        let next_seq = map.atomic_u64(RH_PRODUCER_SEQ).load(Ordering::Acquire) + 1;
+        let next_seq = seq_after(map.atomic_u64(RH_PRODUCER_SEQ).load(Ordering::Acquire));
         Self { map, next_seq }
     }
 
@@ -315,9 +322,23 @@ impl RingWriter {
             return PushOutcome::DroppedTooLarge;
         }
         let slot_count = self.map.slot_count as u64;
-        let consumer = self.map.atomic_u64(RH_CONSUMER_SEQ).load(Ordering::Acquire);
-        // checked_sub: a consumer_seq ahead of next_seq means the shared
+        if slot_count == 0 {
+            self.map
+                .atomic_u64(RH_DROPPED_FRAMES)
+                .fetch_add(1, Ordering::Relaxed);
+            return PushOutcome::DroppedFull;
+        }
+        let consumer_raw = self.map.atomic_u64(RH_CONSUMER_SEQ).load(Ordering::Acquire);
+        // Epoch reset: seq_after(u64::MAX) restarts at 1, so a MAX
+        // consumer_seq is read as 0 in the new epoch (otherwise writer
+        // and reader would deadlock after a corrupt/wrapped header).
+        // Any other consumer_seq ahead of next_seq means the shared
         // counters were corrupted; treat the ring as full, never wrap.
+        let consumer = if consumer_raw == u64::MAX {
+            0
+        } else {
+            consumer_raw
+        };
         if self
             .next_seq
             .checked_sub(consumer)
@@ -329,7 +350,9 @@ impl RingWriter {
             return PushOutcome::DroppedFull;
         }
         let seq = self.next_seq;
-        let off = self.map.slot_offset(((seq - 1) % slot_count) as u32);
+        let off = self
+            .map
+            .slot_offset((seq.wrapping_sub(1) % slot_count) as u32);
         // Payload and header fields first; the seq release-store below is
         // the commit point the consumer synchronizes on.
         self.map
@@ -368,7 +391,7 @@ impl RingWriter {
         self.map
             .atomic_u64(RH_PRODUCER_SEQ)
             .store(seq, Ordering::Release);
-        self.next_seq += 1;
+        self.next_seq = seq_after(self.next_seq);
         PushOutcome::Accepted
     }
 }
@@ -376,18 +399,21 @@ impl RingWriter {
 #[cfg(target_os = "linux")]
 impl RingReader {
     pub(crate) fn new(map: Mapping) -> Self {
-        let next_seq = map.atomic_u64(RH_CONSUMER_SEQ).load(Ordering::Acquire) + 1;
+        let next_seq = seq_after(map.atomic_u64(RH_CONSUMER_SEQ).load(Ordering::Acquire));
         Self { map, next_seq }
     }
 
     /// Pop the next committed frame in sequence order, if any.
     pub(crate) fn poll_frame(&mut self) -> Option<SlotFrame> {
         let slot_count = self.map.slot_count as u64;
+        if slot_count == 0 {
+            return None;
+        }
         let capacity = (self.map.slot_size as usize).saturating_sub(SLOT_HEADER_SIZE as usize);
         loop {
             let off = self
                 .map
-                .slot_offset(((self.next_seq - 1) % slot_count) as u32);
+                .slot_offset((self.next_seq.wrapping_sub(1) % slot_count) as u32);
             if self.map.atomic_u64(off + SH_SEQ).load(Ordering::Acquire) != self.next_seq {
                 return None;
             }
@@ -429,7 +455,7 @@ impl RingReader {
         self.map
             .atomic_u64(RH_CONSUMER_SEQ)
             .store(self.next_seq, Ordering::Release);
-        self.next_seq += 1;
+        self.next_seq = seq_after(self.next_seq);
     }
 
     /// Count a frame the consumer rejected after reading it.
@@ -637,5 +663,25 @@ mod tests {
         let writer = producer.join().expect("producer thread");
         assert_eq!(reader.stats().consumer_seq, N);
         assert_eq!(writer.stats().producer_seq, N);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn corrupt_seq_header_resets_to_one_without_panic() {
+        use super::*;
+        use rtflow_media::Codec;
+        let (map, _d, _s) = Mapping::create_named(4, 4096, "seqmax").unwrap();
+        let fd = map.fd.try_clone().unwrap();
+        map.atomic_u64(RH_PRODUCER_SEQ)
+            .store(u64::MAX, Ordering::Relaxed);
+        map.atomic_u64(RH_CONSUMER_SEQ)
+            .store(u64::MAX, Ordering::Relaxed);
+        let mut writer = RingWriter::new(map);
+        let mut reader = RingReader::new(Mapping::from_fd(fd, total_len(4, 4096)).unwrap());
+        let f = PushFrame::new(0, Codec::H264, 5, b"after-wrap");
+        assert_eq!(writer.push(&f), PushOutcome::Accepted);
+        let frame = reader.poll_frame().expect("frame after seq reset");
+        assert_eq!(&frame.payload[..], b"after-wrap");
+        assert_eq!(reader.stats().producer_seq, 1);
     }
 }

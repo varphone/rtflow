@@ -9,9 +9,15 @@ use std::os::unix::net::UnixStream;
 pub(crate) fn send_fds(stream: &UnixStream, payload: &[u8], fds: &[RawFd]) -> io::Result<()> {
     let mut sent = 0usize;
     while sent < payload.len() {
+        let Some(rest) = payload.get(sent..) else {
+            break;
+        };
+        if rest.is_empty() {
+            break;
+        }
         let mut iov = libc::iovec {
-            iov_base: payload[sent..].as_ptr() as *mut libc::c_void,
-            iov_len: payload.len() - sent,
+            iov_base: rest.as_ptr() as *mut libc::c_void,
+            iov_len: rest.len(),
         };
         let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
         msg.msg_iov = &mut iov;
@@ -38,7 +44,7 @@ pub(crate) fn send_fds(stream: &UnixStream, payload: &[u8], fds: &[RawFd]) -> io
             }
             return Err(err);
         }
-        sent += n as usize;
+        sent = sent.saturating_add(n as usize);
     }
     Ok(())
 }
@@ -77,7 +83,8 @@ pub(crate) fn recv_fds(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize
     while !cmsg.is_null() {
         let hdr = unsafe { &*cmsg };
         if hdr.cmsg_level == libc::SOL_SOCKET && hdr.cmsg_type == libc::SCM_RIGHTS {
-            let data_len = hdr.cmsg_len as usize - unsafe { libc::CMSG_LEN(0) } as usize;
+            let data_len =
+                (hdr.cmsg_len as usize).saturating_sub(unsafe { libc::CMSG_LEN(0) } as usize);
             let count = data_len / std::mem::size_of::<RawFd>();
             let data = unsafe { libc::CMSG_DATA(hdr) as *const RawFd };
             for i in 0..count {
@@ -97,20 +104,39 @@ pub(crate) fn recv_fds(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize
     Ok((n as usize, fds))
 }
 
-/// Write a little-endian u32 into a handshake buffer.
+/// Write a little-endian u32 into a handshake buffer (no-op if the
+/// target range is outside the buffer; callers pass exact offsets).
 pub(crate) fn put_u32(buf: &mut [u8], off: usize, v: u32) {
-    buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    if let Some(dst) = buf.get_mut(off..).and_then(|rest| rest.get_mut(..4)) {
+        dst.copy_from_slice(&v.to_le_bytes());
+    }
 }
 
-/// Read a little-endian u32 from a handshake buffer.
+/// Read a little-endian u32 from a handshake buffer (0 if out of range).
 pub(crate) fn get_u32(buf: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+    buf.get(off..)
+        .and_then(|rest| rest.get(..4))
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(u32::from_le_bytes)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn u32_accessors_out_of_range_do_not_panic() {
+        assert_eq!(get_u32(&[1, 2], 100), 0);
+        assert_eq!(get_u32(&[1, 2, 3, 4], usize::MAX), 0);
+        let mut buf = [0u8; 4];
+        put_u32(&mut buf, 100, 0xFFFF_FFFF);
+        put_u32(&mut buf, usize::MAX, 0xFFFF_FFFF);
+        assert_eq!(buf, [0, 0, 0, 0]);
+        put_u32(&mut buf, 0, 0x1122_3344);
+        assert_eq!(get_u32(&buf, 0), 0x1122_3344);
+    }
 
     #[test]
     fn fds_roundtrip() {

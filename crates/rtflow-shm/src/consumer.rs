@@ -621,7 +621,7 @@ fn description_from_tracks(
             codec: t.codec,
             clock_rate: t.clock_rate,
             channels: t.channels,
-            payload_type: 96 + i as u8,
+            payload_type: 96u8.wrapping_add(i as u8),
             fmtp: None,
             control: std::sync::Arc::from(format!("track{}", t.track_id)),
             width: t.width,

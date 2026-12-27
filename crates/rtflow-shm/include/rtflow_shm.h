@@ -170,11 +170,14 @@ static inline void rtfs_close_fds(int *fds, int n) {
 static inline int rtfs_connect_ex(const char *socket_path, const char *mount_path,
                                   const rtfs_track_desc *tracks, uint32_t ntracks,
                                   rtfs_producer *out) {
-    if (!out || !socket_path || !mount_path) return RTFS_BAD_ARG;
+    if (!out) return RTFS_BAD_ARG;
+    /* Zero first: every failure below leaves a safe-to-close struct. */
+    memset(out, 0, sizeof(*out));
+    out->sock = -1; out->data_ev = -1; out->space_ev = -1;
+    if (!socket_path || !mount_path) return RTFS_BAD_ARG;
     size_t mount_len = strlen(mount_path);
     if (mount_len == 0 || mount_len > 1024) return RTFS_BAD_ARG;
     if (tracks && (ntracks == 0 || ntracks > 8)) return RTFS_BAD_ARG;
-    memset(out, 0, sizeof(*out));
     int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (sock < 0) return -1;
     struct sockaddr_un addr; memset(&addr, 0, sizeof(addr));
@@ -256,7 +259,8 @@ static inline int rtfs_connect_ex(const char *socket_path, const char *mount_pat
     out->map = map; out->map_len = total; out->sock = sock;
     out->data_ev = fds[1]; out->space_ev = fds[2];
     out->slot_count = slot_count; out->slot_size = slot_size;
-    out->next_seq = __atomic_load_n(&h->producer_seq, __ATOMIC_ACQUIRE) + 1;
+    uint64_t last_seq = __atomic_load_n(&h->producer_seq, __ATOMIC_ACQUIRE);
+    out->next_seq = (last_seq == 0xFFFFFFFFFFFFFFFFull) ? 1 : last_seq + 1;
     return RTFS_OK;
 }
 
@@ -270,6 +274,7 @@ static inline int rtfs_connect(const char *socket_path, const char *mount_path, 
  * unconsumed slot. */
 static inline int rtfs_push(rtfs_producer *p, const rtfs_frame *frame) {
     if (!p || !frame || !p->map || p->map == MAP_FAILED || p->slot_count == 0) return -1;
+    if (frame->len > 0 && !frame->data) return -1;
     rtfs_ring_header *h = (rtfs_ring_header *)p->map;
     /* Heartbeat on every attempt: age measures producer-loop liveness. */
     {
@@ -282,6 +287,7 @@ static inline int rtfs_push(rtfs_producer *p, const rtfs_frame *frame) {
         return RTFS_PUSH_TOO_LARGE;
     }
     uint64_t consumer = __atomic_load_n(&h->consumer_seq, __ATOMIC_ACQUIRE);
+    if (consumer == 0xFFFFFFFFFFFFFFFFull) consumer = 0; /* epoch reset */
     uint64_t seq = p->next_seq;
     if (seq - consumer > p->slot_count) {
         __atomic_fetch_add(&h->dropped_frames, 1, __ATOMIC_RELAXED);
@@ -302,7 +308,7 @@ static inline int rtfs_push(rtfs_producer *p, const rtfs_frame *frame) {
     s->reserved32[0] = s->reserved32[1] = s->reserved32[2] = 0;
     __atomic_store_n(&s->seq, seq, __ATOMIC_RELEASE);
     __atomic_store_n(&h->producer_seq, seq, __ATOMIC_RELEASE);
-    p->next_seq = seq + 1;
+    p->next_seq = (seq == 0xFFFFFFFFFFFFFFFFull) ? 1 : seq + 1;
     uint64_t one = 1;
     ssize_t w = write(p->data_ev, &one, sizeof(one));
     (void)w;
@@ -325,6 +331,7 @@ static inline int rtfs_wait_space(rtfs_producer *p, int timeout_ms) {
 
 /* Release mappings and fds (the socket close also ends the session). */
 static inline void rtfs_close(rtfs_producer *p) {
+    if (!p) return;
     if (p->map && p->map != MAP_FAILED) munmap(p->map, p->map_len);
     if (p->data_ev > 0) close(p->data_ev);
     if (p->space_ev > 0) close(p->space_ev);
