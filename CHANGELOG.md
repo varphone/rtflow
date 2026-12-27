@@ -50,6 +50,9 @@
 - 点播与配置面补强：管理台配置可编辑保存（`PUT /admin/api/v1/config` 校验后原子写回 rtflow.toml 并自发 SIGHUP 重载，含 <redacted> 守卫与审计；系统页配置区改为可编辑文本框）；MPEG-TS 新增 MP3 支持（PMT 0x03/0x04 映射、帧头 probe 定采样率/声道、Layer I/II/III 分帧缓冲）；目录白名单补裸流扩展名（h264/h265/aac/adts 等）；RTSP VOD 支持 Scale/Speed 变速节拍（VOD 挂载生效，非法值仍回 551）；HLS/DASH 条目新增播放计数（`plays`），文件条目上架后后台预生成分片（并发上限 2）；MP4 多样本条目轨道跳过并告警。
 
 
+- AC3/E-AC-3 全链路支持：新增 `Codec::Ac3`/`Codec::Eac3`（以及字幕用的 `Codec::Text` 与 `MediaKind::Subtitle`）；RTP 按 RFC 4184/4598 打包解包，SDP 补 `AC3`/`EAC3` 编码名，MPEG-TS PMT `0x81`/`0x87` 解复用与同步帧切分，MP4 `ac-3`/`ec-3`、Matroska `A_AC3`/`A_EAC3` 映射，HLS fMP4 音频条目与 `dac3`/`dec3` 配置盒、DASH `ac-3`/`ec-3` 编码串，录制 native 与 MP4（`ac-3`/`ec-3` 条目）双格式，SHM wire id 19/20/21，增强 RTMP `ac-3`/`ec-3` FourCC 双向；`dac3`/`dec3` 由首帧帧头合成，与 ffmpeg 写出的配置盒逐字节一致（单测覆盖单声道与 5.1）。
+- 字幕轨点播：MP4 `tx3g`、Matroska `S_TEXT/UTF8` 与 `S_TEXT/ASS|SSA`（ASS 覆写标签剥离、`\N`/`\h` 转换）解复用为纯文本轨；HLS/DASH VOD 生成 WebVTT rendition（HLS master 播放列表带 `EXT-X-MEDIA TYPE=SUBTITLES`，DASH 带 `text/vtt` AdaptationSet），多字幕轨以 `subtitles{idx}.vtt` 命名。字幕不进入 fMP4、录制与直播分发。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
@@ -73,6 +76,10 @@
 - RTSP TCP 交错客户端解复用：等待响应时先到的 `$` 交错帧会被解复用并按序保留（live555 先发流后回 PLAY 响应，此前报「header is not UTF-8」断开）。
 - RTSP 直播 PLAY 有界范围：`Range: npt=0-<end>` 不再回 457（此前 openRTSP 的 `-d` 拉流被拒），直播挂载从边缘播放、end 由客户端控时。
 - MP3 RTP 解包：无 marker 位的帧在下一帧起始时冲刷出帧（此前 live555 的 MPEG 音频 sink 不置 marker，经 rtflow 拉流只剩首帧）。
+
+- AC-3/E-AC-3 帧头解析按 ETSI TS 102 366 重写：E-AC-3 按 `strmtyp/frmsize/fscod/numblkscod/acmod/lfeon/bsid` 布局解析（独立子流、变长块数），AC-3 的 `lfeon` 按 `cmixlev/surmixlev/dsurmod` 条件位动态定位，`acmod` 声道数表按 Table 4.3 修正；此前 E-AC-3 帧头基本无法解析（dec3 为空盒）、5.1 声道数错误、44.1 kHz AC-3 被误判为 E-AC-3。解析 API 改为显式传入编码一方（`ac3_frame_info(data, eac3)`），因两格式在 16..32 位上叠加不同字段、无法仅凭帧内容可靠区分。
+- 增强 RTMP AC-3/E-AC-3 编码帧不再剥离或写入 3 字节 composition offset（音频 CodedFrames 为裸同步帧，与 ffmpeg 一致；此前每帧帧头被截断 3 字节，拉流解码报 Invalid data）；发布侧从首帧帧头学习真实采样率/声道并刷新挂载描述（ffmpeg 序列头仅含 FourCC，此前单声道被标成 stereo）。
+- HLS/DASH VOD：缓存目录重命名前先创建父目录，此前含子目录的 id（如 `media/subbed`）生成必 500；DASH handler 路径改按最后一个斜杠切分，嵌套 id 不再 404；文件解复用的轨道 kind 映射改走完整匹配，字幕轨不再被误标为音频轨（此前字幕 rendition 恒为空）。
 
 ### Performance
 
