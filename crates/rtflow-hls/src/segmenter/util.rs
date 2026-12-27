@@ -30,10 +30,10 @@ fn is_length_prefixed_nals(data: &[u8]) -> bool {
             return false;
         }
         let length = u32::from_be_bytes([
-            data[offset],
-            data[offset + 1],
-            data[offset + 2],
-            data[offset + 3],
+            data.get(offset).copied().unwrap_or(0),
+            data.get(offset + 1).copied().unwrap_or(0),
+            data.get(offset + 2).copied().unwrap_or(0),
+            data.get(offset + 3).copied().unwrap_or(0),
         ]) as usize;
         if length == 0 || length > data.len() - offset - 4 {
             return false;
@@ -336,7 +336,7 @@ fn build_av1_config(data: &[u8]) -> Option<Bytes> {
                     | (info.sample_position & 0x03)) as u8,
             );
             out.put_u8(0x00);
-            out.put_slice(&data[start..payload_start + payload_len]);
+            out.put_slice(data.get(start..payload_start + payload_len).unwrap_or(&[]));
             return Some(out.freeze());
         }
         offset = payload_start + payload_len;

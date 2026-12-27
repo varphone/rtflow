@@ -79,7 +79,9 @@ pub(super) fn write_video_entry(
                         .frame_rate
                         .map_or(30, |(n, d)| u32::checked_div(n + d / 2, d).unwrap_or(30));
                     let (w, h) = dimensions.unwrap_or((0, 0));
-                    patched[5] = super::util::vp9_level(u32::from(w), u32::from(h), fps);
+                    if let Some(byte) = patched.get_mut(5) {
+                        *byte = super::util::vp9_level(u32::from(w), u32::from(h), fps);
+                    }
                 }
                 buf.put_slice(&patched);
             } else {
@@ -100,7 +102,11 @@ pub(super) fn write_video_entry(
             buf.put_slice(&[0x81, 0x00, 0x00, 0x00]);
         }
         let config_size = (buf.len() - config_start) as u32;
-        buf[config_start..config_start + 4].copy_from_slice(&config_size.to_be_bytes());
+        if let Some(dst) = buf.get_mut(config_start..config_start + 4)
+            && dst.len() == 4
+        {
+            dst.copy_from_slice(&config_size.to_be_bytes());
+        }
     }
 
     // pasp box (pixel aspect ratio) - required by some players (Firefox)
@@ -117,7 +123,11 @@ pub(super) fn write_video_entry(
     buf.put_u32(2_000_000); // avgBitrate
 
     let entry_size = (buf.len() - entry_start) as u32;
-    buf[entry_start..entry_start + 4].copy_from_slice(&entry_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(entry_start..entry_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&entry_size.to_be_bytes());
+    }
 }
 
 pub(super) fn write_audio_entry(buf: &mut BytesMut, track: &rtflow_media::TrackDescription) {
@@ -169,11 +179,19 @@ pub(super) fn write_audio_entry(buf: &mut BytesMut, track: &rtflow_media::TrackD
         buf.put_u16(0); // output gain
         buf.put_u8(0); // channel mapping family
         let size = (buf.len() - dops_start) as u32;
-        buf[dops_start..dops_start + 4].copy_from_slice(&size.to_be_bytes());
+        if let Some(dst) = buf.get_mut(dops_start..dops_start + 4)
+            && dst.len() == 4
+        {
+            dst.copy_from_slice(&size.to_be_bytes());
+        }
     }
 
     let entry_size = (buf.len() - entry_start) as u32;
-    buf[entry_start..entry_start + 4].copy_from_slice(&entry_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(entry_start..entry_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&entry_size.to_be_bytes());
+    }
 }
 
 pub(super) fn aac_config_from_fmtp(track: &rtflow_media::TrackDescription) -> Option<Bytes> {
@@ -234,5 +252,9 @@ pub(super) fn write_esds(buf: &mut BytesMut, config: &Bytes) {
     buf.put_u8(2);
 
     let esds_size = (buf.len() - esds_start) as u32;
-    buf[esds_start..esds_start + 4].copy_from_slice(&esds_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(esds_start..esds_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&esds_size.to_be_bytes());
+    }
 }

@@ -14,6 +14,7 @@
 //! - Session keys are derived once via `key_derive::derive_session_keys`.
 //! - SRTCP is handled separately via [`SrtcpContext`].
 
+#![deny(clippy::indexing_slicing)]
 mod auth;
 mod cipher;
 mod key_derive;
@@ -124,7 +125,8 @@ impl SrtpContext {
         }
 
         // Parse minimal header fields to find the encryption boundary.
-        let cc = (packet[0] & 0x0F) as usize;
+        let first_byte = packet.first().copied().unwrap_or(0);
+        let cc = (first_byte & 0x0F) as usize;
         let header_end = 12 + cc * 4;
 
         if packet.len() < header_end {
@@ -132,12 +134,14 @@ impl SrtpContext {
         }
 
         // Check for header extension.
-        let ext_end = if packet[0] & 0x10 != 0 {
+        let ext_end = if first_byte & 0x10 != 0 {
             if packet.len() < header_end + 4 {
                 return Err(Error::Media("truncated RTP extension header".into()));
             }
-            let ext_len =
-                u16::from_be_bytes([packet[header_end + 2], packet[header_end + 3]]) as usize;
+            let ext_len = u16::from_be_bytes([
+                packet.get(header_end + 2).copied().unwrap_or(0),
+                packet.get(header_end + 3).copied().unwrap_or(0),
+            ]) as usize;
             let end = header_end
                 .checked_add(4)
                 .and_then(|value| value.checked_add(ext_len.checked_mul(4)?))
@@ -151,7 +155,7 @@ impl SrtpContext {
         };
 
         // Handle padding.
-        let payload_end = if packet[0] & 0x20 != 0 {
+        let payload_end = if first_byte & 0x20 != 0 {
             if ext_end >= packet.len() {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
@@ -170,8 +174,16 @@ impl SrtpContext {
             return Err(Error::Media("invalid RTP extension/padding".into()));
         }
 
-        let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
-        let seq = u16::from_be_bytes([packet[2], packet[3]]);
+        let ssrc = u32::from_be_bytes([
+            packet.get(8).copied().unwrap_or(0),
+            packet.get(9).copied().unwrap_or(0),
+            packet.get(10).copied().unwrap_or(0),
+            packet.get(11).copied().unwrap_or(0),
+        ]);
+        let seq = u16::from_be_bytes([
+            packet.get(2).copied().unwrap_or(0),
+            packet.get(3).copied().unwrap_or(0),
+        ]);
         if !self.send_state.contains_key(&ssrc) && self.send_state.len() >= MAX_SSRC_CONTEXTS {
             return Err(Error::Media("too many SRTP send SSRCs".into()));
         }
@@ -203,19 +215,20 @@ impl SrtpContext {
         let mut output = BytesMut::with_capacity(packet.len() + 4 + 10);
 
         // Authenticated header (through the optional extension) — copied verbatim.
-        output.extend_from_slice(&packet[..ext_end]);
+        output.extend_from_slice(packet.get(..ext_end).unwrap_or(&[]));
 
         // Encrypt the payload in place (RFC 3711 §3.1: extension is not encrypted).
         let encrypted_start = output.len();
-        output.extend_from_slice(&packet[ext_end..payload_end]);
-        if encrypted_start < output.len() {
-            self.send_cipher
-                .apply(ssrc, index, &mut output[encrypted_start..]);
+        output.extend_from_slice(packet.get(ext_end..payload_end).unwrap_or(&[]));
+        if encrypted_start < output.len()
+            && let Some(ciphertext) = output.get_mut(encrypted_start..)
+        {
+            self.send_cipher.apply(ssrc, index, ciphertext);
         }
 
         // Copy padding if present.
         if payload_end < packet.len() {
-            output.extend_from_slice(&packet[payload_end..]);
+            output.extend_from_slice(packet.get(payload_end..).unwrap_or(&[]));
         }
 
         // Compute and append auth tag over (header + ciphertext + ROC).
@@ -241,7 +254,12 @@ impl SrtpContext {
         tag.copy_from_slice(tag_bytes);
 
         // Parse SSRC from the header.
-        let ssrc = u32::from_be_bytes([body[8], body[9], body[10], body[11]]);
+        let ssrc = u32::from_be_bytes([
+            body.get(8).copied().unwrap_or(0),
+            body.get(9).copied().unwrap_or(0),
+            body.get(10).copied().unwrap_or(0),
+            body.get(11).copied().unwrap_or(0),
+        ]);
 
         // Authenticate before creating per-SSRC state: otherwise an attacker
         // could slowly exhaust memory with random SSRCs whose tags never
@@ -275,7 +293,10 @@ impl SrtpContext {
 
         // Infer the rollover counter from the sequence gap, trying the
         // adjacent counters for reordered packets around a wrap boundary.
-        let seq = u16::from_be_bytes([body[2], body[3]]);
+        let seq = u16::from_be_bytes([
+            body.get(2).copied().unwrap_or(0),
+            body.get(3).copied().unwrap_or(0),
+        ]);
         let mut roc = receiver.roc;
         if receiver.initialized {
             if seq < receiver.last_seq && receiver.last_seq - seq > 0x8000 {
@@ -314,17 +335,21 @@ impl SrtpContext {
         }
 
         // Parse the encryption boundary (same as protect_rtp).
-        let cc = (body[0] & 0x0F) as usize;
+        let first_byte = body.first().copied().unwrap_or(0);
+        let cc = (first_byte & 0x0F) as usize;
         let header_end = 12 + cc * 4;
         if body.len() < header_end {
             return Err(Error::Media("truncated RTP CSRC list".into()));
         }
 
-        let ext_end = if body[0] & 0x10 != 0 {
+        let ext_end = if first_byte & 0x10 != 0 {
             if body.len() < header_end + 4 {
                 return Err(Error::Media("truncated RTP extension header".into()));
             }
-            let ext_len = u16::from_be_bytes([body[header_end + 2], body[header_end + 3]]) as usize;
+            let ext_len = u16::from_be_bytes([
+                body.get(header_end + 2).copied().unwrap_or(0),
+                body.get(header_end + 3).copied().unwrap_or(0),
+            ]) as usize;
             let end = header_end
                 .checked_add(4)
                 .and_then(|value| value.checked_add(ext_len.checked_mul(4)?))
@@ -337,7 +362,7 @@ impl SrtpContext {
             header_end
         };
 
-        let payload_end = if body[0] & 0x20 != 0 {
+        let payload_end = if first_byte & 0x20 != 0 {
             if ext_end >= body.len() {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
@@ -359,18 +384,18 @@ impl SrtpContext {
         // Decrypt the payload in place inside the output buffer; the header
         // and extension stay in clear text.
         let mut output = BytesMut::with_capacity(body.len());
-        output.extend_from_slice(&body[..ext_end]);
+        output.extend_from_slice(body.get(..ext_end).unwrap_or(&[]));
 
         let decrypted_start = output.len();
-        output.extend_from_slice(&body[ext_end..payload_end]);
-        if decrypted_start < output.len() {
-            receiver
-                .cipher
-                .apply(ssrc, index, &mut output[decrypted_start..]);
+        output.extend_from_slice(body.get(ext_end..payload_end).unwrap_or(&[]));
+        if decrypted_start < output.len()
+            && let Some(plaintext) = output.get_mut(decrypted_start..)
+        {
+            receiver.cipher.apply(ssrc, index, plaintext);
         }
 
         if payload_end < body.len() {
-            output.extend_from_slice(&body[payload_end..]);
+            output.extend_from_slice(body.get(payload_end..).unwrap_or(&[]));
         }
 
         Ok(output.freeze())
@@ -412,9 +437,17 @@ pub fn from_sdp_crypto(
         ));
     }
     let mut master_key = [0u8; 16];
-    master_key.copy_from_slice(&decoded[..16]);
+    if let Some(source) = decoded.get(..16)
+        && source.len() == master_key.len()
+    {
+        master_key.copy_from_slice(source);
+    }
     let mut master_salt = [0u8; 14];
-    master_salt.copy_from_slice(&decoded[16..30]);
+    if let Some(source) = decoded.get(16..30)
+        && source.len() == master_salt.len()
+    {
+        master_salt.copy_from_slice(source);
+    }
     let keys = key_derive::derive_session_keys(&master_key, &master_salt);
     Ok((
         SrtpContext::from_session_keys(&keys),

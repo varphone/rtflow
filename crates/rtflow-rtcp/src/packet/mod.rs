@@ -218,14 +218,17 @@ impl Packet {
             if data.len() < 4 {
                 return Err(Error::Media("short RTCP header".into()));
             }
-            let first = data[0];
+            let first = data.first().copied().unwrap_or(0);
             if first >> 6 != 2 {
                 return Err(Error::Media("unsupported RTCP version".into()));
             }
             let padded = first & 0x20 != 0;
             let count = first & 0x1f;
-            let packet_type = data[1];
-            let length = (usize::from(u16::from_be_bytes([data[2], data[3]])) + 1)
+            let packet_type = data.get(1).copied().unwrap_or(0);
+            let length = (usize::from(u16::from_be_bytes([
+                data.get(2).copied().unwrap_or(0),
+                data.get(3).copied().unwrap_or(0),
+            ])) + 1)
                 .checked_mul(4)
                 .ok_or(Error::Limit("RTCP packet length"))?;
             if length < 4 || length > data.len() {
@@ -385,7 +388,11 @@ fn parse_packet(packet_type: u8, count: u8, body: Bytes) -> Result<Packet> {
             if body.len() != expected {
                 return Err(Error::Media("invalid RTCP sender report length".into()));
             }
-            let reports = parse_reports(&body[24..], count)?;
+            let reports = parse_reports(
+                body.get(24..)
+                    .ok_or_else(|| Error::Media("invalid RTCP sender report length".into()))?,
+                count,
+            )?;
             let fields = (
                 read_u32(&body, 0)?,
                 read_u64(&body, 4)?,
@@ -418,7 +425,11 @@ fn parse_packet(packet_type: u8, count: u8, body: Bytes) -> Result<Packet> {
                 return Err(Error::Media("invalid RTCP receiver report length".into()));
             }
             let ssrc = read_u32(&body, 0)?;
-            let reports = parse_reports(&body[4..], count)?;
+            let reports = parse_reports(
+                body.get(4..)
+                    .ok_or_else(|| Error::Media("invalid RTCP receiver report length".into()))?,
+                count,
+            )?;
             if reports.is_empty() {
                 Ok(Packet::ReceiverReport { ssrc })
             } else {
@@ -435,7 +446,12 @@ fn parse_packet(packet_type: u8, count: u8, body: Bytes) -> Result<Packet> {
             }
             Ok(Packet::App {
                 subtype: count,
-                name: [body[0], body[1], body[2], body[3]],
+                name: [
+                    body.first().copied().unwrap_or(0),
+                    body.get(1).copied().unwrap_or(0),
+                    body.get(2).copied().unwrap_or(0),
+                    body.get(3).copied().unwrap_or(0),
+                ],
                 data: body.slice(4..),
             })
         }
@@ -561,7 +577,10 @@ fn parse_bye(body: Bytes, count: u8) -> Result<Packet> {
     let reason = if body.len() == source_bytes {
         None
     } else {
-        let length = usize::from(body[source_bytes]);
+        let length = match body.get(source_bytes) {
+            Some(byte) => usize::from(*byte),
+            None => return Err(Error::Media("truncated RTCP BYE reason".into())),
+        };
         let start = source_bytes + 1;
         let end = start
             .checked_add(length)
@@ -570,13 +589,19 @@ fn parse_bye(body: Bytes, count: u8) -> Result<Packet> {
             return Err(Error::Media("truncated RTCP BYE reason".into()));
         }
         Some(
-            std::str::from_utf8(&body[start..end])
-                .map_err(|_| Error::Media("RTCP BYE reason is not UTF-8".into()))?
-                .to_owned(),
+            std::str::from_utf8(
+                body.get(start..end)
+                    .ok_or_else(|| Error::Media("truncated RTCP BYE reason".into()))?,
+            )
+            .map_err(|_| Error::Media("RTCP BYE reason is not UTF-8".into()))?
+            .to_owned(),
         )
     };
     if sources.len() == 1 && reason.is_none() {
-        Ok(Packet::Bye { ssrc: sources[0] })
+        match sources.first().copied() {
+            Some(ssrc) => Ok(Packet::Bye { ssrc }),
+            None => Ok(Packet::ByeSources { sources, reason }),
+        }
     } else {
         Ok(Packet::ByeSources { sources, reason })
     }
@@ -586,7 +611,12 @@ fn read_u32(data: &[u8], offset: usize) -> Result<u32> {
     let bytes = data
         .get(offset..offset + 4)
         .ok_or_else(|| Error::Media("truncated RTCP field".into()))?;
-    Ok(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    Ok(u32::from_be_bytes([
+        bytes.first().copied().unwrap_or(0),
+        bytes.get(1).copied().unwrap_or(0),
+        bytes.get(2).copied().unwrap_or(0),
+        bytes.get(3).copied().unwrap_or(0),
+    ]))
 }
 
 fn read_u64(data: &[u8], offset: usize) -> Result<u64> {
@@ -594,13 +624,20 @@ fn read_u64(data: &[u8], offset: usize) -> Result<u64> {
         .get(offset..offset + 8)
         .ok_or_else(|| Error::Media("truncated RTCP field".into()))?;
     Ok(u64::from_be_bytes([
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes.first().copied().unwrap_or(0),
+        bytes.get(1).copied().unwrap_or(0),
+        bytes.get(2).copied().unwrap_or(0),
+        bytes.get(3).copied().unwrap_or(0),
+        bytes.get(4).copied().unwrap_or(0),
+        bytes.get(5).copied().unwrap_or(0),
+        bytes.get(6).copied().unwrap_or(0),
+        bytes.get(7).copied().unwrap_or(0),
     ]))
 }
 
 fn pad_word(output: &mut BytesMut) {
     let padding = (4 - output.len() % 4) % 4;
-    output.extend_from_slice(&[0; 3][..padding]);
+    output.extend_from_slice([0u8; 3].get(..padding).unwrap_or(&[]));
 }
 #[cfg(test)]
 mod tests {

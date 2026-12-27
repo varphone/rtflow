@@ -1,4 +1,5 @@
 //! RTCP compound packets, reception quality statistics and RTT estimation.
+#![deny(clippy::indexing_slicing)]
 mod packet;
 mod stats;
 

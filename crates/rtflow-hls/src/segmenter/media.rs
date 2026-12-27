@@ -45,15 +45,22 @@ pub(super) fn write_moof(buf: &mut BytesMut, tracks: &[TrackState], sequence: u6
     }
 
     let moof_size = (buf.len() - moof_start) as u32;
-    buf[moof_start..moof_start + 4].copy_from_slice(&moof_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(moof_start..moof_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&moof_size.to_be_bytes());
+    }
 
     let mut media_offset = moof_size + 8;
     for (data_offset_position, track) in data_offset_positions
         .into_iter()
         .zip(tracks.iter().filter(|track| !track.samples.is_empty()))
     {
-        buf[data_offset_position..data_offset_position + 4]
-            .copy_from_slice(&media_offset.to_be_bytes());
+        if let Some(dst) = buf.get_mut(data_offset_position..data_offset_position + 4)
+            && dst.len() == 4
+        {
+            dst.copy_from_slice(&media_offset.to_be_bytes());
+        }
         media_offset += track
             .samples
             .iter()
@@ -113,7 +120,11 @@ pub(super) fn write_traf(buf: &mut BytesMut, track: &TrackState, track_id: u32) 
     }
 
     let traf_size = (buf.len() - traf_start) as u32;
-    buf[traf_start..traf_start + 4].copy_from_slice(&traf_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(traf_start..traf_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&traf_size.to_be_bytes());
+    }
     data_offset_position
 }
 

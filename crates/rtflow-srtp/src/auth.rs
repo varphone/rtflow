@@ -48,7 +48,11 @@ impl HmacSha1_80 {
         }
         let result = mac.finalize().into_bytes();
         let mut tag = [0u8; 10];
-        tag.copy_from_slice(&result[..10]);
+        if let Some(source) = result.get(..10)
+            && source.len() == tag.len()
+        {
+            tag.copy_from_slice(source);
+        }
         tag
     }
 
@@ -72,7 +76,9 @@ impl HmacSha1_80 {
         let result = mac.finalize().into_bytes();
         // Constant-time comparison via subtle.
         use subtle::ConstantTimeEq;
-        result[..10].ct_eq(tag).into()
+        result
+            .get(..10)
+            .is_some_and(|signature| bool::from(signature.ct_eq(tag)))
     }
 }
 

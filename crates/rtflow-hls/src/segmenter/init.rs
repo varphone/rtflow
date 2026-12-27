@@ -96,7 +96,11 @@ pub(super) fn write_moov(
 
     // Fill in moov size
     let moov_size = (buf.len() - moov_start) as u32;
-    buf[moov_start..moov_start + 4].copy_from_slice(&moov_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(moov_start..moov_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&moov_size.to_be_bytes());
+    }
 }
 
 pub(super) fn write_mvex(buf: &mut BytesMut, track_count: usize) {
@@ -114,7 +118,11 @@ pub(super) fn write_mvex(buf: &mut BytesMut, track_count: usize) {
         buf.put_u32(0);
     }
     let mvex_size = (buf.len() - mvex_start) as u32;
-    buf[mvex_start..mvex_start + 4].copy_from_slice(&mvex_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(mvex_start..mvex_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&mvex_size.to_be_bytes());
+    }
 }
 
 pub(super) fn write_mvhd(buf: &mut BytesMut, _description: &MediaDescription) {
@@ -181,7 +189,11 @@ pub(super) fn write_trak(
     write_mdia(buf, track, track_id, codec_config, dimensions);
 
     let trak_size = (buf.len() - trak_start) as u32;
-    buf[trak_start..trak_start + 4].copy_from_slice(&trak_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(trak_start..trak_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&trak_size.to_be_bytes());
+    }
 }
 
 pub(super) fn write_tkhd(
@@ -252,7 +264,11 @@ pub(super) fn write_mdia(
     write_minf(buf, track, track_id, codec_config, dimensions);
 
     let mdia_size = (buf.len() - mdia_start) as u32;
-    buf[mdia_start..mdia_start + 4].copy_from_slice(&mdia_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(mdia_start..mdia_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&mdia_size.to_be_bytes());
+    }
 }
 
 pub(super) fn write_mdhd(buf: &mut BytesMut, track: &rtflow_media::TrackDescription) {
@@ -327,7 +343,11 @@ pub(super) fn write_minf(
     write_stbl(buf, track, track_id, codec_config, dimensions);
 
     let minf_size = (buf.len() - minf_start) as u32;
-    buf[minf_start..minf_start + 4].copy_from_slice(&minf_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(minf_start..minf_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&minf_size.to_be_bytes());
+    }
 }
 
 pub(super) fn write_dinf(buf: &mut BytesMut) {
@@ -376,7 +396,11 @@ pub(super) fn write_stbl(
     write_empty_full_box(buf, b"stco");
 
     let stbl_size = (buf.len() - stbl_start) as u32;
-    buf[stbl_start..stbl_start + 4].copy_from_slice(&stbl_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(stbl_start..stbl_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&stbl_size.to_be_bytes());
+    }
 }
 
 pub(super) fn write_empty_stsz(buf: &mut BytesMut) {
@@ -412,5 +436,9 @@ pub(super) fn write_stsd(
     }
 
     let stsd_size = (buf.len() - stsd_start) as u32;
-    buf[stsd_start..stsd_start + 4].copy_from_slice(&stsd_size.to_be_bytes());
+    if let Some(dst) = buf.get_mut(stsd_start..stsd_start + 4)
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&stsd_size.to_be_bytes());
+    }
 }

@@ -299,7 +299,12 @@ impl Segmenter {
         // then never fires and `samples` grows without bound; force a cut at
         // the hard sample cap for audio-only streams. Video must never be cut
         // mid-GOP: a segment that does not start at an IDR is undecodable.
-        if self.tracks[track_index].samples.len() >= MAX_SAMPLES_PER_SEGMENT && !has_video {
+        if self
+            .tracks
+            .get(track_index)
+            .is_some_and(|track| track.samples.len() >= MAX_SAMPLES_PER_SEGMENT)
+            && !has_video
+        {
             self.finalize_segment(pts);
         }
         // A reset of this track's own timeline (timestamp wrap / source
@@ -308,8 +313,10 @@ impl Segmenter {
         // audio/video clock baselines for a reset once they drift >30 s
         // apart — which produced a discontinuity storm and 0-length
         // segments on long-running multi-track streams.
-        let track_reset = self.tracks[track_index]
-            .last_pts
+        let track_reset = self
+            .tracks
+            .get(track_index)
+            .and_then(|track| track.last_pts)
             .is_some_and(|last| last.saturating_sub(pts) > Duration::from_secs(30));
         // The reset flag must land on the segment *after* the cut (the one
         // starting at the restart frame), not on the finalized pre-reset
@@ -362,12 +369,13 @@ impl Segmenter {
         // keyframe of a recording that started mid-GOP both carries the
         // SPS/PPS and triggers finalization of the previous segment. Building
         // the init segment first would cache an empty avcC/hvcC.
-        if self.tracks[track_index].codec_config.is_none() {
-            self.tracks[track_index].codec_config =
-                codec_config_from_annex_b(unit.codec, &unit.data);
-        }
-        if self.tracks[track_index].dimensions.is_none() && unit.is_keyframe {
-            self.tracks[track_index].dimensions = dimensions_from_keyframe(unit.codec, &unit.data);
+        if let Some(track) = self.tracks.get_mut(track_index) {
+            if track.codec_config.is_none() {
+                track.codec_config = codec_config_from_annex_b(unit.codec, &unit.data);
+            }
+            if track.dimensions.is_none() && unit.is_keyframe {
+                track.dimensions = dimensions_from_keyframe(unit.codec, &unit.data);
+            }
         }
         if starts_new_segment {
             self.finalize_segment(pts);
@@ -380,7 +388,9 @@ impl Segmenter {
             self.current_segment_pts = Some(pts);
         }
 
-        let track = &mut self.tracks[track_index];
+        let Some(track) = self.tracks.get_mut(track_index) else {
+            return;
+        };
         track.last_pts = Some(pts);
         let dts = unit.dts.unwrap_or(pts);
         let sample_duration = track

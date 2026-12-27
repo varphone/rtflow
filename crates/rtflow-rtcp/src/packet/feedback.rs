@@ -43,16 +43,12 @@ impl XrBlock {
 
     pub fn rttr_timestamp(&self) -> Option<u64> {
         (self.block_type == 4 && self.data.len() == 8).then(|| {
-            u64::from_be_bytes([
-                self.data[0],
-                self.data[1],
-                self.data[2],
-                self.data[3],
-                self.data[4],
-                self.data[5],
-                self.data[6],
-                self.data[7],
-            ])
+            let bytes: [u8; 8] = self
+                .data
+                .get(..8)
+                .and_then(|slice| slice.try_into().ok())
+                .unwrap_or([0; 8]);
+            u64::from_be_bytes(bytes)
         })
     }
 }
@@ -165,9 +161,11 @@ impl Packet {
         if fci.len() < 4 {
             return None;
         }
-        let exponent = fci[1] >> 2;
-        let mantissa =
-            (u64::from(fci[1] & 0x03) << 16) | (u64::from(fci[2]) << 8) | u64::from(fci[3]);
+        let byte1 = fci.get(1).copied().unwrap_or(0);
+        let exponent = byte1 >> 2;
+        let mantissa = (u64::from(byte1 & 0x03) << 16)
+            | (u64::from(fci.get(2).copied().unwrap_or(0)) << 8)
+            | u64::from(fci.get(3).copied().unwrap_or(0));
         Some(mantissa << exponent)
     }
 }
@@ -217,8 +215,11 @@ pub(super) fn parse_extended_report(body: Bytes) -> Result<Packet> {
         if position + 4 > body.len() {
             return Err(Error::Media("truncated RTCP XR block header".into()));
         }
-        let block_type = body[position];
-        let words = u16::from_be_bytes([body[position + 2], body[position + 3]]);
+        let block_type = body.get(position).copied().unwrap_or(0);
+        let words = u16::from_be_bytes([
+            body.get(position + 2).copied().unwrap_or(0),
+            body.get(position + 3).copied().unwrap_or(0),
+        ]);
         let length = (usize::from(words) + 1)
             .checked_mul(4)
             .ok_or(Error::Limit("RTCP XR block"))?;

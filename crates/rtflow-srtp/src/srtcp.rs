@@ -49,10 +49,10 @@ impl SrtcpContext {
         let header_len = 8;
         let ssrc_start = 4;
         let ssrc = u32::from_be_bytes([
-            packet[ssrc_start],
-            packet[ssrc_start + 1],
-            packet[ssrc_start + 2],
-            packet[ssrc_start + 3],
+            packet.get(ssrc_start).copied().unwrap_or(0),
+            packet.get(ssrc_start + 1).copied().unwrap_or(0),
+            packet.get(ssrc_start + 2).copied().unwrap_or(0),
+            packet.get(ssrc_start + 3).copied().unwrap_or(0),
         ]);
 
         // RFC 3711 SRTCP index is 31 bits; mask before using it both in the
@@ -67,13 +67,14 @@ impl SrtcpContext {
         // is encrypted in place inside `output` (one allocation per packet,
         // previously one for the plaintext copy too).
         let mut output = BytesMut::with_capacity(packet.len() + 4 + 10);
-        output.extend_from_slice(&packet[..header_len]);
+        output.extend_from_slice(packet.get(..header_len).unwrap_or(&[]));
 
         let encrypted_start = output.len();
-        output.extend_from_slice(&packet[header_len..]);
-        if encrypted_start < output.len() {
-            self.cipher
-                .apply(ssrc, u64::from(index), &mut output[encrypted_start..]);
+        output.extend_from_slice(packet.get(header_len..).unwrap_or(&[]));
+        if encrypted_start < output.len()
+            && let Some(ciphertext) = output.get_mut(encrypted_start..)
+        {
+            self.cipher.apply(ssrc, u64::from(index), ciphertext);
         }
 
         // Append SRTCP index.
@@ -107,12 +108,12 @@ impl SrtcpContext {
 
         // Split off SRTCP index (4 bytes before the tag).
         let (payload_with_index, _) = body.split_at(body.len() - 4);
-        let srtcp_index_bytes = &body[body.len() - 4..];
+        let srtcp_index_bytes = body.get(body.len() - 4..).unwrap_or(&[]);
         let srtcp_index = u32::from_be_bytes([
-            srtcp_index_bytes[0],
-            srtcp_index_bytes[1],
-            srtcp_index_bytes[2],
-            srtcp_index_bytes[3],
+            srtcp_index_bytes.first().copied().unwrap_or(0),
+            srtcp_index_bytes.get(1).copied().unwrap_or(0),
+            srtcp_index_bytes.get(2).copied().unwrap_or(0),
+            srtcp_index_bytes.get(3).copied().unwrap_or(0),
         ]);
 
         let encrypted = (srtcp_index & 0x8000_0000) != 0;
@@ -127,20 +128,22 @@ impl SrtcpContext {
         // RTCP header (first 8 bytes) + payload (rest minus index).
         let header_len = 8;
         let ssrc = u32::from_be_bytes([
-            payload_with_index[4],
-            payload_with_index[5],
-            payload_with_index[6],
-            payload_with_index[7],
+            payload_with_index.get(4).copied().unwrap_or(0),
+            payload_with_index.get(5).copied().unwrap_or(0),
+            payload_with_index.get(6).copied().unwrap_or(0),
+            payload_with_index.get(7).copied().unwrap_or(0),
         ]);
 
         let mut output = BytesMut::with_capacity(payload_with_index.len());
-        output.extend_from_slice(&payload_with_index[..header_len]);
+        output.extend_from_slice(payload_with_index.get(..header_len).unwrap_or(&[]));
 
         let payload_start = output.len();
-        output.extend_from_slice(&payload_with_index[header_len..]);
-        if encrypted && payload_start < output.len() {
-            self.cipher
-                .apply(ssrc, index as u64, &mut output[payload_start..]);
+        output.extend_from_slice(payload_with_index.get(header_len..).unwrap_or(&[]));
+        if encrypted
+            && payload_start < output.len()
+            && let Some(plaintext) = output.get_mut(payload_start..)
+        {
+            self.cipher.apply(ssrc, index as u64, plaintext);
         }
 
         Ok(output.freeze())

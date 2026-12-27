@@ -418,22 +418,24 @@ fn trun_stats(data: &[u8]) -> Option<(u32, u64)> {
     let mut ticks = 0u64;
     let mut offset = 0usize;
     while offset + 16 <= data.len() {
-        let Some(position) = data[offset..]
-            .windows(4)
-            .position(|window| window == b"trun")
+        let Some(position) = data
+            .get(offset..)
+            .and_then(|rest| rest.windows(4).position(|window| window == b"trun"))
         else {
             break;
         };
         let type_pos = offset + position;
         let box_start = type_pos.checked_sub(4)?;
-        let size = u32::from_be_bytes(data[box_start..box_start + 4].try_into().ok()?) as usize;
+        let size =
+            u32::from_be_bytes(data.get(box_start..box_start + 4)?.try_into().ok()?) as usize;
         let box_end = box_start.checked_add(size)?;
         if size < 16 || box_end > data.len() {
             offset = type_pos + 4;
             continue;
         }
-        let flags = u32::from_be_bytes(data[type_pos + 4..type_pos + 8].try_into().ok()?);
-        let sample_count = u32::from_be_bytes(data[type_pos + 8..type_pos + 12].try_into().ok()?);
+        let flags = u32::from_be_bytes(data.get(type_pos + 4..type_pos + 8)?.try_into().ok()?);
+        let sample_count =
+            u32::from_be_bytes(data.get(type_pos + 8..type_pos + 12)?.try_into().ok()?);
         let sample_duration = flags & 0x000100 != 0;
         let sample_size = flags & 0x000200 != 0;
         let sample_flags = flags & 0x000400 != 0;
@@ -449,7 +451,7 @@ fn trun_stats(data: &[u8]) -> Option<(u32, u64)> {
             }
             if sample_duration {
                 sample_ticks += u64::from(u32::from_be_bytes(
-                    data[cursor..cursor + 4].try_into().ok()?,
+                    data.get(cursor..cursor + 4)?.try_into().ok()?,
                 ));
                 cursor += 4;
             }

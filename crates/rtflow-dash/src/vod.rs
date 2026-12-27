@@ -394,21 +394,25 @@ fn generate(
     let mut demuxer = source.open()?;
     while let Some(sample) = demuxer.next_sample()? {
         if let Some(index) = video_index.get(&sample.unit.track_id).copied() {
-            video_segmenters[index].push(sample.unit);
-        } else if let Some(index) = audio_index.get(&sample.unit.track_id).copied() {
-            audio_segmenters[index].push(sample.unit);
+            if let Some(segmenter) = video_segmenters.get_mut(index) {
+                segmenter.push(sample.unit);
+            }
+        } else if let Some(index) = audio_index.get(&sample.unit.track_id).copied()
+            && let Some(segmenter) = audio_segmenters.get_mut(index)
+        {
+            segmenter.push(sample.unit);
         }
-        for (index, receiver) in video_receivers.iter_mut().enumerate() {
+        for (receiver, segments) in video_receivers.iter_mut().zip(video_segments.iter_mut()) {
             while let Ok(segment) = receiver.try_recv() {
-                video_segments[index].push(segment);
+                segments.push(segment);
                 for segmenter in &mut audio_segmenters {
                     segmenter.cut_current();
                 }
             }
         }
-        for (index, receiver) in audio_receivers.iter_mut().enumerate() {
+        for (receiver, segments) in audio_receivers.iter_mut().zip(audio_segments.iter_mut()) {
             while let Ok(segment) = receiver.try_recv() {
-                audio_segments[index].push(segment);
+                segments.push(segment);
             }
         }
     }
@@ -418,14 +422,14 @@ fn generate(
     for segmenter in &mut audio_segmenters {
         segmenter.flush();
     }
-    for (index, receiver) in video_receivers.iter_mut().enumerate() {
+    for (receiver, segments) in video_receivers.iter_mut().zip(video_segments.iter_mut()) {
         while let Ok(segment) = receiver.try_recv() {
-            video_segments[index].push(segment);
+            segments.push(segment);
         }
     }
-    for (index, receiver) in audio_receivers.iter_mut().enumerate() {
+    for (receiver, segments) in audio_receivers.iter_mut().zip(audio_segments.iter_mut()) {
         while let Ok(segment) = receiver.try_recv() {
-            audio_segments[index].push(segment);
+            segments.push(segment);
         }
     }
     tracing::info!(

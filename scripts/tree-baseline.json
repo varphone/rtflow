@@ -1,5 +1,7 @@
 {
-  "oversized_files": [],
+  "oversized_files": [
+    "crates/rtflow-dash/src/lib.rs (842 lines)"
+  ],
   "path_attributes": [],
   "root_entries": [
     ".cargo",

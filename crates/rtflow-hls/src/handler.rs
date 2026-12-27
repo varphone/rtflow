@@ -169,8 +169,10 @@ pub async fn serve_segment<W: AsyncWrite + Unpin>(
         headers.push(("Content-Range", content_range.as_str()));
     }
     writer.write_headers(status, &headers).await?;
-    if req.method != Method::Head {
-        writer.write_raw(&segment.data[start..end]).await?;
+    if req.method != Method::Head
+        && let Some(bytes) = segment.data.get(start..end)
+    {
+        writer.write_raw(bytes).await?;
         writer.flush().await?;
     }
     Ok(writer)

@@ -266,8 +266,10 @@ pub fn create_ll_dash_handlers(
             let index = plans
                 .iter()
                 .position(|(track, _)| track.id == unit.track_id);
-            if let Some(index) = index {
-                let track = plans[index].0.clone();
+            if let Some(index) = index
+                && let Some((track, _)) = plans.get(index)
+            {
+                let track = track.clone();
                 let sample = {
                     let desc = track
                         .track
@@ -278,14 +280,17 @@ pub fn create_ll_dash_handlers(
                 let Some(sample) = sample else {
                     continue;
                 };
-                if plans[index]
-                    .1
-                    .push(TrackId::new(u32::from(track.id) + 1), sample)
-                    .is_err()
-                {
+                if plans.get_mut(index).is_none_or(|plan| {
+                    plan.1
+                        .push(TrackId::new(u32::from(track.id) + 1), sample)
+                        .is_err()
+                }) {
                     continue;
                 }
-                let chunks = drain_chunks(&mut plans[index].1);
+                let chunks = match plans.get_mut(index) {
+                    Some(plan) => drain_chunks(&mut plan.1),
+                    None => Vec::new(),
+                };
                 if !chunks.is_empty() {
                     task_state.mark_start();
                 }
@@ -427,7 +432,7 @@ fn drain_chunks(segmenter: &mut LlSegmenter) -> Vec<Bytes> {
 }
 
 fn chunk_starts_segment(bytes: &Bytes) -> bool {
-    bytes.len() >= 8 && &bytes[4..8] == b"styp"
+    bytes.len() >= 8 && bytes.get(4..8) == Some(b"styp".as_slice())
 }
 
 /// Segment number for each chunk of a batch. `current` is the segment being
@@ -610,7 +615,8 @@ async fn serve_segment<W: AsyncWrite + Unpin>(
             (chunks, complete)
         };
         while sent < chunks.len() {
-            writer.write_chunk(&chunks[sent]).await?;
+            let Some(chunk) = chunks.get(sent) else { break };
+            writer.write_chunk(chunk).await?;
             sent += 1;
         }
         if complete {

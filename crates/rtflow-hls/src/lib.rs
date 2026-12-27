@@ -3,6 +3,7 @@
 //! Live segmenter (MPEG-TS and fMP4/CMAF, including LL-HLS parts), VOD
 //! playlists and the segment ring buffer fed from mount broadcasts.
 
+#![deny(clippy::indexing_slicing)]
 pub mod handler;
 pub mod live;
 pub mod ll;

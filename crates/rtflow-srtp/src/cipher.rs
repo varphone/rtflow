@@ -55,8 +55,8 @@ impl Aes128Cm {
         let index_bytes = index.to_be_bytes();
         iv[8..16].copy_from_slice(&index_bytes);
         // XOR with salt (salt occupies bytes 2..16 of the IV)
-        for i in 0..14 {
-            iv[i + 2] ^= self.salt[i];
+        for (iv_byte, salt_byte) in iv.iter_mut().skip(2).zip(self.salt.iter()) {
+            *iv_byte ^= *salt_byte;
         }
         iv
     }
@@ -74,8 +74,10 @@ impl Aes128Cm {
             let mut block = Array::from(counter_block);
             self.cipher.encrypt_block(&mut block);
             let take = (data.len() - offset).min(16);
-            for (byte, key) in data[offset..offset + take].iter_mut().zip(block.iter()) {
-                *byte ^= *key;
+            if let Some(chunk) = data.get_mut(offset..offset + take) {
+                for (byte, key) in chunk.iter_mut().zip(block.iter()) {
+                    *byte ^= *key;
+                }
             }
             increment_counter(&mut counter_block);
             offset += take;
@@ -103,9 +105,9 @@ impl Aes128Cm {
 
 /// Increment the 32-bit counter in the last 4 bytes of the 16-byte block (big-endian).
 fn increment_counter(block: &mut [u8; 16]) {
-    for i in (12..16).rev() {
-        block[i] = block[i].wrapping_add(1);
-        if block[i] != 0 {
+    for byte in block.iter_mut().skip(12).rev() {
+        *byte = byte.wrapping_add(1);
+        if *byte != 0 {
             return;
         }
     }

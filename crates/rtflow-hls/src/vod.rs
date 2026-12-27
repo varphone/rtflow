@@ -545,7 +545,7 @@ pub fn create_hls_vod_handler(manager: Arc<HlsVodManager>) -> Handler {
                             let length = (slice_end - slice_start).to_string();
                             let content_range = format!(
                                 "bytes {slice_start}-{}/{body_len}",
-                                slice_end - 1,
+                                slice_end.saturating_sub(1),
                                 body_len = body.len()
                             );
                             let mut headers = vec![
@@ -560,8 +560,8 @@ pub fn create_hls_vod_handler(manager: Arc<HlsVodManager>) -> Handler {
                                 headers.push(("Content-Range", content_range.as_str()));
                             }
                             writer.write_headers(status, &headers).await?;
-                            if !head {
-                                writer.write_raw(&body[slice_start..slice_end]).await?;
+                            if !head && let Some(bytes) = body.get(slice_start..slice_end) {
+                                writer.write_raw(bytes).await?;
                             }
                             writer.flush().await?;
                             Ok(writer)

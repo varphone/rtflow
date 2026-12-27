@@ -26,6 +26,7 @@
 //!     };
 //! }
 //! ```
+#![deny(clippy::indexing_slicing)]
 pub mod handler;
 pub mod ll;
 pub mod mpd;
@@ -235,8 +236,8 @@ pub fn create_dash_handlers(
             .collect(),
     });
 
-    let video_rings_task = video_rings.clone();
-    let audio_rings_task = audio_rings.clone();
+    let mut video_rings_task = video_rings.clone();
+    let mut audio_rings_task = audio_rings.clone();
     let video_handles_task = video_handles.clone();
     let audio_handles_task = audio_handles.clone();
     let task_mount = mount.clone();
@@ -379,21 +380,32 @@ pub fn create_dash_handlers(
                         else {
                             continue;
                         };
-                        *video_handles_task[index]
-                            .write()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_track.clone();
+                        if let Some(handle) = video_handles_task.get(index) {
+                            *handle
+                                .write()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                new_track.clone();
+                        }
                         let mut filtered = desc_now.clone();
                         filtered.tracks = vec![new_track];
-                        let next = video_rings_task[index]
-                            .latest_sequence()
+                        let next = video_rings_task
+                            .get(index)
+                            .and_then(|ring| ring.latest_sequence())
                             .map(|sequence| sequence + 1)
                             .unwrap_or(0);
-                        video_rings_task[index].clear();
+                        if let Some(ring) = video_rings_task.get(index) {
+                            ring.clear();
+                        }
                         let mut fresh = Segmenter::new(seg_config.clone(), &filtered);
                         fresh.set_sequence(next);
                         fresh.reset_after_discontinuity();
-                        video_receivers[index] = fresh.subscribe();
-                        video_segmenters[index] = fresh;
+                        let subscription = fresh.subscribe();
+                        if let Some(slot) = video_receivers.get_mut(index) {
+                            *slot = subscription;
+                        }
+                        if let Some(slot) = video_segmenters.get_mut(index) {
+                            *slot = fresh;
+                        }
                     }
                     for (index, old) in audio_tracks.iter().enumerate() {
                         let Some(new_track) = desc_now
@@ -406,16 +418,22 @@ pub fn create_dash_handlers(
                         else {
                             continue;
                         };
-                        *audio_handles_task[index]
-                            .write()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_track.clone();
+                        if let Some(handle) = audio_handles_task.get(index) {
+                            *handle
+                                .write()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                new_track.clone();
+                        }
                         let mut filtered = desc_now.clone();
                         filtered.tracks = vec![new_track];
-                        let next = audio_rings_task[index]
-                            .latest_sequence()
+                        let next = audio_rings_task
+                            .get(index)
+                            .and_then(|ring| ring.latest_sequence())
                             .map(|sequence| sequence + 1)
                             .unwrap_or(0);
-                        audio_rings_task[index].clear();
+                        if let Some(ring) = audio_rings_task.get(index) {
+                            ring.clear();
+                        }
                         let mut fresh = Segmenter::new(
                             SegmenterConfig {
                                 segment_duration: audio_segment_duration,
@@ -425,8 +443,13 @@ pub fn create_dash_handlers(
                         );
                         fresh.set_sequence(next);
                         fresh.reset_after_discontinuity();
-                        audio_receivers[index] = fresh.subscribe();
-                        audio_segmenters[index] = fresh;
+                        let subscription = fresh.subscribe();
+                        if let Some(slot) = audio_receivers.get_mut(index) {
+                            *slot = subscription;
+                        }
+                        if let Some(slot) = audio_segmenters.get_mut(index) {
+                            *slot = fresh;
+                        }
                     }
                     state_task.bump_generation();
                     current_layout = layout_now;
@@ -509,9 +532,13 @@ pub fn create_dash_handlers(
                 unit.dts = Some(dts.saturating_sub(base));
             }
             if let Some(index) = video_index.get(&unit.track_id).copied() {
-                video_segmenters[index].push(unit);
-            } else if let Some(index) = audio_index.get(&unit.track_id).copied() {
-                audio_segmenters[index].push(unit);
+                if let Some(segmenter) = video_segmenters.get_mut(index) {
+                    segmenter.push(unit);
+                }
+            } else if let Some(index) = audio_index.get(&unit.track_id).copied()
+                && let Some(segmenter) = audio_segmenters.get_mut(index)
+            {
+                segmenter.push(unit);
             }
 
             for (index, receiver) in video_receivers.iter_mut().enumerate() {
@@ -528,11 +555,13 @@ pub fn create_dash_handlers(
                         segment_count,
                         sequence = segment.sequence,
                         keyframe_count,
-                        track_id = video_tracks[index].id,
-                        ring_len = video_rings_task[index].len(),
+                        track_id = video_tracks.get(index).map_or(0, |track| track.id),
+                        ring_len = video_rings_task.get(index).map_or(0, |ring| ring.len()),
                         "DASH video segment produced"
                     );
-                    video_rings_task[index].push(segment);
+                    if let Some(ring) = video_rings_task.get_mut(index) {
+                        ring.push(segment);
+                    }
                     for segmenter in &mut audio_segmenters {
                         segmenter.cut_current();
                     }
@@ -551,10 +580,12 @@ pub fn create_dash_handlers(
                     tracing::debug!(
                         segment_count,
                         sequence = segment.sequence,
-                        track_id = audio_tracks[index].id,
+                        track_id = audio_tracks.get(index).map_or(0, |track| track.id),
                         "DASH audio segment produced"
                     );
-                    audio_rings_task[index].push(segment);
+                    if let Some(ring) = audio_rings_task.get_mut(index) {
+                        ring.push(segment);
+                    }
                 }
             }
         }
@@ -574,13 +605,17 @@ pub fn create_dash_handlers(
         for (index, receiver) in video_receivers.iter_mut().enumerate() {
             while let Ok(mut segment) = receiver.try_recv() {
                 apply_offset(&state_task, &mut segment);
-                video_rings_task[index].push(segment);
+                if let Some(ring) = video_rings_task.get_mut(index) {
+                    ring.push(segment);
+                }
             }
         }
         for (index, receiver) in audio_receivers.iter_mut().enumerate() {
             while let Ok(mut segment) = receiver.try_recv() {
                 apply_offset(&state_task, &mut segment);
-                audio_rings_task[index].push(segment);
+                if let Some(ring) = audio_rings_task.get_mut(index) {
+                    ring.push(segment);
+                }
             }
         }
     });
@@ -676,7 +711,7 @@ pub(crate) fn extract_h264_codec_string(init: &[u8]) -> Option<String> {
     let marker = b"avcC";
     let pos = init.windows(4).position(|window| window == marker)?;
     // avcC payload starts right after the 4-byte marker
-    let payload = &init[pos + 4..];
+    let payload = init.get(pos + 4..)?;
     if payload.len() < 4 {
         return None;
     }
@@ -684,12 +719,14 @@ pub(crate) fn extract_h264_codec_string(init: &[u8]) -> Option<String> {
     // payload[1] = AVCProfileIndication
     // payload[2] = profile_compatibility
     // payload[3] = AVCLevelIndication
-    if payload[0] != 1 {
+    if payload.first() != Some(&1) {
         return None;
     }
     Some(format!(
         "avc1.{:02X}{:02X}{:02X}",
-        payload[1], payload[2], payload[3]
+        payload.get(1).copied().unwrap_or(0),
+        payload.get(2).copied().unwrap_or(0),
+        payload.get(3).copied().unwrap_or(0)
     ))
 }
 
@@ -700,16 +737,22 @@ pub(crate) fn extract_h264_codec_string(init: &[u8]) -> Option<String> {
 /// sample entry written by the segmenter is hvc1, so the codec prefix is hvc1.
 pub(crate) fn extract_h265_codec_string(init: &[u8]) -> Option<String> {
     let position = init.windows(4).position(|window| window == b"hvcC")?;
-    let payload = &init[position + 4..];
-    if payload.len() < 13 || payload[0] != 1 {
+    let payload = init.get(position + 4..)?;
+    if payload.len() < 13 || payload.first() != Some(&1) {
         return None;
     }
-    let profile_space = (payload[1] >> 6) & 0x03;
-    let tier = (payload[1] >> 5) & 0x01;
-    let profile_idc = payload[1] & 0x1f;
-    let compatibility = u32::from_be_bytes([payload[2], payload[3], payload[4], payload[5]]);
+    let byte1 = payload.get(1).copied().unwrap_or(0);
+    let profile_space = (byte1 >> 6) & 0x03;
+    let tier = (byte1 >> 5) & 0x01;
+    let profile_idc = byte1 & 0x1f;
+    let compatibility = u32::from_be_bytes([
+        payload.get(2).copied().unwrap_or(0),
+        payload.get(3).copied().unwrap_or(0),
+        payload.get(4).copied().unwrap_or(0),
+        payload.get(5).copied().unwrap_or(0),
+    ]);
     let compatibility = compatibility.reverse_bits();
-    let level = payload[12];
+    let level = payload.get(12).copied().unwrap_or(0);
     let space = if profile_space > 0 {
         ((b'A' + profile_space - 1) as char).to_string()
     } else {
@@ -720,12 +763,12 @@ pub(crate) fn extract_h265_codec_string(init: &[u8]) -> Option<String> {
         if tier == 1 { 'H' } else { 'L' }
     );
     let mut constraint_end = 6;
-    for (index, byte) in payload[6..12].iter().enumerate() {
+    for (index, byte) in payload.get(6..12).unwrap_or(&[]).iter().enumerate() {
         if *byte != 0 {
             constraint_end = 6 + index + 1;
         }
     }
-    for byte in &payload[6..constraint_end] {
+    for byte in payload.get(6..constraint_end).unwrap_or(&[]) {
         codec.push_str(&format!(".{byte:X}"));
     }
     Some(codec)
@@ -746,8 +789,14 @@ pub(crate) fn extract_video_dimensions(init: &[u8]) -> Option<(u16, u16)> {
     if init.len() < height_offset + 2 {
         return None;
     }
-    let width = u16::from_be_bytes([init[width_offset], init[width_offset + 1]]);
-    let height = u16::from_be_bytes([init[height_offset], init[height_offset + 1]]);
+    let width = u16::from_be_bytes([
+        init.get(width_offset).copied().unwrap_or(0),
+        init.get(width_offset + 1).copied().unwrap_or(0),
+    ]);
+    let height = u16::from_be_bytes([
+        init.get(height_offset).copied().unwrap_or(0),
+        init.get(height_offset + 1).copied().unwrap_or(0),
+    ]);
     if width > 0 && height > 0 {
         Some((width, height))
     } else {

@@ -10,7 +10,8 @@ impl<'a> BitReader<'a> {
         }
         let mut value = 0u64;
         for _ in 0..count {
-            value = (value << 1) | u64::from((self.data[self.bit / 8] >> (7 - self.bit % 8)) & 1);
+            let byte = self.data.get(self.bit / 8).copied().unwrap_or(0);
+            value = (value << 1) | u64::from((byte >> (7 - self.bit % 8)) & 1);
             self.bit += 1;
         }
         Some(value)
@@ -32,14 +33,17 @@ impl<'a> BitReader<'a> {
 /// Extract H.264 dimensions from an avcC configuration record.
 pub(super) fn h264_dimensions_from_avcc(config: &[u8]) -> Option<(u16, u16)> {
     // avcC: [version, profile, compat, level, 0xFF, numSPS|0xE0, spsLen(2), sps...]
-    if config.len() < 8 || config[0] != 1 {
+    if config.len() < 8 || config.first() != Some(&1) {
         return None;
     }
-    let num_sps = (config[5] & 0x1f) as usize;
+    let num_sps = (config.get(5).copied().unwrap_or(0) & 0x1f) as usize;
     if num_sps == 0 {
         return None;
     }
-    let sps_len = u16::from_be_bytes([config[6], config[7]]) as usize;
+    let sps_len = u16::from_be_bytes([
+        config.get(6).copied().unwrap_or(0),
+        config.get(7).copied().unwrap_or(0),
+    ]) as usize;
     let sps = config.get(8..8 + sps_len)?;
     h264_dimensions_from_sps(sps)
 }
@@ -52,7 +56,7 @@ pub(super) fn h264_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
     // Remove emulation prevention bytes (skip NAL header byte[0])
     let mut rbsp = Vec::with_capacity(sps.len());
     let mut zeros = 0usize;
-    for &byte in &sps[1..] {
+    for &byte in sps.get(1..).unwrap_or(&[]) {
         if zeros >= 2 && byte == 3 {
             zeros = 0;
             continue;
@@ -151,11 +155,11 @@ fn skip_scaling_list(bits: &mut BitReader, size: usize) -> Option<()> {
 }
 
 pub(super) fn h265_dimensions_from_hvcc(config: &[u8]) -> Option<(u16, u16)> {
-    if config.len() < 23 || config[0] != 1 {
+    if config.len() < 23 || config.first() != Some(&1) {
         return None;
     }
     let mut position = 23;
-    for _ in 0..config[22] {
+    for _ in 0..config.get(22).copied().unwrap_or(0) {
         let nal_type = *config.get(position)? & 0x3f;
         position += 1;
         let count =
@@ -182,7 +186,7 @@ pub(super) fn h265_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
     }
     let mut rbsp = Vec::with_capacity(sps.len());
     let mut zeros = 0usize;
-    for &byte in &sps[2..] {
+    for &byte in sps.get(2..).unwrap_or(&[]) {
         if zeros >= 2 && byte == 3 {
             zeros = 0;
             continue;
@@ -201,17 +205,21 @@ pub(super) fn h265_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
     let mut profile_present = [false; 7];
     let mut level_present = [false; 7];
     for index in 0..max_sub_layers {
-        profile_present[index] = bits.read_bits(1)? != 0;
-        level_present[index] = bits.read_bits(1)? != 0;
+        if let Some(slot) = profile_present.get_mut(index) {
+            *slot = bits.read_bits(1)? != 0;
+        }
+        if let Some(slot) = level_present.get_mut(index) {
+            *slot = bits.read_bits(1)? != 0;
+        }
     }
     if max_sub_layers > 0 {
         bits.read_bits((8 - max_sub_layers) * 2)?;
     }
     for index in 0..max_sub_layers {
-        if profile_present[index] {
+        if profile_present.get(index).copied().unwrap_or(false) {
             bits.read_bits(96)?;
         }
-        if level_present[index] {
+        if level_present.get(index).copied().unwrap_or(false) {
             bits.read_bits(8)?;
         }
     }

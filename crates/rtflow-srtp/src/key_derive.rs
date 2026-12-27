@@ -92,8 +92,8 @@ fn derive_key(master_key: &[u8; 16], master_salt: &[u8; 14], label: u8, out_len:
     let mut x = [0u8; 14];
     x[7] = label;
     // XOR with master salt.
-    for i in 0..14 {
-        x[i] ^= master_salt[i];
+    for (x_byte, salt_byte) in x.iter_mut().zip(master_salt.iter()) {
+        *x_byte ^= *salt_byte;
     }
 
     // Build the 16-byte IV: x (14 bytes) || 0x0000 (2 bytes)
@@ -112,7 +112,7 @@ fn derive_key(master_key: &[u8; 16], master_salt: &[u8; 14], label: u8, out_len:
         if take >= 16 {
             output.extend_from_slice(&block);
         } else {
-            output.extend_from_slice(&block[..take]);
+            output.extend_from_slice(block.get(..take).unwrap_or(&[]));
         }
         increment_counter(&mut counter_block);
         block = Array::from(counter_block);
@@ -123,10 +123,10 @@ fn derive_key(master_key: &[u8; 16], master_salt: &[u8; 14], label: u8, out_len:
 /// Increment the 32-bit counter in the last 4 bytes of the 16-byte block (big-endian).
 fn increment_counter(block: &mut [u8; 16]) {
     let mut carry = 1u32;
-    for i in (12..16).rev() {
-        let (sum, overflow) = (block[i] as u32).overflowing_add(carry);
-        block[i] = sum as u8;
-        carry = overflow as u32;
+    for byte in block.iter_mut().skip(12).rev() {
+        let (sum, overflow) = u32::from(*byte).overflowing_add(carry);
+        *byte = sum as u8;
+        carry = u32::from(overflow);
         if carry == 0 {
             break;
         }
