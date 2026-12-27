@@ -9,6 +9,7 @@ impl ElementId {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum PipelineState {
     Created,
     Ready,
@@ -33,6 +34,7 @@ pub enum OverflowPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct QueueConfig {
     pub capacity: usize,
     pub overflow: OverflowPolicy,

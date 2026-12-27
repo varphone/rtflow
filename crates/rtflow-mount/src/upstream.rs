@@ -224,6 +224,7 @@ fn random_jitter_sample() -> u16 {
 }
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct UpstreamConfig {
     pub url: url::Url,
     pub transport: UpstreamTransport,

@@ -31,6 +31,7 @@ const PLAYER_HTML: &str = include_str!("player.html");
 
 /// Default playback mode of the generated page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WebPlayerMode {
     /// WebSocket + FLV (lowest latency; needs the WS-FLV listener).
     WsFlv,

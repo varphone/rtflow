@@ -7,6 +7,7 @@ use bytes::Bytes;
 
 /// A parsed RTMP command message.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum RtmpCommand {
     Connect {
         transaction_id: f64,

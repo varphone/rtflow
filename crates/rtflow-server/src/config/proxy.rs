@@ -423,11 +423,9 @@ impl ProxyUpstream {
             rtflow::mount::upstream::UpstreamEndpoint::new(url, self.transport.to_upstream());
         endpoint.request_timeout = self.request_timeout;
         endpoint.media_idle_timeout = self.media_idle_timeout;
-        endpoint.jitter = rtflow::rtp::JitterBufferConfig {
-            max_packets: self.jitter.max_packets,
-            max_reorder_window: self.jitter.max_reorder_window,
-            max_delay: self.jitter.max_delay,
-        };
+        endpoint.jitter.max_packets = self.jitter.max_packets;
+        endpoint.jitter.max_reorder_window = self.jitter.max_reorder_window;
+        endpoint.jitter.max_delay = self.jitter.max_delay;
         if let (Some(username), Some(password)) = (&self.username, &self.password) {
             endpoint.credentials = Some(rtflow::auth::Credentials {
                 username: username.clone(),

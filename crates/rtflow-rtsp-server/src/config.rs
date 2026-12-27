@@ -227,6 +227,7 @@ impl Default for ResourceLimits {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ConfigError {
     Zero(&'static str),
     Invalid(&'static str),

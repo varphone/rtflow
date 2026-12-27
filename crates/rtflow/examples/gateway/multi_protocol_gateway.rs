@@ -117,10 +117,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         (handlers.playlist, handlers.segment, handlers.init);
 
     // Token auth configuration (if --auth-secret is provided)
-    let token_config = args.auth_secret.as_ref().map(|secret| TokenConfig {
-        secret: secret.as_bytes().to_vec(),
-        ttl: Duration::from_secs(args.auth_ttl),
-        param_name: "token".to_string(),
+    let token_config = args.auth_secret.as_ref().map(|secret| {
+        TokenConfig::new(secret.as_bytes().to_vec())
+            .with_ttl(Duration::from_secs(args.auth_ttl))
+            .with_param_name("token")
     });
 
     // Helper: optionally wrap a handler with token auth

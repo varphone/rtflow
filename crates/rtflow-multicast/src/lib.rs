@@ -22,6 +22,7 @@ const SEND_BUFFER_SIZE: usize = 1024 * 1024;
 /// Parsed from SDP `c=IN IP4 <group>/<ttl>` lines or constructed directly
 /// for server-side multicast publishing.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct MulticastConfig {
     /// Multicast group address (e.g. 239.1.1.1).
     pub group: IpAddr,

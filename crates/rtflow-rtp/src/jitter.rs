@@ -9,6 +9,7 @@ use super::RtpPacket;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct JitterBufferConfig {
     pub max_packets: usize,
     pub max_reorder_window: u16,

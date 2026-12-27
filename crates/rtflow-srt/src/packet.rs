@@ -83,6 +83,7 @@ pub struct ControlPacket {
 
 /// A parsed SRT packet (either data or control).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum SrtPacket {
     Data(DataPacket),
     Control(ControlPacket),

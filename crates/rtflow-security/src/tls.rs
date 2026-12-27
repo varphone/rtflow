@@ -27,6 +27,7 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 }
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct TlsServerConfig {
     pub config: Arc<ServerConfig>,
     pub handshake_timeout: Duration,
@@ -95,6 +96,7 @@ impl TlsServerConfig {
 }
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct TlsClientConfig {
     pub config: Arc<ClientConfig>,
     pub server_name: Option<String>,

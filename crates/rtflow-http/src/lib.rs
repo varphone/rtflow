@@ -28,6 +28,7 @@ const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 24;
 const READ_BUF_SIZE: usize = 8192;
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct HttpConfig {
     pub listen: SocketAddr,
     pub max_connections: usize,

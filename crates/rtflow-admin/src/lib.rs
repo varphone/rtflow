@@ -20,6 +20,7 @@ use std::{
 
 /// Admin console configuration.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct AdminConfig {
     /// URL prefix, e.g. `/admin`.
     pub base_path: String,

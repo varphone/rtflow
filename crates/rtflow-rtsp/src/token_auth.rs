@@ -25,6 +25,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// Configuration for HMAC token generation and verification.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct TokenConfig {
     /// HMAC-SHA256 secret key.
     pub secret: Vec<u8>,

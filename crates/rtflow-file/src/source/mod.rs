@@ -40,6 +40,7 @@ pub enum ContainerFormat {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum LoopMode {
     Once,
     /// Play once, then repeat this many additional times.

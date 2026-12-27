@@ -20,5 +20,11 @@ pub trait Demuxer: Send {
     fn description(&self) -> &MediaDescription;
     fn duration(&self) -> Option<Duration>;
     fn next_sample(&mut self) -> Result<Option<DemuxedSample>>;
-    fn seek(&mut self, position: Duration) -> Result<()>;
+    /// Seek to a media position. Default: unsupported (sequential-only
+    /// demuxers); implementations with random access override this.
+    fn seek(&mut self, _position: Duration) -> Result<()> {
+        Err(rtflow_core::Error::Media(
+            "seek is not supported by this demuxer".into(),
+        ))
+    }
 }

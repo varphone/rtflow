@@ -402,10 +402,12 @@ impl ClientOptions {
     /// are traded for a small, predictable footprint.
     pub fn low_memory() -> Self {
         Self {
-            jitter: JitterBufferConfig {
-                max_packets: 32,
-                max_reorder_window: 32,
-                max_delay: Duration::from_millis(30),
+            jitter: {
+                let mut jitter = JitterBufferConfig::default();
+                jitter.max_packets = 32;
+                jitter.max_reorder_window = 32;
+                jitter.max_delay = Duration::from_millis(30);
+                jitter
             },
             output_queue_capacity: 16,
             max_output_bytes: 2 * 1024 * 1024,
@@ -425,10 +427,12 @@ impl ClientOptions {
     /// (40 ms jitter, 15/30 ms NACKs).
     pub fn low_latency() -> Self {
         Self {
-            jitter: JitterBufferConfig {
-                max_packets: 64,
-                max_reorder_window: 32,
-                max_delay: Duration::from_millis(30),
+            jitter: {
+                let mut jitter = JitterBufferConfig::default();
+                jitter.max_packets = 64;
+                jitter.max_reorder_window = 32;
+                jitter.max_delay = Duration::from_millis(30);
+                jitter
             },
             output_queue_capacity: 16,
             max_output_bytes: 2 * 1024 * 1024,

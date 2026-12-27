@@ -26,5 +26,7 @@ pub trait Muxer: Send {
     /// `take_output` (empty for file-sink muxers, whose output is already
     /// complete on disk). Callers that need pulled bytes should drain via
     /// `take_output` before finishing or use this return value.
-    fn finish(self: Box<Self>) -> Result<Bytes>;
+    fn finish(mut self: Box<Self>) -> Result<Bytes> {
+        Ok(self.take_output())
+    }
 }
