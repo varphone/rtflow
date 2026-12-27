@@ -36,6 +36,7 @@ struct TrackState {
     codec_delay_ns: u64,
     default_duration_ns: Option<u64>,
     video_config: Option<VideoConfig>,
+    text_is_ass: bool,
 }
 
 impl MatroskaDemuxer {
@@ -91,6 +92,44 @@ impl MatroskaDemuxer {
                 "V_VP8" => Some((Codec::Vp8, 90_000, None, None, None, Default::default())),
                 "V_VP9" => Some((Codec::Vp9, 90_000, None, None, None, Default::default())),
                 "V_AV1" => Some((Codec::Av1, 90_000, None, None, None, Default::default())),
+                "A_AC3" => Some((
+                    Codec::Ac3,
+                    source
+                        .audio()
+                        .map(|audio| audio.sampling_frequency() as u32)
+                        .filter(|rate| *rate > 0)
+                        .unwrap_or(48_000),
+                    Some(
+                        source
+                            .audio()
+                            .map(|audio| audio.channels().get() as u8)
+                            .unwrap_or(2),
+                    ),
+                    None,
+                    None,
+                    Default::default(),
+                )),
+                "A_EAC3" => Some((
+                    Codec::Eac3,
+                    source
+                        .audio()
+                        .map(|audio| audio.sampling_frequency() as u32)
+                        .filter(|rate| *rate > 0)
+                        .unwrap_or(48_000),
+                    Some(
+                        source
+                            .audio()
+                            .map(|audio| audio.channels().get() as u8)
+                            .unwrap_or(2),
+                    ),
+                    None,
+                    None,
+                    Default::default(),
+                )),
+                "S_TEXT/UTF8" => Some((Codec::Text, 1000, None, None, None, Default::default())),
+                "S_TEXT/ASS" | "S_TEXT/SSA" => {
+                    Some((Codec::Text, 1000, None, None, None, Default::default()))
+                }
                 "A_OPUS" => Some((
                     Codec::Opus,
                     48_000,
@@ -166,11 +205,12 @@ impl MatroskaDemuxer {
                 codec_delay_ns: source.codec_delay().unwrap_or(0),
                 default_duration_ns: source.default_duration().map(|value| value.get()),
                 video_config,
+                text_is_ass: matches!(source.codec_id(), "S_TEXT/ASS" | "S_TEXT/SSA"),
             });
         }
         if tracks.is_empty() {
             return Err(Error::Media(
-                "Matroska/WebM has no supported H264, H265, VP8, VP9, AV1, AAC, Opus, MP3, or G.711 tracks".into(),
+                "Matroska/WebM has no supported H264, H265, VP8, VP9, AV1, AAC, Opus, MP3, AC-3, E-AC-3, G.711, or text tracks".into(),
             ));
         }
         Ok(Self {
@@ -242,6 +282,11 @@ impl MatroskaDemuxer {
                 }
                 _ => data,
             };
+            let data = if track.codec == Codec::Text && track.text_is_ass {
+                ass_to_text(&data)
+            } else {
+                data
+            };
             return Ok(Some(DemuxedSample {
                 unit: AccessUnit {
                     nal_offsets: None,
@@ -265,6 +310,35 @@ impl MatroskaDemuxer {
         self.pending_output = None;
         Ok(())
     }
+}
+
+fn ass_to_text(data: &[u8]) -> Bytes {
+    let text = String::from_utf8_lossy(data).into_owned();
+    let dialogue = text.splitn(11, ',').last().unwrap_or(&text).to_owned();
+    let mut out = String::with_capacity(dialogue.len());
+    let mut chars = dialogue.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '{' {
+            for skipped in chars.by_ref() {
+                if skipped == '}' {
+                    break;
+                }
+            }
+        } else if ch as u32 == 92 {
+            match chars.next() {
+                Some('N') | Some('n') => out.push('\n'),
+                Some('h') => out.push(' '),
+                Some(other) => {
+                    out.push(92u8 as char);
+                    out.push(other);
+                }
+                None => out.push(92u8 as char),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Bytes::from(out)
 }
 
 impl Demuxer for MatroskaDemuxer {

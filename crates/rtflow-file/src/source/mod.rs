@@ -554,10 +554,17 @@ pub(crate) fn track_description(
     TrackDescription {
         extradata,
         id,
-        kind: if matches!(codec, Codec::H264 | Codec::H265) {
-            MediaKind::Video
-        } else {
-            MediaKind::Audio
+        kind: match codec {
+            Codec::H264
+            | Codec::H265
+            | Codec::Vp8
+            | Codec::Vp9
+            | Codec::Av1
+            | Codec::Jpeg
+            | Codec::H263
+            | Codec::Mpeg4 => MediaKind::Video,
+            Codec::Text => MediaKind::Subtitle,
+            _ => MediaKind::Audio,
         },
         codec,
         clock_rate,

@@ -48,6 +48,7 @@ impl MpegTsDemuxer {
         let program_tracks = probe_program(&mut reader)?;
         let aac_configs = probe_aac(&mut reader, &program_tracks)?;
         let mp3_configs = probe_mp3(&mut reader, &program_tracks)?;
+        let ac3_configs = probe_ac3(&mut reader, &program_tracks)?;
         let mut tracks = Vec::new();
         let mut descriptions = Vec::new();
         for program in program_tracks {
@@ -71,6 +72,15 @@ impl MpegTsDemuxer {
                     let config = mp3_configs.get(&program.pid).ok_or_else(|| {
                         Error::Media(format!(
                             "MPEG-TS MP3 PID {} has no readable frame header",
+                            program.pid
+                        ))
+                    })?;
+                    (config.sample_rate, Some(config.channels), None)
+                }
+                Codec::Ac3 | Codec::Eac3 => {
+                    let config = ac3_configs.get(&program.pid).ok_or_else(|| {
+                        Error::Media(format!(
+                            "MPEG-TS AC-3 PID {} has no readable frame header",
                             program.pid
                         ))
                     })?;
@@ -108,7 +118,14 @@ impl MpegTsDemuxer {
                 clock_rate,
                 channels,
                 fmtp,
-                bytes::Bytes::new(),
+                if matches!(program.codec, Codec::Ac3 | Codec::Eac3) {
+                    ac3_configs
+                        .get(&program.pid)
+                        .map(|config| config.extradata.clone())
+                        .unwrap_or_default()
+                } else {
+                    bytes::Bytes::new()
+                },
             ));
             tracks.push(TrackState {
                 pid: program.pid,
@@ -268,6 +285,13 @@ impl MpegTsDemuxer {
                 self.max_sample_size,
                 &mut self.pending,
             ),
+            Codec::Ac3 | Codec::Eac3 => split_ac3_frames(
+                parsed.payload,
+                pts_90k,
+                track,
+                self.max_sample_size,
+                &mut self.pending,
+            ),
             Codec::Mp3 => split_mp3_frames(
                 parsed.payload,
                 pts_90k,
@@ -386,6 +410,7 @@ impl Demuxer for MpegTsDemuxer {
     }
 }
 
+mod ac3;
 mod adts;
 mod mp3;
 mod pes;
@@ -394,6 +419,7 @@ mod reader;
 #[cfg(test)]
 mod tests;
 
+use self::ac3::{probe_ac3, split_ac3_frames};
 use self::adts::{probe_aac, split_adts};
 use self::mp3::{probe_mp3, split_mp3_frames};
 use self::pes::{parse_pes, pes_total_size, unwrap_timestamp};

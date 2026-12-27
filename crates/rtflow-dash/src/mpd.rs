@@ -625,6 +625,8 @@ fn audio_codec_string(codec: rtflow_media::Codec) -> &'static str {
         // RFC 6381 audio object types for G.711.
         rtflow_media::Codec::Pcma => "alaw",
         rtflow_media::Codec::Pcmu => "ulaw",
+        rtflow_media::Codec::Ac3 => "ac-3",
+        rtflow_media::Codec::Eac3 => "ec-3",
         _ => "mp4a.40.2",
     }
 }

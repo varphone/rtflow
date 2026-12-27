@@ -8,10 +8,14 @@ pub(super) fn write_description(
     let name = description.session_name.as_bytes();
     write_len(writer, name.len())?;
     writer.write_all(name)?;
-    let tracks =
-        u16::try_from(description.tracks.len()).map_err(|_| Error::Limit("recording tracks"))?;
+    let kept: Vec<&TrackDescription> = description
+        .tracks
+        .iter()
+        .filter(|track| codec_id(track.codec) != 255)
+        .collect();
+    let tracks = u16::try_from(kept.len()).map_err(|_| Error::Limit("recording tracks"))?;
     writer.write_all(&tracks.to_be_bytes())?;
-    for track in &description.tracks {
+    for track in &kept {
         writer.write_all(&[
             track.id,
             kind_id(track.kind),
@@ -117,6 +121,8 @@ pub(super) fn codec_id(codec: Codec) -> u8 {
         Codec::Jpeg => 15,
         Codec::H263 => 16,
         Codec::Mpeg4 => 17,
+        Codec::Ac3 => 18,
+        Codec::Eac3 => 19,
         _ => 255,
     }
 }
@@ -139,6 +145,8 @@ pub(super) fn codec_from_id(id: u8) -> Result<Codec> {
         15 => Ok(Codec::Jpeg),
         16 => Ok(Codec::H263),
         17 => Ok(Codec::Mpeg4),
+        18 => Ok(Codec::Ac3),
+        19 => Ok(Codec::Eac3),
         _ => Err(Error::Media("unknown recorded codec".into())),
     }
 }
@@ -146,6 +154,7 @@ pub(super) fn kind_id(kind: MediaKind) -> u8 {
     match kind {
         MediaKind::Video => 1,
         MediaKind::Audio => 2,
+        MediaKind::Subtitle => 3,
         _ => 0,
     }
 }
@@ -153,6 +162,7 @@ pub(super) fn kind_from_id(id: u8) -> Result<MediaKind> {
     match id {
         1 => Ok(MediaKind::Video),
         2 => Ok(MediaKind::Audio),
+        3 => Ok(MediaKind::Subtitle),
         _ => Err(Error::Media("unknown recorded media kind".into())),
     }
 }

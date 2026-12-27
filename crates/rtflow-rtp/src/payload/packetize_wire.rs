@@ -128,6 +128,8 @@ impl Packetizer {
                 sink.emit(&descriptor, &frame.data, true);
             }
             Codec::Mp3 => self.mpa_into(frame, &mut sink)?,
+            Codec::Ac3 => self.ac3_into(frame, &mut sink, false)?,
+            Codec::Eac3 => self.ac3_into(frame, &mut sink, true)?,
             _ => {
                 let mut packets = self.packetize(frame)?;
                 let mut meta = Vec::with_capacity(packets.len());
@@ -345,6 +347,32 @@ impl Packetizer {
                 );
                 pos = end;
             }
+        }
+        Ok(())
+    }
+
+    fn ac3_into(&mut self, f: &AccessUnit, sink: &mut WireSink<'_>, eac3: bool) -> Result<()> {
+        if f.data.is_empty() {
+            return Err(Error::Media("empty AC-3 frame".into()));
+        }
+        let max = self.mtu.saturating_sub(12);
+        if max <= 2 {
+            return Err(Error::Media("MTU too small for AC-3".into()));
+        }
+        let plan = super::ac3::ac3_plan(f.data.len(), max, eac3);
+        if plan.len() > 255 {
+            return Err(Error::Media("too many AC-3 fragments".into()));
+        }
+        sink.wire
+            .reserve(f.data.len().saturating_add(plan.len().saturating_mul(16)));
+        for chunk in plan {
+            sink.emit(
+                &chunk.header,
+                f.data
+                    .get(chunk.offset..chunk.offset.saturating_add(chunk.len))
+                    .unwrap_or(&[]),
+                chunk.marker,
+            );
         }
         Ok(())
     }

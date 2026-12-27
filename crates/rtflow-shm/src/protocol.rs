@@ -258,6 +258,9 @@ pub fn codec_to_wire(codec: Codec) -> u8 {
         Codec::Jpeg => 16,
         Codec::H263 => 17,
         Codec::Mpeg4 => 18,
+        Codec::Ac3 => 19,
+        Codec::Eac3 => 20,
+        Codec::Text => 21,
         _ => 0,
     }
 }
@@ -283,6 +286,9 @@ pub fn wire_to_codec(wire: u8) -> Option<Codec> {
         16 => Codec::Jpeg,
         17 => Codec::H263,
         18 => Codec::Mpeg4,
+        19 => Codec::Ac3,
+        20 => Codec::Eac3,
+        21 => Codec::Text,
         _ => return None,
     })
 }
@@ -308,6 +314,9 @@ pub fn codec_name(codec: Codec) -> Option<&'static str> {
         Codec::Jpeg => "jpeg",
         Codec::H263 => "h263",
         Codec::Mpeg4 => "mpeg4",
+        Codec::Ac3 => "ac3",
+        Codec::Eac3 => "eac3",
+        Codec::Text => "text",
         _ => return None,
     })
 }
@@ -333,6 +342,9 @@ pub fn codec_from_name(name: &str) -> Option<Codec> {
         "jpeg" | "mjpeg" => Codec::Jpeg,
         "h263" => Codec::H263,
         "mpeg4" | "mp4v" => Codec::Mpeg4,
+        "ac3" => Codec::Ac3,
+        "eac3" => Codec::Eac3,
+        "text" => Codec::Text,
         _ => return None,
     })
 }

@@ -60,7 +60,8 @@ typedef struct rtfs_slot_header {
 
 /* Wire codec ids (stable): 1 h264, 2 h265, 3 aac, 4 pcma, 5 pcmu, 6 opus,
  * 7 vp8, 8 vp9, 9 mp3, 10 g726-16, 11 g726-24, 12 g726-32, 13 g726-40,
- * 14 g722, 15 av1, 16 jpeg, 17 h263, 18 mpeg4. */
+ * 14 g722, 15 av1, 16 jpeg, 17 h263, 18 mpeg4, 19 ac3, 20 eac3,
+ * 21 text. */
 
 /* Handshake reply status codes. */
 #define RTFS_OK 0

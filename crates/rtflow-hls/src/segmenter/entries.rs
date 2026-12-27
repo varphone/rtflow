@@ -131,7 +131,26 @@ pub(super) fn write_video_entry(
     }
 }
 
-pub(super) fn write_audio_entry(buf: &mut BytesMut, track: &rtflow_media::TrackDescription) {
+fn write_ac3_config_box(buf: &mut BytesMut, eac3: bool, config: Option<&Bytes>) {
+    let start = buf.len();
+    buf.put_u32(0);
+    buf.put_slice(if eac3 { b"dec3" } else { b"dac3" });
+    if let Some(config) = config {
+        buf.put_slice(config);
+    }
+    let size = (buf.len().saturating_sub(start)) as u32;
+    if let Some(dst) = buf.get_mut(start..start.saturating_add(4))
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&size.to_be_bytes());
+    }
+}
+
+pub(super) fn write_audio_entry(
+    buf: &mut BytesMut,
+    track: &rtflow_media::TrackDescription,
+    codec_config: Option<&Bytes>,
+) {
     let entry_start = buf.len();
     buf.put_u32(0); // placeholder
     match track.codec {
@@ -141,6 +160,8 @@ pub(super) fn write_audio_entry(buf: &mut BytesMut, track: &rtflow_media::TrackD
         // RFC 7845: the Opus sample entry is box type "Opus" followed by
         // a dOps box.
         Codec::Opus => buf.put_slice(b"Opus"),
+        Codec::Ac3 => buf.put_slice(b"ac-3"),
+        Codec::Eac3 => buf.put_slice(b"ec-3"),
         _ => buf.put_slice(b"mp4a"),
     }
     buf.put_u32(0); // reserved
@@ -187,6 +208,12 @@ pub(super) fn write_audio_entry(buf: &mut BytesMut, track: &rtflow_media::TrackD
         }
     }
 
+    if matches!(track.codec, Codec::Ac3 | Codec::Eac3) {
+        let config = codec_config
+            .filter(|config| !config.is_empty())
+            .or_else(|| (!track.extradata.is_empty()).then_some(&track.extradata));
+        write_ac3_config_box(buf, track.codec == Codec::Eac3, config);
+    }
     let entry_size = (buf.len().saturating_sub(entry_start)) as u32;
     if let Some(dst) = buf.get_mut(entry_start..entry_start.saturating_add(4))
         && dst.len() == 4

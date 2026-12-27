@@ -444,3 +444,296 @@ mod tests {
         assert!(aac_audio_specific_config(12_345, 2).is_none());
     }
 }
+
+/// Parsed AC-3 / E-AC-3 syncframe header (first frame info).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ac3FrameInfo {
+    pub eac3: bool,
+    pub frame_length: usize,
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub bitrate_bps: u32,
+    pub samples_per_frame: u32,
+    pub acmod: u8,
+    pub lfe_on: bool,
+    pub bsid: u8,
+    pub bsmod: u8,
+    pub fscod: u8,
+    pub frmsize_code: u8,
+}
+
+pub fn ac3_channel_count(acmod: u8, lfe_on: bool) -> u8 {
+    // ETSI TS 102 366 Table 4.3 full-bandwidth channel count per acmod
+    // (0=1+1 dual mono, 1=1/0, 2=2/0, 3=3/0, 4=2/1, 5=3/1, 6=2/2, 7=3/2),
+    // plus one for the LFE channel when present.
+    let base: u8 = match acmod {
+        0 => 2,
+        1 => 1,
+        2 => 2,
+        3 => 3,
+        4 => 3,
+        5 => 4,
+        6 => 4,
+        _ => 5,
+    };
+    base.saturating_add(u8::from(lfe_on)).min(8)
+}
+
+/// Bit reader over the first 16 bytes of a syncframe (MSB-first fields).
+struct SyncBits(u128);
+
+impl SyncBits {
+    fn new(data: &[u8]) -> Self {
+        let mut buf = [0u8; 16];
+        let take = data.len().min(16);
+        if let Some(dst) = buf.get_mut(..take)
+            && let Some(src) = data.get(..take)
+        {
+            dst.copy_from_slice(src);
+        }
+        Self(u128::from_be_bytes(buf))
+    }
+    fn field(&self, offset: u32, width: u32) -> u32 {
+        let shift = 128u32.saturating_sub(offset.saturating_add(width));
+        ((self.0 >> shift) & ((1u128 << width).saturating_sub(1))) as u32
+    }
+}
+
+/// Parse an AC-3 or E-AC-3 syncframe header. The caller states which
+/// codec the frame carries (from the track or container), because the
+/// two formats overlay different fields on bits 16..32 (AC-3 crc1 vs
+/// E-AC-3 strmtyp/substreamid/frmsize) and cannot be told apart
+/// reliably from the frame alone. Only independent E-AC-3 substreams
+/// (strmtyp == 0) parse; dependent or converted frames return None.
+pub fn ac3_frame_info(data: &[u8], eac3: bool) -> Option<Ac3FrameInfo> {
+    if data.len() < 8 || data.first() != Some(&0x0b) || data.get(1) != Some(&0x77) {
+        return None;
+    }
+    let bits = SyncBits::new(data);
+    if eac3 {
+        // ETSI Annex E bsi(): strmtyp(2) substreamid(3) frmsize(11)
+        // fscod(2) numblkscod(2) acmod(3) lfeon(1) bsid(5).
+        if bits.field(16, 2) != 0 {
+            return None;
+        }
+        let frmsize = bits.field(21, 11);
+        let frame_length = usize::try_from((frmsize.saturating_add(1)).saturating_mul(2)).ok()?;
+        let fscod = bits.field(32, 2) as u8;
+        let sample_rate = match fscod {
+            0 => 48_000,
+            1 => 44_100,
+            2 => 32_000,
+            _ => return None,
+        };
+        let blocks: u32 = match bits.field(34, 2) {
+            0 => 1,
+            1 => 2,
+            2 => 3,
+            _ => 6,
+        };
+        let samples_per_frame = blocks.saturating_mul(256);
+        let acmod = bits.field(36, 3) as u8;
+        let lfe_on = bits.field(39, 1) != 0;
+        let bitrate_bps = u64::from(frame_length as u32)
+            .saturating_mul(8)
+            .saturating_mul(u64::from(sample_rate))
+            .checked_div(u64::from(samples_per_frame))
+            .and_then(|value| u32::try_from(value).ok())?;
+        Some(Ac3FrameInfo {
+            eac3: true,
+            frame_length,
+            sample_rate,
+            channels: ac3_channel_count(acmod, lfe_on),
+            bitrate_bps,
+            samples_per_frame,
+            acmod,
+            lfe_on,
+            bsid: bits.field(40, 5) as u8,
+            // E-AC-3 bsmod only appears inside the informational-
+            // metadata block deep in bsi(); when absent it defaults
+            // to 0 (ETSI F.6.2.8), which dec3 synthesis writes.
+            bsmod: 0,
+            fscod,
+            frmsize_code: 0,
+        })
+    } else {
+        // AC-3 syncinfo + BSI: crc(16) sr_code(2) frmsize_code(6), then
+        // bsid(5) bsmod(3) acmod(3), the conditional cmixlev,
+        // surmixlev and dsurmod fields (2 bits each), then lfeon. The
+        // bitrate comes from frmsize_code (the BSI carries no
+        // bit_rate_code; verified against ffmpeg-generated streams).
+        let sr_code = bits.field(32, 2);
+        let frmsize_code = bits.field(34, 6);
+        let sample_rate = match sr_code {
+            0 => 48_000,
+            1 => 44_100,
+            2 => 32_000,
+            _ => return None,
+        };
+        let bitrates_kbps: [u64; 19] = [
+            32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640,
+        ];
+        let bitrate_index = (frmsize_code >> 1) as usize;
+        let bitrate_kbps = *bitrates_kbps.get(bitrate_index)?;
+        let mut words = bitrate_kbps
+            .saturating_mul(96_000)
+            .checked_div(u64::from(sample_rate))
+            .unwrap_or(0);
+        if sample_rate == 44_100 && frmsize_code % 2 == 1 {
+            words = words.saturating_add(1);
+        }
+        let acmod = bits.field(48, 3) as u8;
+        let mut lfe_pos = 51u32;
+        if (acmod & 0x01) != 0 && acmod != 1 {
+            lfe_pos = lfe_pos.saturating_add(2);
+        }
+        if (acmod & 0x04) != 0 {
+            lfe_pos = lfe_pos.saturating_add(2);
+        }
+        if acmod == 2 {
+            lfe_pos = lfe_pos.saturating_add(2);
+        }
+        let lfe_on = bits.field(lfe_pos, 1) != 0;
+        Some(Ac3FrameInfo {
+            eac3: false,
+            frame_length: usize::try_from(words.saturating_mul(2)).ok()?,
+            sample_rate,
+            channels: ac3_channel_count(acmod, lfe_on),
+            bitrate_bps: (bitrate_kbps.saturating_mul(1000)) as u32,
+            samples_per_frame: 1536,
+            acmod,
+            lfe_on,
+            bsid: bits.field(40, 5) as u8,
+            bsmod: bits.field(45, 3) as u8,
+            fscod: sr_code as u8,
+            frmsize_code: frmsize_code as u8,
+        })
+    }
+}
+
+/// Synthesize the 3-byte `dac3` AC3SpecificBox payload from a syncframe:
+/// fscod(2) bsid(5) bsmod(3) acmod(3) lfeon(1) bit_rate_code(5) reserved(5),
+/// where bit_rate_code is frmsize_code >> 1 (ETSI F.4).
+pub fn ac3_dac3_from_frame(data: &[u8]) -> Option<Vec<u8>> {
+    let info = ac3_frame_info(data, false)?;
+    let bit_rate_code = u32::from(info.frmsize_code >> 1);
+    Some(vec![
+        ((u32::from(info.fscod) << 6)
+            | (u32::from(info.bsid) << 1)
+            | (u32::from(info.bsmod >> 2) & 1)) as u8,
+        (((u32::from(info.bsmod) & 0x03) << 6)
+            | (u32::from(info.acmod) << 3)
+            | (u32::from(info.lfe_on) << 2)
+            | ((bit_rate_code >> 3) & 0x03)) as u8,
+        ((bit_rate_code & 0x07) << 5) as u8,
+    ])
+}
+
+/// Synthesize an `dec3` EnhancedAC3SpecificBox payload (single
+/// independent substream, no dependent substreams) from an E-AC-3
+/// syncframe, per ETSI F.6: data_rate(13) num_ind_sub(3), then
+/// fscod(2) bsid(5) reserved(1) asvc(1) bsmod(3) acmod(3) lfeon(1)
+/// reserved(3) num_dep_sub(4) reserved(1).
+pub fn eac3_dec3_from_frame(data: &[u8]) -> Option<Vec<u8>> {
+    let info = ac3_frame_info(data, true)?;
+    let data_rate_kbps = (info.bitrate_bps / 1000) & 0x1fff;
+    let word0 = (data_rate_kbps << 3) as u16;
+    let substream: u32 = (u32::from(info.fscod) << 22)
+        | (u32::from(info.bsid) << 17)
+        | (u32::from(info.bsmod) << 12)
+        | (u32::from(info.acmod) << 9)
+        | (u32::from(info.lfe_on) << 8);
+    Some(vec![
+        (word0 >> 8) as u8,
+        word0 as u8,
+        (substream >> 16) as u8,
+        (substream >> 8) as u8,
+        substream as u8,
+    ])
+}
+
+#[cfg(test)]
+mod ac3_tests {
+    use super::*;
+
+    #[test]
+    fn parses_ac3_syncframe() {
+        // ffmpeg-generated AC-3 frame head: 96 kbps, 48 kHz, dual mono (acmod=1).
+        let frame: [u8; 16] = [
+            0x0b, 0x77, 0x48, 0x0d, 0x0c, 0x40, 0x2f, 0x84, 0x2b, 0xc1, 0xc7, 0x7a, 0xaf, 0x5e,
+            0x1b, 0xe7,
+        ];
+        let info = ac3_frame_info(&frame, false).expect("syncframe");
+        assert!(!info.eac3);
+        assert_eq!(info.sample_rate, 48_000);
+        assert_eq!(info.bitrate_bps, 96_000);
+        assert_eq!(info.frame_length, 384);
+        assert_eq!(info.bsid, 8);
+        assert_eq!(info.acmod, 1);
+        assert_eq!(
+            ac3_dac3_from_frame(&frame).expect("dac3"),
+            vec![0x10, 0x08, 0xc0]
+        );
+    }
+
+    #[test]
+    fn parses_ac3_51_syncframe_with_lfe() {
+        // ffmpeg-generated AC-3 5.1 frame head (448 kbps, 48 kHz): the
+        // lfeon bit sits behind cmixlev and surmixlev at bit 55.
+        let frame: [u8; 16] = [
+            0x0b, 0x77, 0xb5, 0x0b, 0x1e, 0x40, 0xeb, 0xf8, 0x40, 0x3e, 0xff, 0x99, 0xff, 0x08,
+            0x41, 0xfc,
+        ];
+        let info = ac3_frame_info(&frame, false).expect("syncframe");
+        assert!(!info.eac3);
+        assert_eq!(info.sample_rate, 48_000);
+        assert_eq!(info.bitrate_bps, 448_000);
+        assert_eq!(info.frame_length, 1792);
+        assert_eq!(info.acmod, 7);
+        assert!(info.lfe_on);
+        assert_eq!(info.channels, 6);
+        assert_eq!(
+            ac3_dac3_from_frame(&frame).expect("dac3"),
+            vec![0x10, 0x3d, 0xe0]
+        );
+    }
+
+    #[test]
+    fn parses_eac3_mono_syncframe() {
+        // ffmpeg-generated E-AC-3 mono frame head (96 kbps, 48 kHz,
+        // acmod=1); dec3 must byte-match the ffmpeg-written box.
+        let frame: [u8; 16] = [
+            0x0b, 0x77, 0x00, 0xbf, 0x32, 0x87, 0xc0, 0x00, 0x21, 0x06, 0x40, 0x60, 0xe3, 0xbd,
+            0x57, 0xaf,
+        ];
+        let info = ac3_frame_info(&frame, true).expect("syncframe");
+        assert!(info.eac3);
+        assert_eq!(info.sample_rate, 48_000);
+        assert_eq!(info.bitrate_bps, 96_000);
+        assert_eq!(info.frame_length, 384);
+        assert_eq!(info.channels, 1);
+        assert_eq!(info.samples_per_frame, 1536);
+        assert_eq!(
+            eac3_dec3_from_frame(&frame).expect("dec3"),
+            vec![0x03, 0x00, 0x20, 0x02, 0x00]
+        );
+    }
+
+    #[test]
+    fn parses_eac3_51_syncframe() {
+        // ffmpeg-generated E-AC-3 5.1 frame head (448 kbps, 48 kHz).
+        let frame: [u8; 16] = [
+            0x0b, 0x77, 0x03, 0x7f, 0x3f, 0x87, 0xc0, 0x00, 0x20, 0xf8, 0x20, 0x00, 0x02, 0x00,
+            0x40, 0x00,
+        ];
+        let info = ac3_frame_info(&frame, true).expect("syncframe");
+        assert!(info.eac3);
+        assert_eq!(info.sample_rate, 48_000);
+        assert_eq!(info.frame_length, 1792);
+        assert_eq!(info.channels, 6);
+        assert_eq!(
+            eac3_dec3_from_frame(&frame).expect("dec3"),
+            vec![0x0e, 0x00, 0x20, 0x0f, 0x00]
+        );
+    }
+}

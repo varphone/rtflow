@@ -100,6 +100,8 @@ pub(super) fn codec_config_from_annex_b(codec: Codec, data: &Bytes) -> Option<By
             build_hvcc(find(32)?, find(33)?, find(34)?)
         }
         Codec::Av1 => build_av1_config(data),
+        Codec::Ac3 => rtflow_media::bitstream::ac3_dac3_from_frame(data).map(Bytes::from),
+        Codec::Eac3 => rtflow_media::bitstream::eac3_dec3_from_frame(data).map(Bytes::from),
         Codec::Vp9 => build_vp9_config(data),
         _ => None,
     }

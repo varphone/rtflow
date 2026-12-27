@@ -119,6 +119,36 @@ impl Mp4Demuxer {
                             bytes::Bytes::from(asc),
                         )
                     }
+                    "ac-3" => {
+                        let extradata = read_box_bytes(&mut reader, trak, "dac3");
+                        (
+                            Codec::Ac3,
+                            samples.timescale,
+                            Some(entry.channel_count.unwrap_or(2) as u8),
+                            None,
+                            None,
+                            extradata,
+                        )
+                    }
+                    "ec-3" => {
+                        let extradata = read_box_bytes(&mut reader, trak, "dec3");
+                        (
+                            Codec::Eac3,
+                            samples.timescale,
+                            Some(entry.channel_count.unwrap_or(2) as u8),
+                            None,
+                            None,
+                            extradata,
+                        )
+                    }
+                    "tx3g" => (
+                        Codec::Text,
+                        samples.timescale,
+                        None,
+                        None,
+                        None,
+                        Default::default(),
+                    ),
                     "alaw" => (
                         Codec::Pcma,
                         samples.timescale,
@@ -278,6 +308,11 @@ impl Mp4Demuxer {
             )?,
             None => data,
         };
+        let data = if track.codec == Codec::Text {
+            tx3g_to_text(&data)
+        } else {
+            data
+        };
         Ok(Some(DemuxedSample {
             unit: AccessUnit {
                 nal_offsets: None,
@@ -413,6 +448,24 @@ fn read_payload(reader: &mut BufReader<File>, node: &IsoBox, limit: usize) -> Re
     let mut data = vec![0u8; size];
     reader.read_exact(&mut data)?;
     Ok(data)
+}
+
+fn read_box_bytes(reader: &mut BufReader<File>, trak: &IsoBox, name: &str) -> Bytes {
+    let Some(node) = find_descendant(trak, name) else {
+        return Bytes::new();
+    };
+    read_payload(reader, node, 1024)
+        .map(Bytes::from)
+        .unwrap_or_default()
+}
+
+fn tx3g_to_text(data: &[u8]) -> Bytes {
+    let len = usize::from(u16::from_be_bytes([
+        data.first().copied().unwrap_or(0),
+        data.get(1).copied().unwrap_or(0),
+    ]));
+    let end = 2usize.saturating_add(len);
+    Bytes::copy_from_slice(data.get(2..end).unwrap_or(&[]))
 }
 
 fn read_video_config(

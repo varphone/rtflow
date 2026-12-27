@@ -42,7 +42,7 @@ impl HlsVodConfig {
 
 /// Bump when the generated fMP4 layout/codec handling changes so existing
 /// on-disk VOD caches are regenerated instead of serving stale corrupt data.
-const VOD_CACHE_VERSION: u32 = 4;
+const VOD_CACHE_VERSION: u32 = 5;
 
 /// How long a computed source fingerprint is trusted. Long enough to serve a
 /// playlist plus its segments without rescanning, short enough that a growing
@@ -340,6 +340,9 @@ impl HlsVodManager {
                     format!("{VOD_CACHE_VERSION}:{fingerprint}"),
                 );
             }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             if let Err(error) = std::fs::rename(&temporary_for_cleanup, &target) {
                 let _ = std::fs::remove_dir_all(&temporary_for_cleanup);
                 return Err(error.into());
@@ -389,6 +392,12 @@ fn generate(
 ) -> rtflow_core::error::Result<()> {
     std::fs::create_dir_all(directory)?;
     let mut description = source.description().clone();
+    let subtitle_tracks: Vec<rtflow_media::TrackDescription> = description
+        .tracks
+        .iter()
+        .filter(|track| track.kind == rtflow_media::MediaKind::Subtitle)
+        .cloned()
+        .collect();
     // The fMP4 fallback cannot carry codecs MSE rejects (e.g. G.711); filter
     // up front so a fallback init segment is packable.
     let dropped = super::retain_hls_playable(&mut description);
@@ -473,7 +482,43 @@ fn generate(
             .as_nanos()
     );
     let body = playlist::write_vod_playlist_at_q(&playlist_segments, "", &token);
-    std::fs::write(directory.join("index.m3u8"), body)?;
+    let mut renditions: Vec<String> = Vec::new();
+    for (index, track) in subtitle_tracks.iter().enumerate() {
+        if let Some(vtt) = rtflow_media::vod::collect_webvtt(source.as_ref(), track.id)? {
+            let name = if index == 0 {
+                "subtitles.vtt".to_owned()
+            } else {
+                format!("subtitles{index}.vtt")
+            };
+            std::fs::write(directory.join(&name), vtt)?;
+            renditions.push(name);
+        }
+    }
+    if renditions.is_empty() {
+        std::fs::write(directory.join("index.m3u8"), body)?;
+    } else {
+        std::fs::write(directory.join("media.m3u8"), body)?;
+        let mut master = String::from(
+            "#EXTM3U
+#EXT-X-VERSION:6
+",
+        );
+        for (index, name) in renditions.iter().enumerate() {
+            master.push_str(&format!(
+                "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitles {}\",DEFAULT={},AUTOSELECT=YES,URI=\"{}\"
+",
+                index.saturating_add(1),
+                if index == 0 { "YES" } else { "NO" },
+                name
+            ));
+        }
+        master.push_str(
+            "#EXT-X-STREAM-INF:BANDWIDTH=0,SUBTITLES=\"subs\"
+media.m3u8
+",
+        );
+        std::fs::write(directory.join("index.m3u8"), master)?;
+    }
     Ok(())
 }
 
@@ -486,6 +531,9 @@ fn parse(path: &str) -> Option<(&str, &str)> {
         return Some((id, "init"));
     }
     let (id, file) = rest.rsplit_once('/')?;
+    if file.ends_with(".vtt") {
+        return Some((id, "subtitle"));
+    }
     if file.ends_with(".m4s") || file.ends_with(".ts") {
         return Some((id, "segment"));
     }
@@ -556,7 +604,7 @@ pub fn create_hls_vod_handler(manager: Arc<HlsVodManager>) -> Handler {
                         Ok(writer)
                     }
                 },
-                "init" | "segment" => {
+                "init" | "segment" | "subtitle" => {
                     let name = if kind == "init" {
                         "init.m4s".to_owned()
                     } else {
@@ -566,6 +614,8 @@ pub fn create_hls_vod_handler(manager: Arc<HlsVodManager>) -> Handler {
                         Ok(Some(body)) => {
                             let content_type = if kind == "init" {
                                 "video/mp4"
+                            } else if kind == "subtitle" {
+                                "text/vtt"
                             } else if name.ends_with(".ts") {
                                 "video/mp2t"
                             } else {

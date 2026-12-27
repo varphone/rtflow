@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const VOD_CACHE_VERSION: u32 = 6;
+const VOD_CACHE_VERSION: u32 = 7;
 
 /// How long a computed source fingerprint is trusted (it stats every segment
 /// file in the recording directory, and `ensure` runs per request).
@@ -271,6 +271,9 @@ impl DashVodManager {
                     format!("{VOD_CACHE_VERSION}:{fingerprint}"),
                 );
             }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             if let Err(error) = std::fs::rename(&temporary_for_cleanup, &target) {
                 let _ = std::fs::remove_dir_all(&temporary_for_cleanup);
                 return Err(error.into());
@@ -331,11 +334,25 @@ fn generate(
 ) -> rtflow_core::error::Result<()> {
     std::fs::create_dir_all(directory)?;
     let mut description = source.description().clone();
+    let subtitle_tracks: Vec<rtflow_media::TrackDescription> = description
+        .tracks
+        .iter()
+        .filter(|track| track.kind == rtflow_media::MediaKind::Subtitle)
+        .cloned()
+        .collect();
     let before = description.tracks.len();
     description.tracks.retain(|track| {
         matches!(
             track.codec,
-            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::Aac
+            rtflow_media::Codec::H264
+                | rtflow_media::Codec::H265
+                | rtflow_media::Codec::Vp8
+                | rtflow_media::Codec::Vp9
+                | rtflow_media::Codec::Av1
+                | rtflow_media::Codec::Aac
+                | rtflow_media::Codec::Opus
+                | rtflow_media::Codec::Ac3
+                | rtflow_media::Codec::Eac3
         )
     });
     if description.tracks.len() != before {
@@ -563,6 +580,19 @@ fn generate(
         duration,
         "",
     );
+    let manifest = match subtitle_tracks.first() {
+        Some(track) => match rtflow_media::vod::collect_webvtt(source.as_ref(), track.id)? {
+            Some(vtt) => {
+                std::fs::write(directory.join("subtitles.vtt"), vtt)?;
+                manifest.replace(
+                        "</MPD>",
+                        "<AdaptationSet id=\"subtitles\" mimeType=\"text/vtt\" contentType=\"text\" lang=\"und\"><Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/><Representation id=\"subtitles\" bandwidth=\"0\" codecs=\"wvtt\"><BaseURL>subtitles.vtt</BaseURL></Representation></AdaptationSet></MPD>",
+                    )
+            }
+            None => manifest,
+        },
+        None => manifest,
+    };
     std::fs::write(directory.join("manifest.mpd"), manifest)?;
     Ok(())
 }
@@ -584,7 +614,7 @@ pub fn create_dash_vod_handler(manager: Arc<DashVodManager>) -> Handler {
                 writer.write_body(404, "text/plain", b"not found").await?;
                 return Ok(writer);
             };
-            let Some((id, name)) = rest.split_once('/') else {
+            let Some((id, name)) = rest.rsplit_once('/') else {
                 writer.write_body(404, "text/plain", b"not found").await?;
                 return Ok(writer);
             };

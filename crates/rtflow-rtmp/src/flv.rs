@@ -38,6 +38,8 @@ const FLV_AUDIO_ALAW: u8 = 7;
 const FLV_AUDIO_ULAW: u8 = 8;
 const FLV_AUDIO_EX_HEADER: u8 = 9;
 const FOURCC_OPUS: &[u8; 4] = b"Opus";
+const FOURCC_AC3: &[u8; 4] = b"ac-3";
+const FOURCC_EAC3: &[u8; 4] = b"ec-3";
 
 /// AVC packet types
 const AVC_SEQUENCE_HEADER: u8 = 0;
@@ -105,6 +107,14 @@ pub enum AudioData {
     OpusSequenceHeader(Bytes),
     /// Enhanced-RTMP Opus coded frame.
     OpusRaw(Bytes),
+    /// Enhanced-RTMP AC-3 sequence header (dac3 config record).
+    Ac3SequenceHeader(Bytes),
+    /// Enhanced-RTMP AC-3 coded frame (composition time applied).
+    Ac3Raw { data: Bytes, composition_time: i32 },
+    /// Enhanced-RTMP E-AC-3 sequence header (dec3 config record).
+    Eac3SequenceHeader(Bytes),
+    /// Enhanced-RTMP E-AC-3 coded frame.
+    Eac3Raw { data: Bytes, composition_time: i32 },
     /// MP3 frame (classic FLV sound format 2) with its header-declared
     /// sample rate and channel count.
     Mp3 {
@@ -324,15 +334,44 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
     match sound_format {
         FLV_AUDIO_EX_HEADER => {
             // Enhanced RTMP audio: packet type in the low nibble, then a
-            // four-byte codec FourCC. Opus has no extra header bytes.
-            if data.len() < 5 || data.get(1..5).is_none_or(|fourcc| fourcc != FOURCC_OPUS) {
+            // four-byte codec FourCC. Opus has no extra header bytes;
+            // AC-3/E-AC-3 coded frames are bare syncframes: unlike AVC/HEVC
+            // coded frames, audio carries no composition offset.
+            if data.len() < 5 {
                 return None;
             }
             let packet_type = first_byte & 0x0F;
             let body = data.slice(5..);
+            let fourcc = data.get(1..5).unwrap_or(&[]);
+            if fourcc == FOURCC_OPUS.as_slice() {
+                return match packet_type {
+                    0 => Some(AudioData::OpusSequenceHeader(body)),
+                    1 | 3 => Some(AudioData::OpusRaw(body)),
+                    _ => None,
+                };
+            }
+            let eac3 = fourcc == FOURCC_EAC3.as_slice();
+            if !eac3 && fourcc != FOURCC_AC3.as_slice() {
+                return None;
+            }
             match packet_type {
-                0 => Some(AudioData::OpusSequenceHeader(body)),
-                1 | 3 => Some(AudioData::OpusRaw(body)),
+                0 if eac3 => Some(AudioData::Eac3SequenceHeader(body)),
+                0 => Some(AudioData::Ac3SequenceHeader(body)),
+                1 | 3 => {
+                    let frame = body;
+                    let composition_time = 0;
+                    if eac3 {
+                        Some(AudioData::Eac3Raw {
+                            data: frame,
+                            composition_time,
+                        })
+                    } else {
+                        Some(AudioData::Ac3Raw {
+                            data: frame,
+                            composition_time,
+                        })
+                    }
+                }
                 _ => None,
             }
         }
@@ -619,6 +658,19 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
         Codec::Mp3 => buf.put_u8((FLV_AUDIO_MP3 << 4) | 0x0F),
         Codec::Pcma => buf.put_u8((FLV_AUDIO_ALAW << 4) | 0x0F),
         Codec::Pcmu => buf.put_u8((FLV_AUDIO_ULAW << 4) | 0x0F),
+        Codec::Ac3 | Codec::Eac3 => {
+            // Enhanced RTMP audio: sequence start carries the dac3/dec3
+            // config record in `unit.data`; coded frames are the bare
+            // syncframe (audio has no composition offset in this layout).
+            let packet_type = if is_sequence_header { 0u8 } else { 1u8 };
+            buf.put_u8((FLV_AUDIO_EX_HEADER << 4) | packet_type);
+            buf.put_slice(if unit.codec == Codec::Ac3 {
+                FOURCC_AC3
+            } else {
+                FOURCC_EAC3
+            });
+            buf.put_slice(&unit.data);
+        }
         Codec::Opus => {
             // Enhanced RTMP audio: packet type in the low nibble, FourCC
             // then the OpusHead (sequence start) or raw Opus packet.
@@ -647,7 +699,10 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
     }
     // G.711 has no sequence-header concept; the payload follows the
     // one-byte audio header directly (AAC already appended its payload).
-    if !matches!(unit.codec, Codec::Aac | Codec::Opus) {
+    if !matches!(
+        unit.codec,
+        Codec::Aac | Codec::Opus | Codec::Ac3 | Codec::Eac3
+    ) {
         buf.put_slice(&unit.data);
     }
 

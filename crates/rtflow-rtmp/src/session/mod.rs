@@ -633,6 +633,154 @@ where
                                     break;
                                 }
                             }
+                            AudioData::Ac3SequenceHeader(data) => {
+                                tracing::info!(stream = %stream_name, codec = "ac3", "RTMP audio sequence header");
+                                *audio_seq_header = Some(data.clone());
+                                *audio_codec = Some(Codec::Ac3);
+                                let fscod = data.first().map(|byte| byte >> 6).unwrap_or(0);
+                                *audio_sample_rate = Some(match fscod {
+                                    0 => 48_000,
+                                    1 => 44_100,
+                                    2 => 32_000,
+                                    _ => 48_000,
+                                });
+                                let acmod = data.get(1).map(|byte| (byte >> 3) & 0x07).unwrap_or(2);
+                                let lfe = data.get(1).is_some_and(|byte| byte & 0x04 != 0);
+                                *audio_channels =
+                                    Some(rtflow_media::bitstream::ac3_channel_count(acmod, lfe));
+                                let track_id: u8 = if *has_video { 1 } else { 0 };
+                                if let Ok(mut headers) =
+                                    mount_handle.mount().rtmp_seq_headers.lock()
+                                {
+                                    headers.insert(track_id, data);
+                                }
+                                *has_audio = true;
+                                let _ = commands::sync_description(
+                                    mount_handle,
+                                    stream_name,
+                                    *video_codec,
+                                    *has_video,
+                                    true,
+                                    *width,
+                                    *height,
+                                    *frame_rate,
+                                    *audio_sample_rate,
+                                    *audio_channels,
+                                    *audio_codec,
+                                    video_seq_header.as_deref(),
+                                );
+                            }
+                            AudioData::Eac3SequenceHeader(data) => {
+                                tracing::info!(stream = %stream_name, codec = "eac3", "RTMP audio sequence header");
+                                *audio_seq_header = Some(data.clone());
+                                *audio_codec = Some(Codec::Eac3);
+                                let fscod = data.get(2).map(|byte| byte >> 6).unwrap_or(0);
+                                *audio_sample_rate = Some(match fscod {
+                                    0 => 48_000,
+                                    1 => 44_100,
+                                    2 => 32_000,
+                                    _ => 48_000,
+                                });
+                                *audio_channels = Some(match data.get(3) {
+                                    Some(byte) => rtflow_media::bitstream::ac3_channel_count(
+                                        (byte >> 1) & 0x07,
+                                        byte & 0x01 != 0,
+                                    ),
+                                    None => 2,
+                                });
+                                let track_id: u8 = if *has_video { 1 } else { 0 };
+                                if let Ok(mut headers) =
+                                    mount_handle.mount().rtmp_seq_headers.lock()
+                                {
+                                    headers.insert(track_id, data);
+                                }
+                                *has_audio = true;
+                                let _ = commands::sync_description(
+                                    mount_handle,
+                                    stream_name,
+                                    *video_codec,
+                                    *has_video,
+                                    true,
+                                    *width,
+                                    *height,
+                                    *frame_rate,
+                                    *audio_sample_rate,
+                                    *audio_channels,
+                                    *audio_codec,
+                                    video_seq_header.as_deref(),
+                                );
+                            }
+                            AudioData::Ac3Raw {
+                                data,
+                                composition_time,
+                            }
+                            | AudioData::Eac3Raw {
+                                data,
+                                composition_time,
+                            } => {
+                                let codec = audio_codec.unwrap_or(Codec::Ac3);
+                                audio_codec.get_or_insert(codec);
+                                // ffmpeg writes an empty AC-3/E-AC-3 sequence
+                                // start (FourCC only), so learn the real
+                                // sample rate and channel count from the
+                                // first syncframe header and re-sync the
+                                // mount description when they differ.
+                                if let Some(info) = rtflow_media::bitstream::ac3_frame_info(
+                                    &data,
+                                    codec == Codec::Eac3,
+                                ) {
+                                    let mut changed = false;
+                                    if *audio_sample_rate != Some(info.sample_rate) {
+                                        *audio_sample_rate = Some(info.sample_rate);
+                                        changed = true;
+                                    }
+                                    if *audio_channels != Some(info.channels) {
+                                        *audio_channels = Some(info.channels);
+                                        changed = true;
+                                    }
+                                    if changed && *has_audio {
+                                        let _ = commands::sync_description(
+                                            mount_handle,
+                                            stream_name,
+                                            *video_codec,
+                                            *has_video,
+                                            true,
+                                            *width,
+                                            *height,
+                                            *frame_rate,
+                                            *audio_sample_rate,
+                                            *audio_channels,
+                                            *audio_codec,
+                                            video_seq_header.as_deref(),
+                                        );
+                                    }
+                                }
+                                let sample_rate = audio_sample_rate.unwrap_or(48_000);
+                                *audio_sample_rate = Some(sample_rate);
+                                let base = *base_timestamp.get_or_insert(msg.timestamp);
+                                let ts_ms = msg.timestamp.wrapping_sub(base);
+                                let pts_ms = i64::from(ts_ms)
+                                    .saturating_add(i64::from(composition_time))
+                                    .max(0) as u64;
+                                let unit = AccessUnit {
+                                    nal_offsets: None,
+                                    track_id: if *has_video { 1 } else { 0 },
+                                    codec,
+                                    pts: Duration::from_millis(pts_ms),
+                                    dts: Some(Duration::from_millis(u64::from(ts_ms))),
+                                    rtp_timestamp: (pts_ms
+                                        .saturating_mul(u64::from(sample_rate))
+                                        .checked_div(1000)
+                                        .unwrap_or(0))
+                                        as u32,
+                                    is_keyframe: true,
+                                    data,
+                                };
+                                if !publish_frame(publisher, unit, drop_streak) {
+                                    overloaded = true;
+                                    break;
+                                }
+                            }
                             AudioData::Mp3 {
                                 data,
                                 sample_rate,

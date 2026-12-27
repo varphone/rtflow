@@ -136,7 +136,16 @@ pub(super) fn sync_description(
     }
     if has_audio {
         tracks.push(rtflow_media::TrackDescription {
-            extradata: Default::default(),
+            extradata: match audio_codec {
+                Some(Codec::Ac3 | Codec::Eac3) => mount_handle
+                    .mount()
+                    .rtmp_seq_headers
+                    .lock()
+                    .ok()
+                    .and_then(|headers| headers.get(&audio_id).cloned())
+                    .unwrap_or_default(),
+                _ => Default::default(),
+            },
             id: audio_id,
             kind: rtflow_media::MediaKind::Audio,
             codec: audio_codec.unwrap_or(Codec::Aac),

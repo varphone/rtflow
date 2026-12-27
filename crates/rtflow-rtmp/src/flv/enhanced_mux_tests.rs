@@ -127,3 +127,52 @@ fn g711_audio_tags_parse_without_a_second_header() {
         other => panic!("expected PCMU, got {other:?}"),
     }
 }
+
+#[test]
+fn ac3_enhanced_audio_tags_round_trip() {
+    for (codec, fourcc) in [
+        (Codec::Ac3, b"ac-3".as_slice()),
+        (Codec::Eac3, b"ec-3".as_slice()),
+    ] {
+        let header = unit(codec, &[0x10, 0x08, 0xc0], 0, 0, true);
+        let tag = build_audio_tag(&header, true);
+        assert_eq!(tag[0], 0x90, "enhanced audio sequence start");
+        assert_eq!(&tag[1..5], fourcc);
+        let frame_data: [u8; 8] = [0x0b, 0x77, 0x48, 0x0d, 0x0c, 0x40, 0x2f, 0x84];
+        let frame = unit(codec, &frame_data, 32, 32, true);
+        let tag = build_audio_tag(&frame, false);
+        assert_eq!(tag[0], 0x91, "enhanced audio coded frames");
+        assert_eq!(&tag[1..5], fourcc);
+        // Audio coded frames carry no composition offset: the
+        // syncframe follows the FourCC immediately.
+        assert_eq!(&tag[5..], &frame_data[..]);
+        match parse_audio_tag(&tag) {
+            Some(AudioData::Ac3Raw {
+                data,
+                composition_time,
+            }) => {
+                assert_eq!(codec, Codec::Ac3);
+                assert_eq!(composition_time, 0);
+                assert_eq!(&data[..], &frame_data[..]);
+            }
+            Some(AudioData::Eac3Raw {
+                data,
+                composition_time,
+            }) => {
+                assert_eq!(codec, Codec::Eac3);
+                assert_eq!(composition_time, 0);
+                assert_eq!(&data[..], &frame_data[..]);
+            }
+            other => panic!("expected AC3/EAC3 raw frame, got {other:?}"),
+        }
+    }
+    // Wire format as written by ffmpeg: packet type 1, FourCC, then
+    // the bare syncframe (no composition offset bytes to strip).
+    let wire = Bytes::from_static(&[0x91, b'a', b'c', b'-', b'3', 0x0b, 0x77, 0x48, 0x0d]);
+    match parse_audio_tag(&wire) {
+        Some(AudioData::Ac3Raw { data, .. }) => {
+            assert_eq!(&data[..], &[0x0b, 0x77, 0x48, 0x0d]);
+        }
+        other => panic!("expected Ac3Raw from wire tag, got {other:?}"),
+    }
+}

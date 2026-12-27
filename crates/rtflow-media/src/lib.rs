@@ -40,6 +40,10 @@ pub enum Codec {
     Vp9,
     /// MPEG-1/2 Audio (MP3), RFC 2250/5219.
     Mp3,
+    /// AC-3 audio, RFC 4184.
+    Ac3,
+    /// Enhanced AC-3 audio, RFC 4598.
+    Eac3,
     /// G.726 at 16 kbit/s (RFC 3551).
     G726_16,
     /// G.726 at 24 kbit/s.
@@ -58,12 +62,15 @@ pub enum Codec {
     H263,
     /// MPEG-4 Part 2 Visual (RFC 3016, `MP4V-ES`).
     Mpeg4,
+    /// Timed-text subtitle samples (plain cue text).
+    Text,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum MediaKind {
     Video,
     Audio,
+    Subtitle,
 }
 
 /// SDP media direction (`a=sendonly`/`a=recvonly`/`a=sendrecv`/`a=inactive`).
@@ -138,7 +145,10 @@ impl AccessUnit {
             | Codec::G726_24
             | Codec::G726_32
             | Codec::G726_40
+            | Codec::Ac3
+            | Codec::Eac3
             | Codec::G722 => MediaKind::Audio,
+            Codec::Text => MediaKind::Subtitle,
         }
     }
 

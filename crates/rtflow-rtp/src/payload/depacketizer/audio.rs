@@ -142,6 +142,87 @@ impl Depacketizer {
                 self.current_timestamp = None;
                 Ok(())
             }
+            Codec::Ac3 | Codec::Eac3 => {
+                // RFC 4184 / RFC 4598: 2-byte payload header. FT/F=0 carries
+                // NF complete frames (split via syncframe lengths);
+                // fragments reassemble until the RTP marker.
+                if p.payload.len() < 2 {
+                    return Err(Error::Media("short AC-3 payload".into()));
+                }
+                let word = u16::from_be_bytes([
+                    p.payload.first().copied().unwrap_or(0),
+                    p.payload.get(1).copied().unwrap_or(0),
+                ]);
+                let nf = usize::from(word & 0xff);
+                let complete = if self.codec == Codec::Eac3 {
+                    (word >> 8) & 1 == 0
+                } else {
+                    (word >> 8) & 3 == 0
+                };
+                let data = p.payload.get(2..).unwrap_or(&[]);
+                if complete {
+                    self.au.clear();
+                    self.current_timestamp = None;
+                    let mut offset = 0usize;
+                    for index in 0..nf.max(1) {
+                        let slice = data.get(offset..).unwrap_or(&[]);
+                        let info = rtflow_media::bitstream::ac3_frame_info(
+                            slice,
+                            self.codec == Codec::Eac3,
+                        )
+                        .ok_or_else(|| Error::Media("invalid AC-3 frame header".into()))?;
+                        if slice.len() < info.frame_length {
+                            return Err(Error::Media("truncated AC-3 frame".into()));
+                        }
+                        let ts = timestamp
+                            .wrapping_add((index as u32).saturating_mul(info.samples_per_frame));
+                        let pts = self.pts_from_timestamp(ts);
+                        out.push(AccessUnit {
+                            nal_offsets: None,
+                            track_id: self.track_id,
+                            codec: self.codec,
+                            pts,
+                            dts: None,
+                            rtp_timestamp: ts,
+                            is_keyframe: true,
+                            data: p.payload.slice(
+                                2usize.saturating_add(offset)
+                                    ..2usize
+                                        .saturating_add(offset)
+                                        .saturating_add(info.frame_length),
+                            ),
+                        });
+                        offset = offset.saturating_add(info.frame_length);
+                    }
+                    return Ok(());
+                }
+                let is_initial = data.first() == Some(&0x0b) && data.get(1) == Some(&0x77);
+                if is_initial {
+                    self.au.clear();
+                    self.current_timestamp = Some(timestamp);
+                } else if self.au.is_empty() {
+                    return Ok(());
+                }
+                self.reserve_au(data.len())?;
+                self.au.extend_from_slice(data);
+                if !p.header.marker {
+                    return Ok(());
+                }
+                let first_ts = self.current_timestamp.unwrap_or(timestamp);
+                let pts = self.pts_from_timestamp(first_ts);
+                out.push(AccessUnit {
+                    nal_offsets: None,
+                    track_id: self.track_id,
+                    codec: self.codec,
+                    pts,
+                    dts: None,
+                    rtp_timestamp: first_ts,
+                    is_keyframe: true,
+                    data: std::mem::take(&mut self.au).freeze(),
+                });
+                self.current_timestamp = None;
+                Ok(())
+            }
             Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::G722 => {
                 let pts = self.pts_from_timestamp(timestamp);
                 out.push(AccessUnit {

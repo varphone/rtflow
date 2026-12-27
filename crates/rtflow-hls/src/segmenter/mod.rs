@@ -117,7 +117,15 @@ pub fn video_layout(description: &MediaDescription) -> Option<VideoLayout> {
 pub(crate) fn hls_playable(codec: Codec) -> bool {
     matches!(
         codec,
-        Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 | Codec::Av1 | Codec::Aac | Codec::Opus
+        Codec::H264
+            | Codec::H265
+            | Codec::Vp8
+            | Codec::Vp9
+            | Codec::Av1
+            | Codec::Aac
+            | Codec::Opus
+            | Codec::Ac3
+            | Codec::Eac3
     )
 }
 
@@ -290,6 +298,13 @@ impl Segmenter {
         let Some(&track_index) = self.track_indices.get(&unit.track_id) else {
             return;
         };
+        if self
+            .tracks
+            .get(track_index)
+            .is_some_and(|track| track.kind == MediaKind::Subtitle)
+        {
+            return;
+        }
         let pts = unit.pts;
         let has_video = self
             .tracks

@@ -89,6 +89,9 @@ pub(super) fn write_moov(
 
     // trak boxes
     for (i, track) in description.tracks.iter().enumerate() {
+        if track.kind == MediaKind::Subtitle {
+            continue;
+        }
         write_trak(
             buf,
             track,
@@ -98,7 +101,14 @@ pub(super) fn write_moov(
         );
     }
 
-    write_mvex(buf, description.tracks.len());
+    write_mvex(
+        buf,
+        description
+            .tracks
+            .iter()
+            .filter(|track| track.kind != MediaKind::Subtitle)
+            .count(),
+    );
 
     // Fill in moov size
     let moov_size = (buf.len().saturating_sub(moov_start)) as u32;
@@ -437,7 +447,7 @@ pub(super) fn write_stsd(
 
     match track.kind {
         MediaKind::Video => write_video_entry(buf, track, codec_config, dimensions),
-        MediaKind::Audio => write_audio_entry(buf, track),
+        MediaKind::Audio => write_audio_entry(buf, track, codec_config),
         _ => {}
     }
 

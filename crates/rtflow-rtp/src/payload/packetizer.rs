@@ -77,6 +77,8 @@ impl Packetizer {
                 )])
             }
             Codec::Mp3 => self.mpa(frame),
+            Codec::Ac3 => self.ac3(frame, false),
+            Codec::Eac3 => self.ac3(frame, true),
             Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {
                 let frame_bytes = match self.codec {
                     Codec::G726_16 => 40,
@@ -358,6 +360,35 @@ impl Packetizer {
         let mut out = Vec::with_capacity(payloads.len());
         for (payload, marker) in payloads {
             out.push(self.packet(payload, f.rtp_timestamp, marker));
+        }
+        Ok(out)
+    }
+
+    /// RFC 4184 AC-3 / RFC 4598 E-AC-3: 2-byte payload header per packet,
+    /// whole frames unfragmented, oversized frames fragmented (see
+    /// `super::ac3::ac3_plan`).
+    fn ac3(&mut self, f: &AccessUnit, eac3: bool) -> Result<Vec<RtpPacket>> {
+        if f.data.is_empty() {
+            return Err(Error::Media("empty AC-3 frame".into()));
+        }
+        let max = self.mtu.saturating_sub(12);
+        if max <= 2 {
+            return Err(Error::Media("MTU too small for AC-3".into()));
+        }
+        let plan = super::ac3::ac3_plan(f.data.len(), max, eac3);
+        if plan.len() > 255 {
+            return Err(Error::Media("too many AC-3 fragments".into()));
+        }
+        let mut out = Vec::with_capacity(plan.len());
+        for chunk in plan {
+            let mut payload = BytesMut::with_capacity(2usize.saturating_add(chunk.len));
+            payload.extend_from_slice(&chunk.header);
+            payload.extend_from_slice(
+                f.data
+                    .get(chunk.offset..chunk.offset.saturating_add(chunk.len))
+                    .unwrap_or(&[]),
+            );
+            out.push(self.packet(payload.freeze(), f.rtp_timestamp, chunk.marker));
         }
         Ok(out)
     }

@@ -303,6 +303,10 @@ impl NativeSegmentWriter {
     }
 
     pub(super) fn write_unit(&mut self, unit: &AccessUnit) -> Result<()> {
+        if codec_id(unit.codec) == 255 {
+            // Unsupported for recording (e.g. subtitle text): drop silently.
+            return Ok(());
+        }
         let length =
             u32::try_from(unit.data.len()).map_err(|_| Error::Limit("recorded access unit"))?;
         let dts = unit.dts.map(duration_us).unwrap_or(u64::MAX);
@@ -380,6 +384,10 @@ impl SegmentWriter {
     }
 
     pub(super) fn write_unit(&mut self, unit: &AccessUnit) -> Result<()> {
+        if codec_id(unit.codec) == 255 {
+            // Unsupported for recording (e.g. subtitle text): drop silently.
+            return Ok(());
+        }
         match self {
             Self::Native(writer) => writer.write_unit(unit),
             Self::Mp4(writer) => writer.write_unit(unit),

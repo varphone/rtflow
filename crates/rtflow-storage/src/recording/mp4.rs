@@ -36,7 +36,10 @@ pub(super) fn validate_mp4_description(description: &MediaDescription) -> Result
             | Codec::Opus
             | Codec::Mp3
             | Codec::Pcma
-            | Codec::Pcmu => {}
+            | Codec::Pcmu
+            | Codec::Ac3
+            | Codec::Eac3
+            | Codec::Text => {}
             other => {
                 return Err(Error::Media(format!(
                     "mp4 recording does not support codec {other:?}"
@@ -54,6 +57,8 @@ enum TrackParams {
     Aac(Bytes),
     Opus,
     Esds(u8),
+    Ac3(Bytes),
+    Eac3(Bytes),
 }
 
 struct PendingSample {
@@ -211,10 +216,16 @@ impl Mp4SegmentWriter {
             .open(&partial)?;
         let mut tracks = Vec::new();
         let mut track_index = HashMap::new();
-        for (index, track) in description.tracks.iter().enumerate() {
+        for (index, track) in description
+            .tracks
+            .iter()
+            .filter(|track| track.kind != MediaKind::Subtitle)
+            .enumerate()
+        {
             let default_dur = match track.codec {
                 Codec::Aac => 1024,
                 Codec::Opus => 960,
+                Codec::Ac3 | Codec::Eac3 => 1536,
                 Codec::Mp3 => 1152,
                 Codec::Pcma | Codec::Pcmu => 160,
                 _ => (track.clock_rate / 25).max(1),
@@ -305,6 +316,8 @@ impl Mp4SegmentWriter {
                     Codec::H264 => Some(TrackParams::Avc(desc.extradata.clone())),
                     Codec::H265 => Some(TrackParams::Hvc(desc.extradata.clone())),
                     Codec::Aac => Some(TrackParams::Aac(desc.extradata.clone())),
+                    Codec::Ac3 => Some(TrackParams::Ac3(desc.extradata.clone())),
+                    Codec::Eac3 => Some(TrackParams::Eac3(desc.extradata.clone())),
                     _ => None,
                 };
                 if let Some(params) = params {
@@ -382,6 +395,18 @@ impl Mp4SegmentWriter {
                     Some(TrackParams::Aac(asc))
                 }
                 Codec::Opus => Some(TrackParams::Opus),
+                Codec::Ac3 => self
+                    .pending
+                    .iter()
+                    .find(|unit| unit.track_id == track_id)
+                    .and_then(|unit| rtflow_media::bitstream::ac3_dac3_from_frame(&unit.data))
+                    .map(|config| TrackParams::Ac3(Bytes::from(config))),
+                Codec::Eac3 => self
+                    .pending
+                    .iter()
+                    .find(|unit| unit.track_id == track_id)
+                    .and_then(|unit| rtflow_media::bitstream::eac3_dec3_from_frame(&unit.data))
+                    .map(|config| TrackParams::Eac3(Bytes::from(config))),
                 Codec::Mp3 => Some(TrackParams::Esds(0x6B)),
                 Codec::Pcma => Some(TrackParams::Esds(0xA9)),
                 Codec::Pcmu => Some(TrackParams::Esds(0xAA)),
@@ -792,6 +817,24 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             let mut child: Vec<u8> = Vec::new();
             bx(&mut child, b"dOps", &dops);
             entry.extend_from_slice(&child);
+        }
+        Codec::Ac3 => {
+            entry.extend_from_slice(b"ac-3");
+            audio_entry_prefix(&mut entry, track);
+            if let Some(TrackParams::Ac3(config)) = &track.params {
+                let mut child: Vec<u8> = Vec::new();
+                bx(&mut child, b"dac3", config);
+                entry.extend_from_slice(&child);
+            }
+        }
+        Codec::Eac3 => {
+            entry.extend_from_slice(b"ec-3");
+            audio_entry_prefix(&mut entry, track);
+            if let Some(TrackParams::Eac3(config)) = &track.params {
+                let mut child: Vec<u8> = Vec::new();
+                bx(&mut child, b"dec3", config);
+                entry.extend_from_slice(&child);
+            }
         }
         _ => {
             entry.extend_from_slice(b"mp4a");
