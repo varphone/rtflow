@@ -3,6 +3,7 @@
 //! Session handling (OPTIONS/DESCRIBE/SETUP/PLAY/RECORD and friends),
 //! mount publishing and subscribing, proxy mounts and timed writers.
 
+#![deny(clippy::indexing_slicing)]
 mod proxy_runtime;
 pub mod proxy_service;
 pub use proxy_service::{ProxyPolicy, ProxyService, ProxyStatus};

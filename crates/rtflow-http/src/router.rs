@@ -210,25 +210,20 @@ impl PathPattern {
         for (i, seg) in self.segments.iter().enumerate() {
             match seg {
                 PatternSegment::Literal(lit) => {
-                    if i >= parts.len() || parts[i] != lit {
+                    if parts.get(i).is_none_or(|part| *part != lit.as_str()) {
                         return None;
                     }
                 }
                 PatternSegment::Param(_) => {
-                    if i >= parts.len() {
-                        return None;
-                    }
-                    params.push(parts[i].to_string());
+                    params.push(parts.get(i)?.to_string());
                 }
                 PatternSegment::ParamWithAffixes { prefix, suffix } => {
-                    if i >= parts.len() {
-                        return None;
-                    }
-                    let part = parts[i];
+                    let part = parts.get(i).copied()?;
                     if !part.starts_with(prefix.as_str()) || !part.ends_with(suffix.as_str()) {
                         return None;
                     }
-                    let value = &part[prefix.len()..part.len() - suffix.len()];
+                    let value_end = part.len().checked_sub(suffix.len()).unwrap_or(usize::MAX);
+                    let value = part.get(prefix.len()..value_end)?;
                     params.push(value.to_string());
                 }
                 PatternSegment::Wildcard => {

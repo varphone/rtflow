@@ -692,7 +692,11 @@ fn host_matches(host: &str, port: u16, patterns: &[String]) -> bool {
         if let Some(suffix) = pattern.strip_prefix("*.") {
             return host.len() > suffix.len()
                 && host.ends_with(suffix)
-                && host.as_bytes()[host.len() - suffix.len() - 1] == b'.';
+                && host
+                    .len()
+                    .checked_sub(suffix.len() + 1)
+                    .and_then(|index| host.as_bytes().get(index))
+                    == Some(&b'.');
         }
         pattern == host || pattern == format!("{host}:{port}")
     })

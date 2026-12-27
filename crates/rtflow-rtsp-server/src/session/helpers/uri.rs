@@ -21,7 +21,9 @@ pub(crate) fn track_for_uri(
         .or_else(|| {
             // Some clients (notably FFmpeg for a single-track publisher) send
             // SETUP on the aggregate URL instead of the track control URL.
-            (description.tracks.len() == 1).then(|| description.tracks[0].clone())
+            (description.tracks.len() == 1)
+                .then(|| description.tracks.first().cloned())
+                .flatten()
         })
         .ok_or_else(|| Error::Rtsp(format!("no track matches SETUP URI {uri}")))
 }

@@ -38,7 +38,9 @@ async fn retransmit_cached(
         .await
         .unwrap_or(0)
         .min(pending.len());
-    let mut octets = pending[..sent]
+    let mut octets = pending
+        .get(..sent)
+        .unwrap_or(&[])
         .iter()
         .map(|packet| packet.len() as u32)
         .sum::<u32>();
@@ -166,7 +168,10 @@ pub(crate) fn spawn_udp_sender_from(
                         mount.stats.add_dropped(1);
                         continue;
                     }
-                    let payload = bytes::Bytes::copy_from_slice(&rtcp_buffer[..size]);
+                    let Some(payload_bytes) = rtcp_buffer.get(..size) else {
+                        continue;
+                    };
+                    let payload = bytes::Bytes::copy_from_slice(payload_bytes);
                     let Ok(payload) = crypto.unprotect_rtcp(payload) else {
                         mount.stats.add_dropped(1);
                         continue;
@@ -341,7 +346,8 @@ pub(crate) fn spawn_udp_sender_from(
                             meta.iter().enumerate()
                         {
                             if index >= batched
-                                && send_udp(&pair.rtp, &batch[index], rtp_target)
+                                && let Some(packet) = batch.get(index)
+                                && send_udp(&pair.rtp, packet, rtp_target)
                                     .await
                                     .is_err()
                             {
@@ -357,10 +363,12 @@ pub(crate) fn spawn_udp_sender_from(
                                 continue;
                             }
                             consecutive_send_failures = 0;
-                            if retransmit {
+                            if retransmit
+                                && let Some(packet) = batch.get(index)
+                            {
                                 nack_cache.insert(
                                     sequence_number,
-                                    batch[index].clone(),
+                                    packet.clone(),
                                     cache_packets.get(index).cloned().flatten(),
                                 );
                             }

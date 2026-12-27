@@ -1,5 +1,6 @@
 //! RTSP client control-plane primitives.
 
+#![deny(clippy::indexing_slicing)]
 #[cfg(feature = "webrtc")]
 pub mod whep;
 

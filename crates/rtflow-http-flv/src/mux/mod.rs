@@ -410,6 +410,9 @@ impl FlvMuxer {
                 .decode(b64.trim())
                 .ok()
         };
-        (decode(parts[0]), decode(parts[1]))
+        match (parts.first(), parts.get(1)) {
+            (Some(first), Some(second)) => (decode(first), decode(second)),
+            _ => (None, None),
+        }
     }
 }

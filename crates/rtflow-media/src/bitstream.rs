@@ -20,9 +20,15 @@ pub fn annex_b_nals(data: &[u8]) -> Vec<&[u8]> {
     let mut nals = Vec::new();
     let mut i = 0;
     while i + 3 <= data.len() {
-        let code = if data[i..].starts_with(&[0, 0, 0, 1]) {
+        let code = if data
+            .get(i..)
+            .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
+        {
             4
-        } else if data[i..].starts_with(&[0, 0, 1]) {
+        } else if data
+            .get(i..)
+            .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
+        {
             3
         } else {
             i += 1;
@@ -30,16 +36,26 @@ pub fn annex_b_nals(data: &[u8]) -> Vec<&[u8]> {
         };
         let start = i + code;
         let mut j = start;
-        while j < data.len() && !data[j..].starts_with(&[0, 0, 1]) {
+        while j < data.len()
+            && !data
+                .get(j..)
+                .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
+        {
             j += 1;
         }
         // A 4-byte code is also matched by the 3-byte probe above: the
         // probe lands on the third zero of 00 00 00 01, so back up one
         // byte when the code is actually four bytes long.
-        if j >= 1 && data[j - 1..].starts_with(&[0, 0, 0, 1]) {
+        if j >= 1
+            && data
+                .get(j - 1..)
+                .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
+        {
             j -= 1;
         }
-        nals.push(&data[start..j]);
+        if let Some(nal) = data.get(start..j) {
+            nals.push(nal);
+        }
         i = j;
     }
     nals
@@ -55,7 +71,7 @@ pub fn nal_type_h265(nal: &[u8]) -> Option<u8> {
     if nal.len() < 2 {
         return None;
     }
-    Some((nal[0] >> 1) & 0x3f)
+    Some((nal.first().copied().unwrap_or(0) >> 1) & 0x3f)
 }
 
 /// Convert an Annex-B byte stream to AVCC (length-prefixed) NALs.
@@ -74,7 +90,7 @@ pub fn annexb_to_avcc(data: &[u8]) -> Bytes {
             continue;
         }
         out.put_u32(end as u32);
-        out.put_slice(&nalu[..end]);
+        out.put_slice(nalu.get(..end).unwrap_or(&[]));
     }
     out.freeze()
 }
@@ -225,9 +241,9 @@ pub fn build_avc_config_record(sps: &[u8], pps: &[u8]) -> Option<Bytes> {
     }
     let mut buf = BytesMut::with_capacity(sps.len() + pps.len() + 16);
     buf.put_u8(1); // configurationVersion
-    buf.put_u8(sps[1]); // AVCProfileIndication
-    buf.put_u8(sps[2]); // profile_compatibility
-    buf.put_u8(sps[3]); // AVCLevelIndication
+    buf.put_u8(sps.get(1).copied().unwrap_or(0)); // AVCProfileIndication
+    buf.put_u8(sps.get(2).copied().unwrap_or(0)); // profile_compatibility
+    buf.put_u8(sps.get(3).copied().unwrap_or(0)); // AVCLevelIndication
     buf.put_u8(0xff); // lengthSizeMinusOne = 3 (4-byte lengths)
     buf.put_u8(0xe1); // numOfSequenceParameterSets = 1
     buf.put_u16(sps.len() as u16);
@@ -246,13 +262,13 @@ pub fn build_hevc_config_record(vps: &[u8], sps: &[u8], pps: &[u8]) -> Option<By
     if vps.len() < 2 || sps.len() <= 14 || pps.len() < 2 {
         return None;
     }
-    let profile = &sps[2..];
+    let profile = sps.get(2..)?;
     let mut buf = BytesMut::with_capacity(128);
     buf.put_u8(1);
-    buf.put_u8(profile[1]);
-    buf.put_slice(&profile[2..6]);
-    buf.put_slice(&profile[6..12]);
-    buf.put_u8(profile[12]);
+    buf.put_u8(profile.get(1).copied().unwrap_or(0));
+    buf.put_slice(profile.get(2..6).unwrap_or(&[]));
+    buf.put_slice(profile.get(6..12).unwrap_or(&[]));
+    buf.put_u8(profile.get(12).copied().unwrap_or(0));
     buf.put_u16(0xf000);
     buf.put_u8(0xfc);
     buf.put_u8(0xfd);

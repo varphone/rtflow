@@ -298,11 +298,16 @@ pub(super) fn encode_nack(
     let mut entries = Vec::new();
     let mut index = 0usize;
     while index < sequences.len() {
-        let packet_id = sequences[index];
+        let Some(packet_id) = sequences.get(index).copied() else {
+            break;
+        };
         let mut lost = 0u16;
         index += 1;
         while index < sequences.len() {
-            let offset = sequences[index].wrapping_sub(packet_id);
+            let Some(current) = sequences.get(index).copied() else {
+                break;
+            };
+            let offset = current.wrapping_sub(packet_id);
             if offset == 0 || offset > 16 {
                 break;
             }
@@ -423,8 +428,8 @@ impl QualityTracker {
         }
     }
 
-    fn slot(&self, track_id: u8) -> &std::sync::Mutex<Option<Box<RtcpSession>>> {
-        &self.slots[usize::from(track_id)]
+    fn slot(&self, track_id: u8) -> Option<&std::sync::Mutex<Option<Box<RtcpSession>>>> {
+        self.slots.get(usize::from(track_id))
     }
 
     pub(super) fn snapshot(
@@ -456,8 +461,10 @@ fn observe_quality_at(
     report_interval: std::time::Duration,
     now: tokio::time::Instant,
 ) -> Result<()> {
-    let mut slot = quality
-        .slot(track_id)
+    let Some(slot_mutex) = quality.slot(track_id) else {
+        return Ok(());
+    };
+    let mut slot = slot_mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if slot.is_none() {
@@ -496,8 +503,10 @@ fn quality_report(
     report_interval: std::time::Duration,
 ) -> Result<Option<rtflow_rtcp::CompoundPacket>> {
     let now = tokio::time::Instant::now();
-    let mut slot = quality
-        .slot(track_id)
+    let Some(slot_mutex) = quality.slot(track_id) else {
+        return Ok(None);
+    };
+    let mut slot = slot_mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if slot.is_none()

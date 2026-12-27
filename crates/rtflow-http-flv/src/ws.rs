@@ -350,7 +350,7 @@ async fn handshake(mut stream: TcpStream, timeout: Duration) -> Result<(String, 
                 "ws-flv: closed during handshake".into(),
             ));
         }
-        buf.extend_from_slice(&tmp[..n]);
+        buf.extend_from_slice(tmp.get(..n).unwrap_or(&[]));
         match parse_request(&buf, MAX_HANDSHAKE_BYTES, 0) {
             Ok(Some((request, _))) => break request,
             // parse_request never yields Ok(None) today; keep the branch
@@ -452,9 +452,12 @@ async fn write_ws_frame<W: AsyncWrite + Unpin>(
         hdr[2..10].copy_from_slice(&(len as u64).to_be_bytes());
         10
     };
-    tokio::time::timeout(WS_WRITE_TIMEOUT, write_frame(w, &hdr[..hdr_len], payload))
-        .await
-        .map_err(|_| rtflow_core::error::Error::Http("ws-flv: write timeout".into()))??;
+    tokio::time::timeout(
+        WS_WRITE_TIMEOUT,
+        write_frame(w, hdr.get(..hdr_len).unwrap_or(&[]), payload),
+    )
+    .await
+    .map_err(|_| rtflow_core::error::Error::Http("ws-flv: write timeout".into()))??;
     Ok(())
 }
 
@@ -478,8 +481,8 @@ async fn write_frame<W: AsyncWrite + Unpin>(
             (header.len(), written - header.len())
         };
         let bufs = [
-            std::io::IoSlice::new(&header[header_offset..]),
-            std::io::IoSlice::new(&payload[payload_offset..]),
+            std::io::IoSlice::new(header.get(header_offset..).unwrap_or(&[])),
+            std::io::IoSlice::new(payload.get(payload_offset..).unwrap_or(&[])),
         ];
         let accepted = w.write_vectored(&bufs).await?;
         if accepted == 0 {
@@ -529,7 +532,9 @@ async fn read_client_frame(r: &mut (impl AsyncRead + Unpin)) -> Result<(u8, Vec<
     r.read_exact(&mut payload).await?;
     if masked {
         for (i, byte) in payload.iter_mut().enumerate() {
-            *byte ^= mask[i % 4];
+            if let Some(key) = mask.get(i % 4) {
+                *byte ^= *key;
+            }
         }
     }
     Ok((opcode, payload))

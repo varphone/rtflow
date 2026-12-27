@@ -14,8 +14,12 @@ pub(super) enum Layout {
 pub(super) fn is_length_prefixed_chain(data: &[u8]) -> bool {
     let mut pos = 0usize;
     while pos + 4 <= data.len() {
-        let len =
-            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        let len = u32::from_be_bytes([
+            data.get(pos).copied().unwrap_or(0),
+            data.get(pos + 1).copied().unwrap_or(0),
+            data.get(pos + 2).copied().unwrap_or(0),
+            data.get(pos + 3).copied().unwrap_or(0),
+        ]) as usize;
         if len == 0 {
             return false; // empty NAL: not a valid AVCC chain
         }
@@ -35,9 +39,8 @@ pub(super) fn classify(data: &[u8]) -> Layout {
     if is_length_prefixed_chain(data) {
         return Layout::LengthPrefixed;
     }
-    let starts_with_start_code = data.len() >= 4
-        && ((data[0] == 0 && data[1] == 0 && data[2] == 1)
-            || (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 1));
+    let starts_with_start_code =
+        data.len() >= 4 && (data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]));
     if starts_with_start_code {
         Layout::AnnexB
     } else {
@@ -46,9 +49,9 @@ pub(super) fn classify(data: &[u8]) -> Layout {
 }
 
 fn nal_range(data: &[u8], start: usize, nal_end: usize) -> Option<(usize, usize)> {
-    let nal_data_start = if start + 3 < data.len() && data[start + 2] == 0x01 {
+    let nal_data_start = if start + 3 < data.len() && data.get(start + 2) == Some(&0x01) {
         start + 3
-    } else if start + 4 < data.len() && data[start + 3] == 0x01 {
+    } else if start + 4 < data.len() && data.get(start + 3) == Some(&0x01) {
         start + 4
     } else {
         start + 3
@@ -90,7 +93,9 @@ pub(super) fn write_converted(buf: &mut BytesMut, data: &[u8], layout: Layout) {
         let nal_end = find_start_code(data, start + 3).unwrap_or(data.len());
         if let Some((nal_start, nal_end)) = nal_range(data, start, nal_end) {
             buf.put_u32((nal_end - nal_start) as u32);
-            buf.put_slice(&data[nal_start..nal_end]);
+            if let Some(nal) = data.get(nal_start..nal_end) {
+                buf.put_slice(nal);
+            }
         }
         index = nal_end;
     }
@@ -174,11 +179,12 @@ pub(super) fn find_start_code(data: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     for index in start..len - 2 {
-        if data[index] == 0 && data[index + 1] == 0 {
-            if data[index + 2] == 1 {
+        if data.get(index) == Some(&0) && data.get(index + 1) == Some(&0) {
+            if data.get(index + 2) == Some(&1) {
                 return Some(index);
             }
-            if index + 3 < len && data[index + 2] == 0 && data[index + 3] == 1 {
+            if index + 3 < len && data.get(index + 2) == Some(&0) && data.get(index + 3) == Some(&1)
+            {
                 return Some(index);
             }
         }

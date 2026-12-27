@@ -45,7 +45,10 @@ pub(super) fn unwrap_rtx_config(
     if packet.header.payload_type != rtx.payload_type || packet.payload.len() < 2 {
         return packet;
     }
-    let sequence = u16::from_be_bytes([packet.payload[0], packet.payload[1]]);
+    let sequence = u16::from_be_bytes([
+        packet.payload.first().copied().unwrap_or(0),
+        packet.payload.get(1).copied().unwrap_or(0),
+    ]);
     rtflow_rtp::RtpPacket {
         header: rtflow_rtp::RtpHeader {
             marker: packet.header.marker,
@@ -366,7 +369,12 @@ pub(super) async fn send_request_body(
             let frame_len = {
                 let buf = stream.read_ahead_mut();
                 (buf.len() >= 4)
-                    .then(|| usize::from(u16::from_be_bytes([buf[2], buf[3]])) + 4)
+                    .then(|| {
+                        usize::from(u16::from_be_bytes([
+                            buf.get(2).copied().unwrap_or(0),
+                            buf.get(3).copied().unwrap_or(0),
+                        ])) + 4
+                    })
                     .filter(|frame_len| buf.len() >= *frame_len)
             };
             let Some(frame_len) = frame_len else { break };
@@ -420,7 +428,7 @@ pub(super) async fn send_request_body(
         }
         stream
             .read_ahead_mut()
-            .extend_from_slice(&temporary[..size]);
+            .extend_from_slice(temporary.get(..size).unwrap_or(&[]));
     }
 }
 

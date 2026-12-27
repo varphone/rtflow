@@ -140,8 +140,9 @@ impl PipelineBuilder {
             .map(|node| node.input.capacity)
             .collect::<Vec<_>>();
         for link in &self.links {
-            let slot = &mut capacities[link.to.0];
-            *slot = (*slot).max(link.queue.capacity);
+            if let Some(slot) = capacities.get_mut(link.to.0) {
+                *slot = (*slot).max(link.queue.capacity);
+            }
         }
         let mut inputs = Vec::with_capacity(self.nodes.len());
         let mut receivers = Vec::with_capacity(self.nodes.len());
@@ -161,23 +162,33 @@ impl PipelineBuilder {
             .map(|_| Vec::new())
             .collect::<Vec<_>>();
         for link in &self.links {
-            outgoing_by_node[link.from.0].push(EdgeRuntime {
-                sender: inputs[link.to.0].sender.clone(),
-                queue: link.queue,
-                dropped: Arc::new(AtomicU64::new(0)),
-            });
+            if let (Some(outgoing), Some(input)) =
+                (outgoing_by_node.get_mut(link.from.0), inputs.get(link.to.0))
+            {
+                outgoing.push(EdgeRuntime {
+                    sender: input.sender.clone(),
+                    queue: link.queue,
+                    dropped: Arc::new(AtomicU64::new(0)),
+                });
+            }
         }
         for (index, node) in self.nodes.iter().enumerate() {
-            let outgoing = std::mem::take(&mut outgoing_by_node[index]);
+            let outgoing = outgoing_by_node
+                .get_mut(index)
+                .map_or_else(Vec::new, std::mem::take);
             let runtime = NodeRuntime {
                 element: node.element.clone(),
-                input: receivers[index]
-                    .take()
+                input: receivers
+                    .get_mut(index)
+                    .and_then(|receiver| receiver.take())
                     .ok_or_else(|| Error::Media("pipeline input state is inconsistent".into()))?,
                 outgoing,
                 state: state_rx.clone(),
                 cancel: cancel.clone(),
-                counters: stats[index].clone(),
+                counters: stats
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(NodeCounters::default())),
                 event_sink: self.event_sink.clone(),
             };
             supervisor.spawn(
@@ -218,11 +229,18 @@ pub(super) fn validate_acyclic(nodes: usize, links: &[LinkSpec]) -> Result<()> {
     let mut indegree = vec![0usize; nodes];
     let mut unique = HashSet::new();
     for link in links {
+        if link.from.0 >= nodes || link.to.0 >= nodes {
+            return Err(Error::Media("pipeline link endpoint out of range".into()));
+        }
         if !unique.insert((link.from, link.to)) {
             return Err(Error::Conflict("pipeline link already exists".into()));
         }
-        outgoing[link.from.0].push(link.to.0);
-        indegree[link.to.0] += 1;
+        if let Some(out) = outgoing.get_mut(link.from.0) {
+            out.push(link.to.0);
+        }
+        if let Some(degree) = indegree.get_mut(link.to.0) {
+            *degree = degree.saturating_add(1);
+        }
     }
     let mut ready = indegree
         .iter()
@@ -232,10 +250,12 @@ pub(super) fn validate_acyclic(nodes: usize, links: &[LinkSpec]) -> Result<()> {
     let mut visited = 0;
     while let Some(node) = ready.pop_front() {
         visited += 1;
-        for &next in &outgoing[node] {
-            indegree[next] -= 1;
-            if indegree[next] == 0 {
-                ready.push_back(next);
+        for &next in outgoing.get(node).into_iter().flatten() {
+            if let Some(degree) = indegree.get_mut(next) {
+                *degree = degree.saturating_sub(1);
+                if *degree == 0 {
+                    ready.push_back(next);
+                }
             }
         }
     }

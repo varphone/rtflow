@@ -203,20 +203,30 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
             let mut nd = 0usize;
             loop {
                 let digit = (value & 0xf) as u8;
-                digits[15 - nd] = if digit < 10 {
-                    b'0' + digit
-                } else {
-                    b'a' + digit - 10
-                };
+                if let Some(slot) = digits.get_mut(15 - nd) {
+                    *slot = if digit < 10 {
+                        b'0' + digit
+                    } else {
+                        b'a' + digit - 10
+                    };
+                }
                 nd += 1;
                 value >>= 4;
                 if value == 0 {
                     break;
                 }
             }
-            header_buf[..nd].copy_from_slice(&digits[16 - nd..]);
-            header_buf[nd] = b'\r';
-            header_buf[nd + 1] = b'\n';
+            if let (Some(dst), Some(src)) = (header_buf.get_mut(..nd), digits.get(16 - nd..))
+                && src.len() == nd
+            {
+                dst.copy_from_slice(src);
+            }
+            if let Some(byte) = header_buf.get_mut(nd) {
+                *byte = b'\r';
+            }
+            if let Some(byte) = header_buf.get_mut(nd + 1) {
+                *byte = b'\n';
+            }
         }
         let header_len = {
             let mut len = 0usize;
@@ -231,7 +241,7 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
             len + 2
         };
         let mut slices = [
-            IoSlice::new(&header_buf[..header_len]),
+            IoSlice::new(header_buf.get(..header_len).unwrap_or(&[])),
             IoSlice::new(data),
             IoSlice::new(b"\r\n"),
         ];
@@ -293,11 +303,18 @@ where
     let mut skip = 0usize;
     while index < parts.len() {
         let n = if skip == 0 {
-            inner.write_vectored(&parts[index..]).await?
+            inner
+                .write_vectored(parts.get(index..).unwrap_or(&[]))
+                .await?
         } else {
             let mut effective: Vec<IoSlice<'_>> = Vec::with_capacity(parts.len() - index);
-            effective.push(IoSlice::new(&parts[index][skip..]));
-            effective.extend_from_slice(&parts[index + 1..]);
+            effective.push(IoSlice::new(
+                parts
+                    .get(index)
+                    .and_then(|part| part.get(skip..))
+                    .unwrap_or(&[]),
+            ));
+            effective.extend_from_slice(parts.get(index + 1..).unwrap_or(&[]));
             inner.write_vectored(&effective).await?
         };
         if n == 0 {
@@ -308,7 +325,9 @@ where
         }
         let mut remaining = n;
         while remaining > 0 && index < parts.len() {
-            let available = parts[index].len() - skip;
+            let available = parts
+                .get(index)
+                .map_or(0, |part| part.len().saturating_sub(skip));
             if remaining < available {
                 skip += remaining;
                 remaining = 0;

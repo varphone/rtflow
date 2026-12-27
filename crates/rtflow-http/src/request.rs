@@ -100,7 +100,8 @@ pub fn parse_request_with_limits(
         }
     })?;
 
-    let header_str = std::str::from_utf8(&buf[..header_end]).map_err(|_| ParseError::Invalid)?;
+    let header_slice = buf.get(..header_end).ok_or(ParseError::Invalid)?;
+    let header_str = std::str::from_utf8(header_slice).map_err(|_| ParseError::Invalid)?;
     let mut lines = header_str.split("\r\n");
 
     // Request line
@@ -145,7 +146,7 @@ pub fn parse_request_with_limits(
         .collect::<Result<_, _>>()?;
     if content_lengths
         .windows(2)
-        .any(|values| values[0] != values[1])
+        .any(|values| values.first() != values.get(1))
     {
         return Err(ParseError::Invalid);
     }
@@ -166,7 +167,10 @@ pub fn parse_request_with_limits(
     }
 
     let body = if content_length > 0 {
-        Bytes::copy_from_slice(&buf[header_end + 4..total])
+        Bytes::copy_from_slice(
+            buf.get(header_end + 4..total)
+                .ok_or(ParseError::Incomplete)?,
+        )
     } else {
         Bytes::new()
     };
@@ -187,7 +191,7 @@ pub fn parse_request_with_limits(
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     for i in 0..buf.len().saturating_sub(3) {
-        if &buf[i..i + 4] == b"\r\n\r\n" {
+        if buf.get(i..i + 4) == Some(b"\r\n\r\n".as_slice()) {
             return Some(i);
         }
     }
@@ -199,33 +203,37 @@ pub(crate) fn percent_decode(value: &str) -> String {
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        match bytes[index] {
-            b'+' => {
+        match bytes.get(index).copied() {
+            Some(b'+') => {
                 output.push(b' ');
                 index += 1;
             }
-            b'%' if index + 2 < bytes.len() => {
+            Some(b'%') if index + 2 < bytes.len() => {
                 let hex = |byte: u8| match byte {
                     b'0'..=b'9' => Some(byte - b'0'),
                     b'a'..=b'f' => Some(byte - b'a' + 10),
                     b'A'..=b'F' => Some(byte - b'A' + 10),
                     _ => None,
                 };
-                match (hex(bytes[index + 1]), hex(bytes[index + 2])) {
+                match (
+                    hex(bytes.get(index + 1).copied().unwrap_or(0)),
+                    hex(bytes.get(index + 2).copied().unwrap_or(0)),
+                ) {
                     (Some(high), Some(low)) => {
                         output.push((high << 4) | low);
                         index += 3;
                     }
                     _ => {
-                        output.push(bytes[index]);
+                        output.push(b'%');
                         index += 1;
                     }
                 }
             }
-            byte => {
+            Some(byte) => {
                 output.push(byte);
                 index += 1;
             }
+            None => break,
         }
     }
     String::from_utf8_lossy(&output).into_owned()

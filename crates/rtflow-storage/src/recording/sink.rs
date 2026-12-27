@@ -305,7 +305,9 @@ impl NativeSegmentWriter {
             u32::try_from(unit.data.len()).map_err(|_| Error::Limit("recorded access unit"))?;
         let dts = unit.dts.map(duration_us).unwrap_or(u64::MAX);
         let mut header = [0u8; 32];
-        header[..RECORD_MAGIC.len()].copy_from_slice(RECORD_MAGIC);
+        if let Some(dst) = header.get_mut(..RECORD_MAGIC.len()) {
+            dst.copy_from_slice(RECORD_MAGIC);
+        }
         header[4] = unit.track_id;
         header[5] = codec_id(unit.codec);
         header[6] = u8::from(unit.is_keyframe);

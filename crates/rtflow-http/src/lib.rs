@@ -3,6 +3,7 @@
 //! Shared by rtflow's HTTP-based protocols: request/response types, a
 //! small router, and auth/CORS middleware.
 
+#![deny(clippy::indexing_slicing)]
 pub mod auth_middleware;
 pub mod cors;
 mod request;
@@ -554,7 +555,7 @@ where
         if n == 0 {
             break;
         }
-        buf.extend_from_slice(&temp[..n]);
+        buf.extend_from_slice(temp.get(..n).unwrap_or(&[]));
 
         // Try to parse request
         let req = match request::parse_request_with_limits(

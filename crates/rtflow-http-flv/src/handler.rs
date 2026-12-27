@@ -282,9 +282,16 @@ fn h265_nal_types(data: &[u8]) -> Vec<u8> {
     let mut starts = Vec::new();
     let mut index = 0;
     while index + 3 <= data.len() {
-        let length = if data[index..].starts_with(&[0, 0, 1]) {
+        let length = if data
+            .get(index..)
+            .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
+        {
             3
-        } else if index + 4 <= data.len() && data[index..].starts_with(&[0, 0, 0, 1]) {
+        } else if index + 4 <= data.len()
+            && data
+                .get(index..)
+                .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
+        {
             4
         } else {
             index += 1;

@@ -3,6 +3,7 @@
 //! FLV muxing (enhanced RTMP) plus the HTTP and WebSocket handlers that
 //! stream mount publications to browsers and players.
 
+#![deny(clippy::indexing_slicing)]
 pub mod handler;
 pub mod mux;
 pub mod web;

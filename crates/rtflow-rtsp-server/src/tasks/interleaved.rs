@@ -214,8 +214,9 @@ pub(crate) fn spawn_interleaved_sender_from(
             let mut batch_octets = 0u64;
             if crypto_active {
                 batch.clear();
-                for (index, plain) in wire_frame.segments().iter().enumerate() {
-                    let (seq, payload_len, ts, marker) = written[index];
+                for (plain, &(seq, payload_len, ts, marker)) in
+                    wire_frame.segments().iter().zip(written.iter())
+                {
                     let payload = match crypto.protect_rtp(plain.clone()) {
                         Ok(payload) => payload,
                         Err(error) => {

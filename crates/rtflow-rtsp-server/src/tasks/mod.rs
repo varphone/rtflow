@@ -51,11 +51,14 @@ impl RetransmitCache {
             return;
         }
         let index = (sequence as usize) & self.mask;
-        if let Some(previous) = self.slots[index].take() {
+        let Some(slot) = self.slots.get_mut(index) else {
+            return;
+        };
+        if let Some(previous) = slot.take() {
             self.bytes = self.bytes.saturating_sub(previous.wire.len());
         }
         self.bytes = self.bytes.saturating_add(wire.len());
-        self.slots[index] = Some(CachedRtp {
+        *slot = Some(CachedRtp {
             sequence,
             wire,
             rtp,
@@ -68,7 +71,7 @@ impl RetransmitCache {
         let newest_index = (newest as usize) & self.mask;
         let mut cursor = (newest_index + 1) & self.mask;
         while self.bytes > self.max_bytes && cursor != newest_index {
-            if let Some(entry) = self.slots[cursor].take() {
+            if let Some(entry) = self.slots.get_mut(cursor).and_then(|slot| slot.take()) {
                 self.bytes = self.bytes.saturating_sub(entry.wire.len());
             }
             cursor = (cursor + 1) & self.mask;
@@ -76,7 +79,7 @@ impl RetransmitCache {
     }
 
     fn entry(&self, sequence: u16) -> Option<&CachedRtp> {
-        let slot = self.slots[(sequence as usize) & self.mask].as_ref()?;
+        let slot = self.slots.get((sequence as usize) & self.mask)?.as_ref()?;
         (slot.sequence == sequence).then_some(slot)
     }
 

@@ -147,7 +147,8 @@ fn decode_b64(text: &str) -> Option<Vec<u8>> {
             acc = (acc << 6) | val(b)?;
         }
         acc <<= 6 * (4 - chunk.len());
-        out.extend_from_slice(&acc.to_be_bytes()[1..1 + chunk.len() * 3 / 4]);
+        let acc_bytes = acc.to_be_bytes();
+        out.extend_from_slice(acc_bytes.get(1..1 + chunk.len() * 3 / 4).unwrap_or(&[]));
     }
     Some(out)
 }
@@ -262,15 +263,22 @@ impl Mp4SegmentWriter {
 
     fn try_build_init(&mut self) -> Result<bool> {
         for index in 0..self.tracks.len() {
-            if self.tracks[index].params.is_some() {
+            let Some((snap_id, snap_codec, snap_clock, snap_channels, snap_ready)) = self
+                .tracks
+                .get(index)
+                .map(|t| (t.id, t.codec, t.clock, t.channels, t.params.is_some()))
+            else {
+                continue;
+            };
+            if snap_ready {
                 continue;
             }
             // Normalized extradata from the description boundary wins; the
             // fmtp/keyframe learning below stays as the fallback.
-            if let Some(desc) = self.track_description(self.tracks[index].id)
+            if let Some(desc) = self.track_description(snap_id)
                 && !desc.extradata.is_empty()
             {
-                let codec = self.tracks[index].codec;
+                let codec = snap_codec;
                 let params = match codec {
                     Codec::H264 => Some(TrackParams::Avc(desc.extradata.clone())),
                     Codec::H265 => Some(TrackParams::Hvc(desc.extradata.clone())),
@@ -278,14 +286,14 @@ impl Mp4SegmentWriter {
                     _ => None,
                 };
                 if let Some(params) = params {
-                    self.tracks[index].params = Some(params);
+                    if let Some(track) = self.tracks.get_mut(index) {
+                        track.params = Some(params);
+                    }
                     continue;
                 }
             }
-            let (track_id, codec, clock, channels) = {
-                let t = &self.tracks[index];
-                (t.id, t.codec, t.clock, t.channels)
-            };
+            let (track_id, codec, clock, channels) =
+                (snap_id, snap_codec, snap_clock, snap_channels);
             let fmtp = self
                 .track_description(track_id)
                 .and_then(|t| t.fmtp.as_deref());
@@ -296,8 +304,10 @@ impl Mp4SegmentWriter {
                     {
                         let parts: Vec<&str> = sprops.split(',').collect();
                         if parts.len() == 2
-                            && let (Some(sps), Some(pps)) =
-                                (decode_b64(parts[0]), decode_b64(parts[1]))
+                            && let (Some(sps), Some(pps)) = (
+                                parts.first().and_then(|part| decode_b64(part)),
+                                parts.get(1).and_then(|part| decode_b64(part)),
+                            )
                         {
                             found = rtflow_media::bitstream::build_avc_config_record(&sps, &pps)
                                 .map(TrackParams::Avc);
@@ -355,7 +365,9 @@ impl Mp4SegmentWriter {
                 Codec::Pcmu => Some(TrackParams::Esds(0xAA)),
                 _ => None,
             };
-            self.tracks[index].params = params;
+            if let Some(track) = self.tracks.get_mut(index) {
+                track.params = params;
+            }
         }
         Ok(self.tracks.iter().all(|t| t.params.is_some()))
     }
@@ -364,11 +376,23 @@ impl Mp4SegmentWriter {
         let Some(&index) = self.track_index.get(&unit.track_id) else {
             return Ok(());
         };
-        let is_video = self.tracks[index].kind == MediaKind::Video;
-        if is_video && unit.is_keyframe && !self.tracks[index].samples.is_empty() {
+        let Some((is_video, codec)) = self
+            .tracks
+            .get(index)
+            .map(|track| (track.kind == MediaKind::Video, track.codec))
+        else {
+            return Ok(());
+        };
+        if is_video
+            && unit.is_keyframe
+            && self
+                .tracks
+                .get(index)
+                .is_some_and(|track| !track.samples.is_empty())
+        {
             self.flush_track(index)?;
         }
-        let data = match self.tracks[index].codec {
+        let data = match codec {
             Codec::H264 | Codec::H265 => AnnexbToAvccElement::convert(&unit.data, unit.codec),
             _ => unit.data.clone(),
         };
@@ -378,14 +402,18 @@ impl Mp4SegmentWriter {
             keyframe: unit.is_keyframe,
             data,
         };
-        let span_hit = {
-            let track = &mut self.tracks[index];
-            track.samples.push(sample);
-            track.kind == MediaKind::Audio
-                && track.samples.len() >= 2
-                && track.samples.last().is_some_and(|last| {
-                    last.pts.saturating_sub(track.samples[0].pts) >= Duration::from_secs(1)
-                })
+        let span_hit = match self.tracks.get_mut(index) {
+            Some(track) => {
+                track.samples.push(sample);
+                track.kind == MediaKind::Audio
+                    && track.samples.len() >= 2
+                    && track.samples.last().is_some_and(|last| {
+                        last.pts.saturating_sub(
+                            track.samples.first().map_or(last.pts, |first| first.pts),
+                        ) >= Duration::from_secs(1)
+                    })
+            }
+            None => false,
         };
         if span_hit {
             self.flush_track(index)?;
@@ -394,7 +422,9 @@ impl Mp4SegmentWriter {
     }
 
     fn flush_track(&mut self, index: usize) -> Result<()> {
-        let track = &mut self.tracks[index];
+        let Some(track) = self.tracks.get_mut(index) else {
+            return Ok(());
+        };
         if track.samples.is_empty() {
             return Ok(());
         }
@@ -405,14 +435,19 @@ impl Mp4SegmentWriter {
         let mut default_dur = track.default_dur;
         for i in 0..samples.len() {
             let dur = if i + 1 < samples.len() {
-                let d = ticks(samples[i + 1].dts.saturating_sub(samples[i].dts), clock);
+                let d = match (samples.get(i + 1), samples.get(i)) {
+                    (Some(next), Some(current)) => {
+                        ticks(next.dts.saturating_sub(current.dts), clock)
+                    }
+                    _ => 0,
+                };
                 if d == 0 { u64::from(default_dur) } else { d }
             } else {
                 u64::from(default_dur)
             };
             durations.push(dur.min(u64::from(u32::MAX)) as u32);
             if i + 1 < samples.len() {
-                default_dur = durations[i];
+                default_dur = durations.last().copied().unwrap_or(default_dur);
             }
         }
         track.default_dur = default_dur;
@@ -431,7 +466,8 @@ impl Mp4SegmentWriter {
         }
         {
             let mut tfdt = Vec::new();
-            tfdt.extend_from_slice(&ticks(samples[0].dts, clock).to_be_bytes());
+            let first_dts = samples.first().map_or(Duration::ZERO, |sample| sample.dts);
+            tfdt.extend_from_slice(&ticks(first_dts, clock).to_be_bytes());
             full_bx(&mut traf, b"tfdt", 1, 0, &tfdt);
         }
         let mut trun: Vec<u8> = Vec::new();
@@ -458,7 +494,9 @@ impl Mp4SegmentWriter {
         // data_offset is measured from the start of the enclosing moof
         // box (default-base-is-moof), including its 8-byte header.
         let data_offset = (moof.len() as u64 + 8 + mdat_header) as u32;
-        moof[data_offset_pos..data_offset_pos + 4].copy_from_slice(&data_offset.to_be_bytes());
+        if let Some(dst) = moof.get_mut(data_offset_pos..data_offset_pos + 4) {
+            dst.copy_from_slice(&data_offset.to_be_bytes());
+        }
         let mut moof_box: Vec<u8> = Vec::with_capacity(moof.len() + 8);
         moof_box.extend_from_slice(&((moof.len() + 8) as u32).to_be_bytes());
         moof_box.extend_from_slice(b"moof");

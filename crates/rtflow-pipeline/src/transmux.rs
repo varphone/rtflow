@@ -116,13 +116,19 @@ impl AvccToAnnexbElement {
             if data.len() - pos < length_size {
                 return None;
             }
-            let nal_len = length_size_to_usize(&data[pos..pos + length_size]);
+            let nal_header = pos
+                .checked_add(length_size)
+                .and_then(|end| data.get(pos..end))?;
+            let nal_len = length_size_to_usize(nal_header);
             pos += length_size;
             if nal_len == 0 || data.len() - pos < nal_len {
                 return None;
             }
             out.extend_from_slice(&[0, 0, 0, 1]);
-            out.extend_from_slice(&data[pos..pos + nal_len]);
+            let nal = pos
+                .checked_add(nal_len)
+                .and_then(|end| data.get(pos..end))?;
+            out.extend_from_slice(nal);
             pos += nal_len;
         }
         if out.is_empty() {

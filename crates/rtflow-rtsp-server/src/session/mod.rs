@@ -251,7 +251,7 @@ pub(super) async fn serve_connection(
             publisher_activity.store(epoch_millis(), Ordering::Relaxed);
             publisher_activity_mark = tokio::time::Instant::now();
         }
-        framer.push(&scratch[..n]);
+        framer.push(scratch.get(..n).unwrap_or(&[]));
         // RTSP/2.0 clients get 505 instead of a parse error and a dropped
         // connection (RFC 2326 §12.36). Peek through the framer so a first
         // line split across socket reads is still recognized.

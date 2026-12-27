@@ -477,7 +477,7 @@ pub(super) async fn connect(
                         match result {
                             Ok(0) | Err(_) => return,
                             Ok(size) => {
-                                framer.push(&scratch[..size]);
+                                framer.push(scratch.get(..size).unwrap_or(&[]));
                                 loop {
                                     match framer.next_frame() {
                                         Ok(Some(InboundFrame::Rtsp(

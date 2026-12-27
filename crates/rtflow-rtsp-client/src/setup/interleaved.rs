@@ -449,7 +449,7 @@ pub(super) async fn connect_interleaved(
             match read {
                 Ok(0) => break,
                 Ok(n) => {
-                    framer.push(&scratch[..n]);
+                    framer.push(scratch.get(..n).unwrap_or(&[]));
                     loop {
                         match framer.next_frame() {
                             Ok(Some(InboundFrame::Interleaved(frame))) => {
@@ -463,8 +463,10 @@ pub(super) async fn connect_interleaved(
                                 let secure_channel = false;
                                 // RTCP may be plain or SRTCP; in both cases the
                                 // first 8 bytes keep the RTCP payload type clear.
-                                if frame.payload.len() >= 2
-                                    && (192..=223).contains(&frame.payload[1])
+                                if frame
+                                    .payload
+                                    .get(1)
+                                    .is_some_and(|pt| (192..=223).contains(pt))
                                 {
                                     let rtp_channel = rtcp_channels
                                         .get(&frame.channel)

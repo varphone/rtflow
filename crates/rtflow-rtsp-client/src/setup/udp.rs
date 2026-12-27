@@ -502,7 +502,7 @@ pub(super) async fn connect_udp(
                         }
                         // rtcp-mux: RTCP shares the RTP socket; classify by
                         // payload type (192..=223) before RTP parsing.
-                        if mux && datagram.len() >= 2 && (192..=223).contains(&datagram[1]) {
+                        if mux && datagram.get(1).is_some_and(|pt| (192..=223).contains(pt)) {
                             let payload = datagram;
                             #[cfg(feature = "srtp")]
                             let payload = match srtcp.as_mut() {

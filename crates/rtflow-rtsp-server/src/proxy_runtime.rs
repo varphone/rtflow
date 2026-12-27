@@ -234,7 +234,9 @@ async fn run_proxy(
             }
             continue;
         };
-        let endpoint = &endpoints[endpoint_index];
+        let Some(endpoint) = endpoints.get(endpoint_index) else {
+            continue;
+        };
         emit(
             &mount.event_sink,
             FrameworkEvent::Proxy(ProxyEvent::Connecting {
@@ -310,7 +312,9 @@ async fn run_proxy(
                         }),
                     );
                 } else {
-                    health[endpoint_index].record_success();
+                    if let Some(state) = health.get_mut(endpoint_index) {
+                        state.record_success();
+                    }
                     attempts = 0;
                     timeline.begin_epoch();
                     upstream.set_state(ProxyState::Streaming);
@@ -509,13 +513,11 @@ async fn run_proxy(
             }
         }
         keyframe_cancel.cancel();
-        health[endpoint_index].record_failure(
-            failure_code,
-            &upstream.failover,
-            clock.now().into_std(),
-        );
-        if endpoints.len() == 1 {
-            health[endpoint_index].circuit_open_until = None;
+        if let Some(state) = health.get_mut(endpoint_index) {
+            state.record_failure(failure_code, &upstream.failover, clock.now().into_std());
+            if endpoints.len() == 1 {
+                state.circuit_open_until = None;
+            }
         }
 
         attempts = attempts.saturating_add(1);
