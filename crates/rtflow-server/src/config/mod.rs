@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 mod env;
 mod paths;
 mod proxy;
+mod shm;
 mod srt;
 mod storage;
 mod testing;
@@ -20,6 +21,7 @@ pub use proxy::{
     ProxyMode, ProxyMount, ProxyOutputs, ProxySchedule, ProxySection, ProxyTransport,
     ProxyUpstream, ScheduleDay,
 };
+pub use shm::{ShmMount, ShmSection, ShmTrack};
 pub use srt::{SrtPull, SrtPush, SrtSection};
 use std::{
     collections::BTreeMap,
@@ -54,6 +56,7 @@ pub struct Config {
     pub audit: AuditSection,
     pub discovery: DiscoverySection,
     pub proxy: ProxySection,
+    pub shm: ShmSection,
     pub storage: StorageSection,
     pub testing: TestingSection,
     /// Static path rules. Keys are globs (`live/*`, `private/**`).
@@ -629,6 +632,7 @@ impl Config {
             ));
         }
         self.storage.validate()?;
+        self.shm.validate()?;
         if self.rtsp.enabled && self.rtsp.max_sessions == 0 {
             return Err(ConfigError::Invalid("rtsp.max_sessions is zero".into()));
         }

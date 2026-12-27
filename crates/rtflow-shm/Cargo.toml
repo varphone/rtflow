@@ -1,0 +1,24 @@
+[package]
+name = "rtflow-shm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared-memory media ingest for rtflow (memfd ring + eventfd, Linux)"
+readme = false
+publish = true
+
+[dependencies]
+rtflow-core.workspace = true
+rtflow-media.workspace = true
+rtflow-mount.workspace = true
+
+bytes.workspace = true
+libc.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[features]
+default = []

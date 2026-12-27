@@ -189,6 +189,52 @@ impl ServerApp {
         );
         let mut cancels = Vec::new();
         let mut tasks = Vec::new();
+        #[cfg(target_os = "linux")]
+        if config.shm.enabled {
+            let socket_dir = if config.shm.socket_dir.is_empty() {
+                config.server.state_dir.join("shm")
+            } else {
+                std::path::PathBuf::from(&config.shm.socket_dir)
+            };
+            for mount_cfg in &config.shm.mounts {
+                if !mount_cfg.enabled {
+                    continue;
+                }
+                let description = mount_cfg.description()?;
+                let handle = mounts.register(
+                    Arc::from(mount_cfg.path.as_str()),
+                    rtflow::MountConfig::Local {
+                        description: description.clone(),
+                    },
+                )?;
+                let sock_path = rtflow_shm::protocol::socket_path_for(&socket_dir, &mount_cfg.path);
+                let shm_path = mount_cfg.path.clone();
+                let (slots, slot_size) = (mount_cfg.slots, mount_cfg.slot_size);
+                let shm_cancel = cancel.clone();
+                tasks.push(tokio::spawn(async move {
+                    if let Err(error) = rtflow_shm::serve_publisher(
+                        sock_path,
+                        shm_path,
+                        slots,
+                        slot_size,
+                        handle,
+                        description,
+                        shm_cancel,
+                    )
+                    .await
+                    {
+                        tracing::error!(%error, "shm ingest stopped");
+                    }
+                }));
+                tracing::info!(path = %mount_cfg.path, "shm mount registered");
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        if config.shm.enabled && config.shm.mounts.iter().any(|m| m.enabled) {
+            tracing::warn!(
+                "shm mounts configured but shared-memory ingest is Linux-only; ignoring"
+            );
+        }
 
         let srt = crate::srt_supervisor::SrtSupervisor::new(
             store.clone(),

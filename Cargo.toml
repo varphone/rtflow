@@ -37,6 +37,7 @@ rtflow-rtsp-client = { path = "crates/rtflow-rtsp-client", version = "0.13.0" }
 rtflow-rtsp-server = { path = "crates/rtflow-rtsp-server", version = "0.13.0" }
 rtflow-runtime = { path = "crates/rtflow-runtime", version = "0.13.0" }
 rtflow-security = { path = "crates/rtflow-security", version = "0.13.0" }
+rtflow-shm = { path = "crates/rtflow-shm", version = "0.13.0" }
 rtflow-source = { path = "crates/rtflow-source", version = "0.13.0" }
 rtflow-srt = { path = "crates/rtflow-srt", version = "0.13.0" }
 rtflow-srtp = { path = "crates/rtflow-srtp", version = "0.13.0" }
@@ -91,6 +92,7 @@ sha2 = "0.11"
 socket2 = "0.6"
 subtle = "2.6"
 thiserror = "2"
+libc = "0.2"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "net", "sync", "time", "io-util", "process", "signal", "fs"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["rt"] }

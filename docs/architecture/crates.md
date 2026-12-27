@@ -29,6 +29,7 @@
 | 8 | `rtflow-rtsp-client` | RTSP 播放/发布客户端 | `tls`, `srtp`, `multicast` |
 | 8 | `rtflow-rtsp-server` | RTSP 服务端会话、代理、VOD | `tls`, `srtp`, `multicast`, `file-storage`, `metrics` |
 | 8 | `rtflow-source` | 内置合成测试源 | — |
+| 8 | `rtflow-shm` | 共享内存摄入（memfd ring + eventfd；Linux 功能，其他平台存根） | — |
 | 8 | `rtflow-capture` | 本机摄像头（V4L2）与麦克风（ALSA）采集 | `camera`, `microphone` |
 | 9 | `rtflow-hls` | HLS live（注册表路径 MPEG-TS 优先、fMP4 回退；经典路径 fMP4）、VOD（fMP4）、LL-HLS | `multicast` |
 | 9 | `rtflow-http-flv` | HTTP-FLV / WS-FLV | `ws` |

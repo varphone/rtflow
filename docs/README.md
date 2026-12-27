@@ -37,6 +37,7 @@
 | [guides/webrtc.md](guides/webrtc.md) | WebRTC 接入：WHEP 播放、WHIP 推流、STUN/TURN |
 | [guides/dash.md](guides/dash.md) | DASH 直播输出 |
 | [guides/file-streaming.md](guides/file-streaming.md) | 文件源与 VOD：容器/格式矩阵、循环与定位 |
+| [guides/shared-memory-push.md](guides/shared-memory-push.md) | 共享内存推流：不集成框架，经 memfd 环向 server 直推编码帧 |
 | [guides/absolute-timeline.md](guides/absolute-timeline.md) | 绝对时间进度（NPT/clock）模式 |
 | [guides/storage.md](guides/storage.md) | 业务数据、SQLite 与录制索引 |
 | [guides/logging.md](guides/logging.md) | 日志级别、字段与排查方法 |

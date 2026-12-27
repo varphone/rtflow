@@ -875,6 +875,94 @@ fn run_inner(ctx: &mut Ctx) -> i32 {
         ctx.fail("rtmps-server-start", "tls server did not come up");
         common::print_tail(&ctx.work.join("rtflow-tls.log"), 10);
     }
+    #[cfg(target_os = "linux")]
+    {
+        ctx.note("shm phase (memfd producer -> rtsp pull)");
+        ctx.kill_tracked(_tls_server);
+        std::thread::sleep(Duration::from_secs(1));
+        let _ = std::fs::remove_dir_all(ctx.state.clone());
+        let base_cfg = std::fs::read_to_string(ctx.ccdir.join("rtflow.toml")).unwrap_or_default();
+        let sock_dir = ctx.work.join("shm-socks");
+        let shm_cfg_text = format!(
+            "{base_cfg}\n[shm]\nenabled = true\nsocket_dir = \"{}\"\n[[shm.mounts]]\npath = \"/live/shm\"\nenabled = true\nslots = 16\nslot_size = 262144\n[[shm.mounts.tracks]]\ncodec = \"h264\"\nclock_rate = 90000\nwidth = 64\nheight = 64\nframe_rate = \"5/1\"\n",
+            sock_dir.to_string_lossy().replace('\\', "/")
+        );
+        let shm_cfg = ctx.work.join("rtflow-shm.toml");
+        let _ = std::fs::write(&shm_cfg, shm_cfg_text);
+        let shm_server = ctx.spawn(
+            &[
+                ctx.server_bin.clone(),
+                "--config".into(),
+                shm_cfg.to_string_lossy().into_owned(),
+            ],
+            &ctx.work.join("rtflow-shm.log"),
+            Some(&root_clone),
+        );
+        if common::wait_http("http://127.0.0.1:3000/", 15) {
+            let c_src = ctx.root.join("crates/rtflow-shm/examples/shm_producer.c");
+            let c_bin = ctx.work.join("shm_producer_c");
+            let cc_ok = common::run_status_to_log(
+                &[
+                    "cc".into(),
+                    "-O2".into(),
+                    "-o".into(),
+                    c_bin.to_string_lossy().into_owned(),
+                    c_src.to_string_lossy().into_owned(),
+                ],
+                &ctx.work.join("shm-cc.log"),
+                None,
+            ) == 0;
+            let sock_path = sock_dir
+                .join("live_shm.sock")
+                .to_string_lossy()
+                .into_owned();
+            let fixture = ctx
+                .root
+                .join("tests/fixtures/video.h264")
+                .to_string_lossy()
+                .into_owned();
+            let prod_bin = if cc_ok {
+                c_bin.to_string_lossy().into_owned()
+            } else {
+                let _ = common::run_status_to_log(
+                    &[
+                        "cargo".into(),
+                        "build".into(),
+                        "-p".into(),
+                        "rtflow-shm".into(),
+                        "--example".into(),
+                        "shm_producer".into(),
+                    ],
+                    &ctx.work.join("shm-rsbuild.log"),
+                    Some(&ctx.root.clone()),
+                );
+                common::exe_path(&ctx.root.join("target/debug/examples/shm_producer"))
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let prod = ctx.spawn(
+                &[
+                    prod_bin,
+                    sock_path,
+                    "/live/shm".into(),
+                    fixture,
+                    "5".into(),
+                    "h264".into(),
+                ],
+                &ctx.work.join("shm-producer.log"),
+                None,
+            );
+            std::thread::sleep(Duration::from_secs(8));
+            ctx.check_stream("shm-push", "rtsp://127.0.0.1:8554/live/shm", &["h264"]);
+            ctx.kill_tracked(prod);
+        } else {
+            ctx.fail("shm-server-start", "shm server did not come up");
+            common::print_tail(&ctx.work.join("rtflow-shm.log"), 10);
+        }
+        ctx.kill_tracked(shm_server);
+    }
+    #[cfg(not(target_os = "linux"))]
+    ctx.skip("shm-push", "shared-memory ingest is Linux-only");
     println!(
         "SUMMARY pass={} fail={} skip={} xfail={}",
         ctx.passes, ctx.failures, ctx.skips, ctx.xfails

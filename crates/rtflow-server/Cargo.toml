@@ -34,6 +34,7 @@ rtflow = { workspace = true, features = [
     "multicast",
     "logging",
 ] }
+rtflow-shm.workspace = true
 
 aes-gcm.workspace = true
 argon2.workspace = true

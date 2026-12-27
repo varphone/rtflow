@@ -20,6 +20,7 @@
 | SRS | 延时与 CPU 对比（无协议互通矩阵） | `cargo xtask bench rtsp|flv|glass|hls <url> <秒>` + 对比报告 | 否 |
 | ZLMediaKit | 延时与 CPU 对比（无协议互通矩阵） | `cargo xtask bench rtsp|flv|glass|hls <url> <秒>` + 对比报告 | 否 |
 | live555 | RTSP 对话探针、双向拉推流（容器/编码/TCP/UDP）、Digest 鉴权 | `cargo xtask test live555` | 否 |
+| memfd 共享内存（本机进程） | 编码帧直写 ring → server 本地挂载 → RTSP 拉流解码（C  ABI 生产者互通） | `cargo xtask test cross`（shm-push 场景，仅 Linux） | 否 |
 | Chrome（无头） | WHEP 与 HLS 浏览器播放冒烟、WebRTC 延时（含 rVFC 帧号） | `cargo xtask test chrome` | 否 |
 | rustls（xtask 内置） | RTMPS 发布客户端（TLS 握手、Enhanced RTMP 发送） | `cargo xtask test cross`（rtmps 段，xtask 内部 `rtmps-publish` 发布器） | 否 |
 
