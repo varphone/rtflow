@@ -53,6 +53,8 @@
 - AC3/E-AC-3 全链路支持：新增 `Codec::Ac3`/`Codec::Eac3`（以及字幕用的 `Codec::Text` 与 `MediaKind::Subtitle`）；RTP 按 RFC 4184/4598 打包解包，SDP 补 `AC3`/`EAC3` 编码名，MPEG-TS PMT `0x81`/`0x87` 解复用与同步帧切分，MP4 `ac-3`/`ec-3`、Matroska `A_AC3`/`A_EAC3` 映射，HLS fMP4 音频条目与 `dac3`/`dec3` 配置盒、DASH `ac-3`/`ec-3` 编码串，录制 native 与 MP4（`ac-3`/`ec-3` 条目）双格式，SHM wire id 19/20/21，增强 RTMP `ac-3`/`ec-3` FourCC 双向；`dac3`/`dec3` 由首帧帧头合成，与 ffmpeg 写出的配置盒逐字节一致（单测覆盖单声道与 5.1）。
 - 字幕轨点播：MP4 `tx3g`、Matroska `S_TEXT/UTF8` 与 `S_TEXT/ASS|SSA`（ASS 覆写标签剥离、`\N`/`\h` 转换）解复用为纯文本轨；HLS/DASH VOD 生成 WebVTT rendition（HLS master 播放列表带 `EXT-X-MEDIA TYPE=SUBTITLES`，DASH 带 `text/vtt` AdaptationSet），多字幕轨以 `subtitles{idx}.vtt` 命名。字幕不进入 fMP4、录制与直播分发。
 
+- RTSP 字幕轨道：SDP 新增 `m=text`/`T140`（RFC 4103，1 kHz 时钟）解析与生成，RTP 打包/解包支持 `Codec::Text`（裸 UTF-8 cue 文本按 MTU 分片、marker 收尾；解包兼容严格 RFC 4103 的主块头与 live555 空闲保活空包，live555 以 marker 标记 cue 起始的流改由时间戳变化冲刷）；MP4 `tx3g` 轨道时钟由容器 timescale 规范为 1000。实测与 live555 双向互通（live555MediaServer 托管 MKV 字幕轨可被接收、openRTSP 可接收我方字幕轨），ffmpeg/ffprobe 亦可识别文本轨并提取字幕。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
