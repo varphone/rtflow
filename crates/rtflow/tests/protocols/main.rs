@@ -25,5 +25,6 @@ mod whep_client;
 mod whep_client_data_channel;
 mod whep_client_data_channel_bootstrap;
 mod whep_client_renegotiation;
+#[cfg(feature = "third-party")]
 mod whep_latency;
 mod ws_flv;

@@ -1,16 +1,20 @@
 use bytes::Bytes;
 use rtflow::{
-    AccessUnit, Codec, ContainerFormat, DemuxedSample, Demuxer, FileSource, FileSourceOptions,
-    LoopMode, MediaDescription, MediaKind, MountConfig, RawFormat, RtspServer, ServerConfig,
-    TrackDescription,
-    client::{ClientOptions, RtspClient},
+    AccessUnit, Codec, DemuxedSample, Demuxer, FileSource, FileSourceOptions, LoopMode,
+    MediaDescription, MediaKind, MountConfig, RtspServer, ServerConfig, TrackDescription,
     pipeline::{IdentityElement, PipelineBuilder, PipelineState, QueueConfig},
+};
+#[cfg(feature = "third-party")]
+use rtflow::{
+    ContainerFormat, RawFormat,
+    client::{ClientOptions, RtspClient},
     proxy::UpstreamTransport,
 };
+#[cfg(feature = "third-party")]
+use std::{collections::HashSet, path::Path};
 use std::{
-    collections::HashSet,
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -288,6 +292,7 @@ fn command_available(command: &str, args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+#[cfg(feature = "third-party")]
 fn inspect(path: &Path, format: ContainerFormat, expected: &[Codec]) {
     let options = FileSourceOptions {
         format,
@@ -329,6 +334,7 @@ fn inspect(path: &Path, format: ContainerFormat, expected: &[Codec]) {
     }
 }
 
+#[cfg(feature = "third-party")]
 #[tokio::test]
 #[ignore = "requires FFmpeg; committed fixtures cover the default format matrix"]
 async fn mainstream_files_demux_and_stream_over_rtsp() {

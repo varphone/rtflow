@@ -22,6 +22,8 @@ path = "src/probe_main.rs"
 default = []
 # ONVIF device discovery and stream URI resolution (WS-Discovery + SOAP).
 onvif = ["rtflow/onvif"]
+# 第三方工具（FFmpeg）依赖的端到端测试：默认不编译，见 scripts/third-party/。
+third-party = []
 
 [dependencies]
 rtflow = { workspace = true, features = [
@@ -72,3 +74,27 @@ ctor = "0.1"
 rcgen.workspace = true
 rtflow-testkit.workspace = true
 tempfile = "3"
+[[test]]
+name = "dash"
+path = "tests/dash.rs"
+required-features = ["third-party"]
+
+[[test]]
+name = "srt_pull"
+path = "tests/srt_pull.rs"
+required-features = ["third-party"]
+
+[[test]]
+name = "srt_push"
+path = "tests/srt_push.rs"
+required-features = ["third-party"]
+
+[[test]]
+name = "srt_encryption"
+path = "tests/srt_encryption.rs"
+required-features = ["third-party"]
+
+[[test]]
+name = "streaming"
+path = "tests/streaming.rs"
+required-features = ["third-party"]

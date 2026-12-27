@@ -10,6 +10,7 @@ fn relax_admission_guard_for_tests() {
 mod authentication;
 mod authorization_roles;
 mod builtin_source;
+#[cfg(feature = "third-party")]
 mod builtin_source_decode;
 mod c_parity;
 mod codec_matrix;

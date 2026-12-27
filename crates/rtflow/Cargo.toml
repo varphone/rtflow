@@ -29,6 +29,8 @@ embedded-gateway = ["client", "server", "tls", "metrics", "http", "http-flv", "h
 experimental-protocols = ["dash", "rtmp", "srt", "webrtc"]
 # Local camera (V4L2) and microphone (ALSA) capture; Linux only.
 capture = ["dep:rtflow-capture", "rtflow-capture/camera", "rtflow-capture/microphone"]
+# 第三方工具（FFmpeg/GStreamer 等）依赖的兼容性测试：默认不编译，见 scripts/third-party/。
+third-party = []
 
 tls = [
     "rtflow-security/tls",
@@ -258,3 +260,7 @@ webrtc.workspace = true
 name = "whep_probe"
 path = "examples/whep_probe.rs"
 required-features = ["webrtc"]
+[[test]]
+name = "interop"
+path = "tests/interop/main.rs"
+required-features = ["third-party"]

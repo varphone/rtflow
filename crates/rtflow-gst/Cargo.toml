@@ -24,6 +24,14 @@ gstreamer.workspace = true
 tokio-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+[features]
+# 需要系统 GStreamer 插件的测试默认不编译，见 scripts/third-party/。
+third-party = []
+
 [dev-dependencies]
 gstreamer.workspace = true
 gstreamer-app.workspace = true
+[[test]]
+name = "transcoder"
+path = "tests/transcoder.rs"
+required-features = ["third-party"]

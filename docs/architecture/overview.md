@@ -49,7 +49,9 @@ core
 
 能力矩阵：服务端 [rtsp-server-matrix.md](rtsp-server-matrix.md)、客户端
 [rtsp-client-matrix.md](rtsp-client-matrix.md)、RTCP [rtcp-matrix.md](rtcp-matrix.md)、
-WebRTC [webrtc-matrix.md](webrtc-matrix.md)。
+WebRTC [webrtc-matrix.md](webrtc-matrix.md)。第三方工具（FFmpeg/GStreamer/SRS/
+ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `cargo test`，
+统一索引见 [third-party-test-matrix.md](third-party-test-matrix.md)。
 
 ## 仓库结构
 
