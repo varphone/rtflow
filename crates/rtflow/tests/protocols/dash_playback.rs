@@ -500,11 +500,12 @@ async fn ll_dash_hot_reconfigure_updates_manifest() {
         )
         .unwrap();
     let handlers = create_ll_dash_handlers(
-        LlDashConfig {
-            segment_duration: Duration::from_millis(400),
-            chunk_duration: Duration::from_millis(100),
-            time_shift: Duration::from_secs(2),
-            ..Default::default()
+        {
+            let mut cfg = LlDashConfig::default();
+            cfg.segment_duration = Duration::from_millis(400);
+            cfg.chunk_duration = Duration::from_millis(100);
+            cfg.time_shift = Duration::from_secs(2);
+            cfg
         },
         &mount,
     );

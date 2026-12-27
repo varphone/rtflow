@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 
 /// DASH MPD configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct MpdConfig {
     /// Minimum buffer time suggested to clients.
     pub min_buffer_time: Duration,

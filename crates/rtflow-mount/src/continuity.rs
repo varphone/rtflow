@@ -148,6 +148,7 @@ impl TimelineNormalizer {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct StartupCacheConfig {
     pub enabled: bool,
     /// Per-track byte budget.

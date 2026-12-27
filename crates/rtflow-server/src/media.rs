@@ -179,13 +179,14 @@ fn dash_config(config: &Config) -> DashConfig {
     DashConfig {
         segment_duration,
         segment_count,
-        mpd: MpdConfig {
-            min_buffer_time: config.dash.min_buffer_time,
-            time_shift_buffer_depth,
-            segment_duration,
-            suggested_presentation_delay: config.dash.suggested_presentation_delay,
-            utc_timing_url: Some("/api/v1/time".into()),
-            ..MpdConfig::default()
+        mpd: {
+            let mut cfg = MpdConfig::default();
+            cfg.min_buffer_time = config.dash.min_buffer_time;
+            cfg.time_shift_buffer_depth = time_shift_buffer_depth;
+            cfg.segment_duration = segment_duration;
+            cfg.suggested_presentation_delay = config.dash.suggested_presentation_delay;
+            cfg.utc_timing_url = Some("/api/v1/time".into());
+            cfg
         },
     }
 }
@@ -248,25 +249,27 @@ struct CachedLlDash {
 }
 
 fn ll_dash_config(config: &Config) -> LlDashConfig {
-    LlDashConfig {
-        segment_duration: config
+    {
+        let mut cfg = LlDashConfig::default();
+        cfg.segment_duration = config
             .dash
             .segment_duration
-            .unwrap_or(config.hls.segment_duration),
-        chunk_duration: config
+            .unwrap_or(config.hls.segment_duration);
+        cfg.chunk_duration = config
             .dash
             .ll_chunk_duration
-            .unwrap_or(std::time::Duration::from_millis(200)),
-        latency_target: config
+            .unwrap_or(std::time::Duration::from_millis(200));
+        cfg.latency_target = config
             .dash
             .ll_latency_target
-            .unwrap_or(std::time::Duration::from_secs(2)),
-        time_shift: config
+            .unwrap_or(std::time::Duration::from_secs(2));
+        cfg.time_shift = config
             .dash
             .ll_time_shift
             .or(config.dash.time_shift_buffer_depth)
-            .unwrap_or_else(|| config.hls.segment_duration * 6),
-        utc_timing_url: Some("/api/v1/time".into()),
+            .unwrap_or_else(|| config.hls.segment_duration * 6);
+        cfg.utc_timing_url = Some("/api/v1/time".into());
+        cfg
     }
 }
 

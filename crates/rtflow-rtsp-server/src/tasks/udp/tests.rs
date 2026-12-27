@@ -25,11 +25,7 @@ fn rtx_packet_carries_original_sequence_in_osn() {
         },
         payload: bytes::Bytes::from_static(b"payload"),
     };
-    let rtx = rtflow_media::RtxConfig {
-        payload_type: 97,
-        ssrc: 99,
-        apt: 96,
-    };
+    let rtx = rtflow_media::RtxConfig::new(97, 99, 96);
     let wire = super::build_rtx_packet(&original, rtx, 5);
     let parsed = rtflow_rtp::RtpPacket::parse(wire).unwrap();
     assert_eq!(parsed.header.payload_type, 97);

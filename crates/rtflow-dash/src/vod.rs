@@ -33,9 +33,20 @@ pub struct DashVodEntry {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct DashVodConfig {
     pub segment_duration: Duration,
     pub cache_dir: PathBuf,
+}
+
+impl DashVodConfig {
+    /// Create a VOD config with the given segment duration and cache dir.
+    pub fn new(segment_duration: Duration, cache_dir: PathBuf) -> Self {
+        Self {
+            segment_duration,
+            cache_dir,
+        }
+    }
 }
 
 pub struct DashVodManager {

@@ -21,11 +21,13 @@ async fn register_mount_with_honors_startup_cache_policy() {
             },
             {
                 let mut options = MountOptions::default();
-                options.startup_cache_config = Some(StartupCacheConfig {
-                    enabled: true,
-                    max_bytes: 1024 * 1024,
-                    max_bytes_total: 1024 * 1024,
-                    max_frames_per_track: 1,
+                options.startup_cache_config = Some({
+                    let mut cfg = StartupCacheConfig::default();
+                    cfg.enabled = true;
+                    cfg.max_bytes = 1024 * 1024;
+                    cfg.max_bytes_total = 1024 * 1024;
+                    cfg.max_frames_per_track = 1;
+                    cfg
                 });
                 options
             },

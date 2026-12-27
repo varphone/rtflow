@@ -162,9 +162,10 @@ impl Gateway {
                 .event_sink(event_sink)
                 // Gateway local streams serve from the bootstrap keyframe
                 // snapshot; the RTSP-proxy startup cache is not used.
-                .startup_cache_config(rtflow_mount::continuity::StartupCacheConfig {
-                    enabled: false,
-                    ..Default::default()
+                .startup_cache_config({
+                    let mut cfg = rtflow_mount::continuity::StartupCacheConfig::default();
+                    cfg.enabled = false;
+                    cfg
                 })
                 .build(),
         )

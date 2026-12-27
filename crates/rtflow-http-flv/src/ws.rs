@@ -43,6 +43,7 @@ const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// WS-FLV server configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct WsFlvConfig {
     /// Bind address (`0.0.0.0:8088`).
     pub bind_addr: SocketAddr,

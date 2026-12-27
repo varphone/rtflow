@@ -124,9 +124,10 @@ async fn setup() -> (
     std::net::SocketAddr,
     rtflow::mount::LocalPublisher,
 ) {
-    setup_with_config(WsFlvConfig {
-        bind_addr: "127.0.0.1:0".parse().unwrap(),
-        ..Default::default()
+    setup_with_config({
+        let mut cfg = WsFlvConfig::default();
+        cfg.bind_addr = "127.0.0.1:0".parse().unwrap();
+        cfg
     })
     .await
 }
@@ -307,10 +308,11 @@ async fn handshake_requires_version_13() {
 async fn heartbeat_pings_silent_client_and_reaps_it() {
     // Server heartbeat: a silent client gets a ping after one interval and
     // is disconnected after a second silent interval (dead-peer reaping).
-    let (server, ws_addr, _publisher) = setup_with_config(WsFlvConfig {
-        bind_addr: "127.0.0.1:0".parse().unwrap(),
-        ping_interval: Some(Duration::from_millis(200)),
-        ..Default::default()
+    let (server, ws_addr, _publisher) = setup_with_config({
+        let mut cfg = WsFlvConfig::default();
+        cfg.bind_addr = "127.0.0.1:0".parse().unwrap();
+        cfg.ping_interval = Some(Duration::from_millis(200));
+        cfg
     })
     .await;
 
@@ -358,10 +360,11 @@ async fn heartbeat_pings_silent_client_and_reaps_it() {
 async fn client_pong_keeps_connection_alive() {
     // A client that answers the heartbeat stays connected past the second
     // interval.
-    let (server, ws_addr, _publisher) = setup_with_config(WsFlvConfig {
-        bind_addr: "127.0.0.1:0".parse().unwrap(),
-        ping_interval: Some(Duration::from_millis(200)),
-        ..Default::default()
+    let (server, ws_addr, _publisher) = setup_with_config({
+        let mut cfg = WsFlvConfig::default();
+        cfg.bind_addr = "127.0.0.1:0".parse().unwrap();
+        cfg.ping_interval = Some(Duration::from_millis(200));
+        cfg
     })
     .await;
 

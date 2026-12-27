@@ -42,11 +42,13 @@ async fn udp_receive_buffer_is_applied_and_mux_shares_one_socket() {
 #[test]
 fn startup_cache_respects_mount_wide_budget() {
     let description = description("cache", &[Codec::H264, Codec::H264]);
-    let config = StartupCacheConfig {
-        enabled: true,
-        max_bytes: 2 * 1024 * 1024,
-        max_bytes_total: 1024 * 1024,
-        max_frames_per_track: 8,
+    let config = {
+        let mut cfg = StartupCacheConfig::default();
+        cfg.enabled = true;
+        cfg.max_bytes = 2 * 1024 * 1024;
+        cfg.max_bytes_total = 1024 * 1024;
+        cfg.max_frames_per_track = 8;
+        cfg
     };
     let mut cache = KeyframeCache::new(&description, config).unwrap();
     for track_id in 0..2u8 {

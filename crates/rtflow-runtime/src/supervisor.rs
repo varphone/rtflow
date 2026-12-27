@@ -23,13 +23,17 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// Specification for a supervised task.
 #[derive(Clone, Debug)]
 pub struct TaskSpec {
+    /// Human-readable task name used in events and reports.
     pub name: Arc<str>,
+    /// Core operation kind attributed to this task.
     pub operation: Operation,
 }
 
 impl TaskSpec {
+    /// Create a spec with the given `name` and `operation`.
     pub fn new(name: impl Into<Arc<str>>, operation: Operation) -> Self {
         Self {
             name: name.into(),
@@ -38,6 +42,7 @@ impl TaskSpec {
     }
 }
 
+/// Handle to a supervised task: read its id or cancel just that task.
 #[derive(Clone)]
 pub struct TaskHandle {
     id: TaskId,
@@ -45,21 +50,30 @@ pub struct TaskHandle {
 }
 
 impl TaskHandle {
+    /// The task's unique id.
     pub fn id(&self) -> TaskId {
         self.id
     }
+    /// Cancel only this task; sibling tasks keep running.
     pub fn cancel(&self) {
         self.cancel.cancel();
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Outcome counts from one bounded [`TaskSupervisor::shutdown`] call.
 pub struct ShutdownReport {
+    /// Tasks that returned `Ok` before shutdown finished.
     pub completed_tasks: usize,
+    /// Tasks that returned `Err`.
     pub failed_tasks: usize,
+    /// Tasks that panicked.
     pub panicked_tasks: usize,
+    /// Tasks that stopped via their cancellation token.
     pub cancelled_tasks: usize,
+    /// Tasks still active at the deadline and aborted by shutdown.
     pub forced_tasks: usize,
+    /// Tasks that timed out at the deadline (currently the same set as `forced_tasks`).
     pub timed_out_tasks: usize,
 }
 
@@ -86,6 +100,7 @@ struct Inner {
     sink: Arc<dyn EventSink>,
 }
 
+/// Owns a tree of spawned tasks and shuts them down within a deadline.
 #[derive(Clone)]
 pub struct TaskSupervisor {
     inner: Arc<Inner>,
@@ -98,10 +113,12 @@ impl Default for TaskSupervisor {
 }
 
 impl TaskSupervisor {
+    /// Create a supervisor reporting to `sink` on the system clock.
     pub fn new(sink: Arc<dyn EventSink>) -> Self {
         Self::new_with_clock(sink, Arc::new(SystemClock))
     }
 
+    /// Create a supervisor reporting to `sink` and reading time from `clock`.
     pub fn new_with_clock(sink: Arc<dyn EventSink>, clock: Arc<dyn Clock>) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -123,13 +140,16 @@ impl TaskSupervisor {
         self.inner.clock.clone()
     }
 
+    /// Supervisor-wide token cancelled by `shutdown` (tasks hold child tokens).
     pub fn cancellation_token(&self) -> CancellationToken {
         self.inner.cancel.clone()
     }
+    /// Number of currently registered (running) tasks.
     pub fn active_tasks(&self) -> usize {
         lock_active(&self.inner).len()
     }
 
+    /// Spawn `future` as a supervised task and return its handle.
     pub fn spawn<F>(&self, spec: TaskSpec, future: F) -> TaskHandle
     where
         F: Future<Output = Result<()>> + Send + 'static,
@@ -176,6 +196,8 @@ impl TaskSupervisor {
         }
     }
 
+    /// Cancel all tasks, wait until `deadline` for them to finish, abort
+    /// any stragglers, and report outcome counts.
     pub async fn shutdown(&self, deadline: Instant) -> ShutdownReport {
         self.inner.cancel.cancel();
         while self.active_tasks() > 0 {
@@ -216,6 +238,7 @@ impl TaskSupervisor {
         }
     }
 
+    /// Shut down with a grace period measured on this supervisor's clock.
     pub async fn shutdown_after(&self, grace: Duration) -> ShutdownReport {
         self.shutdown(self.inner.clock.now() + grace).await
     }

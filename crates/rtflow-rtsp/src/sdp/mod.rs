@@ -213,11 +213,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                 && payload_candidates.contains(&pt)
             {
                 if parts[0].eq_ignore_ascii_case("RTX") {
-                    track.rtx = Some(RtxConfig {
-                        payload_type: pt,
-                        ssrc: 0,
-                        apt: 0,
-                    });
+                    track.rtx = Some(RtxConfig::new(pt, 0, 0));
                     continue;
                 }
                 track.payload_type = pt;

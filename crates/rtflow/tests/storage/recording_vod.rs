@@ -42,15 +42,17 @@ fn temporary_directory() -> PathBuf {
 async fn segmented_recording_recovers_seeks_and_streams_as_vod() {
     let directory = temporary_directory();
     let description = rtflow_testkit::description("archive", &[Codec::H264]);
-    let config = RecordingConfig {
-        format: RecordingFormat::Native,
-        directory: directory.clone(),
-        segment_duration: Duration::from_millis(100),
-        max_segment_bytes: 1024 * 1024,
-        max_disk_bytes: 8 * 1024 * 1024,
-        max_segments: 8,
-        queue_capacity: 8,
-        sync_on_finalize: false,
+    let config = {
+        let mut cfg = RecordingConfig::default();
+        cfg.format = RecordingFormat::Native;
+        cfg.directory = directory.clone();
+        cfg.segment_duration = Duration::from_millis(100);
+        cfg.max_segment_bytes = 1024 * 1024;
+        cfg.max_disk_bytes = 8 * 1024 * 1024;
+        cfg.max_segments = 8;
+        cfg.queue_capacity = 8;
+        cfg.sync_on_finalize = false;
+        cfg
     };
     let recorder = SegmentRecorder::start(config, description.clone())
         .await
@@ -151,15 +153,17 @@ fn marked_mp4_unit(sequence: u32) -> rtflow::media::AccessUnit {
 async fn segmented_mp4_recording_scans_and_reads_as_vod() {
     let directory = temporary_directory();
     let description = rtflow_testkit::description("archive", &[Codec::H264]);
-    let config = RecordingConfig {
-        format: RecordingFormat::Mp4,
-        directory: directory.clone(),
-        segment_duration: Duration::from_millis(100),
-        max_segment_bytes: 1024 * 1024,
-        max_disk_bytes: 8 * 1024 * 1024,
-        max_segments: 8,
-        queue_capacity: 8,
-        sync_on_finalize: false,
+    let config = {
+        let mut cfg = RecordingConfig::default();
+        cfg.format = RecordingFormat::Mp4;
+        cfg.directory = directory.clone();
+        cfg.segment_duration = Duration::from_millis(100);
+        cfg.max_segment_bytes = 1024 * 1024;
+        cfg.max_disk_bytes = 8 * 1024 * 1024;
+        cfg.max_segments = 8;
+        cfg.queue_capacity = 8;
+        cfg.sync_on_finalize = false;
+        cfg
     };
     let recorder = SegmentRecorder::start(config, description.clone())
         .await

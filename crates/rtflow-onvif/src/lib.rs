@@ -7,6 +7,7 @@
 //! The crate is standalone; the `rtflow` facade re-exports it as
 //! `rtflow::onvif` behind the `onvif` feature, and `rtflow-server` enables that
 //! feature with `--features onvif`.
+#![warn(missing_docs)]
 use base64::Engine as _;
 use md5::{Digest, Md5};
 use quick_xml::escape::unescape;
@@ -23,38 +24,59 @@ const CAPABILITIES_ACTION: &str = "http://www.onvif.org/ver10/device/wsdl/GetCap
 const GET_PROFILES_ACTION: &str = "http://www.onvif.org/ver10/media/wsdl/GetProfiles";
 const GET_STREAM_URI_ACTION: &str = "http://www.onvif.org/ver10/media/wsdl/GetStreamUri";
 
+/// A device found by WS-Discovery.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct OnvifDevice {
+    /// Discovery endpoint the probe was answered from.
     pub endpoint: String,
+    /// Device service XAddr (`GetDeviceInformation` endpoint).
     pub xaddr: String,
+    /// WS-Discovery types advertised by the device.
     pub types: String,
+    /// WS-Discovery scopes advertised by the device.
     pub scopes: String,
+    /// Friendly name from the probe response, if present.
     pub name: Option<String>,
 }
 
+/// Result of the ONVIF `GetDeviceInformation` call.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DeviceInformation {
+    /// Device manufacturer.
     pub manufacturer: String,
+    /// Device model.
     pub model: String,
+    /// Firmware version string.
     pub firmware_version: String,
+    /// Serial number.
     pub serial_number: String,
+    /// Hardware identifier.
     pub hardware_id: String,
 }
 
+/// One media profile and its resolved RTSP stream URI.
 #[derive(Clone, Debug, Serialize)]
 pub struct OnvifProfile {
+    /// ONVIF profile token.
     pub token: String,
+    /// Profile name.
     pub name: String,
+    /// Resolved RTSP stream URI (`GetStreamUri`), when resolution succeeded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
+    /// Resolution error detail, when the stream URI could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
+/// Full device details: capabilities, media endpoint and profiles.
 #[derive(Clone, Debug, Serialize)]
 pub struct OnvifDetails {
+    /// Result of `GetDeviceInformation`.
     pub device: DeviceInformation,
+    /// Media service XAddr (`GetProfiles`/`GetStreamUri` endpoint).
     pub media_xaddr: String,
+    /// Media profiles with resolved stream URIs.
     pub profiles: Vec<OnvifProfile>,
 }
 

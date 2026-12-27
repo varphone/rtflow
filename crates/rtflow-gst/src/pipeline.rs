@@ -6,6 +6,7 @@ use rtflow_media::{Codec, MediaKind};
 
 /// Video source configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct VideoSourceConfig {
     pub device: String,
     pub width: u32,
@@ -13,16 +14,41 @@ pub struct VideoSourceConfig {
     pub framerate: u32,
 }
 
+impl VideoSourceConfig {
+    /// Create a video source config for `device` at the given frame size.
+    pub fn new(device: String, width: u32, height: u32, framerate: u32) -> Self {
+        Self {
+            device,
+            width,
+            height,
+            framerate,
+        }
+    }
+}
+
 /// Audio source configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct AudioSourceConfig {
     pub device: String,
     pub sample_rate: u32,
     pub channels: u32,
 }
 
+impl AudioSourceConfig {
+    /// Create an audio source config for `device` at the given format.
+    pub fn new(device: String, sample_rate: u32, channels: u32) -> Self {
+        Self {
+            device,
+            sample_rate,
+            channels,
+        }
+    }
+}
+
 /// Encoder configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct EncoderConfig {
     pub codec: Codec,
     pub bitrate: Option<u32>,
@@ -30,6 +56,15 @@ pub struct EncoderConfig {
 }
 
 impl EncoderConfig {
+    /// Create an encoder config for `codec` (None bitrate = encoder default).
+    pub fn new(codec: Codec, bitrate: Option<u32>, hardware: bool) -> Self {
+        Self {
+            codec,
+            bitrate,
+            hardware,
+        }
+    }
+
     pub fn h264_hardware() -> Self {
         Self {
             codec: Codec::H264,

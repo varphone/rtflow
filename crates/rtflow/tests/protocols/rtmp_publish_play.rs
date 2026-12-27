@@ -730,9 +730,10 @@ async fn rtmp_publish_rejects_invalid_url_token() {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         ..RtmpConfig::default()
     };
-    config.session = RtmpSessionConfig {
-        token: Some(token),
-        ..RtmpSessionConfig::default()
+    config.session = {
+        let mut cfg = RtmpSessionConfig::default();
+        cfg.token = Some(token);
+        cfg
     };
     let server = RtmpServer::with_config(config, mounts.clone())
         .await

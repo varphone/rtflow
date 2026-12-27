@@ -459,14 +459,7 @@ mod tests {
             },
             payload: bytes::Bytes::from_static(&[0, 100, 1, 2, 3]),
         };
-        let packet = unwrap_rtx_config(
-            packet,
-            Some(RtxConfig {
-                payload_type: 127,
-                ssrc: 99,
-                apt: 96,
-            }),
-        );
+        let packet = unwrap_rtx_config(packet, Some(RtxConfig::new(127, 99, 96)));
         assert_eq!(packet.header.payload_type, 96);
         assert_eq!(packet.header.sequence, 100);
         assert_eq!(packet.header.timestamp, 9000);

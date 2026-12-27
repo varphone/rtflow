@@ -84,12 +84,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let vod = Arc::new(HlsVodManager::new(
         vod_entries,
-        HlsVodConfig {
-            segment_duration: Duration::from_secs(1),
-            cache_dir: args
-                .vod_cache
+        HlsVodConfig::new(
+            Duration::from_secs(1),
+            args.vod_cache
                 .unwrap_or_else(|| std::env::temp_dir().join("rtflow-vod-cache")),
-        },
+        ),
     ));
 
     let mut rtsp_config = ServerConfig::new(args.rtsp);
@@ -99,12 +98,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bind_addr: args.rtmp,
         ..RtmpConfig::default()
     };
-    rtmp_config.session = RtmpSessionConfig {
-        token: args
+    rtmp_config.session = {
+        let mut cfg = RtmpSessionConfig::default();
+        cfg.token = args
             .token
             .as_ref()
-            .map(|secret| rtflow::token_auth::TokenConfig::new(secret.as_bytes().to_vec())),
-        ..RtmpSessionConfig::default()
+            .map(|secret| rtflow::token_auth::TokenConfig::new(secret.as_bytes().to_vec()));
+        cfg
     };
     let rtmp = RtmpServer::with_config(rtmp_config, mounts.clone()).await?;
     let rtmp_addr = rtmp.local_addr()?;

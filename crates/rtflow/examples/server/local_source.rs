@@ -51,14 +51,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let publisher = mount.publisher()?;
     tracing::info!(url = %advertised_url(server.local_addr(), &args.mount), "local source ready");
 
-    let handle = SyntheticSource::spawn(
-        publisher,
-        media,
-        SyntheticSourceConfig {
-            fps: args.fps,
-            keyframe_interval: args.fps.max(1),
-        },
-    )?;
+    let handle = SyntheticSource::spawn(publisher, media, {
+        let mut cfg = SyntheticSourceConfig::default();
+        cfg.fps = args.fps;
+        cfg.keyframe_interval = args.fps.max(1);
+        cfg
+    })?;
     tokio::signal::ctrl_c().await?;
     handle.abort();
     let _ = handle.await;

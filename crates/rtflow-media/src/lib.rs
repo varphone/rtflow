@@ -590,10 +590,22 @@ impl MediaDescription {
 /// only when the server enables it; the payload type is allocated from the
 /// dynamic range so it never collides with a media PT.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct RtxConfig {
     pub payload_type: u8,
     pub ssrc: u32,
     pub apt: u8,
+}
+
+impl RtxConfig {
+    /// Create RTX parameters for one video track.
+    pub const fn new(payload_type: u8, ssrc: u32, apt: u8) -> Self {
+        Self {
+            payload_type,
+            ssrc,
+            apt,
+        }
+    }
 }
 
 /// Allocate one RTX PT/SSRC per video track without colliding with any media

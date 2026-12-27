@@ -308,10 +308,7 @@ async fn vod_handler_generates_playlist_and_segments_from_file() {
             duration: None,
             source: Arc::new(source),
         }],
-        HlsVodConfig {
-            segment_duration: Duration::from_millis(500),
-            cache_dir: cache.clone(),
-        },
+        HlsVodConfig::new(Duration::from_millis(500), cache.clone()),
     ));
     let mut http = HttpServer::bind(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
         .await

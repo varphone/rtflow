@@ -12,6 +12,7 @@ use super::publish_auth::{AsyncPublishAuthenticator, PublishAuthenticator};
 
 /// RTMP session configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct RtmpSessionConfig {
     /// Default application name if not specified in connect.
     pub default_app: String,

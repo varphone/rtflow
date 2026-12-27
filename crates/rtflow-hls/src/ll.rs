@@ -21,6 +21,7 @@ use transmux::TrackSpec;
 use transmux::ll_hls::LlHlsSegmenter;
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct LlHlsConfig {
     pub segment_duration: f64,
     pub part_target_ms: u32,

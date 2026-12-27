@@ -23,6 +23,7 @@ use transmux::mux_stage::MuxOutput;
 use transmux::{LlSegmenter, Sample};
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct LlDashConfig {
     pub segment_duration: Duration,
     pub chunk_duration: Duration,

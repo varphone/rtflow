@@ -60,14 +60,12 @@ async fn synthetic_source_feeds_every_codec_over_rtsp() {
             )
             .await
             .unwrap();
-        let source = SyntheticSource::spawn(
-            mount.publisher().unwrap(),
-            media,
-            SyntheticSourceConfig {
-                fps: 50,
-                keyframe_interval: 10,
-            },
-        )
+        let source = SyntheticSource::spawn(mount.publisher().unwrap(), media, {
+            let mut cfg = SyntheticSourceConfig::default();
+            cfg.fps = 50;
+            cfg.keyframe_interval = 10;
+            cfg
+        })
         .unwrap();
         let url = format!("rtsp://{}/source", server.local_addr());
         let mut client = RtspClient::connect(
@@ -119,14 +117,12 @@ async fn keyframe_request_forces_a_local_source_idr() {
         .await
         .unwrap();
     let mut subscriber = mount.subscribe();
-    let source = SyntheticSource::spawn(
-        mount.publisher().unwrap(),
-        media,
-        SyntheticSourceConfig {
-            fps: 50,
-            keyframe_interval: 50,
-        },
-    )
+    let source = SyntheticSource::spawn(mount.publisher().unwrap(), media, {
+        let mut cfg = SyntheticSourceConfig::default();
+        cfg.fps = 50;
+        cfg.keyframe_interval = 50;
+        cfg
+    })
     .unwrap();
     let _first = tokio::time::timeout(Duration::from_secs(2), subscriber.recv())
         .await

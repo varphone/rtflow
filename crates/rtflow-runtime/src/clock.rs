@@ -13,7 +13,9 @@ use tokio::time::Instant;
 
 /// A source of monotonic (`now`) and wall-clock (`wall_now`) readings.
 pub trait Clock: Send + Sync {
+    /// Current monotonic instant.
     fn now(&self) -> Instant;
+    /// Current wall-clock time (defaults to the OS system time).
     fn wall_now(&self) -> SystemTime {
         SystemTime::now()
     }
@@ -39,12 +41,14 @@ pub struct ManualClock {
 }
 
 impl ManualClock {
+    /// Create a manual clock parked at `start`.
     pub fn new(start: Instant) -> Self {
         Self {
             now: Mutex::new(start),
         }
     }
 
+    /// Move the monotonic reading forward by `duration`.
     pub fn advance(&self, duration: Duration) {
         let mut now = self
             .now
@@ -53,6 +57,7 @@ impl ManualClock {
         *now += duration;
     }
 
+    /// Set the monotonic reading to `instant`.
     pub fn set(&self, instant: Instant) {
         *self
             .now

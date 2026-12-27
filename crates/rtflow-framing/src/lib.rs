@@ -2,16 +2,24 @@
 //!
 //! Demultiplexes a single TCP stream carrying RTSP messages and binary
 //! interleaved frames into [`InboundFrame`] values.
+#![warn(missing_docs)]
 
 use bytes::BytesMut;
 use rtflow_core::error::Result;
 use rtflow_rtsp::{self as rtsp, InterleavedFrame, Message};
+/// One complete inbound unit demultiplexed from a connection stream.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum InboundFrame {
+    /// A parsed RTSP control message (request or response).
     Rtsp(Message),
+    /// A binary interleaved data frame (`$` channel framing).
     Interleaved(InterleavedFrame),
 }
+/// Incremental demultiplexer for one RTSP-over-TCP connection.
+///
+/// Feed arbitrary socket chunks with [`ConnectionFramer::push`], then pull
+/// complete frames with [`ConnectionFramer::next_frame`].
 #[derive(Debug)]
 pub struct ConnectionFramer {
     buffer: BytesMut,
@@ -20,6 +28,8 @@ pub struct ConnectionFramer {
     max_interleaved: usize,
 }
 impl ConnectionFramer {
+    /// Create a framer with byte caps for RTSP headers, bodies and
+    /// interleaved frames (oversized input is rejected by the parsers).
     pub fn new(max_header: usize, max_body: usize, max_interleaved: usize) -> Self {
         Self {
             buffer: BytesMut::with_capacity(4096),
@@ -28,6 +38,7 @@ impl ConnectionFramer {
             max_interleaved,
         }
     }
+    /// Append raw bytes received from the socket.
     pub fn push(&mut self, data: &[u8]) {
         self.buffer.extend_from_slice(data)
     }
@@ -46,6 +57,7 @@ impl ConnectionFramer {
     pub fn pending_bytes(&self) -> usize {
         self.buffer.len()
     }
+    /// Pop the next complete frame, or `None` if more bytes are needed.
     pub fn next_frame(&mut self) -> Result<Option<InboundFrame>> {
         if self.buffer.first() == Some(&b'$') {
             return InterleavedFrame::parse(&mut self.buffer, self.max_interleaved)

@@ -83,14 +83,12 @@ async fn decode_one(codec: Codec) {
         )
         .await
         .unwrap();
-    let source = SyntheticSource::spawn(
-        mount.publisher().unwrap(),
-        media,
-        SyntheticSourceConfig {
-            fps: 25,
-            keyframe_interval: 10,
-        },
-    )
+    let source = SyntheticSource::spawn(mount.publisher().unwrap(), media, {
+        let mut cfg = SyntheticSourceConfig::default();
+        cfg.fps = 25;
+        cfg.keyframe_interval = 10;
+        cfg
+    })
     .unwrap();
     let url = format!("rtsp://{}/live", server.local_addr());
     let output = Command::new(ffmpeg_bin())

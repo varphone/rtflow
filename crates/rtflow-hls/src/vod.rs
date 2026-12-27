@@ -24,9 +24,20 @@ pub struct HlsVodEntry {
 
 /// VOD generation configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct HlsVodConfig {
     pub segment_duration: Duration,
     pub cache_dir: PathBuf,
+}
+
+impl HlsVodConfig {
+    /// Create a VOD config with the given segment duration and cache dir.
+    pub fn new(segment_duration: Duration, cache_dir: PathBuf) -> Self {
+        Self {
+            segment_duration,
+            cache_dir,
+        }
+    }
 }
 
 /// Bump when the generated fMP4 layout/codec handling changes so existing

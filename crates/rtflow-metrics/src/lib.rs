@@ -3,6 +3,7 @@
 //! The counter/histogram registry and the event sink live in
 //! `rtflow_core::metrics`; this module adds the Prometheus exporter and the
 //! HTTP handlers (`/metrics`, `/stats`, `/health`).
+#![warn(missing_docs)]
 
 pub use rtflow_core::metrics::{Histogram, MetricsEventSink, MetricsRegistry, registry_from_sink};
 use std::net::SocketAddr;
@@ -18,6 +19,7 @@ pub struct MetricsExporter {
 }
 
 impl MetricsExporter {
+    /// Create an exporter serving `registry` on `listen` once started.
     pub fn new(registry: Arc<MetricsRegistry>, listen: SocketAddr) -> Self {
         Self { registry, listen }
     }
@@ -431,12 +433,19 @@ fn write_counter(out: &mut String, name: &str, help: &str, value: u64) {
 /// Per-mount metrics snapshot for JSON reporting.
 #[derive(Clone, Debug)]
 pub struct MountMetrics {
+    /// Mount path (e.g. `/live/cam`).
     pub path: String,
+    /// Whether a publisher is currently attached.
     pub publisher_connected: bool,
+    /// Current subscriber count (direct plus broadcast receivers).
     pub subscriber_count: usize,
+    /// Access units accepted from the publisher.
     pub accepted_frames: u64,
+    /// Access units dropped (lag, queue limits).
     pub dropped_frames: u64,
+    /// RTP packets sent to subscribers in total.
     pub rtp_packets: u64,
+    /// RTP octets sent to subscribers in total.
     pub rtp_octets: u64,
 }
 

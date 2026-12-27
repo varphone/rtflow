@@ -27,6 +27,7 @@
 - 跨平台收尾：剩余 demo/dash-smoke/fixtures/test-source/publish-order 脚本全部移植进 xtask（`cargo xtask demo|fixtures|test dash-smoke`，publish-order 为内部命令），`scripts/` 仅剩发布流程脚本与配置夹具；工具发现统一走 temp_dir、`HOME`/`USERPROFILE` 与 Windows PATHEXT，RTMPS 自签证书改由 rcgen 生成（去掉 openssl 外部依赖），live555 构建支持 macOS 平台参数，bench cputime 明确 Linux-only，CI 新增 macOS job。
 - 1.0 API 冻结准备（破坏性变更，集中在 0.x minor 内提前落地）：删除 0.3.0 年代的兼容门面（`rtflow::protocol`、`rtflow::proxy`、`rtflow::media_pipeline`、`protocol_trait` 与 rtsp-server 的 mount 类型再导出，内部引用已迁移到 `rtflow::rtsp::` / `rtflow::mount::` 规范路径）；42 个会增长的公开枚举（错误、事件、格式、结果与状态类）加 `#[non_exhaustive]` 并补齐工作区内穷尽匹配的通配臂（未知值按跳过/拒绝等安全语义处理）；新增 API 稳定性约定到架构总览（枚举增长、trait 扩展、配置结构体 Default 政策）。
 - 持续演进防破坏加固：剩余会增长枚举（LoopMode/PipelineState/RtmpCommand/ConfigError/SrtPacket/WebPlayerMode）补齐 `#[non_exhaustive]`；Upstream/Http/Admin/Multicast/Token/TLS 与 JitterBuffer 等配置结构体冻结字面量构造（保留 `Default`/`::new` 构造路径，跨 crate 字面量点改默认后赋值）；`Demuxer::seek` 与 `Muxer::finish` 改为带默认实现，后续给 trait 加方法优先用带默认实现的形式避免破坏实现方。
+- 配置结构体冻结面补齐：Upstream/Http/Admin/Multicast/Token/TLS/JitterBuffer/Queue 等配置加 `#[non_exhaustive]`（保留 `Default`/`::new` 构造路径，跨 crate 字面量点改默认后逐字段赋值）；Dash/HLS VOD、GStreamer 源/编码与 RTX 参数补 `::new` 构造器后冻结；framing/onvif/metrics/runtime 四个 crate 开启 `missing_docs` 门禁并补齐公开项文档。
 
 ### Fixed
 

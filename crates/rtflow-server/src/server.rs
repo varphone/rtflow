@@ -231,10 +231,11 @@ impl ServerApp {
         };
 
         let (rtmp_addr, rtmp_cancel) = if config.rtmp.enabled {
-            let session = RtmpSessionConfig {
-                authenticator: Some(auth.clone()),
-                async_authenticator: Some(auth.clone()),
-                ..RtmpSessionConfig::default()
+            let session = {
+                let mut cfg = RtmpSessionConfig::default();
+                cfg.authenticator = Some(auth.clone());
+                cfg.async_authenticator = Some(auth.clone());
+                cfg
             };
             let rtmp_tls = match &config.rtmp.tls {
                 Some(tls) => {
@@ -315,26 +316,24 @@ impl ServerApp {
                 live: true,
             },
         ));
-        let ll_hls = Arc::new(LlHlsLiveManager::new(
-            mounts.clone(),
-            LlHlsConfig {
-                segment_duration: config.hls.segment_duration.as_secs_f64(),
-                ..LlHlsConfig::default()
-            },
-        ));
+        let ll_hls = Arc::new(LlHlsLiveManager::new(mounts.clone(), {
+            let mut cfg = LlHlsConfig::default();
+            cfg.segment_duration = config.hls.segment_duration.as_secs_f64();
+            cfg
+        }));
         let vod_manager = Arc::new(HlsVodManager::new(
             Vec::new(),
-            HlsVodConfig {
-                segment_duration: config.hls.segment_duration,
-                cache_dir: config.server.state_dir.join("vod-cache"),
-            },
+            HlsVodConfig::new(
+                config.hls.segment_duration,
+                config.server.state_dir.join("vod-cache"),
+            ),
         ));
         let dash_vod_manager = Arc::new(DashVodManager::new(
             Vec::new(),
-            DashVodConfig {
-                segment_duration: config.hls.segment_duration,
-                cache_dir: config.server.state_dir.join("dash-vod-cache"),
-            },
+            DashVodConfig::new(
+                config.hls.segment_duration,
+                config.server.state_dir.join("dash-vod-cache"),
+            ),
         ));
         let vod = Arc::new(VodCatalog::new(
             &config,
@@ -654,9 +653,10 @@ impl ServerApp {
 
         let ws_flv_addr = if config.flv.enabled {
             let server = WsFlvServer::bind(
-                WsFlvConfig {
-                    bind_addr: config.flv.ws_listen,
-                    ..WsFlvConfig::default()
+                {
+                    let mut cfg = WsFlvConfig::default();
+                    cfg.bind_addr = config.flv.ws_listen;
+                    cfg
                 },
                 mounts.clone(),
             )

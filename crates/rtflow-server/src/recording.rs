@@ -339,15 +339,16 @@ impl RecordingSupervisor {
             }
             RecordingFormatConfig::Native => RecordingFormat::Native,
         };
-        let recording_config = RecordingConfig {
-            format,
-            directory: directory.clone(),
-            segment_duration: self.policy().segment_duration,
-            max_disk_bytes: self.policy().max_disk_bytes,
-            max_segments: 100_000,
-            queue_capacity: 256,
-            sync_on_finalize: true,
-            ..RecordingConfig::default()
+        let recording_config = {
+            let mut cfg = RecordingConfig::default();
+            cfg.format = format;
+            cfg.directory = directory.clone();
+            cfg.segment_duration = self.policy().segment_duration;
+            cfg.max_disk_bytes = self.policy().max_disk_bytes;
+            cfg.max_segments = 100_000;
+            cfg.queue_capacity = 256;
+            cfg.sync_on_finalize = true;
+            cfg
         };
         let recorder = SegmentRecorder::start(recording_config, (*description).clone())
             .await

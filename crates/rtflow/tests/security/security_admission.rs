@@ -31,12 +31,13 @@ async fn connection_is_closed(address: std::net::SocketAddr) -> bool {
 #[tokio::test]
 async fn server_enforces_ip_acl_before_allocating_a_session() {
     let events = Arc::new(Events::default());
-    let security = SecurityConfig {
-        ip_acl: IpAcl {
+    let security = {
+        let mut cfg = SecurityConfig::default();
+        cfg.ip_acl = IpAcl {
             allow: Vec::new(),
             deny: vec!["127.0.0.1/32".parse().unwrap()],
-        },
-        ..Default::default()
+        };
+        cfg
     };
     let config = ServerConfig::builder("127.0.0.1:0".parse().unwrap())
         .security(security)
@@ -58,14 +59,17 @@ async fn server_enforces_ip_acl_before_allocating_a_session() {
 #[tokio::test]
 async fn connection_token_bucket_rejects_burst_excess() {
     let events = Arc::new(Events::default());
-    let security = SecurityConfig {
-        connection_rate_limit: Some(RateLimitConfig {
-            burst: 1,
-            refill_per_second: 0.01,
-            idle_retention: Duration::from_secs(60),
-            max_tracked_peers: 16,
-        }),
-        ..Default::default()
+    let security = {
+        let mut cfg = SecurityConfig::default();
+        cfg.connection_rate_limit = Some({
+            let mut cfg = RateLimitConfig::default();
+            cfg.burst = 1;
+            cfg.refill_per_second = 0.01;
+            cfg.idle_retention = Duration::from_secs(60);
+            cfg.max_tracked_peers = 16;
+            cfg
+        });
+        cfg
     };
     let config = ServerConfig::builder("127.0.0.1:0".parse().unwrap())
         .security(security)

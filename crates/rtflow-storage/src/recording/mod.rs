@@ -21,6 +21,7 @@ pub(super) const RECORD_MAGIC: &[u8; 4] = b"AU01";
 pub(super) const MAX_METADATA: usize = 64 * 1024;
 pub(super) static SEGMENT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+#[non_exhaustive]
 pub struct RecordingConfig {
     pub format: RecordingFormat,
     pub directory: PathBuf,

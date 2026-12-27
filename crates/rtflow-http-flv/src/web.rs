@@ -53,6 +53,7 @@ impl WebPlayerMode {
 
 /// Player page configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct WebPlayerConfig {
     /// Port of the WS-FLV listener. `None` hides the WS-FLV mode button.
     pub ws_flv_port: Option<u16>,

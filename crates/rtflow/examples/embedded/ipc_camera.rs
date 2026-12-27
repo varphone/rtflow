@@ -278,13 +278,12 @@ async fn main() -> rtflow::Result<()> {
     if !args.no_web {
         let registry = server.registry();
         let mut web = HttpServer::bind(HttpConfig::new(args.web_listen)).await?;
-        let player = create_web_player_handler(
-            registry.clone(),
-            WebPlayerConfig {
-                ws_flv_port: Some(args.ws_listen.port()),
-                default_mode: WebPlayerMode::WsFlv,
-            },
-        );
+        let player = create_web_player_handler(registry.clone(), {
+            let mut cfg = WebPlayerConfig::default();
+            cfg.ws_flv_port = Some(args.ws_listen.port());
+            cfg.default_mode = WebPlayerMode::WsFlv;
+            cfg
+        });
         web.add_route(Method::Get, "/", player).await;
         for mount in &mounts {
             let path = mount.path().to_string();
@@ -315,9 +314,10 @@ async fn main() -> rtflow::Result<()> {
         web.run().await?;
 
         let ws = WsFlvServer::bind(
-            WsFlvConfig {
-                bind_addr: args.ws_listen,
-                ..Default::default()
+            {
+                let mut cfg = WsFlvConfig::default();
+                cfg.bind_addr = args.ws_listen;
+                cfg
             },
             registry,
         )

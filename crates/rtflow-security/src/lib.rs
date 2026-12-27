@@ -94,6 +94,7 @@ impl IpAcl {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct RateLimitConfig {
     pub burst: u32,
     pub refill_per_second: f64,
@@ -127,6 +128,7 @@ impl RateLimitConfig {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct SecurityConfig {
     pub ip_acl: IpAcl,
     pub connection_rate_limit: Option<RateLimitConfig>,

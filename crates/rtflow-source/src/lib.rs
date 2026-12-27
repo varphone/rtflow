@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Synthetic source pacing and GOP configuration.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct SyntheticSourceConfig {
     /// Video frames per second (1..=1000).
     pub fps: u32,

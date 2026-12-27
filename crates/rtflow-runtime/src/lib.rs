@@ -3,6 +3,7 @@
 //! The [`Clock`] abstraction (system and manual clocks for tests), IO
 //! helpers, and the task supervisor used across servers.
 
+#![warn(missing_docs)]
 pub mod clock;
 pub mod io;
 pub mod supervisor;

@@ -103,22 +103,22 @@ async fn main() -> rtflow::Result<()> {
     let server = RtspServer::bind(ServerConfig::new(listen)).await?;
 
     let source = GstPipelineBuilder::new()
-        .video(VideoSourceConfig {
-            device: args.device.clone(),
-            width: args.width,
-            height: args.height,
-            framerate: args.fps,
-        })
-        .video_encoder(EncoderConfig {
-            codec: rtflow::Codec::H264,
-            bitrate: Some(args.bitrate),
-            hardware: args.hardware,
-        })
-        .audio(AudioSourceConfig {
-            device: args.mic_device.clone(),
-            sample_rate: args.mic_rate,
-            channels: args.mic_channels,
-        })
+        .video(VideoSourceConfig::new(
+            args.device.clone(),
+            args.width,
+            args.height,
+            args.fps,
+        ))
+        .video_encoder(EncoderConfig::new(
+            rtflow::Codec::H264,
+            Some(args.bitrate),
+            args.hardware,
+        ))
+        .audio(AudioSourceConfig::new(
+            args.mic_device.clone(),
+            args.mic_rate,
+            args.mic_channels,
+        ))
         .audio_encoder(EncoderConfig::aac())
         .gop(args.gop)
         .build()?;
