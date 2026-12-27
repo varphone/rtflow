@@ -59,6 +59,10 @@ fn mediamtx_bin() -> String {
     if let Some(found) = common::which("mediamtx") {
         return found.to_string_lossy().into_owned();
     }
+    let in_temp = std::env::temp_dir().join("mtx/mediamtx");
+    if common::exe_path(&in_temp).exists() {
+        return in_temp.to_string_lossy().into_owned();
+    }
     if Path::new("/tmp/mtx/mediamtx").exists() {
         return "/tmp/mtx/mediamtx".to_string();
     }
@@ -852,7 +856,7 @@ fn run_inner(ctx: &mut Ctx) -> i32 {
     } else {
         ctx.skip(
             "mediamtx",
-            "MEDIAMTX_BIN not found (set MEDIAMTX_BIN or place binary at /tmp/mtx/mediamtx)",
+            "MEDIAMTX_BIN not found (set MEDIAMTX_BIN or place binary at /tmp/mtx/mediamtx or $TMPDIR/mtx/mediamtx)",
         );
     }
     ctx.note("rtmps phase (internal xtask publisher)");
@@ -862,26 +866,19 @@ fn run_inner(ctx: &mut Ctx) -> i32 {
     ctx.kill_tracked(server);
     std::thread::sleep(Duration::from_secs(1));
     let _ = std::fs::create_dir_all(&ctx.certdir);
-    let _ = run_status_to_log(
-        &[
-            "openssl".into(),
-            "req".into(),
-            "-x509".into(),
-            "-newkey".into(),
-            "rsa:2048".into(),
-            "-nodes".into(),
-            "-keyout".into(),
-            ctx.certdir.join("key.pem").to_string_lossy().into_owned(),
-            "-out".into(),
-            ctx.certdir.join("cert.pem").to_string_lossy().into_owned(),
-            "-days".into(),
-            "1".into(),
-            "-subj".into(),
-            "/CN=localhost".into(),
-        ],
-        &ctx.work.join("openssl.log"),
-        None,
-    );
+    // Self-signed localhost cert via rcgen (no external openssl dependency).
+    match rcgen::generate_simple_self_signed(vec!["localhost".to_string()]) {
+        Ok(certified) => {
+            let _ = std::fs::write(ctx.certdir.join("cert.pem"), certified.cert.pem());
+            let _ = std::fs::write(
+                ctx.certdir.join("key.pem"),
+                certified.signing_key.serialize_pem(),
+            );
+        }
+        Err(e) => {
+            eprintln!("rcgen self-signed cert failed: {e}");
+        }
+    }
     let _ = std::fs::remove_dir_all(ctx.state.clone());
     let tls_cfg = ctx.ccdir.join("rtflow-tls.toml");
     let root_clone = ctx.root.clone();

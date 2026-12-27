@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::Path;
+
 use std::process::Command;
 use std::time::Duration;
 
@@ -189,19 +189,7 @@ fn avc_seq_header(sps: &[u8], pps: &[u8]) -> Vec<u8> {
 fn generate_keyframe() -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
     // One real IDR access unit (plus SPS/PPS) from lavfi via libx264.
     // Media generation delegates to ffmpeg; TLS/RTMP transport stays in-process.
-    let ffmpeg = std::env::var("FFMPEG_BIN")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| {
-            let bundled = std::env::var_os("HOME")
-                .map(|h| Path::new(&h).join(".local/opt/ffmpeg/ffmpeg"))
-                .unwrap_or_default();
-            if bundled.exists() {
-                bundled.to_string_lossy().into_owned()
-            } else {
-                "ffmpeg".to_string()
-            }
-        });
+    let ffmpeg = crate::common::ffmpeg_bin();
     let output = Command::new(&ffmpeg)
         .args([
             "-hide_banner",

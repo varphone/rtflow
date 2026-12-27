@@ -23,16 +23,48 @@ pub fn exe_path(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
+/// User home directory: `$HOME` on Unix, `$USERPROFILE` on Windows.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+}
+
 pub fn which(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = exe_path(&dir.join(name));
-        if candidate.is_file() {
-            return Some(candidate);
+    // Windows executables may carry PATHEXT suffixes (.EXE/.CMD/.BAT/.COM);
+    // try them explicitly instead of assuming `.exe`.
+    #[allow(unused_mut)]
+    let mut filenames: Vec<String> = vec![name.to_string()];
+    #[cfg(windows)]
+    {
+        let has_ext = Path::new(name).extension().is_some();
+        if !has_ext {
+            let pathext =
+                std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_string());
+            for ext in pathext.split(';') {
+                let ext = ext.trim();
+                if !ext.is_empty() {
+                    filenames.push(format!("{name}{}", ext.to_ascii_lowercase()));
+                }
+            }
         }
-        let plain = dir.join(name);
-        if plain.is_file() {
-            return Some(plain);
+    }
+    for dir in std::env::split_paths(&path_var) {
+        for filename in &filenames {
+            let candidate = dir.join(filename);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            let with_exe = exe_path(&candidate);
+            if with_exe.is_file() {
+                return Some(with_exe);
+            }
         }
     }
     None
@@ -44,8 +76,8 @@ pub fn ffmpeg_bin() -> String {
     {
         return env;
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        let bundled = Path::new(&home).join(".local/opt/ffmpeg/ffmpeg");
+    if let Some(home) = home_dir() {
+        let bundled = home.join(".local/opt/ffmpeg/ffmpeg");
         if bundled.exists() {
             return bundled.to_string_lossy().into_owned();
         }
@@ -194,10 +226,21 @@ impl Procs {
     }
 
     pub fn spawn(&mut self, argv: &[String], log_path: &Path, cwd: Option<&Path>) -> u32 {
+        self.spawn_env(argv, log_path, cwd, &[])
+    }
+
+    pub fn spawn_env(
+        &mut self,
+        argv: &[String],
+        log_path: &Path,
+        cwd: Option<&Path>,
+        envs: &[(String, String)],
+    ) -> u32 {
         let log = File::create(log_path).expect("create log file");
         let stdout = log.try_clone().expect("clone log handle");
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..])
+            .envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(log.try_clone().expect("clone log handle")));
         if let Some(dir) = cwd {

@@ -70,15 +70,29 @@ impl Ctx {
     }
 
     fn ensure_live555(&mut self) -> bool {
-        let dir = std::env::var("LIVE555_DIR")
-            .ok()
+        // Default locations are temp-dir based (cross-platform); the legacy
+        // /tmp/live555-src/live is still accepted so existing checkouts on
+        // this host keep working unchanged.
+        let has_binaries = |dir: &Path| {
+            common::exe_path(&dir.join("mediaServer/live555MediaServer")).exists()
+                && common::exe_path(&dir.join("testProgs/openRTSP")).exists()
+        };
+        let dir = std::env::var_os("LIVE555_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp/live555-src/live"));
+            .unwrap_or_else(|| {
+                let primary = std::env::temp_dir().join("live555-src/live");
+                let legacy = PathBuf::from("/tmp/live555-src/live");
+                if has_binaries(&primary) {
+                    primary
+                } else if has_binaries(&legacy) {
+                    legacy
+                } else {
+                    primary
+                }
+            });
         self.live555_dir = dir.clone();
-        if common::exe_path(&dir.join("mediaServer/live555MediaServer")).exists()
-            && common::exe_path(&dir.join("testProgs/openRTSP")).exists()
-        {
+        if has_binaries(&dir) {
             return true;
         }
         if cfg!(windows) {
@@ -89,7 +103,7 @@ impl Ctx {
             .ok()
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "https://download.live555.com/live.2026.12.26.tar.gz".to_string());
-        let build = PathBuf::from("/tmp/live555-build-official");
+        let build = std::env::temp_dir().join("live555-build-official");
         self.note(&format!("building live555 from {url}"));
         let _ = std::fs::remove_dir_all(&build);
         if std::fs::create_dir_all(&build).is_err() {
@@ -109,7 +123,17 @@ impl Ctx {
             return false;
         }
         let live = build.join("live");
-        let ok = run_status(&["./genMakefiles".into(), "linux".into()], &live, None).is_some();
+        let gmake_platform = if cfg!(target_os = "macos") {
+            "macosx"
+        } else {
+            "linux"
+        };
+        let ok = run_status(
+            &["./genMakefiles".into(), gmake_platform.into()],
+            &live,
+            None,
+        )
+        .is_some();
         let jobs = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4);
@@ -1061,7 +1085,12 @@ pub fn run() -> i32 {
     common::wait_free(8557);
     let mut ok = true;
     if !ctx.ensure_live555() {
-        eprintln!("live555 build failed, see /tmp/live555-build-official/make.log");
+        eprintln!(
+            "live555 build failed, see {}",
+            std::env::temp_dir()
+                .join("live555-build-official/make.log")
+                .display()
+        );
         ok = false;
     } else if !ctx.ensure_server() {
         eprintln!("rtflow-server build failed");

@@ -140,7 +140,14 @@ fn run_inner(ctx: &mut Ctx) -> i32 {
     let hls_src = ctx.root.join("crates/rtflow-admin/src/assets/hls.min.js");
     let _ = std::fs::copy(&hls_src, www.join("hls.min.js"));
     let _ = std::fs::remove_dir_all(ctx.state_dir.clone());
-    let cfg = ctx.smoke.join("config.toml");
+    // Generate the server config in the workdir so state_dir follows
+    // temp_dir() on every platform (no hard-coded /tmp path).
+    let cfg = ctx.work.join("config.toml");
+    let state_posix = ctx.state_dir.to_string_lossy().replace('\\', "/");
+    let cfg_text = format!(
+        "[server]\nname = \"chrome-smoke\"\nstate_dir = \"{state_posix}\"\n\n[rtsp]\nlisten = \"127.0.0.1:8554\"\n\n[http]\nlisten = \"127.0.0.1:3000\"\nadmin = false\n\n[hls]\nenabled = true\nlow_latency = false\n"
+    );
+    let _ = std::fs::write(&cfg, cfg_text);
     let root_clone = ctx.root.clone();
     ctx.spawn(
         &[

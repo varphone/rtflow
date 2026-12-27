@@ -660,16 +660,25 @@ fn hls_join(url: &str, timeout_s: f64) -> serde_json::Value {
 }
 
 fn cpu_time(pid: u32) -> Result<f64, String> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|e| e.to_string())?;
-    let rest: Vec<&str> = text
-        .rsplit_once(") ")
-        .map(|x| x.0)
-        .unwrap_or("")
-        .split(' ')
-        .collect();
-    let utime: i64 = rest.get(11).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let stime: i64 = rest.get(12).and_then(|s| s.parse().ok()).unwrap_or(0);
-    Ok((utime + stime) as f64 / 100.0)
+    #[cfg(target_os = "linux")]
+    {
+        let text =
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|e| e.to_string())?;
+        let rest: Vec<&str> = text
+            .rsplit_once(") ")
+            .map(|x| x.0)
+            .unwrap_or("")
+            .split(' ')
+            .collect();
+        let utime: i64 = rest.get(11).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let stime: i64 = rest.get(12).and_then(|s| s.parse().ok()).unwrap_or(0);
+        Ok((utime + stime) as f64 / 100.0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        Err("bench cputime requires /proc (Linux only)".to_string())
+    }
 }
 
 fn fmt_f64(v: f64) -> String {
