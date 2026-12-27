@@ -59,11 +59,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Layering rules
-        run: python3 scripts/check-layering.py
+        run: cargo xtask check layering
       - name: Repository tree
-        run: python3 scripts/check-tree.py
+        run: cargo xtask check tree
       - name: Documentation paths
-        run: python3 scripts/check_docs_paths.py
+        run: cargo xtask check docs
 
   # Windows is expected to be portable: the Linux `sendmmsg` path has a
   # portable fallback and every Unix-only code path is `cfg`-gated. The
@@ -130,7 +130,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --all-features
       - name: Examples
-        run: python3 scripts/check_examples.py
+        run: cargo xtask check examples
 
   feature-matrix:
     runs-on: ubuntu-latest

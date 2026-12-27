@@ -4,8 +4,8 @@
 
 ## 调度
 
-- `python3 scripts/third-party/run_all.py`：依次跑 cross-check 与 live555 两套 shell harness；`RUN_RUST_THIRD_PARTY=1` 时追加 Rust 门控套件（interop、server ffmpeg 系列、gst transcoder）。
-- 单跑：`python3 scripts/cross-check/run.py`；`python3 scripts/rtsp-live555-check/run.py`。
+- `cargo xtask test third-party`：依次跑 cross 与 live555 两套 xtask harness；`RUN_RUST_THIRD_PARTY=1` 时追加 Rust 门控套件（interop、server ffmpeg 系列、gst transcoder）。
+- 单跑：`cargo xtask test cross`；`cargo xtask test live555`；`cargo xtask test chrome`。
 
 ## 前置条件
 
@@ -15,9 +15,9 @@
 | live555 | 官网源码包构建 testProgs（`live555MediaServer`、`openRTSP`） | `LIVE555_DIR`（缺失时 harness 自动从官网 tarball 下载构建） |
 | MediaMTX | 二进制放 `/tmp/mtx/mediamtx` 或 PATH | `MEDIAMTX_BIN` |
 | GStreamer | 系统 gst-launch-1.0 与基础插件 | `GST_LAUNCH` |
-| Chrome 无头壳 | `scripts/chrome-smoke/` 所需（见其 run.sh） | 见脚本头注释 |
-| SRS / ZLMediaKit | 竞品性能对比需各自构建的服务端二进制（bench.py 约定路径） | 见 `scripts/bench/bench.py` 头注释 |
+| Chrome 无头壳 | Chrome for Testing 无头壳二进制 | `CHROME_BIN` |
+| SRS / ZLMediaKit | 竞品性能对比需各自构建的服务端二进制（约定路径） | 见 `cargo xtask bench --help` |
 
 ## 性能对比
 
-`RUN_BENCH=1` 只打印 bench 入口与前置说明（竞品二进制、服务器进程编排不在调度器内自动拉起）：性能对比用 `python3 scripts/bench/bench.py ...`，热路径基线用 `bash scripts/perf-baseline.sh <label>`。
+`RUN_BENCH=1` 只打印 bench 入口与前置说明（竞品二进制、服务器进程编排不在调度器内自动拉起）：性能对比用 `cargo xtask bench <rtsp|flv|glass|hls> <url> <秒>`，热路径基线用 `cargo xtask perf <label>`。

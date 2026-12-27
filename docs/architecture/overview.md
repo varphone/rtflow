@@ -66,8 +66,7 @@ ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `car
 | `docs/` | `architecture`（含 ADR）、`guides`、`audits`、`roadmap`、`archive` |
 | `benches/`、`fuzz/` | 性能基线与模糊测试（fuzz 为独立 workspace） |
 
-布局规则由 `scripts/check-layering.py`、`check-tree.py`、`check_docs_paths.py` 与
-`check-docs-links.py` 在 CI 中强制；单文件硬上限 800 行（软目标 600 行），超限文件
+布局规则由 `cargo xtask check layering`、`check tree`、`check docs` 在 CI 中强制；单文件硬上限 800 行（软目标 600 行），超限文件
 登记在 `scripts/tree-baseline.json` 且只允许减少。
 
 ## 数据面与所有权

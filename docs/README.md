@@ -119,5 +119,5 @@
 - 新增文档先在本索引登记，再提交；跨文档引用使用相对链接。
 - 审计条目修复后更新 [audits/README.md](audits/README.md) 的状态表，不改写历史结论。
 - 阶段计划完成后移入 [archive/](archive/)，不删除历史。
-- CI 的 `layout` job 会运行 `scripts/check-docs-paths.sh`（旧 crate/模块名）与
-  `scripts/check-docs-links.py`（相对链接与锚点），提交前本地也可直接执行。
+- CI 的 `layout` job 会运行 `cargo xtask check docs`（旧 crate/模块名、相对链接与
+  锚点），提交前本地也可直接执行。

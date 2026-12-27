@@ -49,9 +49,9 @@ cargo deny check advisories licenses bans sources
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
 # ---- Layout guardrails ---------------------------------------------------
-python3 scripts/check-layering.py
-python3 scripts/check-tree.py
-./scripts/check-docs-paths.sh
+cargo xtask check layering
+cargo xtask check tree
+cargo xtask check docs
 
 # ---- Packaging -----------------------------------------------------------
 # Members mix `publish = true`, `["crates-io"]` and `false`, so the target
