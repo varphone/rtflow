@@ -4,7 +4,7 @@ use crate::amf::AmfValue;
 
 fn gcd(mut left: u32, mut right: u32) -> u32 {
     while right != 0 {
-        let remainder = left % right;
+        let remainder = left.checked_rem(right).unwrap_or(0);
         left = right;
         right = remainder;
     }
@@ -48,30 +48,33 @@ pub(super) fn h265_parameter_sets_from_hvcc(config: &[u8]) -> Option<(Vec<u8>, V
     let mut sps = None;
     let mut pps = None;
     for _ in 0..num_arrays {
-        if pos + 3 > config.len() {
+        if pos.saturating_add(3) > config.len() {
             return None;
         }
         let nal_type = config.get(pos).copied().unwrap_or(0) & 0x3f;
-        pos += 1;
+        pos = pos.saturating_add(1);
         let count = u16::from_be_bytes([
             config.get(pos).copied().unwrap_or(0),
-            config.get(pos + 1).copied().unwrap_or(0),
+            config.get(pos.saturating_add(1)).copied().unwrap_or(0),
         ]) as usize;
-        pos += 2;
+        pos = pos.saturating_add(2);
         for _ in 0..count {
-            if pos + 2 > config.len() {
+            if pos.saturating_add(2) > config.len() {
                 return None;
             }
             let len = u16::from_be_bytes([
                 config.get(pos).copied().unwrap_or(0),
-                config.get(pos + 1).copied().unwrap_or(0),
+                config.get(pos.saturating_add(1)).copied().unwrap_or(0),
             ]) as usize;
-            pos += 2;
-            if pos + len > config.len() {
+            pos = pos.saturating_add(2);
+            if pos.saturating_add(len) > config.len() {
                 return None;
             }
-            let nal = config.get(pos..pos + len).unwrap_or(&[]).to_vec();
-            pos += len;
+            let nal = config
+                .get(pos..pos.saturating_add(len))
+                .unwrap_or(&[])
+                .to_vec();
+            pos = pos.saturating_add(len);
             match nal_type {
                 32 => vps = Some(nal),
                 33 => sps = Some(nal),
@@ -188,7 +191,10 @@ pub(crate) fn apply_metadata(state: &mut SessionState, data: &AmfValue) {
     {
         let numerator = (value * 1_000.0).round() as u32;
         let divisor = gcd(numerator, 1_000);
-        *frame_rate = Some((numerator / divisor, 1_000 / divisor));
+        *frame_rate = Some((
+            numerator.checked_div(divisor).unwrap_or(0),
+            1_000u32.checked_div(divisor).unwrap_or(0),
+        ));
     }
     if let Some(value) = data.get("audiosamplerate").and_then(|v| v.as_number())
         && value > 0.0

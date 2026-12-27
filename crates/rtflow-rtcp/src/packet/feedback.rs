@@ -29,7 +29,7 @@ impl XrBlock {
 
     /// RFC 3611 DLRR (block type 5): (last RR, delay since last RR) pairs.
     pub fn dlrr(entries: &[(u32, u32)]) -> Self {
-        let mut data = BytesMut::with_capacity(entries.len() * 12);
+        let mut data = BytesMut::with_capacity(entries.len().checked_mul(12).unwrap_or(0));
         for (last_rr, delay) in entries {
             data.extend_from_slice(&last_rr.to_be_bytes());
             data.extend_from_slice(&delay.to_be_bytes());
@@ -56,7 +56,7 @@ impl XrBlock {
 impl Packet {
     /// Build an RFC 4585 NACK (RTPFB FMT 1).
     pub fn nack(sender_ssrc: u32, media_ssrc: u32, entries: &[NackEntry]) -> Result<Self> {
-        let mut fci = BytesMut::with_capacity(entries.len() * 4);
+        let mut fci = BytesMut::with_capacity(entries.len().checked_mul(4).unwrap_or(0));
         for entry in entries {
             fci.extend_from_slice(&entry.packet_id.to_be_bytes());
             fci.extend_from_slice(&entry.lost.to_be_bytes());
@@ -101,9 +101,10 @@ impl Packet {
         let mut mantissa = bitrate;
         while mantissa > 0x3ffff && exponent < 63 {
             mantissa >>= 1;
-            exponent += 1;
+            exponent = exponent.saturating_add(1);
         }
-        let mut fci = BytesMut::with_capacity(4 + ssrcs.len() * 4);
+        let mut fci =
+            BytesMut::with_capacity(4usize.saturating_add(ssrcs.len().checked_mul(4).unwrap_or(0)));
         fci.extend_from_slice(&[ssrcs.len() as u8]);
         fci.extend_from_slice(&[exponent << 2 | ((mantissa >> 16) & 0x03) as u8]);
         fci.extend_from_slice(&[(mantissa >> 8) as u8, mantissa as u8]);
@@ -147,7 +148,11 @@ impl Packet {
             sequences.extend(
                 (0..16)
                     .filter(|bit| entry.lost & (1 << bit) != 0)
-                    .map(|bit| entry.packet_id.wrapping_add(1 + bit as u16)),
+                    .map(|bit| {
+                        entry
+                            .packet_id
+                            .wrapping_add(1u16.saturating_add(bit as u16))
+                    }),
             );
         }
         Some(sequences)
@@ -176,7 +181,7 @@ pub(super) fn feedback_body(sender_ssrc: u32, media_ssrc: u32, fci: &[u8]) -> Re
             "RTCP feedback FCI is not 32-bit aligned".into(),
         ));
     }
-    let mut body = BytesMut::with_capacity(8 + fci.len());
+    let mut body = BytesMut::with_capacity(8usize.saturating_add(fci.len()));
     body.extend_from_slice(&sender_ssrc.to_be_bytes());
     body.extend_from_slice(&media_ssrc.to_be_bytes());
     body.extend_from_slice(fci);
@@ -184,7 +189,7 @@ pub(super) fn feedback_body(sender_ssrc: u32, media_ssrc: u32, fci: &[u8]) -> Re
 }
 
 pub(super) fn parse_feedback(body: Bytes, count: u8, rtp: bool) -> Result<Packet> {
-    if body.len() < 8 || !(body.len() - 8).is_multiple_of(4) {
+    if body.len() < 8 || !(body.len().saturating_sub(8)).is_multiple_of(4) {
         return Err(Error::Media("invalid RTCP feedback length".into()));
     }
     let sender_ssrc = read_u32(&body, 0)?;
@@ -212,13 +217,13 @@ pub(super) fn parse_extended_report(body: Bytes) -> Result<Packet> {
     let mut position = 4usize;
     let mut blocks = Vec::new();
     while position < body.len() {
-        if position + 4 > body.len() {
+        if position.saturating_add(4) > body.len() {
             return Err(Error::Media("truncated RTCP XR block header".into()));
         }
         let block_type = body.get(position).copied().unwrap_or(0);
         let words = u16::from_be_bytes([
-            body.get(position + 2).copied().unwrap_or(0),
-            body.get(position + 3).copied().unwrap_or(0),
+            body.get(position.saturating_add(2)).copied().unwrap_or(0),
+            body.get(position.saturating_add(3)).copied().unwrap_or(0),
         ]);
         let length = (usize::from(words) + 1)
             .checked_mul(4)
@@ -231,7 +236,7 @@ pub(super) fn parse_extended_report(body: Bytes) -> Result<Packet> {
         }
         blocks.push(XrBlock {
             block_type,
-            data: body.slice(position + 4..end),
+            data: body.slice(position.saturating_add(4)..end),
         });
         position = end;
     }

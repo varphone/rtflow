@@ -60,8 +60,11 @@ pub(crate) fn recv_fds(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize
         iov_base: buf.as_mut_ptr() as *mut libc::c_void,
         iov_len: buf.len(),
     };
-    let mut control =
-        vec![0u8; unsafe { libc::CMSG_SPACE((8 * std::mem::size_of::<RawFd>()) as u32) } as usize];
+    let mut control = vec![
+        0u8;
+        unsafe { libc::CMSG_SPACE((8usize.saturating_mul(std::mem::size_of::<RawFd>())) as u32) }
+            as usize
+    ];
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
@@ -85,7 +88,9 @@ pub(crate) fn recv_fds(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize
         if hdr.cmsg_level == libc::SOL_SOCKET && hdr.cmsg_type == libc::SCM_RIGHTS {
             let data_len =
                 (hdr.cmsg_len as usize).saturating_sub(unsafe { libc::CMSG_LEN(0) } as usize);
-            let count = data_len / std::mem::size_of::<RawFd>();
+            let count = data_len
+                .checked_div(std::mem::size_of::<RawFd>())
+                .unwrap_or(0);
             let data = unsafe { libc::CMSG_DATA(hdr) as *const RawFd };
             for i in 0..count {
                 let fd = unsafe { *data.add(i) };

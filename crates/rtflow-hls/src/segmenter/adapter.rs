@@ -105,7 +105,7 @@ mod tests {
             codec: rtflow_media::Codec::H264,
             pts: Duration::from_millis(pts_ms),
             dts: None,
-            rtp_timestamp: (pts_ms as u32) * 90,
+            rtp_timestamp: (pts_ms as u32).saturating_mul(90),
             is_keyframe: true,
             data: Bytes::from(data),
         }

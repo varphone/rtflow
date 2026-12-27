@@ -18,8 +18,8 @@ pub const START_CODES: [&[u8]; 2] = [&[0, 0, 0, 1], &[0, 0, 1]];
 /// length-prefixed or single-NAL payloads).
 pub fn annex_b_nals(data: &[u8]) -> Vec<&[u8]> {
     let mut nals = Vec::new();
-    let mut i = 0;
-    while i + 3 <= data.len() {
+    let mut i: usize = 0;
+    while i.saturating_add(3) <= data.len() {
         let code = if data
             .get(i..)
             .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
@@ -31,27 +31,27 @@ pub fn annex_b_nals(data: &[u8]) -> Vec<&[u8]> {
         {
             3
         } else {
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         };
-        let start = i + code;
+        let start = i.saturating_add(code);
         let mut j = start;
         while j < data.len()
             && !data
                 .get(j..)
                 .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
         {
-            j += 1;
+            j = j.saturating_add(1);
         }
         // A 4-byte code is also matched by the 3-byte probe above: the
         // probe lands on the third zero of 00 00 00 01, so back up one
         // byte when the code is actually four bytes long.
         if j >= 1
             && data
-                .get(j - 1..)
+                .get(j.saturating_sub(1)..)
                 .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
         {
-            j -= 1;
+            j = j.saturating_sub(1);
         }
         if let Some(nal) = data.get(start..j) {
             nals.push(nal);
@@ -85,7 +85,10 @@ pub fn annexb_to_avcc(data: &[u8]) -> Bytes {
         // Trim trailing zero bytes (Annex-B `trailing_zero_8bits` padding)
         // and skip NALs that collapse to nothing (e.g. a stream ending in
         // a bare start code).
-        let end = nalu.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+        let end = nalu
+            .iter()
+            .rposition(|&b| b != 0)
+            .map_or(0, |i| i.saturating_add(1));
         if end == 0 {
             continue;
         }
@@ -204,8 +207,8 @@ pub fn h264_profile_level_id(sps: &[u8]) -> Option<String> {
         0 // headerless body
     };
     let profile = sps.get(offset)?;
-    let constraint = sps.get(offset + 1)?;
-    let level = sps.get(offset + 2)?;
+    let constraint = sps.get(offset.saturating_add(1))?;
+    let level = sps.get(offset.saturating_add(2))?;
     Some(format!("{profile:02x}{constraint:02x}{level:02x}"))
 }
 
@@ -239,7 +242,7 @@ pub fn build_avc_config_record(sps: &[u8], pps: &[u8]) -> Option<Bytes> {
     if sps.len() < 4 || pps.is_empty() {
         return None;
     }
-    let mut buf = BytesMut::with_capacity(sps.len() + pps.len() + 16);
+    let mut buf = BytesMut::with_capacity(sps.len().saturating_add(pps.len()).saturating_add(16));
     buf.put_u8(1); // configurationVersion
     buf.put_u8(sps.get(1).copied().unwrap_or(0)); // AVCProfileIndication
     buf.put_u8(sps.get(2).copied().unwrap_or(0)); // profile_compatibility

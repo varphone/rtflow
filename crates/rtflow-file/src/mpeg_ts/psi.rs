@@ -68,7 +68,7 @@ pub(super) fn push_section(
     }
     let section_length = (usize::from(buffer.get(1).copied().unwrap_or(0) & 0x0f) << 8)
         | usize::from(buffer.get(2).copied().unwrap_or(0));
-    let total = section_length + 3;
+    let total = section_length.saturating_add(3);
     if total > 4096 {
         return Err(Error::Limit("MPEG-TS PSI section"));
     }
@@ -83,18 +83,33 @@ pub(super) fn parse_pat(section: &[u8]) -> Result<Option<u16>> {
         return Err(Error::Media("invalid MPEG-TS PAT".into()));
     }
     let mut position = 8usize;
-    let end = section.len() - 4;
-    while position + 4 <= end {
+    let end = section.len().saturating_sub(4);
+    while position.saturating_add(4) <= end {
         let program = u16::from_be_bytes([
             section.get(position).copied().unwrap_or(0),
-            section.get(position + 1).copied().unwrap_or(0),
+            section
+                .get(position.saturating_add(1))
+                .copied()
+                .unwrap_or(0),
         ]);
-        let pid = (u16::from(section.get(position + 2).copied().unwrap_or(0) & 0x1f) << 8)
-            | u16::from(section.get(position + 3).copied().unwrap_or(0));
+        let pid = u16::from(
+            section
+                .get(position.saturating_add(2))
+                .copied()
+                .unwrap_or(0)
+                & 0x1f,
+        )
+        .wrapping_shl(8)
+            | u16::from(
+                section
+                    .get(position.saturating_add(3))
+                    .copied()
+                    .unwrap_or(0),
+            );
         if program != 0 {
             return Ok(Some(pid));
         }
-        position += 4;
+        position = position.saturating_add(4);
     }
     Ok(None)
 }
@@ -108,16 +123,39 @@ pub(super) fn parse_pmt(section: &[u8]) -> Result<Vec<ProgramTrack>> {
     let mut position = 12usize
         .checked_add(program_info_length)
         .ok_or(Error::Limit("MPEG-TS PMT"))?;
-    let end = section.len() - 4;
+    let end = section.len().saturating_sub(4);
     let mut tracks = Vec::new();
-    while position + 5 <= end {
+    while position.saturating_add(5) <= end {
         let stream_type = section.get(position).copied().unwrap_or(0);
-        let pid = (u16::from(section.get(position + 1).copied().unwrap_or(0) & 0x1f) << 8)
-            | u16::from(section.get(position + 2).copied().unwrap_or(0));
-        let info_length = (usize::from(section.get(position + 3).copied().unwrap_or(0) & 0x0f)
-            << 8)
-            | usize::from(section.get(position + 4).copied().unwrap_or(0));
-        let info_end = position + 5 + info_length;
+        let pid = u16::from(
+            section
+                .get(position.saturating_add(1))
+                .copied()
+                .unwrap_or(0)
+                & 0x1f,
+        )
+        .wrapping_shl(8)
+            | u16::from(
+                section
+                    .get(position.saturating_add(2))
+                    .copied()
+                    .unwrap_or(0),
+            );
+        let info_length = usize::from(
+            section
+                .get(position.saturating_add(3))
+                .copied()
+                .unwrap_or(0)
+                & 0x0f,
+        )
+        .wrapping_shl(8)
+            | usize::from(
+                section
+                    .get(position.saturating_add(4))
+                    .copied()
+                    .unwrap_or(0),
+            );
+        let info_end = position.saturating_add(5).saturating_add(info_length);
         if info_end > end {
             return Err(Error::Media("truncated MPEG-TS PMT entry".into()));
         }
@@ -127,7 +165,11 @@ pub(super) fn parse_pmt(section: &[u8]) -> Result<Vec<ProgramTrack>> {
             0x0f => Some(Codec::Aac),
             0x90 => Some(Codec::Pcma),
             0x91 => Some(Codec::Pcmu),
-            0x06 => private_stream_codec(section.get(position + 5..info_end).unwrap_or(&[])),
+            0x06 => private_stream_codec(
+                section
+                    .get(position.saturating_add(5)..info_end)
+                    .unwrap_or(&[]),
+            ),
             _ => None,
         };
         if let Some(codec) = codec {
@@ -140,16 +182,21 @@ pub(super) fn parse_pmt(section: &[u8]) -> Result<Vec<ProgramTrack>> {
 
 pub(super) fn private_stream_codec(descriptors: &[u8]) -> Option<Codec> {
     let mut position = 0usize;
-    while position + 2 <= descriptors.len() {
+    while position.saturating_add(2) <= descriptors.len() {
         let tag = descriptors.get(position).copied().unwrap_or(0);
-        let length = usize::from(descriptors.get(position + 1).copied().unwrap_or(0));
-        let end = position + 2 + length;
+        let length = usize::from(
+            descriptors
+                .get(position.saturating_add(1))
+                .copied()
+                .unwrap_or(0),
+        );
+        let end = position.saturating_add(2).saturating_add(length);
         if end > descriptors.len() {
             break;
         }
         if tag == 5 && length >= 4 {
             let tag_bytes: [u8; 4] = descriptors
-                .get(position + 2..position + 6)
+                .get(position.saturating_add(2)..position.saturating_add(6))
                 .and_then(|slice| slice.try_into().ok())
                 .unwrap_or_default();
             return match &tag_bytes {

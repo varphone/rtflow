@@ -337,7 +337,7 @@ fn run_capture(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 );
                 if !retryable {
-                    consecutive_errors += 1;
+                    consecutive_errors = consecutive_errors.saturating_add(1);
                     stats.errors.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(error = %error, "camera frame read failed");
                     if consecutive_errors >= 10 {

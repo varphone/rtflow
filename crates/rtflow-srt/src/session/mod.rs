@@ -240,7 +240,7 @@ impl SrtServer {
         // The destination socket id must be the one we assigned in the
         // conclusion response; anything else belongs to another connection.
         if data_pkt.retransmitted {
-            conn.retransmitted += 1;
+            conn.retransmitted = conn.retransmitted.saturating_add(1);
         }
         if data_pkt.socket_id != conn.local_socket_id {
             debug!(
@@ -257,7 +257,7 @@ impl SrtServer {
             (Some(crypto), 1..=3) => {
                 let mut buffer = payload.to_vec();
                 if !crypto.decrypt(data_pkt.sequence, data_pkt.key_flags, &mut buffer) {
-                    conn.undecryptable += 1;
+                    conn.undecryptable = conn.undecryptable.saturating_add(1);
                     debug!(
                         peer = %peer,
                         sequence = data_pkt.sequence,
@@ -269,13 +269,13 @@ impl SrtServer {
             }
             (Some(_), _) => {
                 // A secured link's legitimate data always carries KK bits.
-                conn.undecryptable += 1;
+                conn.undecryptable = conn.undecryptable.saturating_add(1);
                 debug!(peer = %peer, "SRT: cleartext packet on an encrypted link");
                 return;
             }
             (None, 0) => {}
             (None, _) => {
-                conn.undecryptable += 1;
+                conn.undecryptable = conn.undecryptable.saturating_add(1);
                 debug!(peer = %peer, "SRT: encrypted packet without key material");
                 return;
             }
@@ -288,9 +288,11 @@ impl SrtServer {
             data_pkt.retransmitted,
         );
         if accepted {
-            conn.pkts_since_ack += 1;
-            conn.packets_received += 1;
-            conn.bytes_received += data_pkt.payload.len() as u64;
+            conn.pkts_since_ack = conn.pkts_since_ack.saturating_add(1);
+            conn.packets_received = conn.packets_received.saturating_add(1);
+            conn.bytes_received = conn
+                .bytes_received
+                .saturating_add(data_pkt.payload.len() as u64);
         }
 
         let skipped_before = conn.tsbpd.skipped_count();

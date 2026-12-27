@@ -161,14 +161,14 @@ pub fn parse_request_with_limits(
         return Err(ParseError::Invalid);
     }
 
-    let total = header_end + 4 + content_length; // +4 for \r\n\r\n
+    let total = header_end.saturating_add(4).saturating_add(content_length); // +4 for \r\n\r\n
     if buf.len() < total {
         return Err(ParseError::Incomplete);
     }
 
     let body = if content_length > 0 {
         Bytes::copy_from_slice(
-            buf.get(header_end + 4..total)
+            buf.get(header_end.saturating_add(4)..total)
                 .ok_or(ParseError::Incomplete)?,
         )
     } else {
@@ -191,7 +191,7 @@ pub fn parse_request_with_limits(
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     for i in 0..buf.len().saturating_sub(3) {
-        if buf.get(i..i + 4) == Some(b"\r\n\r\n".as_slice()) {
+        if buf.get(i..i.saturating_add(4)) == Some(b"\r\n\r\n".as_slice()) {
             return Some(i);
         }
     }
@@ -206,32 +206,32 @@ pub(crate) fn percent_decode(value: &str) -> String {
         match bytes.get(index).copied() {
             Some(b'+') => {
                 output.push(b' ');
-                index += 1;
+                index = index.saturating_add(1);
             }
-            Some(b'%') if index + 2 < bytes.len() => {
+            Some(b'%') if index.saturating_add(2) < bytes.len() => {
                 let hex = |byte: u8| match byte {
-                    b'0'..=b'9' => Some(byte - b'0'),
-                    b'a'..=b'f' => Some(byte - b'a' + 10),
-                    b'A'..=b'F' => Some(byte - b'A' + 10),
+                    b'0'..=b'9' => Some(byte.saturating_sub(b'0')),
+                    b'a'..=b'f' => Some(byte.saturating_sub(b'a').saturating_add(10)),
+                    b'A'..=b'F' => Some(byte.saturating_sub(b'A').saturating_add(10)),
                     _ => None,
                 };
                 match (
-                    hex(bytes.get(index + 1).copied().unwrap_or(0)),
-                    hex(bytes.get(index + 2).copied().unwrap_or(0)),
+                    hex(bytes.get(index.saturating_add(1)).copied().unwrap_or(0)),
+                    hex(bytes.get(index.saturating_add(2)).copied().unwrap_or(0)),
                 ) {
                     (Some(high), Some(low)) => {
-                        output.push((high << 4) | low);
-                        index += 3;
+                        output.push(high.wrapping_shl(4) | low);
+                        index = index.saturating_add(3);
                     }
                     _ => {
                         output.push(b'%');
-                        index += 1;
+                        index = index.saturating_add(1);
                     }
                 }
             }
             Some(byte) => {
                 output.push(byte);
-                index += 1;
+                index = index.saturating_add(1);
             }
             None => break,
         }

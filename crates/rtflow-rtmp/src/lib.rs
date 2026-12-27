@@ -26,7 +26,7 @@
 //! # Ok(())
 //! # }
 //! ```
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod amf;
 pub mod chunk;
 pub mod command;

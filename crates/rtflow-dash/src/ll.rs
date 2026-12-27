@@ -381,15 +381,24 @@ fn chunk_samples(track: &TrackDescription, chunk: Duration) -> usize {
 fn to_sample(unit: &AccessUnit, track: &TrackDescription) -> Option<Sample> {
     let timescale = u64::from(track.clock_rate.max(1));
     let ticks = |duration: Duration| {
-        (duration.as_secs() * timescale
-            + u64::from(duration.subsec_nanos()) * timescale / 1_000_000_000) as i64
+        (duration.as_secs().saturating_mul(timescale).saturating_add(
+            u64::from(duration.subsec_nanos())
+                .saturating_mul(timescale)
+                .checked_div(1_000_000_000)
+                .unwrap_or(0),
+        )) as i64
     };
     let dts = ticks(unit.dts.unwrap_or(unit.pts));
     let pts = ticks(unit.pts);
     let duration = if track.kind == MediaKind::Video {
         track
             .frame_rate
-            .map(|(n, d)| (timescale * u64::from(d) / u64::from(n).max(1)) as u32)
+            .map(|(n, d)| {
+                (timescale
+                    .checked_mul(u64::from(d))
+                    .and_then(|v| v.checked_div(u64::from(n).max(1)))
+                    .unwrap_or(0)) as u32
+            })
             .unwrap_or(3000)
     } else {
         1024
@@ -445,7 +454,7 @@ fn next_segments(current: u64, open: bool, chunks: &[Bytes]) -> Vec<u64> {
     for chunk in chunks {
         let starts = chunk_starts_segment(chunk);
         if starts && open {
-            segment += 1;
+            segment = segment.saturating_add(1);
         }
         if starts {
             open = true;
@@ -573,7 +582,9 @@ async fn serve_segment<W: AsyncWrite + Unpin>(
         return Ok(writer);
     };
     // Wait briefly for the first chunk of a newly advertised segment.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now()
+        .checked_add(Duration::from_secs(5))
+        .unwrap_or_else(tokio::time::Instant::now);
     loop {
         if track
             .segments
@@ -617,7 +628,7 @@ async fn serve_segment<W: AsyncWrite + Unpin>(
         while sent < chunks.len() {
             let Some(chunk) = chunks.get(sent) else { break };
             writer.write_chunk(chunk).await?;
-            sent += 1;
+            sent = sent.saturating_add(1);
         }
         if complete {
             break;
@@ -726,16 +737,40 @@ fn iso8601(duration: Duration) -> String {
 }
 
 fn days_to_ymd(days: u64) -> (u64, u64, u64) {
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    let z = days.saturating_add(719_468);
+    let era = z.checked_div(146_097).unwrap_or(0);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe = doe
+        .saturating_sub(doe.checked_div(1460).unwrap_or(0))
+        .saturating_add(doe.checked_div(36524).unwrap_or(0))
+        .saturating_sub(doe.checked_div(146_096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let y = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.checked_div(4).unwrap_or(0))
+            .saturating_sub(yoe.checked_div(100).unwrap_or(0)),
+    );
+    let mp = doy
+        .saturating_mul(5)
+        .saturating_add(2)
+        .checked_div(153)
+        .unwrap_or(0);
+    let d = doy
+        .saturating_sub(
+            mp.saturating_mul(153)
+                .saturating_add(2)
+                .checked_div(5)
+                .unwrap_or(0),
+        )
+        .saturating_add(1);
+    let m = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    (if m <= 2 { y.saturating_add(1) } else { y }, m, d)
 }
 
 #[cfg(test)]

@@ -163,7 +163,7 @@ impl FileSource {
                 description.tracks.retain(|track| {
                     if track.kind == rtflow_media::MediaKind::Audio {
                         let keep = audio_seen == selected;
-                        audio_seen += 1;
+                        audio_seen = audio_seen.saturating_add(1);
                         keep
                     } else {
                         true
@@ -230,7 +230,7 @@ impl FileSource {
                 sample,
             } = message
             else {
-                stats.loops_completed += 1;
+                stats.loops_completed = stats.loops_completed.saturating_add(1);
                 continue;
             };
             if generation != Some(sample_generation) {
@@ -278,11 +278,11 @@ impl FileSource {
                 break;
             }
             if target.try_push(sample.unit)? {
-                stats.accepted_samples += 1;
+                stats.accepted_samples = stats.accepted_samples.saturating_add(1);
             } else {
-                stats.dropped_samples += 1;
+                stats.dropped_samples = stats.dropped_samples.saturating_add(1);
             }
-            stats.bytes += sample.sample_size as u64;
+            stats.bytes = stats.bytes.saturating_add(sample.sample_size as u64);
         }
         cancel.cancel();
         drop(rx);

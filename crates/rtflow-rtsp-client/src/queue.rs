@@ -58,7 +58,7 @@ impl FrameSender {
             return Err(());
         }
         let size = frame.as_ref().map_or(0, |unit| unit.data.len());
-        let mut dropped = 0;
+        let mut dropped: usize = 0;
         if size > state.max_bytes {
             // Never let one oversized frame evict the whole useful queue.
             return Ok(SendOutcome { dropped: 1 });
@@ -71,7 +71,7 @@ impl FrameSender {
                 state.bytes = state
                     .bytes
                     .saturating_sub(old.as_ref().map_or(0, |unit| unit.data.len()));
-                dropped += 1;
+                dropped = dropped.saturating_add(1);
             }
         }
         state.bytes = state.bytes.saturating_add(size);
@@ -84,7 +84,10 @@ impl FrameSender {
 
 impl Clone for FrameSender {
     fn clone(&self) -> Self {
-        lock(&self.inner).senders += 1;
+        {
+            let mut inner = lock(&self.inner);
+            inner.senders = inner.senders.saturating_add(1);
+        }
         Self {
             inner: self.inner.clone(),
         }

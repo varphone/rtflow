@@ -14,11 +14,11 @@ pub(super) fn inspect_mp4_segment(
     let mut demuxer = source.into_demuxer();
     let mut start = None;
     let mut end = Duration::ZERO;
-    let mut units = 0;
+    let mut units: u64 = 0;
     while let Some(sample) = demuxer.next_sample()? {
         start.get_or_insert(sample.unit.pts);
         end = end.max(sample.unit.pts);
-        units += 1;
+        units = units.saturating_add(1);
     }
     Ok((
         description,
@@ -42,11 +42,11 @@ pub(super) fn inspect_segment(
     let (description, mut reader) = SegmentReader::open(path, max_sample_size)?;
     let mut start = None;
     let mut end = Duration::ZERO;
-    let mut units = 0;
+    let mut units: u64 = 0;
     while let Some(unit) = reader.next_unit()? {
         start.get_or_insert(unit.pts);
         end = end.max(unit.pts);
-        units += 1;
+        units = units.saturating_add(1);
     }
     Ok((
         description,
@@ -86,7 +86,7 @@ pub(super) fn prune(config: &RecordingConfig) -> Result<()> {
             );
         }
         bytes = bytes.saturating_sub(segment.bytes);
-        count -= 1;
+        count = count.saturating_sub(1);
     }
     Ok(())
 }
@@ -108,7 +108,7 @@ pub struct RecordingCatalog {
 
 impl RecordingCatalog {
     pub fn recover(directory: impl AsRef<Path>) -> Result<usize> {
-        let mut removed = 0;
+        let mut removed: usize = 0;
         if !directory.as_ref().exists() {
             return Ok(0);
         }
@@ -119,7 +119,7 @@ impl RecordingCatalog {
                 .is_some_and(|extension| extension == "partial")
             {
                 fs::remove_file(path)?;
-                removed += 1;
+                removed = removed.saturating_add(1);
             }
         }
         Ok(removed)

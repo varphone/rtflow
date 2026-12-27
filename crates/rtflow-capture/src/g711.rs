@@ -64,13 +64,17 @@ pub fn ulaw_decode(code: u8) -> i16 {
     let inverted = !code;
     let exponent = i32::from((inverted >> 4) & 0x07);
     let mantissa = i32::from(inverted & 0x0F);
-    let magnitude = (((mantissa << 3) + 0x84) << exponent) - 0x84;
+    let magnitude = mantissa
+        .wrapping_shl(3)
+        .saturating_add(0x84)
+        .wrapping_shl(exponent as u32)
+        .saturating_sub(0x84);
     let magnitude = magnitude.clamp(0, 32_767);
     // Bit 7 of the inverted code is the sign bit: 0 is positive.
     if inverted & 0x80 == 0 {
         magnitude as i16
     } else {
-        (-magnitude) as i16
+        magnitude.saturating_neg() as i16
     }
 }
 
@@ -80,15 +84,18 @@ pub fn alaw_decode(code: u8) -> i16 {
     let exponent = i32::from((value >> 4) & 0x07);
     let mantissa = i32::from(value & 0x0F);
     let magnitude = if exponent == 0 {
-        (mantissa << 4) + 8
+        mantissa.wrapping_shl(4).saturating_add(8)
     } else {
-        ((mantissa << 4) + 0x108) << (exponent - 1)
+        mantissa
+            .wrapping_shl(4)
+            .saturating_add(0x108)
+            .wrapping_shl(exponent.saturating_sub(1) as u32)
     };
     let magnitude = magnitude.clamp(0, 32_767);
     if value & 0x80 != 0 {
         magnitude as i16
     } else {
-        (-magnitude) as i16
+        magnitude.saturating_neg() as i16
     }
 }
 
@@ -129,8 +136,8 @@ fn nearest(target: i32, decode: fn(u8) -> i16, positive_code: fn(u8) -> bool) ->
         if !same_side {
             continue;
         }
-        let distance = (decoded - target).abs();
-        let magnitude = decoded.abs();
+        let distance = decoded.saturating_sub(target).saturating_abs();
+        let magnitude = decoded.saturating_abs();
         let positive = positive_code(code);
         let better = !found
             || distance < best_distance

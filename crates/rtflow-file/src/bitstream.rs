@@ -26,7 +26,7 @@ pub(crate) fn avcc_config(data: &[u8]) -> Result<VideoConfig> {
     if data.len() < 7 || data.first() != Some(&1) {
         return Err(Error::Media("invalid AVCDecoderConfigurationRecord".into()));
     }
-    let length_size = usize::from((data.get(4).copied().unwrap_or(0) & 3) + 1);
+    let length_size = usize::from((data.get(4).copied().unwrap_or(0) & 3).saturating_add(1));
     let mut position = 6;
     let sps_count = usize::from(data.get(5).copied().unwrap_or(0) & 0x1f);
     let mut parameter_sets = Vec::new();
@@ -36,7 +36,7 @@ pub(crate) fn avcc_config(data: &[u8]) -> Result<VideoConfig> {
     let pps_count = *data
         .get(position)
         .ok_or_else(|| Error::Media("truncated AVC configuration".into()))?;
-    position += 1;
+    position = position.saturating_add(1);
     for _ in 0..pps_count {
         parameter_sets.push(read_config_nal(data, &mut position)?);
     }
@@ -72,7 +72,7 @@ pub(crate) fn hvcc_config(data: &[u8]) -> Result<VideoConfig> {
             "invalid HEVCDecoderConfigurationRecord".into(),
         ));
     }
-    let length_size = usize::from((data.get(21).copied().unwrap_or(0) & 3) + 1);
+    let length_size = usize::from((data.get(21).copied().unwrap_or(0) & 3).saturating_add(1));
     let array_count = usize::from(data.get(22).copied().unwrap_or(0));
     let mut position = 23;
     let mut parameter_sets = Vec::new();
@@ -81,7 +81,7 @@ pub(crate) fn hvcc_config(data: &[u8]) -> Result<VideoConfig> {
             .get(position)
             .ok_or_else(|| Error::Media("truncated HEVC configuration".into()))?
             & 0x3f;
-        position += 1;
+        position = position.saturating_add(1);
         let count = read_u16(data, &mut position)?;
         for _ in 0..count {
             let nal = read_config_nal(data, &mut position)?;
@@ -135,7 +135,9 @@ fn read_u16(data: &[u8], position: &mut usize) -> Result<usize> {
         .ok_or_else(|| Error::Media("truncated codec configuration".into()))?;
     let value = u16::from_be_bytes([
         data.get(*position).copied().unwrap_or(0),
-        data.get(*position + 1).copied().unwrap_or(0),
+        data.get((*position).saturating_add(1))
+            .copied()
+            .unwrap_or(0),
     ]) as usize;
     *position = end;
     Ok(value)
@@ -156,14 +158,17 @@ pub(crate) fn length_prefixed_to_annex_b(
     let mut position = 0usize;
     let mut ranges: Vec<Range<usize>> = Vec::new();
     while position < data.len() {
-        if data.len() - position < length_size {
+        if data.len().saturating_sub(position) < length_size {
             return Err(Error::Media("truncated length-prefixed NAL unit".into()));
         }
         let mut length = 0usize;
-        for byte in data.get(position..position + length_size).unwrap_or(&[]) {
-            length = (length << 8) | usize::from(*byte);
+        for byte in data
+            .get(position..position.saturating_add(length_size))
+            .unwrap_or(&[])
+        {
+            length = length.wrapping_shl(8) | usize::from(*byte);
         }
-        position += length_size;
+        position = position.saturating_add(length_size);
         let end = position
             .checked_add(length)
             .filter(|end| *end <= data.len())
@@ -184,16 +189,16 @@ pub(crate) fn length_prefixed_to_annex_b(
     }
     let capacity = ranges
         .iter()
-        .map(|range| START_CODE.len() + range.len())
+        .map(|range| START_CODE.len().saturating_add(range.len()))
         .sum::<usize>()
-        + if inject_parameter_sets {
+        .saturating_add(if inject_parameter_sets {
             parameter_sets
                 .iter()
-                .map(|nal| START_CODE.len() + nal.len())
+                .map(|nal| START_CODE.len().saturating_add(nal.len()))
                 .sum()
         } else {
             0
-        };
+        });
     let mut output = BytesMut::with_capacity(capacity);
     if inject_parameter_sets {
         for nal in parameter_sets {
@@ -247,10 +252,10 @@ pub(crate) fn prepend_parameter_sets(data: Bytes, parameter_sets: &[Bytes]) -> B
     let mut output = BytesMut::with_capacity(
         parameter_sets
             .iter()
-            .map(|nal| START_CODE.len() + nal.len())
+            .map(|nal| START_CODE.len().saturating_add(nal.len()))
             .sum::<usize>()
-            + START_CODE.len()
-            + data.len(),
+            .saturating_add(START_CODE.len())
+            .saturating_add(data.len()),
     );
     for nal in parameter_sets {
         output.extend_from_slice(START_CODE);
@@ -269,9 +274,11 @@ pub(crate) fn annex_b_nals(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     std::iter::from_fn(move || {
         while index < marks.len() {
             let &(offset, size) = marks.get(index)?;
-            let start = offset + size;
-            let end = marks.get(index + 1).map_or(data.len(), |mark| mark.0);
-            index += 1;
+            let start = offset.saturating_add(size);
+            let end = marks
+                .get(index.saturating_add(1))
+                .map_or(data.len(), |mark| mark.0);
+            index = index.saturating_add(1);
             if start < end
                 && let Some(nal) = data.get(start..end)
             {
@@ -284,25 +291,25 @@ pub(crate) fn annex_b_nals(data: &[u8]) -> impl Iterator<Item = &[u8]> {
 
 fn start_codes(data: &[u8]) -> Vec<(usize, usize)> {
     let mut result = Vec::new();
-    let mut index = 0;
-    while index + 3 <= data.len() {
+    let mut index: usize = 0;
+    while index.saturating_add(3) <= data.len() {
         let size = if data
             .get(index..)
             .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
         {
             3
-        } else if index + 4 <= data.len()
+        } else if index.saturating_add(4) <= data.len()
             && data
                 .get(index..)
                 .is_some_and(|rest| rest.starts_with(START_CODE))
         {
             4
         } else {
-            index += 1;
+            index = index.saturating_add(1);
             continue;
         };
         result.push((index, size));
-        index += size;
+        index = index.saturating_add(size);
     }
     result
 }
@@ -360,11 +367,16 @@ impl<'a> BitReader<'a> {
         for _ in 0..count {
             value = (value << 1)
                 | u32::from(
-                    (self.data.get(self.position / 8).copied().unwrap_or(0)
-                        >> (7 - self.position % 8))
+                    self.data
+                        .get(self.position.checked_div(8).unwrap_or(0))
+                        .copied()
+                        .unwrap_or(0)
+                        .wrapping_shr(
+                            7u32.saturating_sub(self.position.checked_rem(8).unwrap_or(0) as u32),
+                        )
                         & 1,
                 );
-            self.position += 1;
+            self.position = self.position.saturating_add(1);
         }
         Ok(value)
     }

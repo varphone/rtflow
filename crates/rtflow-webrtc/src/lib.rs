@@ -26,7 +26,7 @@
 //! // Register handlers with HTTP server router...
 //! # }
 //! ```
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod data_channel;
 pub mod session;
 pub mod talkback;
@@ -163,7 +163,11 @@ pub fn create_webrtc_handlers_with_registry(
     // it does not leak a worker slot indefinitely.
     {
         let cleanup_sessions = Arc::downgrade(&sessions);
-        let cleanup_interval = (config.session_timeout / 2).max(Duration::from_secs(1));
+        let cleanup_interval = config
+            .session_timeout
+            .checked_div(2)
+            .unwrap_or_default()
+            .max(Duration::from_secs(1));
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(cleanup_interval);
             loop {

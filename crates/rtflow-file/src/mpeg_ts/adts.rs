@@ -9,8 +9,12 @@ pub(super) fn split_adts(
     output: &mut VecDeque<DemuxedSample>,
 ) -> Result<()> {
     if track.aac_buffer.is_empty() {
-        track.aac_next_tick =
-            Some((u128::from(pts_90k) * u128::from(track.clock_rate) / 90_000) as u64);
+        track.aac_next_tick = Some(
+            (u128::from(pts_90k)
+                .checked_mul(u128::from(track.clock_rate))
+                .and_then(|v| v.checked_div(90_000))
+                .unwrap_or(0)) as u64,
+        );
     }
     if track.aac_buffer.len().saturating_add(payload.len()) > max_sample_size.saturating_add(9) {
         return Err(Error::Limit("AAC access unit size"));
@@ -30,7 +34,9 @@ pub(super) fn split_adts(
                 value.first() == Some(&0xff) && value.get(1).is_some_and(|byte| byte & 0xf6 == 0xf0)
             }) else {
                 let keep = usize::from(track.aac_buffer.last() == Some(&0xff));
-                let tail = track.aac_buffer.split_off(track.aac_buffer.len() - keep);
+                let tail = track
+                    .aac_buffer
+                    .split_off(track.aac_buffer.len().saturating_sub(keep));
                 track.aac_buffer = tail;
                 return Ok(());
             };
@@ -117,7 +123,7 @@ pub(super) fn probe_aac(
             if packet.payload.get(position) == Some(&0xff)
                 && packet
                     .payload
-                    .get(position + 1)
+                    .get(position.saturating_add(1))
                     .is_some_and(|byte| byte & 0xf6 == 0xf0)
                 && let Ok(header) = parse_adts_header(packet.payload.get(position..).unwrap_or(&[]))
             {
@@ -157,7 +163,7 @@ pub(super) fn parse_adts_header(data: &[u8]) -> Result<AdtsProbe> {
         return Err(Error::Media("invalid ADTS frame length".into()));
     }
     Ok(AdtsProbe {
-        profile: (byte2 >> 6) + 1,
+        profile: byte2.wrapping_shr(6).saturating_add(1),
         frequency_index,
         sample_rate,
         channels,

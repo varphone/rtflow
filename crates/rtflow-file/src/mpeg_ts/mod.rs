@@ -206,7 +206,9 @@ impl MpegTsDemuxer {
                 self.pes.insert(packet.pid, Vec::new());
             }
             let buffer = self.pes.entry(packet.pid).or_default();
-            if buffer.len() + packet.payload.len() > self.max_sample_size.saturating_mul(16) {
+            if buffer.len().saturating_add(packet.payload.len())
+                > self.max_sample_size.saturating_mul(16)
+            {
                 return Err(Error::Limit("MPEG-TS PES size"));
             }
             buffer.extend_from_slice(&packet.payload);
@@ -301,14 +303,18 @@ impl MpegTsDemuxer {
                         codec: track.codec,
                         pts,
                         dts: dts_90k.map(|value| duration_from_ticks(value, 90_000)),
-                        rtp_timestamp: (u128::from(pts_90k) * u128::from(track.clock_rate) / 90_000)
-                            as u32,
+                        rtp_timestamp: (u128::from(pts_90k)
+                            .checked_mul(u128::from(track.clock_rate))
+                            .and_then(|v| v.checked_div(90_000))
+                            .unwrap_or(0)) as u32,
                         is_keyframe: true,
                         data: Bytes::copy_from_slice(parsed.payload),
                     },
                     duration: track.channels.map(|channels| {
                         duration_from_ticks(
-                            parsed.payload.len() as u64 / u64::from(channels),
+                            (parsed.payload.len() as u64)
+                                .checked_div(u64::from(channels))
+                                .unwrap_or(0),
                             u64::from(track.clock_rate),
                         )
                     }),

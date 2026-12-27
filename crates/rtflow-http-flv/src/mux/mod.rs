@@ -127,7 +127,7 @@ impl FlvMuxer {
             props.push(("audiosamplesize", 16.0));
             bool_props.push(("stereo", true));
         }
-        let count = (props.len() + bool_props.len()) as u32;
+        let count = props.len().saturating_add(bool_props.len()) as u32;
         payload.put_u8(0x08);
         payload.put_u32(count);
         for (key, value) in props {
@@ -143,7 +143,7 @@ impl FlvMuxer {
             payload.put_u8(value as u8);
         }
         payload.put_u32(0x0000_0009); // ECMA array end marker
-        let mut buf = BytesMut::with_capacity(payload.len() + 16);
+        let mut buf = BytesMut::with_capacity(payload.len().saturating_add(16));
         buf.put_u8(0x12); // AMF0 script tag
         let len = payload.len() as u32;
         buf.put_slice(&len.to_be_bytes()[1..]); // 24-bit
@@ -153,7 +153,7 @@ impl FlvMuxer {
         // + stream id(3). One extra byte here shifts every following tag.
         buf.put_slice(&0u32.to_be_bytes()[1..]); // stream id (3 bytes)
         buf.put_slice(&payload);
-        buf.put_u32((payload.len() + 11) as u32); // previous tag size
+        buf.put_u32(payload.len().saturating_add(11) as u32); // previous tag size
         Some(buf.freeze())
     }
 
@@ -365,7 +365,7 @@ impl FlvMuxer {
             .trim();
         let bytes: Option<Vec<u8>> = (0..config_hex.len())
             .step_by(2)
-            .map(|i| u8::from_str_radix(&config_hex[i..i + 2], 16).ok())
+            .map(|i| u8::from_str_radix(&config_hex[i..i.saturating_add(2)], 16).ok())
             .collect();
         let bytes = bytes?;
         if bytes.is_empty() {

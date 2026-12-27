@@ -26,7 +26,7 @@
 //!     };
 //! }
 //! ```
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod handler;
 pub mod ll;
 pub mod mpd;
@@ -161,7 +161,7 @@ pub fn create_dash_handlers(
     if description.tracks.len() != before {
         tracing::warn!(
             mount = %mount.path(),
-            dropped = before - description.tracks.len(),
+            dropped = before.saturating_sub(description.tracks.len()),
             "DASH: filtered tracks unsupported by fMP4"
         );
     }
@@ -267,7 +267,10 @@ pub fn create_dash_handlers(
         let audio_segment_duration = if has_video {
             seg_config.segment_duration.saturating_mul(2)
         } else {
-            seg_config.segment_duration / 2
+            seg_config
+                .segment_duration
+                .checked_div(2)
+                .unwrap_or_default()
         };
         let mut audio_segmenters: Vec<Segmenter> = audio_descriptions
             .iter()
@@ -335,7 +338,7 @@ pub fn create_dash_handlers(
                 }
             };
 
-            frame_count += 1;
+            frame_count = frame_count.saturating_add(1);
             if frame_count == 1 {
                 tracing::debug!(
                     codec = ?unit.codec,
@@ -391,7 +394,7 @@ pub fn create_dash_handlers(
                         let next = video_rings_task
                             .get(index)
                             .and_then(|ring| ring.latest_sequence())
-                            .map(|sequence| sequence + 1)
+                            .map(|sequence| sequence.saturating_add(1))
                             .unwrap_or(0);
                         if let Some(ring) = video_rings_task.get(index) {
                             ring.clear();
@@ -429,7 +432,7 @@ pub fn create_dash_handlers(
                         let next = audio_rings_task
                             .get(index)
                             .and_then(|ring| ring.latest_sequence())
-                            .map(|sequence| sequence + 1)
+                            .map(|sequence| sequence.saturating_add(1))
                             .unwrap_or(0);
                         if let Some(ring) = audio_rings_task.get(index) {
                             ring.clear();
@@ -468,7 +471,7 @@ pub fn create_dash_handlers(
                 continue;
             }
             if unit.is_keyframe {
-                keyframe_count += 1;
+                keyframe_count = keyframe_count.saturating_add(1);
             }
 
             let previous_pts = last_pts.insert(unit.track_id, unit.pts);
@@ -543,7 +546,7 @@ pub fn create_dash_handlers(
 
             for (index, receiver) in video_receivers.iter_mut().enumerate() {
                 while let Ok(mut segment) = receiver.try_recv() {
-                    segment_count += 1;
+                    segment_count = segment_count.saturating_add(1);
                     if !initialized {
                         state_task.set_availability_start(SystemTime::now());
                         state_task.set_base_timestamp(Duration::ZERO);
@@ -569,7 +572,7 @@ pub fn create_dash_handlers(
             }
             for (index, receiver) in audio_receivers.iter_mut().enumerate() {
                 while let Ok(mut segment) = receiver.try_recv() {
-                    segment_count += 1;
+                    segment_count = segment_count.saturating_add(1);
                     if !initialized {
                         state_task.set_availability_start(SystemTime::now());
                         state_task.set_base_timestamp(Duration::ZERO);
@@ -711,7 +714,7 @@ pub(crate) fn extract_h264_codec_string(init: &[u8]) -> Option<String> {
     let marker = b"avcC";
     let pos = init.windows(4).position(|window| window == marker)?;
     // avcC payload starts right after the 4-byte marker
-    let payload = init.get(pos + 4..)?;
+    let payload = init.get(pos.saturating_add(4)..)?;
     if payload.len() < 4 {
         return None;
     }
@@ -737,7 +740,7 @@ pub(crate) fn extract_h264_codec_string(init: &[u8]) -> Option<String> {
 /// sample entry written by the segmenter is hvc1, so the codec prefix is hvc1.
 pub(crate) fn extract_h265_codec_string(init: &[u8]) -> Option<String> {
     let position = init.windows(4).position(|window| window == b"hvcC")?;
-    let payload = init.get(position + 4..)?;
+    let payload = init.get(position.saturating_add(4)..)?;
     if payload.len() < 13 || payload.first() != Some(&1) {
         return None;
     }
@@ -754,7 +757,7 @@ pub(crate) fn extract_h265_codec_string(init: &[u8]) -> Option<String> {
     let compatibility = compatibility.reverse_bits();
     let level = payload.get(12).copied().unwrap_or(0);
     let space = if profile_space > 0 {
-        ((b'A' + profile_space - 1) as char).to_string()
+        ((b'A'.saturating_add(profile_space).saturating_sub(1)) as char).to_string()
     } else {
         String::new()
     };
@@ -765,7 +768,7 @@ pub(crate) fn extract_h265_codec_string(init: &[u8]) -> Option<String> {
     let mut constraint_end = 6;
     for (index, byte) in payload.get(6..12).unwrap_or(&[]).iter().enumerate() {
         if *byte != 0 {
-            constraint_end = 6 + index + 1;
+            constraint_end = 6usize.saturating_add(index).saturating_add(1);
         }
     }
     for byte in payload.get(6..constraint_end).unwrap_or(&[]) {
@@ -784,18 +787,22 @@ pub(crate) fn extract_video_dimensions(init: &[u8]) -> Option<(u16, u16)> {
     // The box starts 4 bytes before the marker (size field)
     // width is at offset 32 from box start = pos - 4 + 32 = pos + 28
     // height is at offset 34 from box start = pos + 30
-    let width_offset = pos + 28;
-    let height_offset = pos + 30;
-    if init.len() < height_offset + 2 {
+    let width_offset = pos.saturating_add(28);
+    let height_offset = pos.saturating_add(30);
+    if init.len() < height_offset.saturating_add(2) {
         return None;
     }
     let width = u16::from_be_bytes([
         init.get(width_offset).copied().unwrap_or(0),
-        init.get(width_offset + 1).copied().unwrap_or(0),
+        init.get(width_offset.saturating_add(1))
+            .copied()
+            .unwrap_or(0),
     ]);
     let height = u16::from_be_bytes([
         init.get(height_offset).copied().unwrap_or(0),
-        init.get(height_offset + 1).copied().unwrap_or(0),
+        init.get(height_offset.saturating_add(1))
+            .copied()
+            .unwrap_or(0),
     ]);
     if width > 0 && height > 0 {
         Some((width, height))

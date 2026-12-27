@@ -69,7 +69,9 @@ impl ClientDataChannels {
     }
 
     pub(crate) async fn wait_open(&self, label: &str, timeout: Duration) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .unwrap_or_else(tokio::time::Instant::now);
         loop {
             let notified = self.open_notify.notified();
             tokio::pin!(notified);

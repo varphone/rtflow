@@ -402,13 +402,13 @@ pub fn decode_describe_blob(blob: &[u8]) -> Option<Vec<TrackDesc>> {
     if count == 0 || count > MAX_TRACKS {
         return None;
     }
-    if blob.len() < 4 + count * TRACK_DESC_SIZE {
+    if blob.len() < 4usize.saturating_add(count.saturating_mul(TRACK_DESC_SIZE)) {
         return None;
     }
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let start = 4 + i * TRACK_DESC_SIZE;
-        let d = blob.get(start..start + TRACK_DESC_SIZE)?;
+        let start = 4usize.saturating_add(i.saturating_mul(TRACK_DESC_SIZE));
+        let d = blob.get(start..start.saturating_add(TRACK_DESC_SIZE))?;
         let byte = |index: usize| d.get(index).copied().unwrap_or(0);
         let track_id = byte(0);
         if out.iter().any(|t: &TrackDesc| t.track_id == track_id) {

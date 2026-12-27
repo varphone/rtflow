@@ -19,6 +19,7 @@
 //! callers compile, but opening a device returns
 //! [`rtflow_core::error::Error::Unsupported`].
 
+#![deny(clippy::arithmetic_side_effects)]
 pub mod audio_types;
 mod clock;
 pub mod g711;

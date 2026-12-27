@@ -392,7 +392,7 @@ impl TransportSpec {
     /// mode actually granted, never the requested one.
     pub fn render_setup_response(&self, ssrc: Option<u32>, mode: Option<TransportMode>) -> String {
         let rendered = self.render();
-        let mut out = String::with_capacity(rendered.len() + 32);
+        let mut out = String::with_capacity(rendered.len().saturating_add(32));
         let mut first = true;
         for part in rendered.split(';') {
             if part
@@ -443,7 +443,7 @@ impl InterleavedFrame {
     pub fn try_encode(&self) -> Result<Bytes> {
         let length =
             u16::try_from(self.payload.len()).map_err(|_| Error::Limit("interleaved RTP frame"))?;
-        let mut out = BytesMut::with_capacity(4 + self.payload.len());
+        let mut out = BytesMut::with_capacity(4usize.saturating_add(self.payload.len()));
         out.extend_from_slice(&[b'$', self.channel]);
         out.extend_from_slice(&length.to_be_bytes());
         out.extend_from_slice(&self.payload);

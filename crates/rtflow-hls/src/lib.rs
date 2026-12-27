@@ -3,7 +3,7 @@
 //! Live segmenter (MPEG-TS and fMP4/CMAF, including LL-HLS parts), VOD
 //! playlists and the segment ring buffer fed from mount broadcasts.
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod handler;
 pub mod live;
 pub mod ll;
@@ -78,7 +78,7 @@ impl HlsHandlers {
 pub(crate) fn retain_hls_playable(description: &mut rtflow_media::MediaDescription) -> usize {
     let before = description.tracks.len();
     description.tracks.retain(|track| hls_playable(track.codec));
-    before - description.tracks.len()
+    before.saturating_sub(description.tracks.len())
 }
 
 /// Named-constructor variant of [`create_hls_handlers`].
@@ -236,7 +236,10 @@ fn create_hls_handlers_inner(
                 if layout_changed || fmtp_changed {
                     let mut fresh = Segmenter::new(seg_config.clone(), &desc_playable);
                     // 分片号接着走（不能用 0，SegmentRing 会丢弃“比现有更旧”的分片）
-                    let next_sequence = ring_clone.latest_sequence().map(|s| s + 1).unwrap_or(0);
+                    let next_sequence = ring_clone
+                        .latest_sequence()
+                        .map(|s| s.saturating_add(1))
+                        .unwrap_or(0);
 
                     // 播放列表只有**一个** EXT-X-MAP（取最新分片的 init）。窗口里留着旧分辨率的
                     // 分片，客户端就会拿新 init 去解旧数据（hls.js bufferAppendingError，整条流
@@ -311,7 +314,9 @@ fn create_hls_handlers_inner(
             // 这里等最多 2 s 再出列表，别把空播放列表发给播放器（hls.js 会报 levelEmptyError
             // 并在恢复后进入 bufferStalled 的怪状态）。C 版 hls_wait_first() 是同一个思路。
             if r.is_empty() {
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+                let deadline = tokio::time::Instant::now()
+                    .checked_add(Duration::from_secs(2))
+                    .unwrap_or_else(tokio::time::Instant::now);
                 loop {
                     if !r.is_empty() {
                         break;

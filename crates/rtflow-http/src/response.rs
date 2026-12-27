@@ -203,28 +203,30 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
             let mut nd = 0usize;
             loop {
                 let digit = (value & 0xf) as u8;
-                if let Some(slot) = digits.get_mut(15 - nd) {
+                if let Some(slot) = digits.get_mut(15usize.saturating_sub(nd)) {
                     *slot = if digit < 10 {
-                        b'0' + digit
+                        b'0'.saturating_add(digit)
                     } else {
-                        b'a' + digit - 10
+                        b'a'.saturating_add(digit).saturating_sub(10)
                     };
                 }
-                nd += 1;
+                nd = nd.saturating_add(1);
                 value >>= 4;
                 if value == 0 {
                     break;
                 }
             }
-            if let (Some(dst), Some(src)) = (header_buf.get_mut(..nd), digits.get(16 - nd..))
-                && src.len() == nd
+            if let (Some(dst), Some(src)) = (
+                header_buf.get_mut(..nd),
+                digits.get(16usize.saturating_sub(nd)..),
+            ) && src.len() == nd
             {
                 dst.copy_from_slice(src);
             }
             if let Some(byte) = header_buf.get_mut(nd) {
                 *byte = b'\r';
             }
-            if let Some(byte) = header_buf.get_mut(nd + 1) {
+            if let Some(byte) = header_buf.get_mut(nd.saturating_add(1)) {
                 *byte = b'\n';
             }
         }
@@ -232,21 +234,24 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
             let mut len = 0usize;
             let mut value = data.len();
             loop {
-                len += 1;
+                len = len.saturating_add(1);
                 value >>= 4;
                 if value == 0 {
                     break;
                 }
             }
-            len + 2
+            len.saturating_add(2)
         };
         let mut slices = [
             IoSlice::new(header_buf.get(..header_len).unwrap_or(&[])),
             IoSlice::new(data),
             IoSlice::new(b"\r\n"),
         ];
-        self.write_vectored_with_timeout(&mut slices, header_len + data.len() + 2)
-            .await
+        self.write_vectored_with_timeout(
+            &mut slices,
+            header_len.saturating_add(data.len()).saturating_add(2),
+        )
+        .await
     }
 
     /// Write raw bytes directly to the stream (no chunked framing).
@@ -307,14 +312,15 @@ where
                 .write_vectored(parts.get(index..).unwrap_or(&[]))
                 .await?
         } else {
-            let mut effective: Vec<IoSlice<'_>> = Vec::with_capacity(parts.len() - index);
+            let mut effective: Vec<IoSlice<'_>> =
+                Vec::with_capacity(parts.len().saturating_sub(index));
             effective.push(IoSlice::new(
                 parts
                     .get(index)
                     .and_then(|part| part.get(skip..))
                     .unwrap_or(&[]),
             ));
-            effective.extend_from_slice(parts.get(index + 1..).unwrap_or(&[]));
+            effective.extend_from_slice(parts.get(index.saturating_add(1)..).unwrap_or(&[]));
             inner.write_vectored(&effective).await?
         };
         if n == 0 {
@@ -329,11 +335,11 @@ where
                 .get(index)
                 .map_or(0, |part| part.len().saturating_sub(skip));
             if remaining < available {
-                skip += remaining;
+                skip = skip.saturating_add(remaining);
                 remaining = 0;
             } else {
-                remaining -= available;
-                index += 1;
+                remaining = remaining.saturating_sub(available);
+                index = index.saturating_add(1);
                 skip = 0;
             }
         }

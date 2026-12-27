@@ -14,7 +14,7 @@
 //! - Session keys are derived once via `key_derive::derive_session_keys`.
 //! - SRTCP is handled separately via [`SrtcpContext`].
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod auth;
 mod cipher;
 mod key_derive;
@@ -127,7 +127,7 @@ impl SrtpContext {
         // Parse minimal header fields to find the encryption boundary.
         let first_byte = packet.first().copied().unwrap_or(0);
         let cc = (first_byte & 0x0F) as usize;
-        let header_end = 12 + cc * 4;
+        let header_end = 12usize.saturating_add(cc.saturating_mul(4));
 
         if packet.len() < header_end {
             return Err(Error::Media("truncated RTP CSRC list".into()));
@@ -135,12 +135,18 @@ impl SrtpContext {
 
         // Check for header extension.
         let ext_end = if first_byte & 0x10 != 0 {
-            if packet.len() < header_end + 4 {
+            if packet.len() < header_end.saturating_add(4) {
                 return Err(Error::Media("truncated RTP extension header".into()));
             }
             let ext_len = u16::from_be_bytes([
-                packet.get(header_end + 2).copied().unwrap_or(0),
-                packet.get(header_end + 3).copied().unwrap_or(0),
+                packet
+                    .get(header_end.saturating_add(2))
+                    .copied()
+                    .unwrap_or(0),
+                packet
+                    .get(header_end.saturating_add(3))
+                    .copied()
+                    .unwrap_or(0),
             ]) as usize;
             let end = header_end
                 .checked_add(4)
@@ -163,10 +169,10 @@ impl SrtpContext {
                 Some(last) => *last as usize,
                 None => return Err(Error::Media("invalid RTP padding".into())),
             };
-            if pad_len == 0 || pad_len > packet.len() - ext_end {
+            if pad_len == 0 || pad_len > packet.len().saturating_sub(ext_end) {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
-            packet.len() - pad_len
+            packet.len().saturating_sub(pad_len)
         } else {
             packet.len()
         };
@@ -194,9 +200,9 @@ impl SrtpContext {
             initialized: false,
         });
         if state.initialized {
-            if seq < state.last_seq && state.last_seq - seq > 0x8000 {
+            if seq < state.last_seq && state.last_seq.saturating_sub(seq) > 0x8000 {
                 state.roc = state.roc.wrapping_add(1);
-            } else if seq > state.last_seq && seq - state.last_seq > 0x8000 {
+            } else if seq > state.last_seq && seq.saturating_sub(state.last_seq) > 0x8000 {
                 state.roc = state.roc.saturating_sub(1);
             }
         }
@@ -212,7 +218,7 @@ impl SrtpContext {
         // Everything is encrypted in place inside `output`, so one allocation
         // covers the packet (the old path allocated the plain copy, the output,
         // the 4-byte-ROC auth copy and a packet-sized keystream).
-        let mut output = BytesMut::with_capacity(packet.len() + 4 + 10);
+        let mut output = BytesMut::with_capacity(packet.len().saturating_add(4).saturating_add(10));
 
         // Authenticated header (through the optional extension) — copied verbatim.
         output.extend_from_slice(packet.get(..ext_end).unwrap_or(&[]));
@@ -249,7 +255,7 @@ impl SrtpContext {
         }
 
         // Split off the auth tag (last 10 bytes).
-        let (body, tag_bytes) = packet.split_at(packet.len() - 10);
+        let (body, tag_bytes) = packet.split_at(packet.len().saturating_sub(10));
         let mut tag = [0u8; 10];
         tag.copy_from_slice(tag_bytes);
 
@@ -299,9 +305,9 @@ impl SrtpContext {
         ]);
         let mut roc = receiver.roc;
         if receiver.initialized {
-            if seq < receiver.last_seq && receiver.last_seq - seq > 0x8000 {
+            if seq < receiver.last_seq && receiver.last_seq.saturating_sub(seq) > 0x8000 {
                 roc = roc.wrapping_add(1);
-            } else if seq > receiver.last_seq && seq - receiver.last_seq > 0x8000 {
+            } else if seq > receiver.last_seq && seq.saturating_sub(receiver.last_seq) > 0x8000 {
                 roc = roc.saturating_sub(1);
             }
         }
@@ -337,18 +343,18 @@ impl SrtpContext {
         // Parse the encryption boundary (same as protect_rtp).
         let first_byte = body.first().copied().unwrap_or(0);
         let cc = (first_byte & 0x0F) as usize;
-        let header_end = 12 + cc * 4;
+        let header_end = 12usize.saturating_add(cc.saturating_mul(4));
         if body.len() < header_end {
             return Err(Error::Media("truncated RTP CSRC list".into()));
         }
 
         let ext_end = if first_byte & 0x10 != 0 {
-            if body.len() < header_end + 4 {
+            if body.len() < header_end.saturating_add(4) {
                 return Err(Error::Media("truncated RTP extension header".into()));
             }
             let ext_len = u16::from_be_bytes([
-                body.get(header_end + 2).copied().unwrap_or(0),
-                body.get(header_end + 3).copied().unwrap_or(0),
+                body.get(header_end.saturating_add(2)).copied().unwrap_or(0),
+                body.get(header_end.saturating_add(3)).copied().unwrap_or(0),
             ]) as usize;
             let end = header_end
                 .checked_add(4)
@@ -370,10 +376,10 @@ impl SrtpContext {
                 Some(last) => *last as usize,
                 None => return Err(Error::Media("invalid RTP padding".into())),
             };
-            if pad_len == 0 || pad_len > body.len() - ext_end {
+            if pad_len == 0 || pad_len > body.len().saturating_sub(ext_end) {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
-            body.len() - pad_len
+            body.len().saturating_sub(pad_len)
         } else {
             body.len()
         };
@@ -603,7 +609,7 @@ mod rtx_stream_tests {
     use super::*;
 
     fn rtp(ssrc: u32, sequence: u16, payload: &[u8]) -> Bytes {
-        let mut packet = BytesMut::with_capacity(12 + payload.len());
+        let mut packet = BytesMut::with_capacity(12usize.saturating_add(payload.len()));
         packet.extend_from_slice(&[0x80, 0x60]); // V=2, PT=96
         packet.extend_from_slice(&sequence.to_be_bytes());
         packet.extend_from_slice(&9_000u32.to_be_bytes());
@@ -632,7 +638,7 @@ mod table_tests {
     use super::*;
 
     fn rtp(ssrc: u32, sequence: u16, payload: &[u8]) -> Bytes {
-        let mut packet = BytesMut::with_capacity(12 + payload.len());
+        let mut packet = BytesMut::with_capacity(12usize.saturating_add(payload.len()));
         packet.extend_from_slice(&[0x80, 0x60]);
         packet.extend_from_slice(&sequence.to_be_bytes());
         packet.extend_from_slice(&9_000u32.to_be_bytes());

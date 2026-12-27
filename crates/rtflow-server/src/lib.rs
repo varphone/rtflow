@@ -1,5 +1,5 @@
 //! Out-of-the-box streaming server application.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod api;
 pub mod audit;
 pub mod auth;

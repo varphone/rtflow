@@ -3,7 +3,7 @@
 //! Shared by rtflow's HTTP-based protocols: request/response types, a
 //! small router, and auth/CORS middleware.
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod auth_middleware;
 pub mod cors;
 mod request;
@@ -196,7 +196,7 @@ impl PerIpConnections {
         if *used >= self.limit {
             return None;
         }
-        *used += 1;
+        *used = used.saturating_add(1);
         drop(counts);
         Some(PerIpLease {
             owner: self.clone(),
@@ -541,7 +541,7 @@ where
             }
             return Err(Error::Limit("request timeout"));
         }
-        let budget = (limit - elapsed).min(read_timeout);
+        let budget = limit.saturating_sub(elapsed).min(read_timeout);
         // Read request
         let mut temp = [0u8; READ_BUF_SIZE];
         let n = tokio::time::timeout(

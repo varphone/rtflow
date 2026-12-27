@@ -38,17 +38,17 @@ pub fn alaw_to_linear(a: u8) -> i16 {
     let a = (a as i32) ^ 0x55;
     let mut t = (a & 0x0f) << 4;
     let seg = (a & 0x70) >> 4;
-    t += if seg == 0 { 8 } else { 0x108 };
+    t = t.saturating_add(if seg == 0 { 8 } else { 0x108 });
     if seg > 1 {
-        t <<= seg - 1;
+        t = t.wrapping_shl(seg.saturating_sub(1) as u32);
     }
-    let v = if a & 0x80 != 0 { t } else { -t };
+    let v = if a & 0x80 != 0 { t } else { t.saturating_neg() };
     v.clamp(i16::MIN as i32, i16::MAX as i32) as i16
 }
 
 /// 一段 PCMA 负载 → 16 bit 小端 PCM。
 pub fn decode_pcma(payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(payload.len() * 2);
+    let mut out = Vec::with_capacity(payload.len().checked_mul(2).unwrap_or(0));
     for &b in payload {
         out.extend_from_slice(&alaw_to_linear(b).to_le_bytes());
     }

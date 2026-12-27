@@ -108,7 +108,7 @@ fn derive_key(master_key: &[u8; 16], master_salt: &[u8; 14], label: u8, out_len:
 
     while output.len() < out_len {
         cipher.encrypt_block(&mut block);
-        let take = out_len - output.len();
+        let take = out_len.saturating_sub(output.len());
         if take >= 16 {
             output.extend_from_slice(&block);
         } else {

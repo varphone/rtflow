@@ -77,7 +77,7 @@ fn reconcile(
         match ensure_mount(&section, paths, proxies, event_sink, cancel, mount) {
             Ok(()) => {
                 running.insert(mount.path.clone());
-                active += 1;
+                active = active.saturating_add(1);
                 tracing::info!(path = %mount.path, "pull source entered schedule; started");
             }
             Err(error) => {

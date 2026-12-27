@@ -40,7 +40,7 @@ fn expand_env_fragment(text: &str) -> Result<String, ConfigError> {
     let mut rest = text;
     while let Some(start) = rest.find("${") {
         output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
+        let after = &rest[start.saturating_add(2)..];
         let Some(end) = after.find('}') else {
             return Err(ConfigError::Invalid("unterminated ${...}".into()));
         };
@@ -51,7 +51,7 @@ fn expand_env_fragment(text: &str) -> Result<String, ConfigError> {
         let value = std::env::var(name)
             .map_err(|_| ConfigError::Invalid(format!("environment variable {name} is not set")))?;
         output.push_str(&value);
-        rest = &after[end + 1..];
+        rest = &after[end.saturating_add(1)..];
     }
     output.push_str(rest);
     Ok(output)

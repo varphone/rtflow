@@ -19,18 +19,21 @@ impl Depacketizer {
                     return Err(Error::Media("invalid AAC AU-headers-length".into()));
                 }
                 let au_count = header_bits / 16;
-                let header_end = 2 + au_count * 2;
+                let header_end = 2usize.saturating_add(au_count.saturating_mul(2));
                 if p.payload.len() < header_end {
                     return Err(Error::Media("AAC AU headers exceed payload".into()));
                 }
                 let mut data_offset = header_end;
                 for i in 0..au_count {
-                    let Some(ah_slice) = p.payload.get(2 + i * 2..2 + i * 2 + 2) else {
+                    let Some(ah_slice) = p.payload.get(
+                        2usize.saturating_add(i.saturating_mul(2))
+                            ..2usize.saturating_add(i.saturating_mul(2)).saturating_add(2),
+                    ) else {
                         return Err(Error::Media("AAC AU headers exceed payload".into()));
                     };
                     let ah = u16::from_be_bytes(ah_slice.try_into().unwrap_or_default());
                     let size = (ah >> 3) as usize;
-                    if data_offset + size > p.payload.len() {
+                    if data_offset.saturating_add(size) > p.payload.len() {
                         return Err(Error::Media("AAC AU-size exceeds payload".into()));
                     }
                     // Senders may aggregate several AUs into one packet
@@ -49,9 +52,11 @@ impl Depacketizer {
                         dts: None,
                         rtp_timestamp: au_ts,
                         is_keyframe: true,
-                        data: p.payload.slice(data_offset..data_offset + size),
+                        data: p
+                            .payload
+                            .slice(data_offset..data_offset.saturating_add(size)),
                     });
-                    data_offset += size;
+                    data_offset = data_offset.saturating_add(size);
                 }
                 Ok(())
             }

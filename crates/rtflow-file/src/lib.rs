@@ -3,7 +3,7 @@
 //! The file layer only demuxes and normalizes encoded access units. It never
 //! decodes or transcodes, so the live-source RTP path remains unchanged.
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod bitstream;
 #[cfg(feature = "mkv")]
 mod matroska;

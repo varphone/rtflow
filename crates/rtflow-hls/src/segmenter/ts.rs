@@ -103,7 +103,8 @@ pub fn track_spec(track: &rtflow_media::TrackDescription) -> Option<TrackSpec> {
                 });
                 let sps = nals.next()?;
                 let pps = nals.next()?;
-                let mut config = Vec::with_capacity(sps.len() + pps.len() + 16);
+                let mut config =
+                    Vec::with_capacity(sps.len().saturating_add(pps.len()).saturating_add(16));
                 config.extend_from_slice(&[
                     1,
                     sps.get(1).copied().unwrap_or(0),
@@ -195,8 +196,10 @@ impl TsPipeline {
                     MediaKind::Video => track
                         .frame_rate
                         .map(|(num, den)| {
-                            (u64::from(track.clock_rate) * u64::from(den) / u64::from(num).max(1))
-                                as u32
+                            (u64::from(track.clock_rate)
+                                .checked_mul(u64::from(den))
+                                .and_then(|v| v.checked_div(u64::from(num).max(1)))
+                                .unwrap_or(0)) as u32
                         })
                         .unwrap_or(3_000),
                     // AAC frame = 1024 samples; the track timescale is the
@@ -253,8 +256,12 @@ impl TsPipeline {
                 .unwrap_or(90_000),
         );
         let ticks = |d: Duration| -> i64 {
-            (d.as_secs() * timescale + u64::from(d.subsec_nanos()) * timescale / 1_000_000_000)
-                as i64
+            (d.as_secs().saturating_mul(timescale).saturating_add(
+                u64::from(d.subsec_nanos())
+                    .saturating_mul(timescale)
+                    .checked_div(1_000_000_000)
+                    .unwrap_or(0),
+            )) as i64
         };
         let duration = self.durations.get(&unit.track_id).copied().unwrap_or(3_000);
         let sample = if unit.codec == Codec::Aac {
@@ -305,10 +312,15 @@ impl TsPipeline {
             };
             let timescale = u64::from(segment.summary.timescale.max(1));
             let duration = Duration::from_micros(
-                segment.summary.duration.saturating_mul(1_000_000) / timescale,
+                segment
+                    .summary
+                    .duration
+                    .saturating_mul(1_000_000)
+                    .checked_div(timescale)
+                    .unwrap_or(0),
             )
             .max(Duration::from_millis(1));
-            self.timestamp += duration;
+            self.timestamp = self.timestamp.saturating_add(duration);
             let discontinuity_sequence = if segment.summary.discontinuous {
                 self.discontinuity_sequence = self.discontinuity_sequence.saturating_add(1);
                 Some(self.discontinuity_sequence)
@@ -316,7 +328,10 @@ impl TsPipeline {
                 None
             };
             out.push(Segment {
-                sequence: segment.summary.sequence + self.sequence_offset,
+                sequence: segment
+                    .summary
+                    .sequence
+                    .saturating_add(self.sequence_offset),
                 duration,
                 init: Bytes::new(),
                 data: segment.bytes,

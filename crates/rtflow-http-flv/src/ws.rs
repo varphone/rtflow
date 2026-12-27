@@ -472,13 +472,13 @@ async fn write_frame<W: AsyncWrite + Unpin>(
     header: &[u8],
     payload: &[u8],
 ) -> Result<()> {
-    let total = header.len() + payload.len();
+    let total = header.len().saturating_add(payload.len());
     let mut written = 0usize;
     while written < total {
         let (header_offset, payload_offset) = if written < header.len() {
             (written, 0)
         } else {
-            (header.len(), written - header.len())
+            (header.len(), written.saturating_sub(header.len()))
         };
         let bufs = [
             std::io::IoSlice::new(header.get(header_offset..).unwrap_or(&[])),

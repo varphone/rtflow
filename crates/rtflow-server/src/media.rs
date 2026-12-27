@@ -266,7 +266,13 @@ fn ll_dash_config(config: &Config) -> LlDashConfig {
             .dash
             .ll_time_shift
             .or(config.dash.time_shift_buffer_depth)
-            .unwrap_or_else(|| config.hls.segment_duration * 6);
+            .unwrap_or_else(|| {
+                config
+                    .hls
+                    .segment_duration
+                    .checked_mul(6)
+                    .unwrap_or(config.hls.segment_duration)
+            });
         cfg.utc_timing_url = Some("/api/v1/time".into());
         cfg
     }

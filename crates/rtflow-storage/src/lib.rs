@@ -1,5 +1,5 @@
 //! Persistent media storage, recording, indexing and VOD sources.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod recording;
 
 use rtflow_core::error::Result;

@@ -142,9 +142,12 @@ pub fn generate_mpd_q(
         .unwrap_or_default();
     let publish_time = iso8601_from_duration(now_duration);
 
-    let suggested_delay = config
-        .suggested_presentation_delay
-        .unwrap_or(config.segment_duration * 3);
+    let suggested_delay = config.suggested_presentation_delay.unwrap_or(
+        config
+            .segment_duration
+            .checked_mul(3)
+            .unwrap_or(config.segment_duration),
+    );
     let max_segment_duration = video
         .iter()
         .flat_map(|track| track.segments.iter())
@@ -398,8 +401,8 @@ fn video_frame_rate(segments: &[Segment], timescale: u32) -> Option<(u32, u32)> 
         let Some((count, ticks)) = trun_stats(&segment.data) else {
             continue;
         };
-        samples += count as u64;
-        duration_ticks += ticks;
+        samples = samples.saturating_add(count as u64);
+        duration_ticks = duration_ticks.saturating_add(ticks);
     }
     if samples == 0 || duration_ticks == 0 {
         return None;
@@ -417,25 +420,35 @@ fn trun_stats(data: &[u8]) -> Option<(u32, u64)> {
     let mut count = 0u32;
     let mut ticks = 0u64;
     let mut offset = 0usize;
-    while offset + 16 <= data.len() {
+    while offset.saturating_add(16) <= data.len() {
         let Some(position) = data
             .get(offset..)
             .and_then(|rest| rest.windows(4).position(|window| window == b"trun"))
         else {
             break;
         };
-        let type_pos = offset + position;
+        let type_pos = offset.saturating_add(position);
         let box_start = type_pos.checked_sub(4)?;
-        let size =
-            u32::from_be_bytes(data.get(box_start..box_start + 4)?.try_into().ok()?) as usize;
+        let size = u32::from_be_bytes(
+            data.get(box_start..box_start.saturating_add(4))?
+                .try_into()
+                .ok()?,
+        ) as usize;
         let box_end = box_start.checked_add(size)?;
         if size < 16 || box_end > data.len() {
-            offset = type_pos + 4;
+            offset = type_pos.saturating_add(4);
             continue;
         }
-        let flags = u32::from_be_bytes(data.get(type_pos + 4..type_pos + 8)?.try_into().ok()?);
-        let sample_count =
-            u32::from_be_bytes(data.get(type_pos + 8..type_pos + 12)?.try_into().ok()?);
+        let flags = u32::from_be_bytes(
+            data.get(type_pos.saturating_add(4)..type_pos.saturating_add(8))?
+                .try_into()
+                .ok()?,
+        );
+        let sample_count = u32::from_be_bytes(
+            data.get(type_pos.saturating_add(8)..type_pos.saturating_add(12))?
+                .try_into()
+                .ok()?,
+        );
         let sample_duration = flags & 0x000100 != 0;
         let sample_size = flags & 0x000200 != 0;
         let sample_flags = flags & 0x000400 != 0;
@@ -443,33 +456,35 @@ fn trun_stats(data: &[u8]) -> Option<(u32, u64)> {
         let _data_offset = flags & 0x000001 != 0;
         // run data starts right after the optional data_offset field, which
         // occupies the 4 bytes immediately after sample_count.
-        let mut cursor = type_pos + 16;
+        let mut cursor = type_pos.saturating_add(16);
         let mut sample_ticks = 0u64;
         for _ in 0..sample_count {
-            if cursor + 4 > box_end {
+            if cursor.saturating_add(4) > box_end {
                 return None;
             }
             if sample_duration {
-                sample_ticks += u64::from(u32::from_be_bytes(
-                    data.get(cursor..cursor + 4)?.try_into().ok()?,
-                ));
-                cursor += 4;
+                sample_ticks = sample_ticks.saturating_add(u64::from(u32::from_be_bytes(
+                    data.get(cursor..cursor.saturating_add(4))?
+                        .try_into()
+                        .ok()?,
+                )));
+                cursor = cursor.saturating_add(4);
             }
             if sample_size {
-                cursor += 4;
+                cursor = cursor.saturating_add(4);
             }
             if sample_flags {
-                cursor += 4;
+                cursor = cursor.saturating_add(4);
             }
             if sample_cts {
-                cursor += 4;
+                cursor = cursor.saturating_add(4);
             }
             if cursor > box_end {
                 return None;
             }
         }
-        count += sample_count;
-        ticks += sample_ticks;
+        count = count.saturating_add(sample_count);
+        ticks = ticks.saturating_add(sample_ticks);
         offset = box_end;
     }
     (count > 0).then_some((count, ticks))
@@ -531,16 +546,40 @@ fn iso8601_from_duration(d: Duration) -> String {
 /// Convert days since epoch to (year, month, day).
 fn days_to_ymd(days: u64) -> (u64, u64, u64) {
     // Algorithm from http://howardhinnant.github.io/date_algorithms.html
-    let z = days + 719468;
-    let era = z / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
+    let z = days.saturating_add(719468);
+    let era = z.checked_div(146097).unwrap_or(0);
+    let doe = z.saturating_sub(era.saturating_mul(146097));
+    let yoe = doe
+        .saturating_sub(doe.checked_div(1460).unwrap_or(0))
+        .saturating_add(doe.checked_div(36524).unwrap_or(0))
+        .saturating_sub(doe.checked_div(146096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let y = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.checked_div(4).unwrap_or(0))
+            .saturating_sub(yoe.checked_div(100).unwrap_or(0)),
+    );
+    let mp = doy
+        .saturating_mul(5)
+        .saturating_add(2)
+        .checked_div(153)
+        .unwrap_or(0);
+    let d = doy
+        .saturating_sub(
+            mp.saturating_mul(153)
+                .saturating_add(2)
+                .checked_div(5)
+                .unwrap_or(0),
+        )
+        .saturating_add(1);
+    let m = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    let y = if m <= 2 { y.saturating_add(1) } else { y };
     (y, m, d)
 }
 

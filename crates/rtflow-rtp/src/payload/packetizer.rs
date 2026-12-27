@@ -113,7 +113,7 @@ impl Packetizer {
     /// larger than the negotiated MTU (and could be dropped/truncated on the
     /// path without an error at the sender).
     pub(super) fn ensure_single_packet_fits(&self, frame: &AccessUnit) -> Result<()> {
-        if frame.data.len() + 12 > self.mtu {
+        if frame.data.len().saturating_add(12) > self.mtu {
             return Err(Error::Media("audio access unit exceeds the RTP MTU".into()));
         }
         Ok(())
@@ -135,11 +135,12 @@ impl Packetizer {
         let total = f.data.len().div_ceil(fragment_size);
         let picture_id = self.vp9_picture_id;
         self.vp9_picture_id = self.vp9_picture_id.wrapping_add(1);
-        let mut buffer = BytesMut::with_capacity(f.data.len() + 3 * total);
+        let mut buffer =
+            BytesMut::with_capacity(f.data.len().saturating_add(3usize.saturating_mul(total)));
         let mut out = Vec::with_capacity(total);
         for (index, chunk) in f.data.chunks(fragment_size).enumerate() {
             let first = index == 0;
-            let last = index + 1 == total;
+            let last = index.saturating_add(1) == total;
             // I=1 (picture ID present), M=1 (15-bit picture ID), B/E flags.
             // Always using the 15-bit form keeps the descriptor 3 bytes
             // regardless of the picture-ID value, which every conformant
@@ -169,7 +170,7 @@ impl Packetizer {
             return Err(Error::Media("MTU too small for VP8".into()));
         }
         let total = f.data.len().div_ceil(fragment_size);
-        let mut buffer = BytesMut::with_capacity(f.data.len() + total);
+        let mut buffer = BytesMut::with_capacity(f.data.len().saturating_add(total));
         let mut out = Vec::with_capacity(total);
         for (index, chunk) in f.data.chunks(fragment_size).enumerate() {
             let start = index == 0;
@@ -177,7 +178,7 @@ impl Packetizer {
             buffer.extend_from_slice(chunk);
             let length = buffer.len();
             let payload = buffer.split_to(length).freeze();
-            out.push(self.packet(payload, f.rtp_timestamp, index + 1 == total));
+            out.push(self.packet(payload, f.rtp_timestamp, index.saturating_add(1) == total));
         }
         Ok(out)
     }
@@ -220,31 +221,36 @@ impl Packetizer {
                 if nal.len() <= max {
                     1
                 } else {
-                    (nal.len() - 1).div_ceil(max - 2)
+                    (nal.len().saturating_sub(1)).div_ceil(max.saturating_sub(2).max(1))
                 }
             })
             .sum();
         // One backing allocation for the whole access unit: every payload is
         // a slice of this buffer, so fragmentation does not allocate per
         // packet (the wire encoder reuses its own buffer as well).
-        let mut buffer = BytesMut::with_capacity(f.data.len() + 2 * fragments + 2);
+        let mut buffer = BytesMut::with_capacity(
+            f.data
+                .len()
+                .saturating_add(2usize.saturating_mul(fragments))
+                .saturating_add(2),
+        );
         let mut out = Vec::with_capacity(fragments);
         for (i, nal) in nals.into_iter().enumerate() {
             if nal.len() <= max {
                 let length = nal.len();
                 buffer.extend_from_slice(&nal);
                 let payload = buffer.split_to(length).freeze();
-                out.push(self.packet(payload, f.rtp_timestamp, i + 1 == total));
+                out.push(self.packet(payload, f.rtp_timestamp, i.saturating_add(1) == total));
                 continue;
             }
             if nal.len() < 2 {
                 return Err(Error::Media("short H264 NAL".into()));
             }
             let hdr = nal.first().copied().unwrap_or(0);
-            let size = max - 2;
+            let size = max.saturating_sub(2).max(1);
             let mut pos = 1;
             while pos < nal.len() {
-                let end = (pos + size).min(nal.len());
+                let end = pos.saturating_add(size).min(nal.len());
                 buffer.extend_from_slice(&[
                     (hdr & 0xe0) | 28,
                     ((pos == 1) as u8) << 7 | ((end == nal.len()) as u8) << 6 | (hdr & 0x1f),
@@ -252,7 +258,11 @@ impl Packetizer {
                 buffer.extend_from_slice(nal.get(pos..end).unwrap_or(&[]));
                 let length = buffer.len();
                 let payload = buffer.split_to(length).freeze();
-                out.push(self.packet(payload, f.rtp_timestamp, end == nal.len() && i + 1 == total));
+                out.push(self.packet(
+                    payload,
+                    f.rtp_timestamp,
+                    end == nal.len() && i.saturating_add(1) == total,
+                ));
                 pos = end;
             }
         }
@@ -294,11 +304,16 @@ impl Packetizer {
                 if nal.len() <= max {
                     1
                 } else {
-                    (nal.len().saturating_sub(2)).div_ceil(max - 3)
+                    (nal.len().saturating_sub(2)).div_ceil(max.saturating_sub(3).max(1))
                 }
             })
             .sum();
-        let mut buffer = BytesMut::with_capacity(f.data.len() + 3 * fragments + 3);
+        let mut buffer = BytesMut::with_capacity(
+            f.data
+                .len()
+                .saturating_add(3usize.saturating_mul(fragments))
+                .saturating_add(3),
+        );
         let mut out = Vec::with_capacity(fragments);
         for (index, nal) in nals.into_iter().enumerate() {
             if nal.len() < 2 {
@@ -308,15 +323,15 @@ impl Packetizer {
                 let length = nal.len();
                 buffer.extend_from_slice(&nal);
                 let payload = buffer.split_to(length).freeze();
-                out.push(self.packet(payload, f.rtp_timestamp, index + 1 == total));
+                out.push(self.packet(payload, f.rtp_timestamp, index.saturating_add(1) == total));
                 continue;
             }
             let h0 = nal.first().copied().unwrap_or(0);
             let h1 = nal.get(1).copied().unwrap_or(0);
-            let size = max - 3;
+            let size = max.saturating_sub(3).max(1);
             let mut pos = 2;
             while pos < nal.len() {
-                let end = (pos + size).min(nal.len());
+                let end = pos.saturating_add(size).min(nal.len());
                 buffer.extend_from_slice(&[
                     (h0 & 0x81) | (49 << 1),
                     h1,
@@ -328,7 +343,7 @@ impl Packetizer {
                 out.push(self.packet(
                     payload,
                     f.rtp_timestamp,
-                    end == nal.len() && index + 1 == total,
+                    end == nal.len() && index.saturating_add(1) == total,
                 ));
                 pos = end;
             }
@@ -357,19 +372,23 @@ impl Packetizer {
         if max <= 4 {
             return Err(Error::Media("MTU too small for MPEG audio".into()));
         }
-        let chunk = max - 4;
+        let chunk = max.saturating_sub(4).max(1);
         let total = f.data.len().div_ceil(chunk);
         let mut out = Vec::with_capacity(total);
         for (index, data) in f.data.chunks(chunk).enumerate() {
-            let offset = u16::try_from(index * chunk).map_err(|_| {
+            let offset = u16::try_from(index.saturating_mul(chunk)).map_err(|_| {
                 Error::Media("MPEG audio frame exceeds 16-bit fragment offset".into())
             })?;
-            let mut payload = BytesMut::with_capacity(4 + data.len());
+            let mut payload = BytesMut::with_capacity(4usize.saturating_add(data.len()));
             // RFC 2250: 16 bits MBZ, then 16-bit fragment offset.
             payload.extend_from_slice(&[0, 0]);
             payload.extend_from_slice(&offset.to_be_bytes());
             payload.extend_from_slice(data);
-            out.push(self.packet(payload.freeze(), f.rtp_timestamp, index + 1 == total));
+            out.push(self.packet(
+                payload.freeze(),
+                f.rtp_timestamp,
+                index.saturating_add(1) == total,
+            ));
         }
         Ok(out)
     }
@@ -386,12 +405,13 @@ impl Packetizer {
         if max <= 8 {
             return Err(Error::Media("MTU too small for JPEG".into()));
         }
-        let chunk = max - 8;
+        let chunk = max.saturating_sub(8).max(1);
         let total = scan.len().div_ceil(chunk);
-        let mut buffer = BytesMut::with_capacity(scan.len() + 8 * total);
+        let mut buffer =
+            BytesMut::with_capacity(scan.len().saturating_add(8usize.saturating_mul(total)));
         let mut out = Vec::with_capacity(total);
         for (index, data) in scan.chunks(chunk).enumerate() {
-            let offset = (index * chunk) as u32;
+            let offset = index.saturating_mul(chunk) as u32;
             buffer.extend_from_slice(&[
                 1,
                 ((offset >> 16) & 0xff) as u8,
@@ -405,7 +425,7 @@ impl Packetizer {
             buffer.extend_from_slice(data);
             let length = buffer.len();
             let payload = buffer.split_to(length).freeze();
-            out.push(self.packet(payload, f.rtp_timestamp, index + 1 == total));
+            out.push(self.packet(payload, f.rtp_timestamp, index.saturating_add(1) == total));
         }
         Ok(out)
     }
@@ -421,7 +441,7 @@ impl Packetizer {
         // RFC 2190 mode A: 4-byte header, picture start code kept in-band.
         // Both FFmpeg (H263/PT34) and GStreamer rtph263depay implement this
         // format; H263-1998 (RFC 4629) is only used on the input side.
-        let chunk = max - 4;
+        let chunk = max.saturating_sub(4).max(1);
         let total = f.data.len().div_ceil(chunk);
         let mut out = Vec::with_capacity(total);
         for (index, data) in f.data.chunks(chunk).enumerate() {
@@ -432,10 +452,14 @@ impl Packetizer {
                 0,
                 0,
             ];
-            let mut payload = BytesMut::with_capacity(4 + data.len());
+            let mut payload = BytesMut::with_capacity(4usize.saturating_add(data.len()));
             payload.extend_from_slice(&header);
             payload.extend_from_slice(data);
-            out.push(self.packet(payload.freeze(), f.rtp_timestamp, index + 1 == total));
+            out.push(self.packet(
+                payload.freeze(),
+                f.rtp_timestamp,
+                index.saturating_add(1) == total,
+            ));
         }
         Ok(out)
     }
@@ -454,7 +478,7 @@ impl Packetizer {
             out.push(self.packet(
                 Bytes::copy_from_slice(data),
                 f.rtp_timestamp,
-                index + 1 == total,
+                index.saturating_add(1) == total,
             ));
         }
         Ok(out)
@@ -467,13 +491,13 @@ impl Packetizer {
                 "AAC AU exceeds the 13-bit AU-size field".into(),
             ));
         }
-        if f.data.len() + 4 > self.mtu.saturating_sub(12) {
+        if f.data.len().saturating_add(4) > self.mtu.saturating_sub(12) {
             return Err(Error::Media(
                 "AAC AU exceeds MTU; fragmentation is unsupported".into(),
             ));
         }
-        let au_header = (size_bytes as u16) << 3;
-        let mut v = BytesMut::with_capacity(f.data.len() + 4);
+        let au_header = (size_bytes as u16).wrapping_shl(3);
+        let mut v = BytesMut::with_capacity(f.data.len().saturating_add(4));
         v.extend_from_slice(&16u16.to_be_bytes());
         v.extend_from_slice(&au_header.to_be_bytes());
         v.extend_from_slice(&f.data);
@@ -490,8 +514,11 @@ pub(super) fn split_by_offsets(f: &AccessUnit) -> Option<Vec<Bytes>> {
     if end > f.data.len() {
         return None;
     }
-    tracing::trace!(nals = offs.len() - 1, "packetize via nal_offsets");
-    let mut out = Vec::with_capacity(offs.len() - 1);
+    tracing::trace!(
+        nals = offs.len().saturating_sub(1),
+        "packetize via nal_offsets"
+    );
+    let mut out = Vec::with_capacity(offs.len().saturating_sub(1));
     for w in offs.windows(2) {
         let (a, b) = (
             w.first().copied().unwrap_or(0) as usize,
@@ -518,29 +545,32 @@ pub(super) fn split_by_offsets(f: &AccessUnit) -> Option<Vec<Bytes>> {
 pub(super) fn annex_b_nals(data: &Bytes) -> Vec<Bytes> {
     let mut marks = Vec::new();
     let b = &data[..];
-    let mut i = 0;
-    while i + 3 <= b.len() {
+    let mut i: usize = 0;
+    while i.saturating_add(3) <= b.len() {
         let l = if b.get(i..).is_some_and(|rest| rest.starts_with(&[0, 0, 1])) {
             3
-        } else if i + 4 <= b.len()
+        } else if i.saturating_add(4) <= b.len()
             && b.get(i..)
                 .is_some_and(|rest| rest.starts_with(&[0, 0, 0, 1]))
         {
             4
         } else {
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         };
         marks.push((i, l));
-        i += l;
+        i = i.saturating_add(l);
     }
     let mut n = Vec::new();
     for ix in 0..marks.len() {
         let Some(&(mark_pos, mark_len)) = marks.get(ix) else {
             continue;
         };
-        let start = mark_pos + mark_len;
-        let end = marks.get(ix + 1).map(|x| x.0).unwrap_or(b.len());
+        let start = mark_pos.saturating_add(mark_len);
+        let end = marks
+            .get(ix.saturating_add(1))
+            .map(|x| x.0)
+            .unwrap_or(b.len());
         if start < end {
             n.push(data.slice(start..end))
         }
@@ -555,37 +585,40 @@ fn jpeg_scan(data: &[u8]) -> &[u8] {
         return data;
     }
     let mut index = 2usize;
-    while index + 3 < data.len() {
+    while index.saturating_add(3) < data.len() {
         if data.get(index).copied().unwrap_or(0) != 0xff {
             break;
         }
-        let marker = data.get(index + 1).copied().unwrap_or(0);
+        let marker = data.get(index.saturating_add(1)).copied().unwrap_or(0);
         if marker == 0xd9 {
             break;
         }
         if (0xd0..=0xd7).contains(&marker) || marker == 0x01 {
-            index += 2;
+            index = index.saturating_add(2);
             continue;
         }
         let length = usize::from(u16::from_be_bytes([
-            data.get(index + 2).copied().unwrap_or(0),
-            data.get(index + 3).copied().unwrap_or(0),
+            data.get(index.saturating_add(2)).copied().unwrap_or(0),
+            data.get(index.saturating_add(3)).copied().unwrap_or(0),
         ]));
         if length < 2 {
             break;
         }
         if marker == 0xda {
-            let start = index + 2 + length;
+            let start = index.saturating_add(2).saturating_add(length);
             if start >= data.len() {
                 break;
             }
             let mut end = data.len();
-            if end >= 2 && data.get(end - 2) == Some(&0xff) && data.get(end - 1) == Some(&0xd9) {
-                end -= 2;
+            if end >= 2
+                && data.get(end.saturating_sub(2)) == Some(&0xff)
+                && data.get(end.saturating_sub(1)) == Some(&0xd9)
+            {
+                end = end.saturating_sub(2);
             }
             return data.get(start..end).unwrap_or(data);
         }
-        index += 2 + length;
+        index = index.saturating_add(2).saturating_add(length);
     }
     data
 }

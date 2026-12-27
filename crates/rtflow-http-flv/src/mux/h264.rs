@@ -9,7 +9,7 @@ pub(super) fn write_h264_video_tag(
     data: &Bytes,
     is_sequence_header: bool,
 ) {
-    write_flv_tag_header(buf, unit, data.len() + 5);
+    write_flv_tag_header(buf, unit, data.len().saturating_add(5));
 
     // Frame type (4 bits) + Codec ID (4 bits)
     let frame_type = if unit.is_keyframe { 1u8 } else { 2u8 };
@@ -22,7 +22,9 @@ pub(super) fn write_h264_video_tag(
 
     buf.put_slice(data);
 
-    let tag_total_size = FLV_TAG_HEADER_SIZE + data.len() + 5;
+    let tag_total_size = FLV_TAG_HEADER_SIZE
+        .saturating_add(data.len())
+        .saturating_add(5);
     buf.put_u32(tag_total_size as u32);
 }
 
@@ -33,7 +35,7 @@ pub(super) fn write_h264_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit
     // passes tripled the per-frame scan cost.
     let layout = classify(data);
     let converted_size = converted_len(data, layout);
-    write_flv_tag_header(buf, unit, converted_size + 5);
+    write_flv_tag_header(buf, unit, converted_size.saturating_add(5));
 
     let frame_type = if unit.is_keyframe { 1u8 } else { 2u8 };
     buf.put_u8((frame_type << 4) | 7); // 7 = AVC
@@ -43,6 +45,8 @@ pub(super) fn write_h264_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit
 
     write_converted(buf, data, layout);
 
-    let tag_total_size = FLV_TAG_HEADER_SIZE + converted_size + 5;
+    let tag_total_size = FLV_TAG_HEADER_SIZE
+        .saturating_add(converted_size)
+        .saturating_add(5);
     buf.put_u32(tag_total_size as u32);
 }

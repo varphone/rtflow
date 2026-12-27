@@ -102,20 +102,20 @@ fn fmtp_param<'a>(fmtp: &'a str, key: &str) -> Option<&'a str> {
 /// here) the whole live value is used so the SDP matches the SPS.
 fn replace_profile_level_id(fmtp: &str, actual: &str) -> String {
     const KEY: &str = "profile-level-id=";
-    let mut out = String::with_capacity(fmtp.len() + 8);
+    let mut out = String::with_capacity(fmtp.len().saturating_add(8));
     let mut rest = fmtp;
     while let Some(at) = rest.find(KEY) {
         // Only replace a whole parameter name (guards against a future
         // `x-profile-level-id=` style key).
         let boundary = at == 0
-            || rest.as_bytes().get(at - 1) == Some(&b';')
-            || rest.as_bytes().get(at - 1) == Some(&b' ');
+            || rest.as_bytes().get(at.saturating_sub(1)) == Some(&b';')
+            || rest.as_bytes().get(at.saturating_sub(1)) == Some(&b' ');
         if !boundary {
-            out.push_str(&rest[..at + KEY.len()]);
-            rest = &rest[at + KEY.len()..];
+            out.push_str(&rest[..at.saturating_add(KEY.len())]);
+            rest = &rest[at.saturating_add(KEY.len())..];
             continue;
         }
-        let after = &rest[at + KEY.len()..];
+        let after = &rest[at.saturating_add(KEY.len())..];
         let end = after.find(';').unwrap_or(after.len());
         let current = &after[..end];
         let replacement = if current.len() >= 2

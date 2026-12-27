@@ -439,7 +439,7 @@ impl Segmenter {
 
         let discontinuity_flag = std::mem::take(&mut self.next_discontinuity);
         let segment_discontinuity_sequence = if discontinuity_flag {
-            self.discontinuity_counter += 1;
+            self.discontinuity_counter = self.discontinuity_counter.saturating_add(1);
             Some(self.discontinuity_counter)
         } else {
             None
@@ -458,7 +458,7 @@ impl Segmenter {
 
         tracing::debug!(sequence = segment.sequence, ?segment.duration, "HLS segment finalized");
         let _ = self.tx.send(segment);
-        self.sequence += 1;
+        self.sequence = self.sequence.saturating_add(1);
         self.current_segment_pts = Some(end_pts);
 
         // Clear samples for next segment
@@ -535,7 +535,7 @@ impl Segmenter {
             .unwrap_or(segment_pts);
         let discontinuity_flag = std::mem::take(&mut self.next_discontinuity);
         let segment_discontinuity_sequence = if discontinuity_flag {
-            self.discontinuity_counter += 1;
+            self.discontinuity_counter = self.discontinuity_counter.saturating_add(1);
             Some(self.discontinuity_counter)
         } else {
             None
@@ -559,7 +559,7 @@ impl Segmenter {
         };
 
         let _ = self.tx.send(segment);
-        self.sequence += 1;
+        self.sequence = self.sequence.saturating_add(1);
 
         for track in &mut self.tracks {
             track.samples.clear();

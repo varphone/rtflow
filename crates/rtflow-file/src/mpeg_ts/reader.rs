@@ -53,10 +53,11 @@ impl TsReader {
             match self.reader.read(dst)? {
                 0 if read == 0 => return Ok(None),
                 0 => return Err(Error::Media("truncated MPEG-TS packet".into())),
-                count => read += count,
+                count => read = read.saturating_add(count),
             }
         }
-        let Some(data) = packet.get(self.sync_offset..self.sync_offset + TS_SIZE) else {
+        let Some(data) = packet.get(self.sync_offset..self.sync_offset.saturating_add(TS_SIZE))
+        else {
             return Err(Error::Media("truncated MPEG-TS packet".into()));
         };
         if data.first() != Some(&0x47) {
@@ -88,13 +89,15 @@ impl TsReader {
                 return Err(Error::Media("invalid MPEG-TS adaptation field".into()));
             };
             let length = usize::from(length_byte);
-            if offset + 1 + length > TS_SIZE {
+            if offset.saturating_add(1).saturating_add(length) > TS_SIZE {
                 return Err(Error::Media("invalid MPEG-TS adaptation field".into()));
             }
             if length > 0 {
-                discontinuity = data.get(offset + 1).is_some_and(|byte| byte & 0x80 != 0);
+                discontinuity = data
+                    .get(offset.saturating_add(1))
+                    .is_some_and(|byte| byte & 0x80 != 0);
             }
-            offset += 1 + length;
+            offset = offset.saturating_add(1).saturating_add(length);
         }
         Ok(Some(TsPacket {
             pid,
@@ -112,5 +115,7 @@ impl TsReader {
 }
 
 pub(super) fn has_sync_pattern(data: &[u8], packet_size: usize, offset: usize) -> bool {
-    (0..4).all(|index| data.get(offset + index * packet_size) == Some(&0x47))
+    (0..4usize).all(|index| {
+        data.get(offset.saturating_add(index.saturating_mul(packet_size))) == Some(&0x47)
+    })
 }

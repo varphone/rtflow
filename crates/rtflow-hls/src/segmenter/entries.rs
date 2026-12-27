@@ -53,7 +53,7 @@ pub(super) fn write_video_entry(
     let name = b"rtflow";
     buf.put_u8(name.len() as u8);
     buf.put_slice(name);
-    for _ in 0..(31 - name.len()) {
+    for _ in 0..31usize.saturating_sub(name.len()) {
         buf.put_u8(0);
     }
     buf.put_u16(0x0018);
@@ -75,9 +75,10 @@ pub(super) fn write_video_entry(
                 // codec string from it and rejects level 0.
                 let mut patched = BytesMut::from(config.as_ref());
                 if patched.len() > 5 {
-                    let fps = track
-                        .frame_rate
-                        .map_or(30, |(n, d)| u32::checked_div(n + d / 2, d).unwrap_or(30));
+                    let fps = track.frame_rate.map_or(30, |(n, d)| {
+                        u32::checked_div(n.saturating_add(d.checked_div(2).unwrap_or(0)), d)
+                            .unwrap_or(30)
+                    });
                     let (w, h) = dimensions.unwrap_or((0, 0));
                     if let Some(byte) = patched.get_mut(5) {
                         *byte = super::util::vp9_level(u32::from(w), u32::from(h), fps);
@@ -90,9 +91,9 @@ pub(super) fn write_video_entry(
         } else if track.codec == Codec::Vp9 {
             // No learned config yet: ffmpeg-style record, profile 0, with
             // a real level so MSE codec-string derivation succeeds.
-            let fps = track
-                .frame_rate
-                .map_or(30, |(n, d)| u32::checked_div(n + d / 2, d).unwrap_or(30));
+            let fps = track.frame_rate.map_or(30, |(n, d)| {
+                u32::checked_div(n.saturating_add(d.checked_div(2).unwrap_or(0)), d).unwrap_or(30)
+            });
             let (w, h) = dimensions.unwrap_or((0, 0));
             let level = super::util::vp9_level(u32::from(w), u32::from(h), fps);
             buf.put_slice(&[1, 0, 0, 0, 0, level, 0x82, 0x02, 0x02, 0x02, 0x00, 0x00]);
@@ -101,8 +102,8 @@ pub(super) fn write_video_entry(
             // level 0, 8-bit 4:2:0.
             buf.put_slice(&[0x81, 0x00, 0x00, 0x00]);
         }
-        let config_size = (buf.len() - config_start) as u32;
-        if let Some(dst) = buf.get_mut(config_start..config_start + 4)
+        let config_size = (buf.len().saturating_sub(config_start)) as u32;
+        if let Some(dst) = buf.get_mut(config_start..config_start.saturating_add(4))
             && dst.len() == 4
         {
             dst.copy_from_slice(&config_size.to_be_bytes());
@@ -122,8 +123,8 @@ pub(super) fn write_video_entry(
     buf.put_u32(2_000_000); // maxBitrate
     buf.put_u32(2_000_000); // avgBitrate
 
-    let entry_size = (buf.len() - entry_start) as u32;
-    if let Some(dst) = buf.get_mut(entry_start..entry_start + 4)
+    let entry_size = (buf.len().saturating_sub(entry_start)) as u32;
+    if let Some(dst) = buf.get_mut(entry_start..entry_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&entry_size.to_be_bytes());
@@ -178,16 +179,16 @@ pub(super) fn write_audio_entry(buf: &mut BytesMut, track: &rtflow_media::TrackD
         buf.put_u32(track.clock_rate); // input sample rate
         buf.put_u16(0); // output gain
         buf.put_u8(0); // channel mapping family
-        let size = (buf.len() - dops_start) as u32;
-        if let Some(dst) = buf.get_mut(dops_start..dops_start + 4)
+        let size = (buf.len().saturating_sub(dops_start)) as u32;
+        if let Some(dst) = buf.get_mut(dops_start..dops_start.saturating_add(4))
             && dst.len() == 4
         {
             dst.copy_from_slice(&size.to_be_bytes());
         }
     }
 
-    let entry_size = (buf.len() - entry_start) as u32;
-    if let Some(dst) = buf.get_mut(entry_start..entry_start + 4)
+    let entry_size = (buf.len().saturating_sub(entry_start)) as u32;
+    if let Some(dst) = buf.get_mut(entry_start..entry_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&entry_size.to_be_bytes());
@@ -212,7 +213,7 @@ pub(super) fn aac_config_from_fmtp(track: &rtflow_media::TrackDescription) -> Op
     let bytes: Option<Vec<u8>> = (0..value.len())
         .step_by(2)
         .map(|index| {
-            let pair = value.as_bytes().get(index..index + 2)?;
+            let pair = value.as_bytes().get(index..index.saturating_add(2))?;
             u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
         })
         .collect();
@@ -229,8 +230,11 @@ pub(super) fn write_esds(buf: &mut BytesMut, config: &Bytes) {
     buf.put_slice(b"esds");
     buf.put_u32(0);
 
-    let decoder_config_size = 13 + 2 + config.len();
-    let es_descriptor_size = 3 + 2 + decoder_config_size + 3;
+    let decoder_config_size = 13usize.saturating_add(2).saturating_add(config.len());
+    let es_descriptor_size = 3usize
+        .saturating_add(2)
+        .saturating_add(decoder_config_size)
+        .saturating_add(3);
     buf.put_u8(0x03);
     buf.put_u8(es_descriptor_size as u8);
     buf.put_u16(0);
@@ -251,8 +255,8 @@ pub(super) fn write_esds(buf: &mut BytesMut, config: &Bytes) {
     buf.put_u8(1);
     buf.put_u8(2);
 
-    let esds_size = (buf.len() - esds_start) as u32;
-    if let Some(dst) = buf.get_mut(esds_start..esds_start + 4)
+    let esds_size = (buf.len().saturating_sub(esds_start)) as u32;
+    if let Some(dst) = buf.get_mut(esds_start..esds_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&esds_size.to_be_bytes());

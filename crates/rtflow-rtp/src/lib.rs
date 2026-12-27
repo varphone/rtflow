@@ -1,5 +1,5 @@
 //! RTP packet, jitter-buffer and codec payload primitives.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod jitter;
 mod packet;
 mod payload;

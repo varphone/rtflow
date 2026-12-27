@@ -128,7 +128,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                 track.bandwidth_as = Some(bandwidth);
             }
         } else if let Some(value) = line.strip_prefix("m=") {
-            if tracks.len() + usize::from(current.is_some()) >= limits.max_tracks {
+            if tracks.len().saturating_add(usize::from(current.is_some())) >= limits.max_tracks {
                 return Err(Error::Limit("SDP tracks"));
             }
             if let Some(track) = current.take() {
@@ -288,7 +288,10 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                     {
                         let numerator = (fps * 1_000.0).round() as u32;
                         let divisor = gcd(numerator, 1_000);
-                        track.frame_rate = Some((numerator / divisor, 1_000 / divisor));
+                        track.frame_rate = Some((
+                            numerator.checked_div(divisor).unwrap_or(0),
+                            1_000u32.checked_div(divisor).unwrap_or(0),
+                        ));
                     }
                 } else if let Some(framesize) = value.strip_prefix("framesize:") {
                     let mut fields = framesize.split_whitespace();
@@ -525,7 +528,7 @@ pub fn control_uri(base: &str, control: &str) -> Result<String> {
 
 fn gcd(mut left: u32, mut right: u32) -> u32 {
     while right != 0 {
-        let remainder = left % right;
+        let remainder = left.checked_rem(right).unwrap_or(0);
         left = right;
         right = remainder;
     }

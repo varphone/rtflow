@@ -520,7 +520,7 @@ fn collect_directories(root: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect_directories(&path, out, depth + 1);
+            collect_directories(&path, out, depth.saturating_add(1));
             out.push(path);
         }
     }
@@ -531,13 +531,13 @@ pub fn prune_recordings(root: &Path, retention: Duration) -> usize {
     let cutoff = SystemTime::now()
         .checked_sub(retention)
         .unwrap_or(UNIX_EPOCH);
-    let mut removed = 0;
+    let mut removed: usize = 0;
     for directory in recording_directories(root) {
         let modified = directory.metadata().and_then(|meta| meta.modified()).ok();
         if modified.is_some_and(|modified| modified < cutoff)
             && std::fs::remove_dir_all(&directory).is_ok()
         {
-            removed += 1;
+            removed = removed.saturating_add(1);
         }
     }
     removed

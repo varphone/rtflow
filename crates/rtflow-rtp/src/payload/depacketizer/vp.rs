@@ -49,31 +49,31 @@ impl Depacketizer {
                     return Err(Error::Media("short VP8 payload descriptor".into()));
                 }
                 let ext = payload.get(offset).copied().unwrap_or(0);
-                offset += 1;
+                offset = offset.saturating_add(1);
                 if ext & 0x80 != 0 {
                     if payload.len() <= offset {
                         return Err(Error::Media("short VP8 payload descriptor".into()));
                     }
                     let long = payload.get(offset).is_some_and(|byte| byte & 0x80 != 0);
-                    offset += 1;
+                    offset = offset.saturating_add(1);
                     if long {
                         if payload.len() <= offset {
                             return Err(Error::Media("short VP8 payload descriptor".into()));
                         }
-                        offset += 1;
+                        offset = offset.saturating_add(1);
                     }
                 }
                 if ext & 0x40 != 0 {
                     if payload.len() <= offset {
                         return Err(Error::Media("short VP8 payload descriptor".into()));
                     }
-                    offset += 1;
+                    offset = offset.saturating_add(1);
                 }
                 if ext & 0x30 != 0 {
                     if payload.len() <= offset {
                         return Err(Error::Media("short VP8 payload descriptor".into()));
                     }
-                    offset += 1;
+                    offset = offset.saturating_add(1);
                 }
             }
             if payload.len() < offset {
@@ -95,22 +95,22 @@ impl Depacketizer {
                     return Err(Error::Media("short VP9 payload descriptor".into()));
                 }
                 let long = payload.get(offset).is_some_and(|byte| byte & 0x80 != 0);
-                offset += 1;
+                offset = offset.saturating_add(1);
                 if long {
                     if payload.len() <= offset {
                         return Err(Error::Media("short VP9 payload descriptor".into()));
                     }
-                    offset += 1;
+                    offset = offset.saturating_add(1);
                 }
             }
             // L=1: one octet (flexible mode) or two octets (non-flexible mode,
             // the second is TL0PICIDX) of layer indices.
             if first & 0x20 != 0 {
                 let layer_bytes = if first & 0x10 != 0 { 1 } else { 2 };
-                if payload.len() < offset + layer_bytes {
+                if payload.len() < offset.saturating_add(layer_bytes) {
                     return Err(Error::Media("short VP9 payload descriptor".into()));
                 }
-                offset += layer_bytes;
+                offset = offset.saturating_add(layer_bytes);
             }
             if first & 0x02 != 0 {
                 return Err(Error::Media(

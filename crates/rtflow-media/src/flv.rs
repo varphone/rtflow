@@ -47,8 +47,8 @@ pub fn write_tag_header(buf: &mut BytesMut, tag_type: u8, body_size: usize, time
 /// FLV signed 24-bit range. `None` DTS (no B-frames) → 0.
 pub fn composition_time_ms(pts: Duration, dts: Option<Duration>) -> i32 {
     match dts {
-        Some(dts) if pts >= dts => (pts - dts).as_millis().min(0x7f_ffff) as i32,
-        Some(dts) => -((dts - pts).as_millis().min(0x80_0000) as i32),
+        Some(dts) if pts >= dts => pts.saturating_sub(dts).as_millis().min(0x7f_ffff) as i32,
+        Some(dts) => (dts.saturating_sub(pts).as_millis().min(0x80_0000) as i32).saturating_neg(),
         None => 0,
     }
 }

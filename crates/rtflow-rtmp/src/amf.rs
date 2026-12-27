@@ -276,7 +276,7 @@ fn decode_properties_at(
             .map_err(|_| AmfError::InvalidUtf8)?
             .to_owned();
         buf.advance(key_len);
-        let value = decode_value_at(buf, depth + 1)?;
+        let value = decode_value_at(buf, depth.saturating_add(1))?;
         props.push((key, value));
     }
     Ok(props)

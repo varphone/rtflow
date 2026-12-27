@@ -73,14 +73,14 @@ impl Aes128Cm {
         while offset < data.len() {
             let mut block = Array::from(counter_block);
             self.cipher.encrypt_block(&mut block);
-            let take = (data.len() - offset).min(16);
-            if let Some(chunk) = data.get_mut(offset..offset + take) {
+            let take = data.len().saturating_sub(offset).min(16);
+            if let Some(chunk) = data.get_mut(offset..offset.saturating_add(take)) {
                 for (byte, key) in chunk.iter_mut().zip(block.iter()) {
                     *byte ^= *key;
                 }
             }
             increment_counter(&mut counter_block);
-            offset += take;
+            offset = offset.saturating_add(take);
         }
     }
 
@@ -94,10 +94,16 @@ impl Aes128Cm {
         while offset < data.len() {
             let mut block = Array::from(counter_block);
             self.cipher.encrypt_block(&mut block);
-            let take = (data.len() - offset).min(16);
-            data[offset..offset + take].copy_from_slice(&block[..take]);
+            let take = data.len().saturating_sub(offset).min(16);
+            if let (Some(dst), Some(src)) = (
+                data.get_mut(offset..offset.saturating_add(take)),
+                block.get(..take),
+            ) && dst.len() == src.len()
+            {
+                dst.copy_from_slice(src);
+            }
             increment_counter(&mut counter_block);
-            offset += take;
+            offset = offset.saturating_add(take);
         }
         data
     }

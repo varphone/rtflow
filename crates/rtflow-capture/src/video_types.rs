@@ -77,11 +77,17 @@ impl CameraFormat {
 
     /// Expected buffer size for raw formats (`None` for MJPEG).
     pub const fn frame_size(self, width: u32, height: u32) -> Option<usize> {
-        let pixels = (width as usize) * (height as usize);
+        let pixels = match (width as usize).checked_mul(height as usize) {
+            Some(pixels) => pixels,
+            None => return None,
+        };
         match self {
             Self::Mjpeg => None,
-            Self::Nv12 => Some(pixels * 3 / 2),
-            Self::Yuyv => Some(pixels * 2),
+            Self::Nv12 => match pixels.checked_mul(3) {
+                Some(tripled) => tripled.checked_div(2),
+                None => None,
+            },
+            Self::Yuyv => pixels.checked_mul(2),
         }
     }
 }

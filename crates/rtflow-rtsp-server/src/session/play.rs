@@ -6,7 +6,9 @@ fn timeline_ntp_anchor(state: &State, timeline: TimelineMode) -> Option<u64> {
     let seconds = match timeline {
         TimelineMode::Relative | TimelineMode::Unix => return None,
         TimelineMode::ServerUptime => state.timeline_epoch.elapsed(),
-        TimelineMode::Absolute { offset } => offset + state.timeline_epoch.elapsed(),
+        TimelineMode::Absolute { offset } => offset
+            .checked_add(state.timeline_epoch.elapsed())
+            .unwrap_or(offset),
         // `TimelineMode` is `#[non_exhaustive]`: unknown modes have no anchor.
         _ => return None,
     };
@@ -185,9 +187,11 @@ pub(super) async fn handle_play(
         TimelineMode::ServerUptime => Some(NptPosition::Time(state.timeline_epoch.elapsed())),
         // Wall-clock ranges are UTC, not the board's local time.
         TimelineMode::Unix => Some(NptPosition::Time(utc_now(utc_offset_secs))),
-        TimelineMode::Absolute { offset } => {
-            Some(NptPosition::Time(offset + state.timeline_epoch.elapsed()))
-        }
+        TimelineMode::Absolute { offset } => Some(NptPosition::Time(
+            offset
+                .checked_add(state.timeline_epoch.elapsed())
+                .unwrap_or(offset),
+        )),
         // `TimelineMode` is `#[non_exhaustive]`.
         _ => None,
     };

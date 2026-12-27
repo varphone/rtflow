@@ -116,8 +116,10 @@ impl SegmentRecorder {
         let counters = &self.sink.counters;
         RecordingProgress {
             segments: counters.segments.load(Ordering::Relaxed),
-            bytes: counters.finalized_bytes.load(Ordering::Relaxed)
-                + counters.current_bytes.load(Ordering::Relaxed),
+            bytes: counters
+                .finalized_bytes
+                .load(Ordering::Relaxed)
+                .saturating_add(counters.current_bytes.load(Ordering::Relaxed)),
             accepted_units: counters.accepted.load(Ordering::Relaxed),
             dropped_units: counters.dropped.load(Ordering::Relaxed),
         }
@@ -182,18 +184,18 @@ pub(super) fn run_writer(
                     match writer.finalize(config.sync_on_finalize) {
                         Ok(bytes) => {
                             report.written_bytes = report.written_bytes.saturating_add(bytes);
-                            report.finalized_segments += 1;
+                            report.finalized_segments = report.finalized_segments.saturating_add(1);
                             counters.finish_segment(bytes);
                             // Pruning scans the directory; amortize it over
                             // several segment rotations instead of paying
                             // it on every finalized segment.
-                            segments_since_prune += 1;
+                            segments_since_prune = segments_since_prune.saturating_add(1);
                             if segments_since_prune >= 16 {
                                 segments_since_prune = 0;
                                 let _ = prune(&config);
                             }
                         }
-                        Err(_) => report.dropped_units += 1,
+                        Err(_) => report.dropped_units = report.dropped_units.saturating_add(1),
                     }
                 }
                 if segment.is_none() {
@@ -205,7 +207,7 @@ pub(super) fn run_writer(
                             segment = Some(writer);
                         }
                         Err(_) => {
-                            report.dropped_units += 1;
+                            report.dropped_units = report.dropped_units.saturating_add(1);
                             continue;
                         }
                     }
@@ -213,7 +215,7 @@ pub(super) fn run_writer(
                 if let Some(writer) = segment.as_mut()
                     && writer.write_unit(&unit).is_err()
                 {
-                    report.dropped_units += 1;
+                    report.dropped_units = report.dropped_units.saturating_add(1);
                     // A failed write leaves a truncated record inside the
                     // segment; continuing to append would poison the whole
                     // recording directory. Discard the segment and let the
@@ -233,7 +235,7 @@ pub(super) fn run_writer(
                     match writer.finalize(config.sync_on_finalize) {
                         Ok(bytes) => {
                             report.written_bytes = report.written_bytes.saturating_add(bytes);
-                            report.finalized_segments += 1;
+                            report.finalized_segments = report.finalized_segments.saturating_add(1);
                             counters.finish_segment(bytes);
                         }
                         Err(error) => {

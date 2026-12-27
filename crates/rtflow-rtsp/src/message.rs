@@ -118,7 +118,7 @@ pub fn parse(input: &mut BytesMut, max_header: usize, max_body: usize) -> Result
         }
         return Ok(None);
     };
-    let end = pos + 4;
+    let end = pos.saturating_add(4);
     if end > max_header {
         return Err(Error::Limit("RTSP header"));
     }
@@ -269,7 +269,7 @@ fn http_date_at(secs: u64) -> String {
         .copied()
         .unwrap_or("Thu");
     let month = MONTHS
-        .get(usize::try_from(month - 1).unwrap_or(0))
+        .get(usize::try_from(month.saturating_sub(1)).unwrap_or(0))
         .copied()
         .unwrap_or("Jan");
     format!(
@@ -282,16 +282,50 @@ fn http_date_at(secs: u64) -> String {
 
 /// Proleptic Gregorian date from days since 1970-01-01 (Howard Hinnant).
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if month <= 2 { year + 1 } else { year }, month, day)
+    let z = days.saturating_add(719_468);
+    let era = (if z >= 0 { z } else { z.saturating_sub(146_096) })
+        .checked_div(146_097)
+        .unwrap_or(0);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe = doe
+        .saturating_sub(doe.checked_div(1_460).unwrap_or(0))
+        .saturating_add(doe.checked_div(36_524).unwrap_or(0))
+        .saturating_sub(doe.checked_div(146_096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let year = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.checked_div(4).unwrap_or(0))
+            .saturating_sub(yoe.checked_div(100).unwrap_or(0)),
+    );
+    let mp = doy
+        .saturating_mul(5)
+        .saturating_add(2)
+        .checked_div(153)
+        .unwrap_or(0);
+    let day = doy
+        .saturating_sub(
+            mp.saturating_mul(153)
+                .saturating_add(2)
+                .checked_div(5)
+                .unwrap_or(0),
+        )
+        .saturating_add(1);
+    let month = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    (
+        if month <= 2 {
+            year.saturating_add(1)
+        } else {
+            year
+        },
+        month,
+        day,
+    )
 }
 pub fn encode_response(r: &Response) -> Vec<u8> {
     let mut out = format!("RTSP/1.0 {} {}\r\n", r.status, r.reason);

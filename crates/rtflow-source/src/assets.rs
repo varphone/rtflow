@@ -56,25 +56,28 @@ pub(crate) fn load(codec: Codec) -> Result<Option<Vec<Sample>>> {
     let mut samples = Vec::with_capacity(count);
     let mut offset = 6usize;
     for _ in 0..count {
-        if offset + 5 > raw.len() {
+        if offset.saturating_add(5) > raw.len() {
             return Err(Error::Media(format!("short sample asset for {codec:?}")));
         }
         let keyframe = raw.get(offset).copied().unwrap_or(0) & 1 != 0;
         let length = u32::from_le_bytes([
-            raw.get(offset + 1).copied().unwrap_or(0),
-            raw.get(offset + 2).copied().unwrap_or(0),
-            raw.get(offset + 3).copied().unwrap_or(0),
-            raw.get(offset + 4).copied().unwrap_or(0),
+            raw.get(offset.saturating_add(1)).copied().unwrap_or(0),
+            raw.get(offset.saturating_add(2)).copied().unwrap_or(0),
+            raw.get(offset.saturating_add(3)).copied().unwrap_or(0),
+            raw.get(offset.saturating_add(4)).copied().unwrap_or(0),
         ]) as usize;
-        offset += 5;
-        if offset + length > raw.len() {
+        offset = offset.saturating_add(5);
+        if offset.saturating_add(length) > raw.len() {
             return Err(Error::Media(format!("short sample payload for {codec:?}")));
         }
         samples.push(Sample {
             keyframe,
-            data: Bytes::copy_from_slice(raw.get(offset..offset + length).unwrap_or(&[])),
+            data: Bytes::copy_from_slice(
+                raw.get(offset..offset.saturating_add(length))
+                    .unwrap_or(&[]),
+            ),
         });
-        offset += length;
+        offset = offset.saturating_add(length);
     }
     if samples.is_empty() {
         return Err(Error::Media(format!("empty sample asset for {codec:?}")));
@@ -86,7 +89,8 @@ pub(crate) fn load(codec: Codec) -> Result<Option<Vec<Sample>>> {
 pub(crate) fn g711_tone(codec: Codec, frame: u64) -> Bytes {
     let mut out = Vec::with_capacity(160);
     for index in 0..160u64 {
-        let phase = (frame * 160 + index) as f64 * 440.0 / 8_000.0 * std::f64::consts::TAU;
+        let phase = (frame.saturating_mul(160).saturating_add(index)) as f64 * 440.0 / 8_000.0
+            * std::f64::consts::TAU;
         let sample = (phase.sin() * 12_000.0) as i16;
         out.push(if codec == Codec::Pcma {
             alaw(sample)
@@ -100,7 +104,7 @@ pub(crate) fn g711_tone(codec: Codec, frame: u64) -> Bytes {
 fn alaw(sample: i16) -> u8 {
     let mut value = i32::from(sample);
     let sign = if value < 0 {
-        value = -value;
+        value = value.saturating_neg();
         0x80
     } else {
         0
@@ -109,11 +113,11 @@ fn alaw(sample: i16) -> u8 {
     let (exponent, mantissa) = if value < 0x100 {
         (0, value >> 4)
     } else {
-        let mut exponent = 0;
+        let mut exponent: u8 = 0;
         let mut shifted = value;
         while shifted > 0xff {
             shifted >>= 1;
-            exponent += 1;
+            exponent = exponent.saturating_add(1);
         }
         (exponent, (shifted >> 4) & 0x0f)
     };
@@ -124,7 +128,7 @@ fn ulaw(sample: i16) -> u8 {
     const BIAS: i32 = 0x84;
     let mut value = i32::from(sample);
     let sign = if value < 0 {
-        value = -value;
+        value = value.saturating_neg();
         0x80
     } else {
         0
@@ -132,8 +136,8 @@ fn ulaw(sample: i16) -> u8 {
     if value > 32_767 {
         value = 32_767;
     }
-    value += BIAS;
+    value = value.saturating_add(BIAS);
     let exponent = (value >> 7).min(7);
-    let mantissa = (value >> (exponent + 3)) & 0x0f;
-    !(sign | (exponent << 4) | mantissa) as u8
+    let mantissa = value.wrapping_shr(exponent.saturating_add(3) as u32) & 0x0f;
+    !(sign | exponent.wrapping_shl(4) | mantissa) as u8
 }

@@ -181,7 +181,12 @@ fn run_capture(
     );
 
     let frames_per_packet = config.frames_per_packet();
-    let mut samples = vec![0i16; frames_per_packet * config.channels as usize];
+    let mut samples = vec![
+        0i16;
+        frames_per_packet
+            .checked_mul(config.channels as usize)
+            .unwrap_or(0)
+    ];
     let mut mono: Vec<i16> = Vec::with_capacity(frames_per_packet);
     let mut encoded: Vec<u8> = Vec::with_capacity(frames_per_packet);
     let mut rtp_timestamp: u32 = 0;
@@ -198,7 +203,7 @@ fn run_capture(
         if read == 0 {
             continue;
         }
-        let frames = read / config.channels as usize;
+        let frames = read.checked_div(config.channels as usize).unwrap_or(0);
         if frames == 0 {
             continue;
         }
@@ -209,7 +214,7 @@ fn run_capture(
             mono.clear();
             for frame in samples[..read].chunks_exact(config.channels as usize) {
                 let sum: i32 = frame.iter().map(|sample| i32::from(*sample)).sum();
-                mono.push((sum / config.channels as i32) as i16);
+                mono.push(sum.checked_div(config.channels as i32).unwrap_or(0) as i16);
             }
             config.codec.encode(&mono, &mut encoded);
         }

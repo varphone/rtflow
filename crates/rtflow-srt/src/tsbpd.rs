@@ -164,7 +164,7 @@ impl TsbpdBuffer {
 
         // Reject packets that are too old (before our delivery cursor)
         if seq_before(seq, self.next_deliver_seq) {
-            self.dropped_count += 1;
+            self.dropped_count = self.dropped_count.saturating_add(1);
             return false;
         }
 
@@ -174,7 +174,7 @@ impl TsbpdBuffer {
         if seq_after(seq, self.next_deliver_seq)
             && seq_distance(self.next_deliver_seq, seq) > MAX_GAP_SKIP
         {
-            self.dropped_count += 1;
+            self.dropped_count = self.dropped_count.saturating_add(1);
             return false;
         }
 
@@ -187,7 +187,7 @@ impl TsbpdBuffer {
         if self.buffer.len() >= self.max_buffered
             || self.current_bytes.saturating_add(payload.len()) > self.max_bytes
         {
-            self.dropped_count += 1;
+            self.dropped_count = self.dropped_count.saturating_add(1);
             return false;
         }
 
@@ -200,7 +200,7 @@ impl TsbpdBuffer {
         // Delivery scheduling: sender-clock timestamp when trustworthy,
         // local arrival time otherwise (e.g. peers that send 0).
         let deliver_at = if timestamp == 0 && self.last_timestamp == 0 {
-            arrival_time + self.delay
+            arrival_time.checked_add(self.delay).unwrap_or(arrival_time)
         } else {
             // Extend the 32-bit µs timestamp (wraps every ~71 min) into a
             // monotonic 64-bit clock. The delta is interpreted as a signed
@@ -216,7 +216,10 @@ impl TsbpdBuffer {
             let base_local = self.base_local.unwrap_or(arrival_time);
             let base_ts = self.base_extended_ts.unwrap_or(self.extended_timestamp);
             let elapsed = Duration::from_micros(self.extended_timestamp.saturating_sub(base_ts));
-            base_local + elapsed + self.delay
+            base_local
+                .checked_add(elapsed)
+                .and_then(|t| t.checked_add(self.delay))
+                .unwrap_or(base_local)
         };
 
         self.current_bytes = self.current_bytes.saturating_add(payload.len());
@@ -256,7 +259,7 @@ impl TsbpdBuffer {
                     };
                     self.current_bytes = self.current_bytes.saturating_sub(pkt.payload.len());
                     self.next_deliver_seq = seq.wrapping_add(1);
-                    self.delivered_count += 1;
+                    self.delivered_count = self.delivered_count.saturating_add(1);
                     ready.push(pkt);
                 } else {
                     break; // not yet time
@@ -268,7 +271,8 @@ impl TsbpdBuffer {
                 let late = if self.tlpktdrop {
                     now >= packet.deliver_at
                 } else {
-                    now.duration_since(packet.arrival_time) >= self.delay * 2
+                    now.duration_since(packet.arrival_time)
+                        >= self.delay.checked_mul(2).unwrap_or_default()
                 };
                 if late {
                     let gap = seq_distance(self.next_deliver_seq, seq);
@@ -278,13 +282,13 @@ impl TsbpdBuffer {
                         let removed_len = packet.payload.len();
                         self.buffer.remove(&seq);
                         self.current_bytes = self.current_bytes.saturating_sub(removed_len);
-                        self.dropped_count += 1;
+                        self.dropped_count = self.dropped_count.saturating_add(1);
                         continue;
                     }
                     // Skip the gap: advance cursor and count loss.
-                    self.loss_events += 1;
+                    self.loss_events = self.loss_events.saturating_add(1);
                     self.skipped_count = self.skipped_count.saturating_add(u64::from(gap));
-                    self.dropped_count += u64::from(gap);
+                    self.dropped_count = self.dropped_count.saturating_add(u64::from(gap));
                     self.next_deliver_seq = seq;
                     // Loop again to deliver this packet
                 } else {

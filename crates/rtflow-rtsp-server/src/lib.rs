@@ -3,7 +3,7 @@
 //! Session handling (OPTIONS/DESCRIBE/SETUP/PLAY/RECORD and friends),
 //! mount publishing and subscribing, proxy mounts and timed writers.
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod proxy_runtime;
 pub mod proxy_service;
 pub use proxy_service::{ProxyPolicy, ProxyService, ProxyStatus};
@@ -92,7 +92,7 @@ impl Drop for PeerSessionLease {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(count) = sessions.get_mut(&self.peer) {
-            *count -= 1;
+            *count = count.saturating_sub(1);
             if *count == 0 {
                 sessions.remove(&self.peer);
             }
@@ -110,7 +110,7 @@ impl State {
         if *count >= self.config.resource_limits.max_sessions_per_ip {
             return None;
         }
-        *count += 1;
+        *count = count.saturating_add(1);
         Some(PeerSessionLease {
             state: Arc::downgrade(self),
             peer,

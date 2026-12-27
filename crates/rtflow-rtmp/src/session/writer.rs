@@ -90,13 +90,13 @@ where
                         for (header_range, payload_range) in batch {
                             if let Some(slot) = slices.get_mut(n) {
                                 *slot = std::io::IoSlice::new(chunker.header_buf().get(header_range.clone()).unwrap_or(&[]));
-                                n += 1;
+                                n = n.saturating_add(1);
                             }
                             if !payload_range.is_empty()
                                 && let Some(slot) = slices.get_mut(n)
                             {
                                 *slot = std::io::IoSlice::new(msg.payload.get(payload_range.clone()).unwrap_or(&[]));
-                                n += 1;
+                                n = n.saturating_add(1);
                             }
                         }
                         write_sleep.as_mut().reset(deadline);
@@ -111,9 +111,9 @@ where
                                     write_stream.write_vectored(slices.get(idx..n).unwrap_or(&[])).await
                                 } else {
                                     let mut effective: Vec<std::io::IoSlice<'_>> =
-                                        Vec::with_capacity(n - idx);
+                                        Vec::with_capacity(n.saturating_sub(idx));
                                     effective.push(std::io::IoSlice::new(slices.get(idx).and_then(|slice| slice.get(skip..)).unwrap_or(&[])));
-                                    effective.extend_from_slice(slices.get(idx + 1..n).unwrap_or(&[]));
+                                    effective.extend_from_slice(slices.get(idx.saturating_add(1)..n).unwrap_or(&[]));
                                     write_stream.write_vectored(&effective).await
                                 };
                                 let mut written = written?;
@@ -126,11 +126,11 @@ where
                                 while written > 0 && idx < n {
                                     let available = slices.get(idx).map_or(0, |slice| slice.len().saturating_sub(skip));
                                     if written < available {
-                                        skip += written;
+                                        skip = skip.saturating_add(written);
                                         written = 0;
                                     } else {
-                                        written -= available;
-                                        idx += 1;
+                                        written = written.saturating_sub(available);
+                                        idx = idx.saturating_add(1);
                                         skip = 0;
                                     }
                                 }

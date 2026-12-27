@@ -11,9 +11,9 @@ use rtflow_core::error::{Error, Result};
 fn leb(data: &[u8]) -> Result<(u32, usize)> {
     let mut value = 0u32;
     for (index, byte) in data.iter().take(5).enumerate() {
-        value |= u32::from(byte & 0x7f) << (7 * index);
+        value |= u32::from(byte & 0x7f).wrapping_shl((index as u32).saturating_mul(7));
         if byte & 0x80 == 0 {
-            return Ok((value, index + 1));
+            return Ok((value, index.saturating_add(1)));
         }
     }
     Err(Error::Media("invalid AV1 LEB128 size".into()))
@@ -43,7 +43,9 @@ pub(crate) struct ObuRange<'a> {
 
 impl ObuRange<'_> {
     fn element_len(&self) -> usize {
-        1 + usize::from(self.extension.is_some()) + self.payload.len()
+        1usize
+            .saturating_add(usize::from(self.extension.is_some()))
+            .saturating_add(self.payload.len())
     }
 }
 
@@ -56,7 +58,7 @@ pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>>
         let Some(header) = data.get(offset).copied() else {
             break;
         };
-        offset += 1;
+        offset = offset.saturating_add(1);
         if header & 0x80 != 0 {
             return Err(Error::Media("AV1 forbidden OBU bit".into()));
         }
@@ -66,7 +68,7 @@ pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>>
             let byte = *data
                 .get(offset)
                 .ok_or_else(|| Error::Media("short AV1 OBU extension".into()))?;
-            offset += 1;
+            offset = offset.saturating_add(1);
             Some(byte)
         } else {
             None
@@ -78,10 +80,10 @@ pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>>
                 .ok_or_else(|| Error::Media("short AV1 OBU payload".into()))?)?;
             (size as usize, used)
         } else {
-            (data.len() - offset, 0)
+            (data.len().saturating_sub(offset), 0)
         };
-        offset += used;
-        if offset + size > data.len() {
+        offset = offset.saturating_add(used);
+        if offset.saturating_add(size) > data.len() {
             return Err(Error::Media("short AV1 OBU payload".into()));
         }
         let Some(payload) = offset
@@ -90,7 +92,7 @@ pub(crate) fn split_obus_ranges<'a>(data: &'a [u8]) -> Result<Vec<ObuRange<'a>>>
         else {
             return Err(Error::Media("short AV1 OBU payload".into()));
         };
-        offset += size;
+        offset = offset.saturating_add(size);
         if obu_type == 15 {
             continue;
         }
@@ -125,8 +127,8 @@ pub(crate) fn packetize(
     while index < elements.len() {
         let mut group_count = 0usize;
         let mut used = 1usize;
-        while index + group_count < elements.len() && group_count < 3 {
-            let Some(element) = elements.get(index + group_count) else {
+        while index.saturating_add(group_count) < elements.len() && group_count < 3 {
+            let Some(element) = elements.get(index.saturating_add(group_count)) else {
                 break;
             };
             let prefix = if group_count == 0 {
@@ -134,11 +136,17 @@ pub(crate) fn packetize(
             } else {
                 leb_size(element.element_len())
             };
-            if used + prefix + element.element_len() > max_payload {
+            if used
+                .saturating_add(prefix)
+                .saturating_add(element.element_len())
+                > max_payload
+            {
                 break;
             }
-            used += prefix + element.element_len();
-            group_count += 1;
+            used = used
+                .saturating_add(prefix)
+                .saturating_add(element.element_len());
+            group_count = group_count.saturating_add(1);
         }
         if group_count == 0 {
             // Fragment one OBU element across packets, slicing the virtual
@@ -146,25 +154,26 @@ pub(crate) fn packetize(
             let Some(element) = elements.get(index) else {
                 break;
             };
-            let head_len = 1 + usize::from(element.extension.is_some());
-            let total_len = head_len + element.payload.len();
-            let chunk = max_payload - 1;
+            let head_len = 1usize.saturating_add(usize::from(element.extension.is_some()));
+            let total_len = head_len.saturating_add(element.payload.len());
+            let chunk = max_payload.saturating_sub(1);
             let total = total_len.div_ceil(chunk).max(1);
             for part_index in 0..total {
                 let mut header = 0x10u8; // W = 1
                 if part_index > 0 {
                     header |= 0x80;
                 } // Z
-                if part_index + 1 < total {
+                if part_index.saturating_add(1) < total {
                     header |= 0x40;
                 } // Y
                 if out.is_empty() && !*sequence_sent && keyframe {
                     header |= 0x08; // N bit: new coded video sequence
                     *sequence_sent = true;
                 }
-                let start = part_index * chunk;
-                let end = (start + chunk).min(total_len);
-                let mut payload = Vec::with_capacity(1 + (end - start));
+                let start = part_index.saturating_mul(chunk);
+                let end = start.saturating_add(chunk).min(total_len);
+                let mut payload =
+                    Vec::with_capacity(1usize.saturating_add(end.saturating_sub(start)));
                 payload.push(header);
                 let head_end = end.min(head_len);
                 if start < head_end {
@@ -183,14 +192,15 @@ pub(crate) fn packetize(
                 if end > payload_start
                     && let Some(slice) = element
                         .payload
-                        .get(payload_start - head_len..end - head_len)
+                        .get(payload_start.saturating_sub(head_len)..end.saturating_sub(head_len))
                 {
                     payload.extend_from_slice(slice);
                 }
-                let marker = index + 1 == elements.len() && part_index + 1 == total;
+                let marker = index.saturating_add(1) == elements.len()
+                    && part_index.saturating_add(1) == total;
                 out.push((Bytes::from(payload), marker));
             }
-            index += 1;
+            index = index.saturating_add(1);
             continue;
         }
         let count = group_count as u8;
@@ -202,10 +212,10 @@ pub(crate) fn packetize(
         let mut payload = Vec::with_capacity(used);
         payload.push(header);
         for position in 0..group_count {
-            let Some(element) = elements.get(index + position) else {
+            let Some(element) = elements.get(index.saturating_add(position)) else {
                 break;
             };
-            if position + 1 < group_count {
+            if position.saturating_add(1) < group_count {
                 put_leb(&mut payload, element.element_len());
             }
             payload.push(element.header);
@@ -214,7 +224,7 @@ pub(crate) fn packetize(
             }
             payload.extend_from_slice(element.payload);
         }
-        index += group_count;
+        index = index.saturating_add(group_count);
         let marker = index == elements.len();
         out.push((Bytes::from(payload), marker));
     }
@@ -222,10 +232,10 @@ pub(crate) fn packetize(
 }
 
 fn leb_size(mut value: usize) -> usize {
-    let mut size = 1;
+    let mut size: usize = 1;
     while value >= 0x80 {
         value >>= 7;
-        size += 1;
+        size = size.saturating_add(1);
     }
     size
 }
@@ -268,7 +278,9 @@ impl Av1State {
         let payload = element
             .get(payload_offset..)
             .ok_or_else(|| Error::Media("short AV1 OBU element".into()))?;
-        let restored_len = payload_offset + leb_size(payload.len()) + payload.len();
+        let restored_len = payload_offset
+            .saturating_add(leb_size(payload.len()))
+            .saturating_add(payload.len());
         if self.frame.len().saturating_add(restored_len) > MAX_ASSEMBLY_BYTES {
             self.reset();
             return Err(Error::Media("AV1 access unit exceeds size limit".into()));
@@ -327,7 +339,7 @@ impl Av1State {
         let mut offset = 0usize;
         for index in 0..elements {
             let is_first = index == 0;
-            let is_last = index + 1 == elements;
+            let is_last = index.saturating_add(1) == elements;
             // Length fields are present for every element except a
             // trailing element (whose length runs to the packet end)
             // and except a lone continuation element. A continuation
@@ -342,12 +354,12 @@ impl Av1State {
                 let (length, used) = leb(body
                     .get(offset..)
                     .ok_or_else(|| Error::Media("short AV1 OBU element".into()))?)?;
-                offset += used;
+                offset = offset.saturating_add(used);
                 length as usize
             } else {
-                body.len() - offset
+                body.len().saturating_sub(offset)
             };
-            if offset + length > body.len() {
+            if offset.saturating_add(length) > body.len() {
                 return Err(Error::Media("short AV1 OBU element".into()));
             }
             let Some(element) = offset
@@ -356,7 +368,7 @@ impl Av1State {
             else {
                 return Err(Error::Media("short AV1 OBU element".into()));
             };
-            offset += length;
+            offset = offset.saturating_add(length);
             if is_first && continuation {
                 let Some(fragment) = self.fragment.as_mut() else {
                     return Ok(None);

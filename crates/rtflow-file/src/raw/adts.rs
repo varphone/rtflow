@@ -17,7 +17,7 @@ impl AdtsDemuxer {
         let header =
             read_adts_header(&mut reader)?.ok_or_else(|| Error::Media("empty ADTS file".into()))?;
         reader.seek(SeekFrom::Start(0))?;
-        let profile = header.profile + 1;
+        let profile = header.profile.saturating_add(1);
         let asc = [
             (profile << 3) | (header.frequency_index >> 1),
             ((header.frequency_index & 1) << 7) | (header.channels << 3),
@@ -69,9 +69,12 @@ impl AdtsDemuxer {
         }
         let mut payload = vec![0u8; payload_size];
         self.reader.read_exact(&mut payload)?;
-        let pts = duration_from_ticks(self.frame_index * 1024, u64::from(self.sample_rate));
+        let pts = duration_from_ticks(
+            self.frame_index.saturating_mul(1024),
+            u64::from(self.sample_rate),
+        );
         let duration = duration_from_ticks(1024, u64::from(self.sample_rate));
-        self.frame_index += 1;
+        self.frame_index = self.frame_index.saturating_add(1);
         Ok(Some(DemuxedSample {
             unit: AccessUnit {
                 nal_offsets: None,
@@ -139,7 +142,7 @@ pub(super) fn read_adts_header(reader: &mut impl Read) -> Result<Option<AdtsHead
         match reader.read(dst)? {
             0 if read == 0 => return Ok(None),
             0 => return Err(Error::Media("truncated ADTS header".into())),
-            count => read += count,
+            count => read = read.saturating_add(count),
         }
     }
     if bytes[0] != 0xff || bytes[1] & 0xf6 != 0xf0 {

@@ -7,7 +7,7 @@
 //! independent and decoders see a normal stream instead of codec-shaped
 //! placeholder bytes.
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod assets;
 
 use rtflow_core::error::{Error, Result};
@@ -92,7 +92,7 @@ impl Emitter {
         let (data, keyframe) = if let Some(samples) = &self.samples
             && !samples.is_empty()
         {
-            let last = samples.len() - 1;
+            let last = samples.len().saturating_sub(1);
             let index = if self.track.kind == MediaKind::Video {
                 let interval = u64::from(keyframe_interval).max(1);
                 // A viewer joining mid-GOP asks for an IDR, and the configured
@@ -106,7 +106,7 @@ impl Emitter {
                 self.index = self.index.saturating_add(1).min(last);
                 position
             } else {
-                let position = self.index % samples.len();
+                let position = self.index.checked_rem(samples.len()).unwrap_or(0);
                 self.index = self.index.wrapping_add(1);
                 position
             };
@@ -118,14 +118,17 @@ impl Emitter {
             (assets::g711_tone(self.track.codec, self.units), true)
         };
         let timestamp = if self.track.kind == MediaKind::Video {
-            (u128::from(self.units) * u128::from(self.track.clock_rate)
-                / u128::from(self.fps.max(1)))
+            (u128::from(self.units)
+                .checked_mul(u128::from(self.track.clock_rate))
+                .and_then(|v| v.checked_div(u128::from(self.fps.max(1))))
+                .unwrap_or(0))
             .min(u128::from(u32::MAX)) as u32
         } else {
             (u128::from(self.units)
-                * u128::from(self.samples_per_packet)
-                * u128::from(self.track.clock_rate)
-                / u128::from(self.sample_rate))
+                .checked_mul(u128::from(self.samples_per_packet))
+                .and_then(|v| v.checked_mul(u128::from(self.track.clock_rate)))
+                .and_then(|v| v.checked_div(u128::from(self.sample_rate)))
+                .unwrap_or(0))
             .min(u128::from(u32::MAX)) as u32
         };
         let pts = Duration::from_secs_f64(f64::from(timestamp) / f64::from(self.track.clock_rate));

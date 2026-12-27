@@ -322,7 +322,7 @@ pub(super) fn parse_fields(value: &str) -> Result<BTreeMap<String, String>> {
             quoted = !quoted;
         } else if *byte == b',' && !quoted {
             insert_field(&mut out, &value[start..index])?;
-            start = index + 1;
+            start = index.saturating_add(1);
         }
     }
     if quoted {
@@ -353,7 +353,7 @@ pub(super) fn sha256_hex(value: &str) -> String {
 pub(super) fn md5_hex(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = Md5::digest(value.as_bytes());
-    let mut encoded = String::with_capacity(digest.len() * 2);
+    let mut encoded = String::with_capacity(digest.len().checked_mul(2).unwrap_or(0));
     for &byte in digest.iter() {
         encoded.push(char::from(
             HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0'),

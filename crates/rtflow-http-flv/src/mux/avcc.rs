@@ -13,17 +13,17 @@ pub(super) enum Layout {
 
 pub(super) fn is_length_prefixed_chain(data: &[u8]) -> bool {
     let mut pos = 0usize;
-    while pos + 4 <= data.len() {
+    while pos.saturating_add(4) <= data.len() {
         let len = u32::from_be_bytes([
             data.get(pos).copied().unwrap_or(0),
-            data.get(pos + 1).copied().unwrap_or(0),
-            data.get(pos + 2).copied().unwrap_or(0),
-            data.get(pos + 3).copied().unwrap_or(0),
+            data.get(pos.saturating_add(1)).copied().unwrap_or(0),
+            data.get(pos.saturating_add(2)).copied().unwrap_or(0),
+            data.get(pos.saturating_add(3)).copied().unwrap_or(0),
         ]) as usize;
         if len == 0 {
             return false; // empty NAL: not a valid AVCC chain
         }
-        pos += 4 + len;
+        pos = pos.saturating_add(4).saturating_add(len);
         if pos == data.len() {
             return true;
         }
@@ -49,12 +49,16 @@ pub(super) fn classify(data: &[u8]) -> Layout {
 }
 
 fn nal_range(data: &[u8], start: usize, nal_end: usize) -> Option<(usize, usize)> {
-    let nal_data_start = if start + 3 < data.len() && data.get(start + 2) == Some(&0x01) {
-        start + 3
-    } else if start + 4 < data.len() && data.get(start + 3) == Some(&0x01) {
-        start + 4
+    let nal_data_start = if start.saturating_add(3) < data.len()
+        && data.get(start.saturating_add(2)) == Some(&0x01)
+    {
+        start.saturating_add(3)
+    } else if start.saturating_add(4) < data.len()
+        && data.get(start.saturating_add(3)) == Some(&0x01)
+    {
+        start.saturating_add(4)
     } else {
-        start + 3
+        start.saturating_add(3)
     };
     (nal_data_start < nal_end).then_some((nal_data_start, nal_end))
 }
@@ -70,9 +74,11 @@ pub(super) fn converted_len(data: &[u8], layout: Layout) -> usize {
         let Some(start) = find_start_code(data, index) else {
             break;
         };
-        let nal_end = find_start_code(data, start + 3).unwrap_or(data.len());
+        let nal_end = find_start_code(data, start.saturating_add(3)).unwrap_or(data.len());
         if let Some((nal_start, nal_end)) = nal_range(data, start, nal_end) {
-            total += 4 + (nal_end - nal_start);
+            total = total
+                .saturating_add(4)
+                .saturating_add(nal_end.saturating_sub(nal_start));
         }
         index = nal_end;
     }
@@ -90,9 +96,9 @@ pub(super) fn write_converted(buf: &mut BytesMut, data: &[u8], layout: Layout) {
         let Some(start) = find_start_code(data, index) else {
             break;
         };
-        let nal_end = find_start_code(data, start + 3).unwrap_or(data.len());
+        let nal_end = find_start_code(data, start.saturating_add(3)).unwrap_or(data.len());
         if let Some((nal_start, nal_end)) = nal_range(data, start, nal_end) {
-            buf.put_u32((nal_end - nal_start) as u32);
+            buf.put_u32(nal_end.saturating_sub(nal_start) as u32);
             if let Some(nal) = data.get(nal_start..nal_end) {
                 buf.put_slice(nal);
             }
@@ -132,21 +138,25 @@ pub(super) fn write_annex_b_avcc(buf: &mut BytesMut, data: &Bytes) {
 #[cfg(test)]
 pub(super) fn annex_b_to_avcc(data: &Bytes) -> Bytes {
     if data.len() >= 4
-        && u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize == data.len() - 4
+        && u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize
+            == data.len().saturating_sub(4)
     {
         return data.clone();
     }
     let ranges = annex_b_nal_ranges(data);
     if ranges.is_empty() {
-        let mut buf = BytesMut::with_capacity(4 + data.len());
+        let mut buf = BytesMut::with_capacity(4usize.saturating_add(data.len()));
         buf.put_u32(data.len() as u32);
         buf.put_slice(data);
         return buf.freeze();
     }
-    let total_size: usize = ranges.iter().map(|(start, end)| 4 + (end - start)).sum();
+    let total_size: usize = ranges
+        .iter()
+        .map(|(start, end)| 4usize.saturating_add(end.saturating_sub(*start)))
+        .sum();
     let mut buf = BytesMut::with_capacity(total_size);
     for (start, end) in &ranges {
-        buf.put_u32((end - start) as u32);
+        buf.put_u32(end.saturating_sub(*start) as u32);
         buf.put_slice(&data[*start..*end]);
     }
     buf.freeze()
@@ -162,7 +172,7 @@ pub(super) fn annex_b_nal_ranges(data: &Bytes) -> Vec<(usize, usize)> {
         let Some(start) = find_start_code(bytes, index) else {
             break;
         };
-        let nal_end = find_start_code(bytes, start + 3).unwrap_or(bytes.len());
+        let nal_end = find_start_code(bytes, start.saturating_add(3)).unwrap_or(bytes.len());
         if let Some(range) = nal_range(bytes, start, nal_end) {
             nals.push(range);
         }
@@ -175,15 +185,17 @@ pub(super) fn annex_b_nal_ranges(data: &Bytes) -> Vec<(usize, usize)> {
 /// `start`.
 pub(super) fn find_start_code(data: &[u8], start: usize) -> Option<usize> {
     let len = data.len();
-    if start + 2 >= len {
+    if start.saturating_add(2) >= len {
         return None;
     }
-    for index in start..len - 2 {
-        if data.get(index) == Some(&0) && data.get(index + 1) == Some(&0) {
-            if data.get(index + 2) == Some(&1) {
+    for index in start..len.saturating_sub(2) {
+        if data.get(index) == Some(&0) && data.get(index.saturating_add(1)) == Some(&0) {
+            if data.get(index.saturating_add(2)) == Some(&1) {
                 return Some(index);
             }
-            if index + 3 < len && data.get(index + 2) == Some(&0) && data.get(index + 3) == Some(&1)
+            if index.saturating_add(3) < len
+                && data.get(index.saturating_add(2)) == Some(&0)
+                && data.get(index.saturating_add(3)) == Some(&1)
             {
                 return Some(index);
             }

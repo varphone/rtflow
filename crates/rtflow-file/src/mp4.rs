@@ -240,7 +240,7 @@ impl Mp4Demuxer {
         let Some(sample) = track.samples.get(track.next_sample).cloned() else {
             return Ok(None);
         };
-        track.next_sample += 1;
+        track.next_sample = track.next_sample.saturating_add(1);
         let size = sample.size as usize;
         if size > self.max_sample_size
             || sample
@@ -327,7 +327,7 @@ impl Demuxer for Mp4Demuxer {
                         .get(track.next_sample)
                         .is_none_or(|sample| !sample.is_sync)
                 {
-                    track.next_sample -= 1;
+                    track.next_sample = track.next_sample.saturating_sub(1);
                 }
             }
         }
@@ -425,8 +425,8 @@ fn find_decoder_specific_info(data: &[u8]) -> Option<Vec<u8>> {
         if data.get(position).copied().unwrap_or(0) != 5 {
             continue;
         }
-        let (length, header) = descriptor_length(data.get(position + 1..)?)?;
-        let start = position + 1 + header;
+        let (length, header) = descriptor_length(data.get(position.saturating_add(1)..)?)?;
+        let start = position.saturating_add(1).saturating_add(header);
         let end = start.checked_add(length)?;
         let value = data.get(start..end)?;
         if value.len() >= 2 && aac_audio_specific_config(value).is_ok() {
@@ -441,7 +441,7 @@ fn descriptor_length(data: &[u8]) -> Option<(usize, usize)> {
     for (index, byte) in data.iter().take(4).enumerate() {
         value = value.checked_shl(7)? | usize::from(byte & 0x7f);
         if byte & 0x80 == 0 {
-            return Some((value, index + 1));
+            return Some((value, index.saturating_add(1)));
         }
     }
     None

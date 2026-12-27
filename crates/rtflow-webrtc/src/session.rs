@@ -442,7 +442,7 @@ impl SessionRegistry {
                     Err(_) => true,
                 };
                 if same {
-                    per_mount += 1;
+                    per_mount = per_mount.saturating_add(1);
                 }
             }
             if per_mount >= self.max_sessions_per_mount {
@@ -541,7 +541,7 @@ impl SessionRegistry {
         for session in sessions.values() {
             let s = session.read().await;
             if s.mount_path == mount_path && s.state != SessionState::Closed {
-                count += 1;
+                count = count.saturating_add(1);
             }
         }
         count

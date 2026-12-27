@@ -161,7 +161,7 @@ impl HlsVodManager {
         if !directory.is_dir() {
             return Some(0);
         }
-        let mut total = 0;
+        let mut total: u64 = 0;
         let mut stack = vec![directory];
         while let Some(current) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(current) else {
@@ -174,7 +174,7 @@ impl HlsVodManager {
                 if metadata.is_dir() {
                     stack.push(entry.path());
                 } else {
-                    total += metadata.len();
+                    total = total.saturating_add(metadata.len());
                 }
             }
         }
@@ -465,7 +465,7 @@ fn byte_range(header: Option<&str>, length: usize) -> Option<(usize, usize)> {
         // Suffix form: bytes=-N asks for the last N bytes.
         let suffix = end.parse::<usize>().ok()?.min(length);
         let start = length.checked_sub(suffix)?;
-        return (suffix > 0).then_some((start, length - 1));
+        return (suffix > 0).then_some((start, length.saturating_sub(1)));
     }
     let start = start.parse::<usize>().ok()?;
     let end = if end.is_empty() {
@@ -539,10 +539,10 @@ pub fn create_hls_vod_handler(manager: Arc<HlsVodManager>) -> Handler {
                             };
                             let range = byte_range(req.header("range"), body.len());
                             let (status, slice_start, slice_end) = match range {
-                                Some((start, end)) => (206, start, end + 1),
+                                Some((start, end)) => (206, start, end.saturating_add(1)),
                                 None => (200, 0, body.len()),
                             };
-                            let length = (slice_end - slice_start).to_string();
+                            let length = slice_end.saturating_sub(slice_start).to_string();
                             let content_range = format!(
                                 "bytes {slice_start}-{}/{body_len}",
                                 slice_end.saturating_sub(1),

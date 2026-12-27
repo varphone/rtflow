@@ -176,16 +176,16 @@ impl SrtSender {
         }
         let timestamp = self.started.elapsed().as_micros() as u32;
         let message_number = self.next_message;
-        self.next_message = (self.next_message + 1) & 0x03FF_FFFF;
+        self.next_message = self.next_message.saturating_add(1) & 0x03FF_FFFF;
         let chunks: Vec<&[u8]> = data.chunks(self.payload_size).collect();
         let count = chunks.len();
         for (index, chunk) in chunks.into_iter().enumerate() {
             self.wait_for_inflight().await?;
             let position = match (index, count) {
-                (0, 1) => 3,               // single
-                (0, _) => 2,               // first
-                (i, n) if i + 1 == n => 1, // last
-                _ => 0,                    // middle
+                (0, 1) => 3,                             // single
+                (0, _) => 2,                             // first
+                (i, n) if i.saturating_add(1) == n => 1, // last
+                _ => 0,                                  // middle
             };
             let sequence = self.next_sequence;
             self.next_sequence = self.next_sequence.wrapping_add(1) & 0x7FFF_FFFF;
@@ -218,7 +218,9 @@ impl SrtSender {
         if self.buffer.len() < self.max_inflight && self.buffer_bytes < MAX_SEND_BUFFER_BYTES {
             return Ok(());
         }
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(5))
+            .unwrap_or_else(Instant::now);
         while self.buffer.len() >= self.max_inflight || self.buffer_bytes >= MAX_SEND_BUFFER_BYTES {
             if Instant::now() >= deadline {
                 return Err(Error::Srt("SRT sender: flow window timeout".into()));
@@ -294,10 +296,10 @@ impl SrtSender {
         self.wire = wire;
         result.map_err(|error| Error::Srt(format!("SRT sender send: {error}")))?;
         self.last_sent = Instant::now();
-        self.packets_sent += 1;
+        self.packets_sent = self.packets_sent.saturating_add(1);
         self.bytes_sent = self.bytes_sent.saturating_add(payload.len() as u64);
         if retransmitted {
-            self.retransmits += 1;
+            self.retransmits = self.retransmits.saturating_add(1);
         }
         Ok(())
     }
@@ -314,7 +316,7 @@ impl SrtSender {
                 }
             }
             if self.buffer.len() > MAX_SEND_BUFFER {
-                let excess = self.buffer.len() - MAX_SEND_BUFFER;
+                let excess = self.buffer.len().saturating_sub(MAX_SEND_BUFFER);
                 let removed: usize = self.buffer.drain(..excess).map(|p| p.payload.len()).sum();
                 self.buffer_bytes = self.buffer_bytes.saturating_sub(removed);
             }
@@ -496,7 +498,11 @@ impl SrtSender {
         )
         .await?;
         self.last_ack_progress = Instant::now();
-        self.tail_backoff = (self.tail_backoff * 2).min(Duration::from_secs(1));
+        self.tail_backoff = self
+            .tail_backoff
+            .checked_mul(2)
+            .unwrap_or(Duration::from_secs(1))
+            .min(Duration::from_secs(1));
         Ok(())
     }
 

@@ -69,7 +69,7 @@ impl SegmentRing {
 
     /// Push a new segment, evicting the oldest while over either budget.
     pub fn push(&self, segment: Segment) {
-        let segment_bytes = segment.init.len() + segment.data.len();
+        let segment_bytes = segment.init.len().saturating_add(segment.data.len());
         let mut state = self
             .segments
             .write()
@@ -92,7 +92,7 @@ impl SegmentRing {
             if let Some(evicted) = state.segments.pop_front() {
                 state.total_bytes = state
                     .total_bytes
-                    .saturating_sub(evicted.init.len() + evicted.data.len());
+                    .saturating_sub(evicted.init.len().saturating_add(evicted.data.len()));
             }
         }
         drop(state);

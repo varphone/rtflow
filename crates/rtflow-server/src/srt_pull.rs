@@ -176,7 +176,10 @@ async fn run_pull(
             _ = cancel.cancelled() => return,
             _ = tokio::time::sleep(backoff) => {}
         }
-        backoff = (backoff * 2).min(Duration::from_secs(30));
+        backoff = backoff
+            .checked_mul(2)
+            .unwrap_or(Duration::from_secs(30))
+            .min(Duration::from_secs(30));
     }
 }
 

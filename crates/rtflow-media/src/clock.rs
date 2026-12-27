@@ -51,8 +51,11 @@ impl RtpClock {
             Some(last) => {
                 let delta = pts.saturating_sub(last);
                 self.last_pts = Some(pts);
-                let delta_ticks =
-                    (delta.as_nanos() * u128::from(self.rate) / 1_000_000_000u128) as u64;
+                let delta_ticks = (delta
+                    .as_nanos()
+                    .saturating_mul(u128::from(self.rate))
+                    .checked_div(1_000_000_000u128)
+                    .unwrap_or(0)) as u64;
                 self.extended_ticks = self.extended_ticks.wrapping_add(delta_ticks);
                 self.extended_ticks as u32
             }
@@ -82,22 +85,39 @@ impl RtpClock {
 /// single reference implementation for every `Duration → ticks` mapping.
 pub fn duration_to_ticks(d: Duration, rate: u32) -> u64 {
     let rate = u64::from(rate);
-    d.as_secs().saturating_mul(rate)
-        + u64::from(d.subsec_nanos()).saturating_mul(rate) / 1_000_000_000
+    d.as_secs().saturating_mul(rate).saturating_add(
+        u64::from(d.subsec_nanos())
+            .saturating_mul(rate)
+            .checked_div(1_000_000_000)
+            .unwrap_or(0),
+    )
 }
 
 /// Round-to-nearest variant of [`duration_to_ticks`] (MPEG-TS PTS
 /// convention: half a tick added before truncation).
 pub fn duration_to_ticks_rounded(d: Duration, rate: u32) -> u64 {
     let rate = u64::from(rate);
-    d.as_secs().saturating_mul(rate)
-        + (u64::from(d.subsec_nanos()).saturating_mul(rate) + 500_000_000) / 1_000_000_000
+    d.as_secs().saturating_mul(rate).saturating_add(
+        u64::from(d.subsec_nanos())
+            .saturating_mul(rate)
+            .saturating_add(500_000_000)
+            .checked_div(1_000_000_000)
+            .unwrap_or(0),
+    )
 }
 
 /// Convert clock ticks at `rate` Hz back to a [`Duration`].
 pub fn ticks_to_duration(ticks: u64, rate: u32) -> Duration {
     let rate = u64::from(rate).max(1);
-    Duration::new(ticks / rate, ((ticks % rate) * 1_000_000_000 / rate) as u32)
+    Duration::new(
+        ticks.checked_div(rate).unwrap_or(0),
+        (ticks
+            .checked_rem(rate)
+            .unwrap_or(0)
+            .checked_mul(1_000_000_000)
+            .and_then(|v| v.checked_div(rate))
+            .unwrap_or(0)) as u32,
+    )
 }
 
 /// RTP clock rate for video tracks (H.264/H.265/VP8/VP9 all use 90 kHz).

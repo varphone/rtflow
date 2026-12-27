@@ -25,7 +25,7 @@ pub(super) fn enqueue_unit(
     let byte_bounded = max_bytes > 0;
     if byte_bounded {
         let reserved = queued_bytes.fetch_add(len, Ordering::Relaxed);
-        if len > max_bytes || reserved > max_bytes - len.min(max_bytes) {
+        if len > max_bytes || reserved > max_bytes.saturating_sub(len.min(max_bytes)) {
             let _ = queued_bytes.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 Some(current.saturating_sub(len))
             });

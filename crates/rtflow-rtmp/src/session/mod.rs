@@ -153,7 +153,7 @@ where
                     }
                     Ok(n) => n,
                 };
-                bytes_received += n as u64;
+                bytes_received = bytes_received.saturating_add(n as u64);
                 dechunker.feed(read_buf.get(..n).unwrap_or(&[]));
                 if dechunker.overflowed() {
                     debug!(?peer, "RTMP: dechunker overflow, dropping connection");
@@ -161,7 +161,7 @@ where
                 }
 
                 // Send ACK if we've received enough data
-                if bytes_received - last_ack_sent >= config.window_ack_size as u64 {
+                if bytes_received.saturating_sub(last_ack_sent) >= config.window_ack_size as u64 {
                     last_ack_sent = bytes_received;
                     let mut ack_payload = bytes::BytesMut::with_capacity(4);
                     ack_payload.extend_from_slice(&(bytes_received as u32).to_be_bytes());
@@ -328,7 +328,9 @@ where
                             } => {
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
-                                let pts_ms = (ts_ms as i64 + composition_time as i64).max(0) as u32;
+                                let pts_ms = (ts_ms as i64)
+                                    .saturating_add(composition_time as i64)
+                                    .max(0) as u32;
                                 let data = if is_keyframe {
                                     flv::avcc_to_annexb(&data, video_seq_header.as_deref())
                                 } else {
@@ -357,7 +359,9 @@ where
                             } => {
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
-                                let pts_ms = (ts_ms as i64 + composition_time as i64).max(0) as u32;
+                                let pts_ms = (ts_ms as i64)
+                                    .saturating_add(composition_time as i64)
+                                    .max(0) as u32;
                                 let data = if is_keyframe {
                                     flv::avcc_to_annexb(&data, video_seq_header.as_deref())
                                 } else {
@@ -439,7 +443,9 @@ where
                                 let codec = Codec::Vp9;
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
-                                let pts_ms = (ts_ms as i64 + composition_time as i64).max(0) as u32;
+                                let pts_ms = (ts_ms as i64)
+                                    .saturating_add(composition_time as i64)
+                                    .max(0) as u32;
                                 let unit = AccessUnit {
                                     nal_offsets: None,
                                     track_id: 0,
@@ -463,7 +469,9 @@ where
                                 let codec = Codec::Av1;
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
-                                let pts_ms = (ts_ms as i64 + composition_time as i64).max(0) as u32;
+                                let pts_ms = (ts_ms as i64)
+                                    .saturating_add(composition_time as i64)
+                                    .max(0) as u32;
                                 let unit = AccessUnit {
                                     nal_offsets: None,
                                     track_id: 0,
@@ -550,9 +558,12 @@ where
                                     // 44.1/48/32kHz from ms: use 64-bit
                                     // intermediate so 44100/1000 is not
                                     // truncated to an integer ×44.
-                                    rtp_timestamp: ((ts_ms as u64
-                                        * u64::from(audio_sample_rate.unwrap_or(48_000)))
-                                        / 1000)
+                                    rtp_timestamp: ((ts_ms as u64)
+                                        .saturating_mul(u64::from(
+                                            audio_sample_rate.unwrap_or(48_000),
+                                        ))
+                                        .checked_div(1000)
+                                        .unwrap_or(0))
                                         as u32,
                                     is_keyframe: true,
                                     data,
@@ -609,8 +620,10 @@ where
                                     codec: Codec::Opus,
                                     pts: Duration::from_millis(u64::from(ts_ms)),
                                     dts: None,
-                                    rtp_timestamp: ((u64::from(ts_ms) * u64::from(sample_rate))
-                                        / 1_000)
+                                    rtp_timestamp: (u64::from(ts_ms)
+                                        .saturating_mul(u64::from(sample_rate))
+                                        .checked_div(1_000)
+                                        .unwrap_or(0))
                                         as u32,
                                     is_keyframe: true,
                                     data,

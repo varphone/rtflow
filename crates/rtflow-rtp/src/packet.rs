@@ -25,19 +25,19 @@ impl RtpPacket {
             return Err(Error::Media("unsupported RTP version".into()));
         }
         let cc = (b0 & 15) as usize;
-        let mut offset = 12 + cc * 4;
+        let mut offset = 12usize.saturating_add(cc.saturating_mul(4));
         if data.len() < offset {
             return Err(Error::Media("truncated CSRC list".into()));
         }
         if b0 & 0x10 != 0 {
-            if data.len() < offset + 4 {
+            if data.len() < offset.saturating_add(4) {
                 return Err(Error::Media("truncated RTP extension".into()));
             }
             let n = u16::from_be_bytes([
-                data.get(offset + 2).copied().unwrap_or(0),
-                data.get(offset + 3).copied().unwrap_or(0),
+                data.get(offset.saturating_add(2)).copied().unwrap_or(0),
+                data.get(offset.saturating_add(3)).copied().unwrap_or(0),
             ]) as usize;
-            offset += 4 + n * 4;
+            offset = offset.saturating_add(4).saturating_add(n.saturating_mul(4));
             if data.len() < offset {
                 return Err(Error::Media("truncated RTP extension data".into()));
             }
@@ -47,10 +47,10 @@ impl RtpPacket {
                 Some(last) => *last as usize,
                 None => return Err(Error::Media("invalid RTP padding".into())),
             };
-            if n == 0 || n > data.len() - offset {
+            if n == 0 || n > data.len().saturating_sub(offset) {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
-            data.len() - n
+            data.len().saturating_sub(n)
         } else {
             data.len()
         };
@@ -91,7 +91,7 @@ impl RtpPacket {
     /// Encode header+payload into an existing buffer, reusing its capacity.
     pub fn encode_into(&self, out: &mut bytes::BytesMut) {
         out.clear();
-        out.reserve(12 + self.payload.len());
+        out.reserve(12usize.saturating_add(self.payload.len()));
         self.append_into(out);
     }
 
@@ -105,7 +105,7 @@ impl RtpPacket {
     }
 
     pub fn encode(&self) -> Bytes {
-        let mut b = Vec::with_capacity(12 + self.payload.len());
+        let mut b = Vec::with_capacity(12usize.saturating_add(self.payload.len()));
         b.extend_from_slice(&self.encode_header());
         b.extend_from_slice(&self.payload);
         Bytes::from(b)

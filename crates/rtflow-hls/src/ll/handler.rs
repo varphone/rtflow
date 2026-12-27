@@ -57,7 +57,8 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                             .and_then(|(_, v)| v.parse::<u32>().ok());
                         if let Some(msn) = want_msn {
                             let deadline = tokio::time::Instant::now()
-                                + std::time::Duration::from_millis(2000);
+                                .checked_add(std::time::Duration::from_millis(2000))
+                                .unwrap_or_else(tokio::time::Instant::now);
                             let is_ready = || {
                                 let state = channel
                                     .state

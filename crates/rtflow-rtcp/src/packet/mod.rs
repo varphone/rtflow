@@ -144,7 +144,13 @@ impl Packet {
                 if sources.is_empty() {
                     return Err(Error::Media("RTCP BYE has no sources".into()));
                 }
-                let mut body = BytesMut::with_capacity(sources.len() * 4 + 256);
+                let mut body = BytesMut::with_capacity(
+                    sources
+                        .len()
+                        .checked_mul(4)
+                        .and_then(|v| v.checked_add(256))
+                        .unwrap_or(0),
+                );
                 for source in sources {
                     body.extend_from_slice(&source.to_be_bytes());
                 }
@@ -166,7 +172,7 @@ impl Packet {
                 if *subtype > 31 || data.len() % 4 != 0 {
                     return Err(Error::Media("invalid RTCP APP packet".into()));
                 }
-                let mut body = BytesMut::with_capacity(4 + data.len());
+                let mut body = BytesMut::with_capacity(4usize.saturating_add(data.len()));
                 body.extend_from_slice(name);
                 body.extend_from_slice(data);
                 (*subtype, 204, body)
@@ -245,7 +251,7 @@ impl Packet {
                 if padding == 0 || padding > body.len() {
                     return Err(Error::Media("invalid RTCP padding".into()));
                 }
-                body = body.slice(..body.len() - padding);
+                body = body.slice(..body.len().saturating_sub(padding));
             }
             packets.push(parse_packet(packet_type, count, body)?);
         }
@@ -356,8 +362,9 @@ fn encode_packet(count: u8, packet_type: u8, body: BytesMut) -> Result<Bytes> {
     if !body.len().is_multiple_of(4) {
         return Err(Error::Media("RTCP body is not 32-bit aligned".into()));
     }
-    let words = u16::try_from(body.len() / 4).map_err(|_| Error::Limit("RTCP packet length"))?;
-    let mut output = BytesMut::with_capacity(body.len() + 4);
+    let words = u16::try_from(body.len().checked_div(4).unwrap_or(0))
+        .map_err(|_| Error::Limit("RTCP packet length"))?;
+    let mut output = BytesMut::with_capacity(body.len().saturating_add(4));
     output.extend_from_slice(&[0x80 | count, packet_type]);
     output.extend_from_slice(&words.to_be_bytes());
     output.extend_from_slice(&body);
@@ -384,7 +391,7 @@ fn encode_reports(output: &mut BytesMut, reports: &[ReportBlock]) -> Result<()> 
 fn parse_packet(packet_type: u8, count: u8, body: Bytes) -> Result<Packet> {
     match packet_type {
         200 => {
-            let expected = 24 + usize::from(count) * 24;
+            let expected = 24usize.saturating_add(usize::from(count).saturating_mul(24));
             if body.len() != expected {
                 return Err(Error::Media("invalid RTCP sender report length".into()));
             }
@@ -420,7 +427,7 @@ fn parse_packet(packet_type: u8, count: u8, body: Bytes) -> Result<Packet> {
             }
         }
         201 => {
-            let expected = 4 + usize::from(count) * 24;
+            let expected = 4usize.saturating_add(usize::from(count).saturating_mul(24));
             if body.len() != expected {
                 return Err(Error::Media("invalid RTCP receiver report length".into()));
             }
@@ -441,7 +448,7 @@ fn parse_packet(packet_type: u8, count: u8, body: Bytes) -> Result<Packet> {
         }),
         203 => parse_bye(body, count),
         204 => {
-            if body.len() < 4 || !(body.len() - 4).is_multiple_of(4) {
+            if body.len() < 4 || !(body.len().saturating_sub(4)).is_multiple_of(4) {
                 return Err(Error::Media("invalid RTCP APP length".into()));
             }
             Ok(Packet::App {
@@ -519,13 +526,13 @@ fn parse_sdes(body: Bytes, count: u8) -> Result<Vec<SdesChunk>> {
     for _ in 0..count {
         let chunk_start = position;
         let ssrc = read_u32(&body, position)?;
-        position += 4;
+        position = position.saturating_add(4);
         let mut items = Vec::new();
         loop {
             let kind = *body
                 .get(position)
                 .ok_or_else(|| Error::Media("truncated RTCP SDES chunk".into()))?;
-            position += 1;
+            position = position.saturating_add(1);
             if kind == 0 {
                 break;
             }
@@ -534,7 +541,7 @@ fn parse_sdes(body: Bytes, count: u8) -> Result<Vec<SdesChunk>> {
                     .get(position)
                     .ok_or_else(|| Error::Media("truncated RTCP SDES item".into()))?,
             );
-            position += 1;
+            position = position.saturating_add(1);
             let end = position
                 .checked_add(length)
                 .ok_or(Error::Limit("RTCP SDES item"))?;
@@ -547,9 +554,13 @@ fn parse_sdes(body: Bytes, count: u8) -> Result<Vec<SdesChunk>> {
             });
             position = end;
         }
-        let chunk_length = position - chunk_start;
+        let chunk_length = position.saturating_sub(chunk_start);
         position = position
-            .checked_add((4 - chunk_length % 4) % 4)
+            .checked_add(
+                (4usize.saturating_sub(chunk_length.checked_rem(4).unwrap_or(0)))
+                    .checked_rem(4)
+                    .unwrap_or(0),
+            )
             .ok_or(Error::Limit("RTCP SDES padding"))?;
         if position > body.len() {
             return Err(Error::Media("truncated RTCP SDES padding".into()));
@@ -581,7 +592,7 @@ fn parse_bye(body: Bytes, count: u8) -> Result<Packet> {
             Some(byte) => usize::from(*byte),
             None => return Err(Error::Media("truncated RTCP BYE reason".into())),
         };
-        let start = source_bytes + 1;
+        let start = source_bytes.saturating_add(1);
         let end = start
             .checked_add(length)
             .ok_or(Error::Limit("RTCP BYE reason"))?;
@@ -609,7 +620,7 @@ fn parse_bye(body: Bytes, count: u8) -> Result<Packet> {
 
 fn read_u32(data: &[u8], offset: usize) -> Result<u32> {
     let bytes = data
-        .get(offset..offset + 4)
+        .get(offset..offset.saturating_add(4))
         .ok_or_else(|| Error::Media("truncated RTCP field".into()))?;
     Ok(u32::from_be_bytes([
         bytes.first().copied().unwrap_or(0),
@@ -621,7 +632,7 @@ fn read_u32(data: &[u8], offset: usize) -> Result<u32> {
 
 fn read_u64(data: &[u8], offset: usize) -> Result<u64> {
     let bytes = data
-        .get(offset..offset + 8)
+        .get(offset..offset.saturating_add(8))
         .ok_or_else(|| Error::Media("truncated RTCP field".into()))?;
     Ok(u64::from_be_bytes([
         bytes.first().copied().unwrap_or(0),
@@ -636,7 +647,9 @@ fn read_u64(data: &[u8], offset: usize) -> Result<u64> {
 }
 
 fn pad_word(output: &mut BytesMut) {
-    let padding = (4 - output.len() % 4) % 4;
+    let padding = (4usize.saturating_sub(output.len().checked_rem(4).unwrap_or(0)))
+        .checked_rem(4)
+        .unwrap_or(0);
     output.extend_from_slice([0u8; 3].get(..padding).unwrap_or(&[]));
 }
 #[cfg(test)]

@@ -184,12 +184,12 @@ impl FrameReceiver {
             {
                 let state = self.bus.lock();
                 if self.cursor < state.front_sequence {
-                    let dropped = (state.front_sequence - self.cursor) as usize;
+                    let dropped = state.front_sequence.saturating_sub(self.cursor) as usize;
                     self.cursor = state.front_sequence;
                     return Err(FrameRecvError::Lagged(dropped));
                 }
                 if self.cursor < state.next_sequence {
-                    let index = (self.cursor - state.front_sequence) as usize;
+                    let index = self.cursor.saturating_sub(state.front_sequence) as usize;
                     let Some(frame) = state.frames.get(index).cloned() else {
                         self.closed = true;
                         return Err(FrameRecvError::Closed);
@@ -213,12 +213,12 @@ impl FrameReceiver {
         loop {
             let state = self.bus.lock();
             if self.cursor < state.front_sequence {
-                let dropped = (state.front_sequence - self.cursor) as usize;
+                let dropped = state.front_sequence.saturating_sub(self.cursor) as usize;
                 self.cursor = state.front_sequence;
                 return Err(FrameRecvError::Lagged(dropped));
             }
             if self.cursor < state.next_sequence {
-                let index = (self.cursor - state.front_sequence) as usize;
+                let index = self.cursor.saturating_sub(state.front_sequence) as usize;
                 let Some(frame) = state.frames.get(index).cloned() else {
                     return Err(FrameRecvError::Closed);
                 };

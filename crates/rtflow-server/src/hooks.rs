@@ -228,7 +228,10 @@ async fn run_notifications(
                     tracing::warn!(event = ?request.event, %error, attempt, "lifecycle hook failed");
                 }
             }
-            tokio::time::sleep(Duration::from_millis(200 * (attempt + 1) as u64)).await;
+            tokio::time::sleep(Duration::from_millis(
+                200u64.saturating_mul((attempt as u64).saturating_add(1)),
+            ))
+            .await;
         }
         if !delivered {
             tracing::warn!(event = ?request.event, path = %request.path, "lifecycle hook dropped after retries");
@@ -237,7 +240,7 @@ async fn run_notifications(
 }
 
 fn hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len() * 2);
+    let mut output = String::with_capacity(bytes.len().checked_mul(2).unwrap_or(0));
     for byte in bytes {
         output.push_str(&format!("{byte:02x}"));
     }

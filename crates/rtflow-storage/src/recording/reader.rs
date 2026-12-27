@@ -51,7 +51,7 @@ impl Demuxer for RecordingDemuxer {
                     return Ok(None);
                 };
                 self.reader = Some(SegmentReader::open(&info.path, self.max_sample_size)?.1);
-                self.index += 1;
+                self.index = self.index.saturating_add(1);
             }
             let Some(reader) = self.reader.as_mut() else {
                 return Err(Error::Media(

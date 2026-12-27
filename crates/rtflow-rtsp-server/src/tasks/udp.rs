@@ -46,7 +46,7 @@ async fn retransmit_cached(
         .sum::<u32>();
     for packet in pending.iter().skip(sent) {
         if send_udp(socket, packet, target).await.is_ok() {
-            sent += 1;
+            sent = sent.saturating_add(1);
             octets = octets.wrapping_add(packet.len() as u32);
         }
     }
@@ -226,7 +226,7 @@ pub(crate) fn spawn_udp_sender_from(
                             // lags only a tenth of the cache window;
                             // live frames are not paced.
                             if let Some(clock) = startup_clock {
-                                let due = clock + frame.pts.saturating_sub(startup_base_pts) / 10;
+                                let due = clock.checked_add(frame.pts.saturating_sub(startup_base_pts).checked_div(10).unwrap_or_default()).unwrap_or(clock);
                                 tokio::time::sleep_until(due).await;
                             } else {
                                 startup_clock = Some(tokio::time::Instant::now());

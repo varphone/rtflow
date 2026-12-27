@@ -103,7 +103,8 @@ impl UpstreamHealth {
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         self.last_error = Some(code);
         if self.consecutive_failures >= policy.failure_threshold.max(1) {
-            self.circuit_open_until = Some(now + policy.circuit_open_duration);
+            self.circuit_open_until =
+                Some(now.checked_add(policy.circuit_open_duration).unwrap_or(now));
         }
     }
 }
@@ -136,10 +137,17 @@ impl UpstreamSelector for PolicySelector {
         }
         let start = match self.strategy {
             FailoverStrategy::Ordered => 0,
-            FailoverStrategy::RoundRobin => attempt as usize % endpoints.len(),
+            FailoverStrategy::RoundRobin => {
+                (attempt as usize).checked_rem(endpoints.len()).unwrap_or(0)
+            }
         };
         (0..endpoints.len())
-            .map(|offset| (start + offset) % endpoints.len())
+            .map(|offset| {
+                start
+                    .saturating_add(offset)
+                    .checked_rem(endpoints.len())
+                    .unwrap_or(0)
+            })
             .find(|index| {
                 health
                     .get(*index)
@@ -221,9 +229,10 @@ fn random_jitter_sample() -> u16 {
         (std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
-            .subsec_millis() as u16
-            * 2)
-            % 2_001
+            .subsec_millis() as u16)
+            .saturating_mul(2)
+            .checked_rem(2_001)
+            .unwrap_or(0)
     }
 }
 
@@ -276,7 +285,7 @@ impl UpstreamConfig {
         self.fallbacks.push(endpoint);
     }
     pub fn endpoints(&self) -> Vec<UpstreamEndpoint> {
-        let mut endpoints = Vec::with_capacity(self.fallbacks.len() + 1);
+        let mut endpoints = Vec::with_capacity(self.fallbacks.len().saturating_add(1));
         endpoints.push(UpstreamEndpoint {
             url: self.url.clone(),
             transport: self.transport,

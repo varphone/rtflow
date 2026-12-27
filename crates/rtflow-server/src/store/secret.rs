@@ -35,7 +35,11 @@ impl SecretBox {
         ) else {
             return Vec::new();
         };
-        let mut output = Vec::with_capacity(1 + nonce.len() + ciphertext.len());
+        let mut output = Vec::with_capacity(
+            1usize
+                .saturating_add(nonce.len())
+                .saturating_add(ciphertext.len()),
+        );
         output.push(1);
         output.extend_from_slice(&nonce);
         output.extend_from_slice(&ciphertext);

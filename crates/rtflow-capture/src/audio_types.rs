@@ -69,7 +69,10 @@ impl MicrophoneConfig {
 
     /// Frames per RTP packet.
     pub fn frames_per_packet(&self) -> usize {
-        (self.sample_rate as usize) * (self.packet_ms as usize) / 1000
+        (self.sample_rate as usize)
+            .checked_mul(self.packet_ms as usize)
+            .and_then(|v| v.checked_div(1000))
+            .unwrap_or(0)
     }
 
     /// Mount description for the audio track.

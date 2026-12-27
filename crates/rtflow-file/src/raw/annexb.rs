@@ -25,7 +25,7 @@ impl AnnexBReader {
                     continue;
                 }
                 if let Some((second, _)) = find_start_code(&self.buffer, first_size) {
-                    if second > self.max_nal_size + first_size {
+                    if second > self.max_nal_size.saturating_add(first_size) {
                         return Err(Error::Limit("raw video NAL size"));
                     }
                     let nal =
@@ -47,7 +47,7 @@ impl AnnexBReader {
                     return Ok(None);
                 }
                 return Err(Error::Media("raw video is not Annex-B formatted".into()));
-            } else if self.buffer.len() > self.max_nal_size + 4 {
+            } else if self.buffer.len() > self.max_nal_size.saturating_add(4) {
                 return Err(Error::Limit("raw video NAL size"));
             }
 
@@ -65,21 +65,21 @@ impl AnnexBReader {
 
 fn find_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     let mut index = from;
-    while index + 3 <= data.len() {
+    while index.saturating_add(3) <= data.len() {
         if data
             .get(index..)
             .is_some_and(|rest| rest.starts_with(&[0, 0, 1]))
         {
             return Some((index, 3));
         }
-        if index + 4 <= data.len()
+        if index.saturating_add(4) <= data.len()
             && data
                 .get(index..)
                 .is_some_and(|rest| rest.starts_with(START_CODE))
         {
             return Some((index, 4));
         }
-        index += 1;
+        index = index.saturating_add(1);
     }
     None
 }
@@ -147,12 +147,12 @@ impl VideoDemuxer {
                     // Prepend parameter sets so a decoder that joins at
                     // this keyframe (mid-stream seek) can initialize.
                     let mut merged = BytesMut::with_capacity(
-                        output.len()
-                            + self
-                                .parameter_sets
+                        output.len().saturating_add(
+                            self.parameter_sets
                                 .iter()
-                                .map(|p| p.len() + 4)
+                                .map(|p| p.len().saturating_add(4))
                                 .sum::<usize>(),
+                        ),
                     );
                     for parameter_set in &self.parameter_sets {
                         merged.extend_from_slice(START_CODE);
@@ -185,7 +185,12 @@ impl VideoDemuxer {
                 self.pending_nal = Some(nal);
                 return Ok(Some((output.freeze(), is_keyframe)));
             }
-            if output.len() + START_CODE.len() + nal.len() > self.max_sample_size {
+            if output
+                .len()
+                .saturating_add(START_CODE.len())
+                .saturating_add(nal.len())
+                > self.max_sample_size
+            {
                 return Err(Error::Limit("raw video access unit size"));
             }
             output.extend_from_slice(START_CODE);
@@ -201,7 +206,7 @@ impl VideoDemuxer {
         };
         let pts = duration_from_ticks(self.frame_index, u64::from(self.frame_rate));
         let duration = duration_from_ticks(1, u64::from(self.frame_rate));
-        self.frame_index += 1;
+        self.frame_index = self.frame_index.saturating_add(1);
         Ok(Some(DemuxedSample {
             unit: AccessUnit {
                 nal_offsets: None,
@@ -297,17 +302,26 @@ pub(super) fn nal_properties(codec: Codec, nal: &[u8]) -> (bool, bool, bool, boo
 
 pub(super) fn first_mb_in_slice_is_zero(ebsp: &[u8]) -> bool {
     let mut rbsp = Vec::with_capacity(ebsp.len());
-    let mut zero_count = 0;
+    let mut zero_count: usize = 0;
     for byte in ebsp {
         if zero_count >= 2 && *byte == 3 {
             zero_count = 0;
             continue;
         }
         rbsp.push(*byte);
-        zero_count = if *byte == 0 { zero_count + 1 } else { 0 };
+        zero_count = if *byte == 0 {
+            zero_count.saturating_add(1)
+        } else {
+            0
+        };
     }
-    for (leading_zeros, bit_index) in (0..rbsp.len() * 8).enumerate() {
-        let bit = (rbsp.get(bit_index / 8).copied().unwrap_or(0) >> (7 - bit_index % 8)) & 1;
+    for (leading_zeros, bit_index) in (0..rbsp.len().saturating_mul(8)).enumerate() {
+        let bit = (rbsp
+            .get(bit_index.checked_div(8).unwrap_or(0))
+            .copied()
+            .unwrap_or(0)
+            .wrapping_shr(7u32.saturating_sub(bit_index.checked_rem(8).unwrap_or(0) as u32)))
+            & 1;
         if bit == 1 {
             return leading_zeros == 0;
         }

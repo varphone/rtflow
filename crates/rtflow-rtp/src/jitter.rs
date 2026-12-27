@@ -56,7 +56,7 @@ impl JitterBuffer {
             config,
             next: None,
             slots: (0..capacity).map(|_| None).collect(),
-            mask: capacity - 1,
+            mask: capacity.saturating_sub(1),
             pending: 0,
             earliest: None,
             earliest_dirty: false,
@@ -128,7 +128,7 @@ impl JitterBuffer {
         // holds the packet one full window older.
         if let Some(slot) = self.slots.get_mut(index) {
             if slot.is_none() {
-                self.pending += 1;
+                self.pending = self.pending.saturating_add(1);
             }
             *slot = Some(Pending {
                 sequence,
@@ -186,7 +186,15 @@ impl JitterBuffer {
             self.slots
                 .iter()
                 .flatten()
-                .map(|pending| (pending.arrival + self.config.max_delay, pending.sequence))
+                .map(|pending| {
+                    (
+                        pending
+                            .arrival
+                            .checked_add(self.config.max_delay)
+                            .unwrap_or(pending.arrival),
+                        pending.sequence,
+                    )
+                })
                 .min_by_key(|(deadline, _)| *deadline)
         } else {
             self.earliest

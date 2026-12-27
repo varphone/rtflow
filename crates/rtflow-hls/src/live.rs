@@ -90,7 +90,10 @@ impl HlsLiveManager {
         if description.tracks.is_empty() {
             return;
         }
-        let generation = channel.next_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let generation = channel
+            .next_generation
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
         *channel
             .started_at
             .lock()
@@ -310,8 +313,9 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
                     // starting the segmenter; keep a bounded wait so a
                     // publisher that never sends data gets 503 + retry.
                     if channel.ring.is_empty() {
-                        let deadline =
-                            tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+                        let deadline = tokio::time::Instant::now()
+                            .checked_add(std::time::Duration::from_secs(3))
+                            .unwrap_or_else(tokio::time::Instant::now);
                         loop {
                             if !channel.ring.is_empty() {
                                 break;
@@ -351,8 +355,9 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
                         .get("_HLS_msn")
                         .and_then(|value| value.parse::<u64>().ok())
                     {
-                        let deadline =
-                            tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+                        let deadline = tokio::time::Instant::now()
+                            .checked_add(std::time::Duration::from_secs(3))
+                            .unwrap_or_else(tokio::time::Instant::now);
                         loop {
                             if channel
                                 .ring

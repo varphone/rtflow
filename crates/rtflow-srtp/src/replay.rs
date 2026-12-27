@@ -35,7 +35,7 @@ impl ReplayWindow {
     pub fn check(&mut self, index: u64) -> bool {
         if index > self.leading_index {
             // Advance the window.
-            let shift = index - self.leading_index;
+            let shift = index.saturating_sub(self.leading_index);
             if shift < WINDOW_BITS {
                 self.window <<= shift;
                 self.window |= 1;
@@ -46,7 +46,7 @@ impl ReplayWindow {
             self.leading_index = index;
             true
         } else {
-            let delta = self.leading_index - index;
+            let delta = self.leading_index.saturating_sub(index);
             if delta >= WINDOW_BITS {
                 // Too old.
                 return false;

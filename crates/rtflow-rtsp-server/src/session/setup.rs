@@ -48,7 +48,10 @@ pub(super) async fn handle_setup(
 ) -> Result<()> {
     #[cfg(not(feature = "multicast"))]
     let _ = multicast_tracks;
-    if setups.len() + interleaved.len() + multicast_tracks.len()
+    if setups
+        .len()
+        .saturating_add(interleaved.len())
+        .saturating_add(multicast_tracks.len())
         >= state.config.resource_limits.max_tracks_per_session
     {
         writer

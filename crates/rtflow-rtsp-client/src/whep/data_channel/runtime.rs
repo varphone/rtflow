@@ -288,7 +288,7 @@ impl ClientDataChannels {
                     max_packet_life_time,
                     negotiated,
                 });
-                state.active_tasks += 1;
+                state.active_tasks = state.active_tasks.saturating_add(1);
                 state.closed_labels.remove(&label);
                 None
             }

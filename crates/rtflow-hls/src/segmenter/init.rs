@@ -36,7 +36,10 @@ pub(super) fn write_ftyp(buf: &mut BytesMut, description: &MediaDescription) {
     }
     compatible.push(b"mp41");
     let compatible_len: usize = compatible.iter().map(|b| b.len()).sum();
-    let box_size = 8 + 4 + 4 + compatible_len; // header + major + minor + compatible
+    let box_size = 8usize
+        .saturating_add(4)
+        .saturating_add(4)
+        .saturating_add(compatible_len); // header + major + minor + compatible
 
     buf.put_u32(box_size as u32);
     buf.put_slice(b"ftyp");
@@ -58,7 +61,10 @@ pub(super) fn write_styp(buf: &mut BytesMut) {
         b"iso6".as_ref(),
     ];
     let compatible_len: usize = compatible.iter().map(|b| b.len()).sum();
-    let box_size = 8 + 4 + 4 + compatible_len;
+    let box_size = 8usize
+        .saturating_add(4)
+        .saturating_add(4)
+        .saturating_add(compatible_len);
 
     buf.put_u32(box_size as u32);
     buf.put_slice(b"styp");
@@ -95,8 +101,8 @@ pub(super) fn write_moov(
     write_mvex(buf, description.tracks.len());
 
     // Fill in moov size
-    let moov_size = (buf.len() - moov_start) as u32;
-    if let Some(dst) = buf.get_mut(moov_start..moov_start + 4)
+    let moov_size = (buf.len().saturating_sub(moov_start)) as u32;
+    if let Some(dst) = buf.get_mut(moov_start..moov_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&moov_size.to_be_bytes());
@@ -117,8 +123,8 @@ pub(super) fn write_mvex(buf: &mut BytesMut, track_count: usize) {
         buf.put_u32(0);
         buf.put_u32(0);
     }
-    let mvex_size = (buf.len() - mvex_start) as u32;
-    if let Some(dst) = buf.get_mut(mvex_start..mvex_start + 4)
+    let mvex_size = (buf.len().saturating_sub(mvex_start)) as u32;
+    if let Some(dst) = buf.get_mut(mvex_start..mvex_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&mvex_size.to_be_bytes());
@@ -188,8 +194,8 @@ pub(super) fn write_trak(
     // mdia box
     write_mdia(buf, track, track_id, codec_config, dimensions);
 
-    let trak_size = (buf.len() - trak_start) as u32;
-    if let Some(dst) = buf.get_mut(trak_start..trak_start + 4)
+    let trak_size = (buf.len().saturating_sub(trak_start)) as u32;
+    if let Some(dst) = buf.get_mut(trak_start..trak_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&trak_size.to_be_bytes());
@@ -208,7 +214,7 @@ pub(super) fn write_tkhd(
     buf.put_u32(0x00000003); // version=0, flags=track_enabled|track_in_movie
     buf.put_u32(0); // creation time
     buf.put_u32(0); // modification time
-    buf.put_u32(track_id + 1); // 1-based track_ID (ISOBMFF requires non-zero)
+    buf.put_u32(track_id.saturating_add(1)); // 1-based track_ID (ISOBMFF requires non-zero)
     buf.put_u32(0); // reserved
     buf.put_u32(0); // duration
     buf.put_u32(0); // reserved
@@ -263,8 +269,8 @@ pub(super) fn write_mdia(
     // minf box
     write_minf(buf, track, track_id, codec_config, dimensions);
 
-    let mdia_size = (buf.len() - mdia_start) as u32;
-    if let Some(dst) = buf.get_mut(mdia_start..mdia_start + 4)
+    let mdia_size = (buf.len().saturating_sub(mdia_start)) as u32;
+    if let Some(dst) = buf.get_mut(mdia_start..mdia_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&mdia_size.to_be_bytes());
@@ -291,7 +297,7 @@ pub(super) fn write_hdlr(buf: &mut BytesMut, track: &rtflow_media::TrackDescript
         _ => b"data".as_ref(),
     };
     let name = b"rtflow\0";
-    let box_size = 32 + name.len(); // hdlr v0
+    let box_size = 32usize.saturating_add(name.len()); // hdlr v0
 
     buf.put_u32(box_size as u32);
     buf.put_slice(b"hdlr");
@@ -342,8 +348,8 @@ pub(super) fn write_minf(
     // stbl box
     write_stbl(buf, track, track_id, codec_config, dimensions);
 
-    let minf_size = (buf.len() - minf_start) as u32;
-    if let Some(dst) = buf.get_mut(minf_start..minf_start + 4)
+    let minf_size = (buf.len().saturating_sub(minf_start)) as u32;
+    if let Some(dst) = buf.get_mut(minf_start..minf_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&minf_size.to_be_bytes());
@@ -395,8 +401,8 @@ pub(super) fn write_stbl(
     // stco (chunk offset) - empty
     write_empty_full_box(buf, b"stco");
 
-    let stbl_size = (buf.len() - stbl_start) as u32;
-    if let Some(dst) = buf.get_mut(stbl_start..stbl_start + 4)
+    let stbl_size = (buf.len().saturating_sub(stbl_start)) as u32;
+    if let Some(dst) = buf.get_mut(stbl_start..stbl_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&stbl_size.to_be_bytes());
@@ -435,8 +441,8 @@ pub(super) fn write_stsd(
         _ => {}
     }
 
-    let stsd_size = (buf.len() - stsd_start) as u32;
-    if let Some(dst) = buf.get_mut(stsd_start..stsd_start + 4)
+    let stsd_size = (buf.len().saturating_sub(stsd_start)) as u32;
+    if let Some(dst) = buf.get_mut(stsd_start..stsd_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&stsd_size.to_be_bytes());

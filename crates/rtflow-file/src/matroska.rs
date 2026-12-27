@@ -285,8 +285,11 @@ impl Demuxer for MatroskaDemuxer {
         if position.is_zero() {
             return Ok(());
         }
-        let target = (position.as_nanos() / u128::from(self.timestamp_scale))
-            .min(u128::from(u64::MAX)) as u64;
+        let target = (position
+            .as_nanos()
+            .checked_div(u128::from(self.timestamp_scale))
+            .unwrap_or(0))
+        .min(u128::from(u64::MAX)) as u64;
         self.reader
             .seek(target.saturating_sub(1))
             .map_err(|error| Error::Media(format!("failed to seek Matroska file: {error}")))?;

@@ -66,7 +66,7 @@ impl SrtcpContext {
         // Build output: header + encrypted payload + SRTCP index. The payload
         // is encrypted in place inside `output` (one allocation per packet,
         // previously one for the plaintext copy too).
-        let mut output = BytesMut::with_capacity(packet.len() + 4 + 10);
+        let mut output = BytesMut::with_capacity(packet.len().saturating_add(4).saturating_add(10));
         output.extend_from_slice(packet.get(..header_len).unwrap_or(&[]));
 
         let encrypted_start = output.len();
@@ -97,7 +97,7 @@ impl SrtcpContext {
         }
 
         // Split off auth tag (last 10 bytes).
-        let (body, tag_bytes) = packet.split_at(packet.len() - 10);
+        let (body, tag_bytes) = packet.split_at(packet.len().saturating_sub(10));
         let mut tag = [0u8; 10];
         tag.copy_from_slice(tag_bytes);
 
@@ -107,8 +107,8 @@ impl SrtcpContext {
         }
 
         // Split off SRTCP index (4 bytes before the tag).
-        let (payload_with_index, _) = body.split_at(body.len() - 4);
-        let srtcp_index_bytes = body.get(body.len() - 4..).unwrap_or(&[]);
+        let (payload_with_index, _) = body.split_at(body.len().saturating_sub(4));
+        let srtcp_index_bytes = body.get(body.len().saturating_sub(4)..).unwrap_or(&[]);
         let srtcp_index = u32::from_be_bytes([
             srtcp_index_bytes.first().copied().unwrap_or(0),
             srtcp_index_bytes.get(1).copied().unwrap_or(0),

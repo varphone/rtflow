@@ -36,9 +36,12 @@ pub(super) async fn connect_interleaved(
         }
         // Two interleaved channels per track; more than 127 tracks would
         // overflow the 8-bit channel space — refuse instead of wrapping.
-        let channel = match u8::try_from(index * 2) {
-            Ok(channel) => channel,
-            Err(_) => {
+        let channel = match index
+            .checked_mul(2)
+            .and_then(|value| u8::try_from(value).ok())
+        {
+            Some(channel) => channel,
+            None => {
                 return Err(Box::new(SetupFailure {
                     error: Error::Limit("too many tracks for interleaved transport"),
                     stream,

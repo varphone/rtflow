@@ -76,7 +76,15 @@ pub(crate) fn spawn_interleaved_sender_from(
                 if let Some(clock) = startup_clock {
                     // 10x media-rate pacing (see udp sender): join-to-live
                     // lags only a tenth of the startup cache window.
-                    let due = clock + frame.pts.saturating_sub(startup_base_pts) / 10;
+                    let due = clock
+                        .checked_add(
+                            frame
+                                .pts
+                                .saturating_sub(startup_base_pts)
+                                .checked_div(10)
+                                .unwrap_or_default(),
+                        )
+                        .unwrap_or(clock);
                     tokio::time::sleep_until(due).await;
                 } else {
                     startup_clock = Some(tokio::time::Instant::now());
@@ -266,7 +274,7 @@ pub(crate) fn spawn_interleaved_sender_from(
                 for (&(seq, payload_len, ts, _marker), &(range_start, range_end)) in
                     written.iter().zip(wire_frame.ranges())
                 {
-                    let payload = wire.slice(range_start + 4..range_end);
+                    let payload = wire.slice(range_start.saturating_add(4)..range_end);
                     nack_cache.insert(seq, payload, None);
                     sent_packets = sent_packets.wrapping_add(1);
                     sent_octets = sent_octets.wrapping_add(payload_len);

@@ -92,7 +92,7 @@ impl TsStreamDemuxer {
                 codec: t.codec,
                 clock_rate: t.clock_rate,
                 channels: t.channels,
-                payload_type: 96 + t.track_id,
+                payload_type: 96u8.saturating_add(t.track_id),
                 fmtp: None,
                 control: format!("trackID={}", t.track_id).into(),
                 width: None,
@@ -144,10 +144,10 @@ impl TsStreamDemuxer {
         let adaptation_field_control = (packet.get(3).copied().unwrap_or(0) >> 4) & 0x03;
 
         // Calculate payload offset
-        let mut offset = 4;
+        let mut offset: usize = 4;
         if adaptation_field_control == 0x02 || adaptation_field_control == 0x03 {
             let adaptation_length = packet.get(4).copied().unwrap_or(0) as usize;
-            offset += 1 + adaptation_length;
+            offset = offset.saturating_add(1).saturating_add(adaptation_length);
         }
 
         if adaptation_field_control == 0x00 || adaptation_field_control == 0x02 {
@@ -204,21 +204,22 @@ impl TsStreamDemuxer {
         // -4 for CRC; a section shorter than its CRC is malformed.
         let entries_end = section_length
             .checked_sub(4)
-            .map_or(0, |rest| (3 + rest).min(data.len()));
+            .map_or(0, |rest| 3usize.saturating_add(rest).min(data.len()));
 
-        let mut pos = 8;
-        while pos + 4 <= entries_end {
-            let program_number = ((data.get(pos).copied().unwrap_or(0) as u16) << 8)
-                | (data.get(pos + 1).copied().unwrap_or(0) as u16);
-            let pmt_pid = (((data.get(pos + 2).copied().unwrap_or(0) & 0x1F) as u16) << 8)
-                | (data.get(pos + 3).copied().unwrap_or(0) as u16);
+        let mut pos: usize = 8;
+        while pos.saturating_add(4) <= entries_end {
+            let program_number = (data.get(pos).copied().unwrap_or(0) as u16).wrapping_shl(8)
+                | (data.get(pos.saturating_add(1)).copied().unwrap_or(0) as u16);
+            let pmt_pid = ((data.get(pos.saturating_add(2)).copied().unwrap_or(0) & 0x1F) as u16)
+                .wrapping_shl(8)
+                | (data.get(pos.saturating_add(3)).copied().unwrap_or(0) as u16);
 
             if program_number != 0 {
                 // Not network PID
                 self.pmt_pid = Some(pmt_pid);
                 break;
             }
-            pos += 4;
+            pos = pos.saturating_add(4);
         }
     }
 
@@ -236,17 +237,21 @@ impl TsStreamDemuxer {
         let program_info_length = (((data.get(10).copied().unwrap_or(0) & 0x0F) as usize) << 8)
             | (data.get(11).copied().unwrap_or(0) as usize);
 
-        let mut pos = 12 + program_info_length;
+        let mut pos = 12usize.saturating_add(program_info_length);
         let entries_end = section_length
             .checked_sub(4)
-            .map_or(0, |rest| (3 + rest).min(data.len()));
+            .map_or(0, |rest| 3usize.saturating_add(rest).min(data.len()));
 
-        while pos + 5 <= entries_end {
+        while pos.saturating_add(5) <= entries_end {
             let stream_type = data.get(pos).copied().unwrap_or(0);
-            let elementary_pid = (((data.get(pos + 1).copied().unwrap_or(0) & 0x1F) as u16) << 8)
-                | (data.get(pos + 2).copied().unwrap_or(0) as u16);
-            let es_info_length = (((data.get(pos + 3).copied().unwrap_or(0) & 0x0F) as usize) << 8)
-                | (data.get(pos + 4).copied().unwrap_or(0) as usize);
+            let elementary_pid = ((data.get(pos.saturating_add(1)).copied().unwrap_or(0) & 0x1F)
+                as u16)
+                .wrapping_shl(8)
+                | (data.get(pos.saturating_add(2)).copied().unwrap_or(0) as u16);
+            let es_info_length = ((data.get(pos.saturating_add(3)).copied().unwrap_or(0) & 0x0F)
+                as usize)
+                .wrapping_shl(8)
+                | (data.get(pos.saturating_add(4)).copied().unwrap_or(0) as usize);
 
             let codec = match stream_type {
                 0x1B => Some(Codec::H264),
@@ -259,7 +264,7 @@ impl TsStreamDemuxer {
                 && !self.tracks.contains_key(&elementary_pid)
             {
                 let track_id = self.next_track_id;
-                self.next_track_id += 1;
+                self.next_track_id = self.next_track_id.saturating_add(1);
 
                 let (clock_rate, channels) = match codec {
                     Codec::H264 | Codec::H265 => (90000, None),
@@ -281,7 +286,7 @@ impl TsStreamDemuxer {
                 );
             }
 
-            pos += 5 + es_info_length;
+            pos = pos.saturating_add(5).saturating_add(es_info_length);
         }
     }
 
@@ -375,14 +380,16 @@ impl TsStreamDemuxer {
             let mut last_pts = normalized_pts;
             // Convert the 90 kHz PES PTS once, then advance by exactly 1024
             // samples per frame (microsecond rounding must not drift RTP).
-            let base_rtp =
-                (u128::from(normalized_pts) * u128::from(track.clock_rate) / 90_000) as u32;
+            let base_rtp = (u128::from(normalized_pts)
+                .checked_mul(u128::from(track.clock_rate))
+                .and_then(|v| v.checked_div(90_000))
+                .unwrap_or(0)) as u32;
             for (index, raw) in frames.2.into_iter().enumerate() {
                 let offset =
                     Duration::from_secs_f64(1024.0 * index as f64 / f64::from(sample_rate));
-                let frame_pts = pts_duration + offset;
-                let frame_dts = dts_duration + offset;
-                let rtp_timestamp = base_rtp.wrapping_add((1024 * index) as u32);
+                let frame_pts = pts_duration.checked_add(offset).unwrap_or(pts_duration);
+                let frame_dts = dts_duration.checked_add(offset).unwrap_or(dts_duration);
+                let rtp_timestamp = base_rtp.wrapping_add(index.saturating_mul(1024) as u32);
                 last_pts = last_pts.saturating_add(1024);
                 self.output.push(AccessUnit {
                     nal_offsets: None,
@@ -416,9 +423,12 @@ impl TsStreamDemuxer {
             Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9
         );
         let rtp_timestamp = if video {
-            (normalized_dts % (u32::MAX as u64)) as u32
+            normalized_dts.checked_rem(u32::MAX as u64).unwrap_or(0) as u32
         } else {
-            (u128::from(normalized_pts) * u128::from(track.clock_rate) / 90_000) as u32
+            (u128::from(normalized_pts)
+                .checked_mul(u128::from(track.clock_rate))
+                .and_then(|v| v.checked_div(90_000))
+                .unwrap_or(0)) as u32
         };
         let unit = AccessUnit {
             nal_offsets: None,
@@ -453,32 +463,51 @@ fn split_adts(payload: &[u8]) -> Option<(u32, u16, Vec<&[u8]>)> {
         8_000, 7_350,
     ];
     let mut frames = Vec::new();
-    let mut offset = 0;
+    let mut offset: usize = 0;
     let mut sample_rate = 0;
     let mut channels = 0;
-    while offset + 7 <= payload.len() {
+    while offset.saturating_add(7) <= payload.len() {
         if payload.get(offset) != Some(&0xFF)
             || payload
-                .get(offset + 1)
+                .get(offset.saturating_add(1))
                 .is_none_or(|byte| byte & 0xF0 != 0xF0)
         {
             break;
         }
-        let protection_absent = payload.get(offset + 1).copied().unwrap_or(0) & 0x01;
+        let protection_absent = payload.get(offset.saturating_add(1)).copied().unwrap_or(0) & 0x01;
         let header_len = if protection_absent == 1 { 7 } else { 9 };
-        if offset + header_len > payload.len() {
+        if offset.saturating_add(header_len) > payload.len() {
             break;
         }
-        let profile = (payload.get(offset + 2).copied().unwrap_or(0) >> 6) & 0x03;
-        let rate_index = ((payload.get(offset + 2).copied().unwrap_or(0) >> 2) & 0x0F) as usize;
-        let channel_config = ((payload.get(offset + 2).copied().unwrap_or(0) & 0x01) << 2)
-            | (payload.get(offset + 3).copied().unwrap_or(0) >> 6);
-        let frame_len = ((usize::from(payload.get(offset + 3).copied().unwrap_or(0) & 0x03)) << 11)
-            | (usize::from(payload.get(offset + 4).copied().unwrap_or(0)) << 3)
-            | (usize::from(payload.get(offset + 5).copied().unwrap_or(0)) >> 5);
+        let profile = (payload
+            .get(offset.saturating_add(2))
+            .copied()
+            .unwrap_or(0)
+            .wrapping_shr(6))
+            & 0x03;
+        let rate_index = ((payload
+            .get(offset.saturating_add(2))
+            .copied()
+            .unwrap_or(0)
+            .wrapping_shr(2))
+            & 0x0F) as usize;
+        let channel_config = ((payload.get(offset.saturating_add(2)).copied().unwrap_or(0) & 0x01)
+            .wrapping_shl(2))
+            | (payload
+                .get(offset.saturating_add(3))
+                .copied()
+                .unwrap_or(0)
+                .wrapping_shr(6));
+        let frame_len =
+            (usize::from(payload.get(offset.saturating_add(3)).copied().unwrap_or(0) & 0x03)
+                .wrapping_shl(11))
+                | (usize::from(payload.get(offset.saturating_add(4)).copied().unwrap_or(0))
+                    .wrapping_shl(3))
+                | (usize::from(payload.get(offset.saturating_add(5)).copied().unwrap_or(0))
+                    .wrapping_shr(5));
         if rate_index >= SAMPLE_RATES.len()
             || frame_len < header_len
-            || offset + frame_len > payload.len()
+            || offset.saturating_add(frame_len) > payload.len()
         {
             break;
         }
@@ -491,11 +520,11 @@ fn split_adts(payload: &[u8]) -> Option<(u32, u16, Vec<&[u8]>)> {
         if profile == 1 {
             frames.push(
                 payload
-                    .get(offset + header_len..offset + frame_len)
+                    .get(offset.saturating_add(header_len)..offset.saturating_add(frame_len))
                     .unwrap_or(&[]),
             );
         }
-        offset += frame_len;
+        offset = offset.saturating_add(frame_len);
     }
     if frames.is_empty() || sample_rate == 0 {
         return None;
@@ -505,7 +534,11 @@ fn split_adts(payload: &[u8]) -> Option<(u32, u16, Vec<&[u8]>)> {
 
 fn relative_ticks(ticks: u64, origin: u64) -> u64 {
     const HALF: u64 = PTS_MODULUS / 2;
-    let delta = (ticks + PTS_MODULUS - origin) % PTS_MODULUS;
+    let delta = ticks
+        .saturating_add(PTS_MODULUS)
+        .saturating_sub(origin)
+        .checked_rem(PTS_MODULUS)
+        .unwrap_or(0);
     // A delta in the upper half is a (small) negative offset: the PES
     // precedes the origin. Clamp it to zero; the alternative is a timestamp
     // almost one full 33-bit wrap in the future.
@@ -530,14 +563,14 @@ fn is_h264_keyframe(data: &[u8]) -> bool {
     // front, so cap the scan window.
     let limit = data.len().min(2048).saturating_sub(4);
     for i in 0..limit {
-        if data.get(i) == Some(&0) && data.get(i + 1) == Some(&0) {
-            let start = if data.get(i + 2) == Some(&1) {
-                i + 3
-            } else if data.get(i + 2) == Some(&0)
-                && i + 3 < data.len()
-                && data.get(i + 3) == Some(&1)
+        if data.get(i) == Some(&0) && data.get(i.saturating_add(1)) == Some(&0) {
+            let start = if data.get(i.saturating_add(2)) == Some(&1) {
+                i.saturating_add(3)
+            } else if data.get(i.saturating_add(2)) == Some(&0)
+                && i.saturating_add(3) < data.len()
+                && data.get(i.saturating_add(3)) == Some(&1)
             {
-                i + 4
+                i.saturating_add(4)
             } else {
                 continue;
             };
@@ -558,14 +591,14 @@ fn is_h265_keyframe(data: &[u8]) -> bool {
     // (VPS/SPS/IDR) carry the answer, so only scan the frame head.
     let limit = data.len().min(2048).saturating_sub(4);
     for i in 0..limit {
-        if data.get(i) == Some(&0) && data.get(i + 1) == Some(&0) {
-            let start = if data.get(i + 2) == Some(&1) {
-                i + 3
-            } else if data.get(i + 2) == Some(&0)
-                && i + 3 < data.len()
-                && data.get(i + 3) == Some(&1)
+        if data.get(i) == Some(&0) && data.get(i.saturating_add(1)) == Some(&0) {
+            let start = if data.get(i.saturating_add(2)) == Some(&1) {
+                i.saturating_add(3)
+            } else if data.get(i.saturating_add(2)) == Some(&0)
+                && i.saturating_add(3) < data.len()
+                && data.get(i.saturating_add(3)) == Some(&1)
             {
-                i + 4
+                i.saturating_add(4)
             } else {
                 continue;
             };

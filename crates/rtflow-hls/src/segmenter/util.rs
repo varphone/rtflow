@@ -12,9 +12,9 @@ pub(super) fn duration_to_ticks(duration: Duration, timescale: u32) -> u64 {
 
 pub(super) fn composition_offset_ticks(pts: Duration, dts: Duration, timescale: u32) -> i32 {
     let ticks = if pts >= dts {
-        duration_to_ticks(pts - dts, timescale) as i64
+        duration_to_ticks(pts.saturating_sub(dts), timescale) as i64
     } else {
-        -(duration_to_ticks(dts - pts, timescale) as i64)
+        (duration_to_ticks(dts.saturating_sub(pts), timescale) as i64).saturating_neg()
     };
     ticks.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
@@ -26,20 +26,20 @@ fn is_length_prefixed_nals(data: &[u8]) -> bool {
     let mut offset = 0usize;
     let mut count = 0usize;
     while offset < data.len() {
-        if data.len() - offset < 4 {
+        if data.len().saturating_sub(offset) < 4 {
             return false;
         }
         let length = u32::from_be_bytes([
             data.get(offset).copied().unwrap_or(0),
-            data.get(offset + 1).copied().unwrap_or(0),
-            data.get(offset + 2).copied().unwrap_or(0),
-            data.get(offset + 3).copied().unwrap_or(0),
+            data.get(offset.saturating_add(1)).copied().unwrap_or(0),
+            data.get(offset.saturating_add(2)).copied().unwrap_or(0),
+            data.get(offset.saturating_add(3)).copied().unwrap_or(0),
         ]) as usize;
-        if length == 0 || length > data.len() - offset - 4 {
+        if length == 0 || length > data.len().saturating_sub(offset).saturating_sub(4) {
             return false;
         }
-        offset += 4 + length;
-        count += 1;
+        offset = offset.saturating_add(4).saturating_add(length);
+        count = count.saturating_add(1);
     }
     count > 0
 }
@@ -118,10 +118,12 @@ impl<'a> Av1BitReader<'a> {
     fn f(&mut self, count: u32) -> Option<u32> {
         let mut value = 0u32;
         for _ in 0..count {
-            let byte = *self.data.get(self.pos / 8)?;
-            let bit = (byte >> (7 - (self.pos % 8))) & 1;
-            value = (value << 1) | u32::from(bit);
-            self.pos += 1;
+            let byte = *self.data.get(self.pos.checked_div(8).unwrap_or(0))?;
+            let bit = (byte
+                .wrapping_shr(7u32.saturating_sub(self.pos.checked_rem(8).unwrap_or(0) as u32)))
+                & 1;
+            value = value.wrapping_shl(1) | u32::from(bit);
+            self.pos = self.pos.saturating_add(1);
         }
         Some(value)
     }
@@ -132,13 +134,17 @@ impl<'a> Av1BitReader<'a> {
             if self.f(1)? == 1 {
                 break;
             }
-            leading_zeros += 1;
+            leading_zeros = leading_zeros.saturating_add(1);
             if leading_zeros > 30 {
                 return None;
             }
         }
         let suffix = self.f(leading_zeros)?;
-        Some(((1u32 << leading_zeros) - 1) + suffix)
+        Some(
+            (1u32.wrapping_shl(leading_zeros))
+                .saturating_sub(1)
+                .saturating_add(suffix),
+        )
     }
 }
 
@@ -185,7 +191,7 @@ fn parse_av1_sequence_header(payload: &[u8]) -> Option<Av1SeqHeaderInfo> {
         }
         initial_delay_present = r.f(1)? == 1;
     }
-    let op_count = r.f(5)? + 1;
+    let op_count = r.f(5)?.saturating_add(1);
     let mut info = Av1SeqHeaderInfo {
         profile,
         level: 0,
@@ -219,8 +225,10 @@ fn parse_av1_sequence_header(payload: &[u8]) -> Option<Av1SeqHeaderInfo> {
     }
     let (width_bits_minus_1, height_bits_minus_1) =
         if reduced { (0, 0) } else { (r.f(4)?, r.f(4)?) };
-    info.max_frame_width = r.f(width_bits_minus_1 + 1)? + 1;
-    info.max_frame_height = r.f(height_bits_minus_1 + 1)? + 1;
+    info.max_frame_width = r.f(width_bits_minus_1.saturating_add(1))?.saturating_add(1);
+    info.max_frame_height = r
+        .f(height_bits_minus_1.saturating_add(1))?
+        .saturating_add(1);
     let frame_id_present = if reduced { false } else { r.f(1)? == 1 };
     if frame_id_present {
         let _delta_frame_id_length_minus_2 = r.f(4)?;
@@ -299,31 +307,37 @@ fn build_av1_config(data: &[u8]) -> Option<Bytes> {
     while offset < data.len() {
         let start = offset;
         let header = *data.get(offset)?;
-        offset += 1;
+        offset = offset.saturating_add(1);
         let obu_type = (header >> 3) & 0x0f;
         if header & 0x04 != 0 {
-            offset += 1; // extension byte
+            offset = offset.saturating_add(1); // extension byte
         }
         let (payload_len, payload_start) = if header & 0x02 != 0 {
             let mut size: u64 = 0;
             let mut shift = 0u32;
             loop {
                 let byte = *data.get(offset)?;
-                offset += 1;
-                size |= u64::from(byte & 0x7f) << shift;
-                shift += 7;
+                offset = offset.saturating_add(1);
+                size |= u64::from(byte & 0x7f).wrapping_shl(shift);
+                shift = shift.saturating_add(7);
                 if byte & 0x80 == 0 || shift > 56 {
                     break;
                 }
             }
             (usize::try_from(size).ok()?, offset)
         } else {
-            (data.len() - offset, offset)
+            (data.len().saturating_sub(offset), offset)
         };
-        let payload = data.get(payload_start..payload_start + payload_len)?;
+        let payload = data.get(payload_start..payload_start.saturating_add(payload_len))?;
         if obu_type == 1 {
             let info = parse_av1_sequence_header(payload)?;
-            let mut out = BytesMut::with_capacity(4 + (payload_start + payload_len - start));
+            let mut out = BytesMut::with_capacity(
+                4usize.saturating_add(
+                    payload_start
+                        .saturating_add(payload_len)
+                        .saturating_sub(start),
+                ),
+            );
             out.put_u8(0x81);
             out.put_u8((((info.profile & 0x07) << 5) | (info.level & 0x1f)) as u8);
             out.put_u8(
@@ -336,10 +350,13 @@ fn build_av1_config(data: &[u8]) -> Option<Bytes> {
                     | (info.sample_position & 0x03)) as u8,
             );
             out.put_u8(0x00);
-            out.put_slice(data.get(start..payload_start + payload_len).unwrap_or(&[]));
+            out.put_slice(
+                data.get(start..payload_start.saturating_add(payload_len))
+                    .unwrap_or(&[]),
+            );
             return Some(out.freeze());
         }
-        offset = payload_start + payload_len;
+        offset = payload_start.saturating_add(payload_len);
     }
     None
 }
@@ -348,32 +365,32 @@ fn av1_obu_payload(data: &[u8], want_type: u8) -> Option<&[u8]> {
     let mut offset = 0usize;
     while offset < data.len() {
         let header = *data.get(offset)?;
-        offset += 1;
+        offset = offset.saturating_add(1);
         let obu_type = (header >> 3) & 0x0f;
         if header & 0x04 != 0 {
-            offset += 1;
+            offset = offset.saturating_add(1);
         }
         let (payload_len, payload_start) = if header & 0x02 != 0 {
             let mut size: u64 = 0;
             let mut shift = 0u32;
             loop {
                 let byte = *data.get(offset)?;
-                offset += 1;
-                size |= u64::from(byte & 0x7f) << shift;
-                shift += 7;
+                offset = offset.saturating_add(1);
+                size |= u64::from(byte & 0x7f).wrapping_shl(shift);
+                shift = shift.saturating_add(7);
                 if byte & 0x80 == 0 || shift > 56 {
                     break;
                 }
             }
             (usize::try_from(size).ok()?, offset)
         } else {
-            (data.len() - offset, offset)
+            (data.len().saturating_sub(offset), offset)
         };
-        let payload = data.get(payload_start..payload_start + payload_len)?;
+        let payload = data.get(payload_start..payload_start.saturating_add(payload_len))?;
         if obu_type == want_type {
             return Some(payload);
         }
-        offset = payload_start + payload_len;
+        offset = payload_start.saturating_add(payload_len);
     }
     None
 }
@@ -388,10 +405,12 @@ impl<'a> Vp9BitReader<'a> {
     fn f(&mut self, count: u32) -> Option<u32> {
         let mut value = 0u32;
         for _ in 0..count {
-            let byte = *self.data.get(self.pos / 8)?;
-            let bit = (byte >> (7 - (self.pos % 8))) & 1;
-            value = (value << 1) | u32::from(bit);
-            self.pos += 1;
+            let byte = *self.data.get(self.pos.checked_div(8).unwrap_or(0))?;
+            let bit = (byte
+                .wrapping_shr(7u32.saturating_sub(self.pos.checked_rem(8).unwrap_or(0) as u32)))
+                & 1;
+            value = value.wrapping_shl(1) | u32::from(bit);
+            self.pos = self.pos.saturating_add(1);
         }
         Some(value)
     }
@@ -419,15 +438,14 @@ fn vp9_dimensions(data: &[u8]) -> Option<(u16, u16)> {
     // profile 3 -> 41). frame_size() then stores width-1/height-1 as
     // MSB-first 16-bit fields.
     let profile = profile_low | (profile_high << 1);
-    r.pos = 36
-        + match profile {
-            0 => 0,
-            1 => 3,
-            2 => 1,
-            _ => 5,
-        };
-    let width = r.f(16)? + 1;
-    let height = r.f(16)? + 1;
+    r.pos = 36usize.saturating_add(match profile {
+        0 => 0,
+        1 => 3,
+        2 => 1,
+        _ => 5,
+    });
+    let width = r.f(16)?.saturating_add(1);
+    let height = r.f(16)?.saturating_add(1);
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
         return None;
     }
@@ -506,7 +524,9 @@ fn build_vp9_config(data: &[u8]) -> Option<Bytes> {
 /// stream: level 0 is rejected by MSE codec-string checks, so the
 /// vpcC level byte must name a real level.
 pub(super) fn vp9_level(width: u32, height: u32, fps: u32) -> u8 {
-    let rate = u64::from(width) * u64::from(height) * u64::from(fps.max(1));
+    let rate = u64::from(width)
+        .saturating_mul(u64::from(height))
+        .saturating_mul(u64::from(fps.max(1)));
     const LEVELS: [(u8, u64); 13] = [
         (10, 1_474_560),
         (11, 3_538_944),
@@ -572,7 +592,7 @@ pub(super) fn codec_config_from_fmtp(track: &rtflow_media::TrackDescription) -> 
             let bytes: Option<Vec<u8>> = (0..value.len())
                 .step_by(2)
                 .map(|index| {
-                    let pair = value.as_bytes().get(index..index + 2)?;
+                    let pair = value.as_bytes().get(index..index.saturating_add(2))?;
                     u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
                 })
                 .collect();

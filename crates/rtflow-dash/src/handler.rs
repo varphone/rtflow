@@ -69,7 +69,9 @@ impl DashState {
     /// Get the fixed availability start time.
     pub fn availability_start(&self) -> SystemTime {
         let secs = self.availability_epoch_secs.load(Ordering::Acquire);
-        SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64)
+        SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(secs as u64))
+            .unwrap_or(SystemTime::UNIX_EPOCH)
     }
 
     /// Record the base timestamp (first segment's PTS) for timeline calculation.

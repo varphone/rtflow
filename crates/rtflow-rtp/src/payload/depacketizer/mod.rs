@@ -170,10 +170,16 @@ impl Depacketizer {
             self.extended_ts = self.extended_ts.saturating_add(raw_delta as i128);
             self.last_rtp_ts = rtp_ts;
         }
-        let micros =
-            self.extended_ts.saturating_mul(1_000_000) / i128::from(self.clock_rate).max(1);
+        let micros = self
+            .extended_ts
+            .saturating_mul(1_000_000)
+            .checked_div(i128::from(self.clock_rate).max(1))
+            .unwrap_or(0);
         self.pts_base
-            + std::time::Duration::from_micros(u64::try_from(micros.max(0)).unwrap_or(u64::MAX))
+            .checked_add(std::time::Duration::from_micros(
+                u64::try_from(micros.max(0)).unwrap_or(u64::MAX),
+            ))
+            .unwrap_or(self.pts_base)
     }
     pub fn push(&mut self, p: RtpPacket) -> Result<Vec<AccessUnit>> {
         let mut out = Vec::new();
@@ -298,7 +304,7 @@ impl Depacketizer {
                 if payload.is_empty() {
                     return Err(Error::Media("short AV1 payload".into()));
                 }
-                self.reserve_au(payload.len() - 1)?;
+                self.reserve_au(payload.len().saturating_sub(1))?;
                 self.au.extend_from_slice(payload.get(1..).unwrap_or(&[]));
                 self.assembled_is_keyframe |= payload.first().is_some_and(|byte| byte & 0x40 != 0);
             }
@@ -312,7 +318,7 @@ impl Depacketizer {
                 if payload.len() < 8 {
                     return Err(Error::Media("short JPEG payload header".into()));
                 }
-                self.reserve_au(payload.len() - 8)?;
+                self.reserve_au(payload.len().saturating_sub(8))?;
                 self.au.extend_from_slice(payload.get(8..).unwrap_or(&[]));
                 self.assembled_is_keyframe = true;
             }
@@ -353,19 +359,19 @@ impl Depacketizer {
                     }
                     // Mode A has the picture/GOB start code in-band; strip
                     // only the 4-byte RTP payload header.
-                    self.reserve_au(payload.len() - 4)?;
+                    self.reserve_au(payload.len().saturating_sub(4))?;
                     self.au.extend_from_slice(payload.get(4..).unwrap_or(&[]));
                 } else {
                     let startcode = first & 0x0400 != 0;
                     let mut offset = 2usize;
                     if first & 0x0200 != 0 {
-                        offset += 1; // VRC byte
+                        offset = offset.saturating_add(1); // VRC byte
                     }
-                    offset += ((first & 0x01f8) >> 3) as usize;
+                    offset = offset.saturating_add(((first & 0x01f8) >> 3) as usize);
                     if offset > payload.len() {
                         return Err(Error::Media("short H263 payload header".into()));
                     }
-                    self.reserve_au(payload.len() - offset + 2)?;
+                    self.reserve_au(payload.len().saturating_sub(offset).saturating_add(2))?;
                     if startcode {
                         self.au.extend_from_slice(&[0, 0]);
                     }
@@ -402,15 +408,17 @@ impl Depacketizer {
 
 /// True when the MPEG-4 Visual access unit contains an I-VOP start code.
 fn mpeg4_is_keyframe(data: &[u8]) -> bool {
-    let mut index = 0;
-    while index + 5 <= data.len() {
+    let mut index: usize = 0;
+    while index.saturating_add(5) <= data.len() {
         if data
             .get(index..)
             .is_some_and(|rest| rest.starts_with(&[0, 0, 1, 0xb6]))
         {
-            return data.get(index + 4).is_some_and(|byte| byte >> 6 == 0);
+            return data
+                .get(index.saturating_add(4))
+                .is_some_and(|byte| byte >> 6 == 0);
         }
-        index += 1;
+        index = index.saturating_add(1);
     }
     false
 }

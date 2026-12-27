@@ -144,8 +144,18 @@ impl SrtServer {
                         conn.rtt_us = sample;
                     } else {
                         let delta = sample.abs_diff(conn.rtt_us);
-                        conn.rtt_var_us = (conn.rtt_var_us * 3 + delta) / 4;
-                        conn.rtt_us = (conn.rtt_us * 7 + sample) / 8;
+                        conn.rtt_var_us = conn
+                            .rtt_var_us
+                            .saturating_mul(3)
+                            .saturating_add(delta)
+                            .checked_div(4)
+                            .unwrap_or(0);
+                        conn.rtt_us = conn
+                            .rtt_us
+                            .saturating_mul(7)
+                            .saturating_add(sample)
+                            .checked_div(8)
+                            .unwrap_or(0);
                     }
                     #[cfg(feature = "metrics")]
                     if let Some(metrics) = &self.config.metrics {
@@ -296,7 +306,7 @@ impl SrtServer {
                             None
                         } else {
                             let listener_socket_id = *next_socket_id;
-                            *next_socket_id += 1;
+                            *next_socket_id = (*next_socket_id).saturating_add(1);
                             let cookie = generate_cookie(peer, ctrl.timestamp);
                             pending.insert(
                                 peer,

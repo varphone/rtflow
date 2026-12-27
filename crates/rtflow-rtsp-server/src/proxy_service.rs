@@ -391,8 +391,11 @@ impl ProxyService {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 entry.state.phase = Phase::Backoff;
-                entry.state.retry_at =
-                    Some(Instant::now() + entry.upstream.next_retry(entry.state.attempts));
+                entry.state.retry_at = Some(
+                    Instant::now()
+                        .checked_add(entry.upstream.next_retry(entry.state.attempts))
+                        .unwrap_or_else(Instant::now),
+                );
                 entry.upstream.next_retry(entry.state.attempts)
             };
             tokio::select! {
@@ -694,7 +697,7 @@ fn host_matches(host: &str, port: u16, patterns: &[String]) -> bool {
                 && host.ends_with(suffix)
                 && host
                     .len()
-                    .checked_sub(suffix.len() + 1)
+                    .checked_sub(suffix.len().saturating_add(1))
                     .and_then(|index| host.as_bytes().get(index))
                     == Some(&b'.');
         }

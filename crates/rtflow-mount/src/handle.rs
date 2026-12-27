@@ -418,7 +418,7 @@ impl Mount {
                 // Roll off the oldest frames up to the limit instead of
                 // clearing the whole snapshot (keep a decodable start).
                 while bytes > self.max_queued_bytes_per_session && startup.len() > 1 {
-                    bytes -= startup.remove(0).data.len();
+                    bytes = bytes.saturating_sub(startup.remove(0).data.len());
                 }
                 while startup.first().is_some_and(|f| !f.is_keyframe) && startup.len() > 1 {
                     startup.remove(0);
@@ -453,7 +453,9 @@ impl Mount {
                     // wait ~1s of live media to estimate fps, while 10x
                     // paced replay keeps live-edge lag around span/10.
                     let span_target = window.max(std::time::Duration::from_millis(1300));
-                    let max_span = span_target + window.saturating_mul(4);
+                    let max_span = span_target
+                        .checked_add(window.saturating_mul(4))
+                        .unwrap_or(span_target);
                     let choose_start = |frames: &[Arc<AccessUnit>]| -> Option<usize> {
                         let last_pts = frames.last()?.pts;
                         let cutoff = last_pts.saturating_sub(span_target);

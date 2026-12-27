@@ -106,7 +106,8 @@ impl TimelineNormalizer {
                 if let Some(last_pts) = track.last_output_pts {
                     let desired =
                         last_pts.saturating_add(ticks_to_duration(step, track.clock_rate));
-                    track.time_offset_ns = duration_ns(desired) - duration_ns(frame.pts);
+                    track.time_offset_ns =
+                        duration_ns(desired).saturating_sub(duration_ns(frame.pts));
                 }
             } else {
                 track.timestamp_offset = 0;
@@ -118,7 +119,13 @@ impl TimelineNormalizer {
             let maximum_step = duration_to_ticks(self.policy.maximum_gap, track.clock_rate);
             if step > 0 && step <= maximum_step {
                 track.estimated_step = Some(match track.estimated_step {
-                    Some(estimate) => ((u64::from(estimate) * 7 + u64::from(step)) / 8) as u32,
+                    Some(estimate) => {
+                        (u64::from(estimate)
+                            .saturating_mul(7)
+                            .saturating_add(u64::from(step))
+                            .checked_div(8)
+                            .unwrap_or(0)) as u32
+                    }
                     None => step,
                 });
             }
@@ -324,7 +331,10 @@ impl KeyframeCache {
 
     pub fn usage(&self) -> (usize, usize) {
         self.tracks.values().fold((0, 0), |(frames, bytes), track| {
-            (frames + track.frames.len(), bytes + track.bytes)
+            (
+                frames.saturating_add(track.frames.len()),
+                bytes.saturating_add(track.bytes),
+            )
         })
     }
 }

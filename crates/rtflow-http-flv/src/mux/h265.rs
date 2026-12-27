@@ -17,7 +17,7 @@ pub(super) fn write_h265_video_tag(
         (2, 3) // inter + CodedFramesX
     };
 
-    let body_size = 1 + 4 + data.len(); // header + FourCC + payload
+    let body_size = 1usize.saturating_add(4).saturating_add(data.len()); // header + FourCC + payload
 
     write_flv_tag_header(buf, unit, body_size);
 
@@ -30,7 +30,7 @@ pub(super) fn write_h265_video_tag(
     // Data: HVCC (SequenceStart) or AVCC NALUs (CodedFramesX)
     buf.put_slice(data);
 
-    let tag_total_size = FLV_TAG_HEADER_SIZE + body_size;
+    let tag_total_size = FLV_TAG_HEADER_SIZE.saturating_add(body_size);
     buf.put_u32(tag_total_size as u32);
 }
 
@@ -39,7 +39,7 @@ pub(super) fn write_h265_video_tag(
 pub(super) fn write_h265_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit, data: &Bytes) {
     let layout = classify(data);
     let converted_size = converted_len(data, layout);
-    let body_size = 1 + 4 + converted_size;
+    let body_size = 1usize.saturating_add(4).saturating_add(converted_size);
 
     write_flv_tag_header(buf, unit, body_size);
 
@@ -51,6 +51,6 @@ pub(super) fn write_h265_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit
 
     write_converted(buf, data, layout);
 
-    let tag_total_size = FLV_TAG_HEADER_SIZE + body_size;
+    let tag_total_size = FLV_TAG_HEADER_SIZE.saturating_add(body_size);
     buf.put_u32(tag_total_size as u32);
 }

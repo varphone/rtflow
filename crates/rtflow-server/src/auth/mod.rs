@@ -85,7 +85,7 @@ impl VerifiedSecrets {
         } else {
             SECRET_TTL_REJECTED
         };
-        entries.insert(digest, (now + ttl, allowed));
+        entries.insert(digest, (now.checked_add(ttl).unwrap_or(now), allowed));
     }
 }
 

@@ -114,7 +114,7 @@ fn byte_range(header: Option<&str>, length: usize) -> Option<(usize, usize)> {
     if start.is_empty() {
         let suffix = end.parse::<usize>().ok()?.min(length);
         let start = length.checked_sub(suffix)?;
-        return (suffix > 0).then_some((start, length - 1));
+        return (suffix > 0).then_some((start, length.saturating_sub(1)));
     }
     let start = start.parse::<usize>().ok()?;
     let end = if end.is_empty() {
@@ -148,10 +148,10 @@ pub async fn serve_segment<W: AsyncWrite + Unpin>(
         "video/iso.segment"
     };
     let (status, start, end) = match byte_range(req.header("range"), segment.data.len()) {
-        Some((start, end)) => (206, start, end + 1),
+        Some((start, end)) => (206, start, end.saturating_add(1)),
         None => (200, 0, segment.data.len()),
     };
-    let content_length = (end - start).to_string();
+    let content_length = end.saturating_sub(start).to_string();
     let content_range = format!(
         "bytes {start}-{}/{len}",
         end.saturating_sub(1),
@@ -230,7 +230,7 @@ mod tests {
             starts_with_keyframe: true,
             discontinuity: false,
             discontinuity_sequence: None,
-            timestamp: Duration::from_millis(seq * 2000),
+            timestamp: Duration::from_millis(seq.saturating_mul(2000)),
             format: crate::segmenter::SegmentFormat::Fmp4,
         }
     }

@@ -376,8 +376,12 @@ pub(super) async fn connect(
         };
         let setup_uri = sdp::control_uri(&uri, &track.control)?;
         let mut headers = if interleaved {
-            let channel = u8::try_from(index * 2)
-                .map_err(|_| Error::Limit("too many tracks for interleaved publishing"))?;
+            let channel = u8::try_from(
+                index
+                    .checked_mul(2)
+                    .ok_or(Error::Limit("too many tracks for interleaved publishing"))?,
+            )
+            .map_err(|_| Error::Limit("too many tracks for interleaved publishing"))?;
             interleaved_tracks.push((track.clone(), channel));
             format!(
                 "Transport: {profile};unicast;interleaved={channel}-{};mode=record\r\n",

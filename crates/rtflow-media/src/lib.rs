@@ -5,7 +5,7 @@
 //! below remove the SDP/clock boilerplate when wiring a hardware encoder
 //! (HiSilicon HiMPP VENC, V4L2, ...) into the framework.
 
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod bitstream;
 pub mod clock;
 pub mod connection;

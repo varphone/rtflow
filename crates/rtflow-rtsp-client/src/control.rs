@@ -149,9 +149,13 @@ pub(super) async fn control_task(
     let mut last_control = Instant::now();
     loop {
         let due = keep_alive_interval.map(|interval| {
-            let mut due = last_control + interval;
+            let mut due = last_control.checked_add(interval).unwrap_or(last_control);
             if let Some(failed_at) = last_failure {
-                due = due.max(failed_at + keep_alive_backoff(interval, failures));
+                due = due.max(
+                    failed_at
+                        .checked_add(keep_alive_backoff(interval, failures))
+                        .unwrap_or(failed_at),
+                );
             }
             due
         });
@@ -310,8 +314,15 @@ pub(super) fn effective_keep_alive(
     server_timeout: Option<Duration>,
 ) -> Option<Duration> {
     match (configured, server_timeout) {
-        (Some(configured), Some(server_timeout)) => Some(configured.min(server_timeout / 2)),
-        (None, Some(server_timeout)) => Some((server_timeout / 2).max(Duration::from_secs(1))),
+        (Some(configured), Some(server_timeout)) => {
+            Some(configured.min(server_timeout.checked_div(2).unwrap_or_default()))
+        }
+        (None, Some(server_timeout)) => Some(
+            server_timeout
+                .checked_div(2)
+                .unwrap_or_default()
+                .max(Duration::from_secs(1)),
+        ),
         (configured, None) => configured,
     }
 }

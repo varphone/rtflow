@@ -64,7 +64,7 @@ impl TokenConfig {
 /// - `signature` = base64url(HMAC-SHA256(secret, path + "." + expires))
 /// - `expires` = unix timestamp (seconds) when the token expires
 pub fn generate_token(config: &TokenConfig, path: &str) -> String {
-    let expires = current_timestamp() + config.ttl.as_secs();
+    let expires = current_timestamp().saturating_add(config.ttl.as_secs());
     let signature = compute_signature(&config.secret, path, expires);
     format!("{signature}.{expires}")
 }

@@ -29,13 +29,13 @@ struct WireSink<'a> {
 
 impl WireSink<'_> {
     fn emit(&mut self, descriptor: &[u8], chunk: &[u8], marker: bool) {
-        let payload_len = (descriptor.len() + chunk.len()) as u32;
-        if self.interleave.is_some() && 12 + payload_len > u16::MAX as u32 {
+        let payload_len = (descriptor.len().saturating_add(chunk.len())) as u32;
+        if self.interleave.is_some() && 12u32.saturating_add(payload_len) > u16::MAX as u32 {
             return;
         }
         let start = self.wire.begin_segment();
         if let Some(channel) = self.interleave {
-            let len = 12 + payload_len;
+            let len = 12u32.saturating_add(payload_len);
             self.wire
                 .append(&[36u8, channel, (len >> 8) as u8, len as u8]);
         }
@@ -118,7 +118,7 @@ impl Packetizer {
                         "AAC AU exceeds the 13-bit AU-size field".into(),
                     ));
                 }
-                if frame.data.len() + 4 > self.mtu.saturating_sub(12) {
+                if frame.data.len().saturating_add(4) > self.mtu.saturating_sub(12) {
                     return Err(Error::Media(
                         "AAC AU exceeds MTU; fragmentation is unsupported".into(),
                     ));
@@ -137,12 +137,14 @@ impl Packetizer {
                     packet.header.timestamp =
                         packet.header.timestamp.wrapping_sub(timestamp_offset);
                     let payload_len = packet.payload.len() as u32;
-                    if sink.interleave.is_some() && 12 + payload_len > u16::MAX as u32 {
+                    if sink.interleave.is_some()
+                        && 12u32.saturating_add(payload_len) > u16::MAX as u32
+                    {
                         continue;
                     }
                     let start = sink.wire.begin_segment();
                     if let Some(channel) = sink.interleave {
-                        let len = 12 + payload_len;
+                        let len = 12u32.saturating_add(payload_len);
                         sink.wire
                             .append(&[36u8, channel, (len >> 8) as u8, len as u8]);
                     }
@@ -174,10 +176,11 @@ impl Packetizer {
         let total = f.data.len().div_ceil(fragment_size);
         let picture_id = self.vp9_picture_id;
         self.vp9_picture_id = self.vp9_picture_id.wrapping_add(1);
-        sink.wire.reserve(f.data.len() + total * 15);
+        sink.wire
+            .reserve(f.data.len().saturating_add(total.saturating_mul(15)));
         for (index, chunk) in f.data.chunks(fragment_size).enumerate() {
             let first = index == 0;
-            let last = index + 1 == total;
+            let last = index.saturating_add(1) == total;
             let descriptor = [
                 0x80 | ((first as u8) << 3) | ((last as u8) << 2),
                 0x80 | ((picture_id >> 8) & 0x7f) as u8,
@@ -198,11 +201,12 @@ impl Packetizer {
             return Err(Error::Media("MTU too small for VP8".into()));
         }
         let total = f.data.len().div_ceil(fragment_size);
-        sink.wire.reserve(f.data.len() + total * 13);
+        sink.wire
+            .reserve(f.data.len().saturating_add(total.saturating_mul(13)));
         for (index, chunk) in f.data.chunks(fragment_size).enumerate() {
             let start = index == 0;
             let descriptor = [((start as u8) << 4) | (index & 0x0f) as u8];
-            sink.emit(&descriptor, chunk, index + 1 == total);
+            sink.emit(&descriptor, chunk, index.saturating_add(1) == total);
         }
         Ok(())
     }
@@ -241,24 +245,25 @@ impl Packetizer {
                 if nal.len() <= max {
                     1
                 } else {
-                    (nal.len() - 1).div_ceil(max - 2)
+                    (nal.len().saturating_sub(1)).div_ceil(max.saturating_sub(2).max(1))
                 }
             })
             .sum();
-        sink.wire.reserve(f.data.len() + fragments * 14);
+        sink.wire
+            .reserve(f.data.len().saturating_add(fragments.saturating_mul(14)));
         for (i, nal) in nals.into_iter().enumerate() {
             if nal.len() <= max {
-                sink.emit(&[], &nal, i + 1 == total);
+                sink.emit(&[], &nal, i.saturating_add(1) == total);
                 continue;
             }
             if nal.len() < 2 {
                 return Err(Error::Media("short H264 NAL".into()));
             }
             let hdr = nal.first().copied().unwrap_or(0);
-            let size = max - 2;
+            let size = max.saturating_sub(2).max(1);
             let mut pos = 1;
             while pos < nal.len() {
-                let end = (pos + size).min(nal.len());
+                let end = pos.saturating_add(size).min(nal.len());
                 let descriptor = [
                     (hdr & 0xe0) | 28,
                     ((pos == 1) as u8) << 7 | ((end == nal.len()) as u8) << 6 | (hdr & 0x1f),
@@ -266,7 +271,7 @@ impl Packetizer {
                 sink.emit(
                     &descriptor,
                     nal.get(pos..end).unwrap_or(&[]),
-                    end == nal.len() && i + 1 == total,
+                    end == nal.len() && i.saturating_add(1) == total,
                 );
                 pos = end;
             }
@@ -308,25 +313,26 @@ impl Packetizer {
                 if nal.len() <= max {
                     1
                 } else {
-                    (nal.len().saturating_sub(2)).div_ceil(max - 3)
+                    (nal.len().saturating_sub(2)).div_ceil(max.saturating_sub(3).max(1))
                 }
             })
             .sum();
-        sink.wire.reserve(f.data.len() + fragments * 15);
+        sink.wire
+            .reserve(f.data.len().saturating_add(fragments.saturating_mul(15)));
         for (index, nal) in nals.into_iter().enumerate() {
             if nal.len() < 2 {
                 return Err(Error::Media("short H265 NAL".into()));
             }
             if nal.len() <= max {
-                sink.emit(&[], &nal, index + 1 == total);
+                sink.emit(&[], &nal, index.saturating_add(1) == total);
                 continue;
             }
             let h0 = nal.first().copied().unwrap_or(0);
             let h1 = nal.get(1).copied().unwrap_or(0);
-            let size = max - 3;
+            let size = max.saturating_sub(3).max(1);
             let mut pos = 2;
             while pos < nal.len() {
-                let end = (pos + size).min(nal.len());
+                let end = pos.saturating_add(size).min(nal.len());
                 let descriptor = [
                     (h0 & 0x81) | (49 << 1),
                     h1,
@@ -335,7 +341,7 @@ impl Packetizer {
                 sink.emit(
                     &descriptor,
                     nal.get(pos..end).unwrap_or(&[]),
-                    end == nal.len() && index + 1 == total,
+                    end == nal.len() && index.saturating_add(1) == total,
                 );
                 pos = end;
             }
@@ -351,15 +357,16 @@ impl Packetizer {
         if max <= 4 {
             return Err(Error::Media("MTU too small for MPEG audio".into()));
         }
-        let chunk = max - 4;
+        let chunk = max.saturating_sub(4).max(1);
         let total = f.data.len().div_ceil(chunk);
-        sink.wire.reserve(f.data.len() + total * 16);
+        sink.wire
+            .reserve(f.data.len().saturating_add(total.saturating_mul(16)));
         for (index, data) in f.data.chunks(chunk).enumerate() {
-            let offset = u16::try_from(index * chunk).map_err(|_| {
+            let offset = u16::try_from(index.saturating_mul(chunk)).map_err(|_| {
                 Error::Media("MPEG audio frame exceeds 16-bit fragment offset".into())
             })?;
             let descriptor = [0, 0, (offset >> 8) as u8, offset as u8];
-            sink.emit(&descriptor, data, index + 1 == total);
+            sink.emit(&descriptor, data, index.saturating_add(1) == total);
         }
         Ok(())
     }

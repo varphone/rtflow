@@ -135,10 +135,9 @@ impl ReceptionStats {
         // jitter estimate is unaffected by the reference mismatch (and by
         // a 32-bit timestamp wrap, via wrapping subtraction).
         let transit = match (self.first_arrival_units, self.first_timestamp) {
-            (Some(first_arrival), Some(first_ts)) => {
-                (arrival_units - first_arrival)
-                    - i64::from(packet.header.timestamp.wrapping_sub(first_ts))
-            }
+            (Some(first_arrival), Some(first_ts)) => arrival_units
+                .saturating_sub(first_arrival)
+                .saturating_sub(i64::from(packet.header.timestamp.wrapping_sub(first_ts))),
             _ => {
                 self.first_arrival_units = Some(arrival_units);
                 self.first_timestamp = Some(packet.header.timestamp);
@@ -177,7 +176,7 @@ impl ReceptionStats {
         ReceptionSnapshot {
             packets_received: self.received,
             packets_expected: expected,
-            packets_lost: expected as i64 - self.received as i64,
+            packets_lost: (expected as i64).saturating_sub(self.received as i64),
             extended_highest_sequence: self.extended_highest_sequence(),
             interarrival_jitter: self.jitter.round().clamp(0.0, u32::MAX as f64) as u32,
             last_rtt: self.last_rtt,
@@ -190,16 +189,21 @@ impl ReceptionStats {
         let expected = self.expected_packets();
         let expected_interval = expected.saturating_sub(self.expected_prior);
         let received_interval = self.received.saturating_sub(self.received_prior);
-        let lost_interval = expected_interval as i64 - received_interval as i64;
+        let lost_interval = (expected_interval as i64).saturating_sub(received_interval as i64);
         let fraction_lost = if expected_interval == 0 || lost_interval <= 0 {
             0
         } else {
-            ((lost_interval.saturating_mul(256) / expected_interval as i64).clamp(0, 255)) as u8
+            (lost_interval
+                .saturating_mul(256)
+                .checked_div(expected_interval as i64)
+                .unwrap_or(0)
+                .clamp(0, 255)) as u8
         };
         self.expected_prior = expected;
         self.received_prior = self.received;
-        let cumulative_lost =
-            (expected as i64 - self.received as i64).clamp(-8_388_608, 8_388_607) as i32;
+        let cumulative_lost = (expected as i64)
+            .saturating_sub(self.received as i64)
+            .clamp(-8_388_608, 8_388_607) as i32;
         let (last_sender_report, delay_since_last_sender_report) = self
             .last_sender_report
             .map(|(middle, received_at)| {
@@ -219,7 +223,8 @@ impl ReceptionStats {
     }
 
     fn extended_highest_sequence(&self) -> u32 {
-        self.sequence_cycles + u32::from(self.maximum_sequence)
+        self.sequence_cycles
+            .saturating_add(u32::from(self.maximum_sequence))
     }
 
     fn expected_packets(&self) -> u64 {
@@ -288,7 +293,7 @@ impl RtcpInterval {
     pub fn next_interval(&mut self) -> Duration {
         let min = if self.initial { 2.5 } else { 5.0 };
         self.initial = false;
-        let share = if self.senders * 4 <= self.members {
+        let share = if self.senders.saturating_mul(4) <= self.members {
             0.25
         } else {
             1.0
@@ -380,7 +385,7 @@ impl RtcpSession {
             cname,
             report_interval,
             dynamic_interval: None,
-            next_report: now + report_interval,
+            next_report: now.checked_add(report_interval).unwrap_or(now),
             reception: ReceptionStats::new(remote_ssrc, clock_rate, now)?,
             rtt: RttEstimator::new(32)?,
             feedback: FeedbackSnapshot::default(),
@@ -476,7 +481,7 @@ impl RtcpSession {
             .as_mut()
             .map(RtcpInterval::next_interval)
             .unwrap_or(self.report_interval);
-        self.next_report = now + interval;
+        self.next_report = now.checked_add(interval).unwrap_or(now);
         self.report_now(now).map(Some)
     }
 

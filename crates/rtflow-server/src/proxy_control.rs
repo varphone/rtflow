@@ -134,7 +134,7 @@ pub(crate) fn register_configured(
             tracing::warn!(path = %mount.path, max = config.max_proxies, "proxy limit reached");
             continue;
         }
-        active += 1;
+        active = active.saturating_add(1);
         if let Err(error) = ensure_mount(config, paths, proxies, &event_sink, cancel, mount) {
             tracing::warn!(path = %mount.path, %error, "proxy config rejected");
         }

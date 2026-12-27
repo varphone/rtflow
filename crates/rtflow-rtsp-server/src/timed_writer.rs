@@ -36,17 +36,29 @@ impl TimedWriter {
     pub(crate) fn new(inner: WriteHalf<ControlConnection>) -> Self {
         Self {
             inner,
-            timer: Box::pin(sleep_until(Instant::now() + IDLE_WINDOW)),
+            timer: Box::pin(sleep_until(
+                Instant::now()
+                    .checked_add(IDLE_WINDOW)
+                    .unwrap_or_else(Instant::now),
+            )),
             egress: 0,
         }
     }
 
     fn arm(&mut self) {
-        self.timer.as_mut().reset(Instant::now() + WRITE_TIMEOUT);
+        self.timer.as_mut().reset(
+            Instant::now()
+                .checked_add(WRITE_TIMEOUT)
+                .unwrap_or_else(Instant::now),
+        );
     }
 
     fn disarm(&mut self) {
-        self.timer.as_mut().reset(Instant::now() + IDLE_WINDOW);
+        self.timer.as_mut().reset(
+            Instant::now()
+                .checked_add(IDLE_WINDOW)
+                .unwrap_or_else(Instant::now),
+        );
     }
 
     fn record_egress(&mut self, bytes: usize) {

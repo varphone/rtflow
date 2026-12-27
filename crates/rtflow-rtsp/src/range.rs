@@ -131,18 +131,48 @@ fn parse_clock(value: &str) -> Result<u64> {
         return Err(invalid());
     }
     let days = days_from_civil(year, month, day);
-    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second.min(59);
+    let seconds = days
+        .saturating_mul(86_400)
+        .saturating_add(hour.saturating_mul(3_600))
+        .saturating_add(minute.saturating_mul(60))
+        .saturating_add(second.min(59));
     u64::try_from(seconds).map_err(|_| invalid())
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    let year = if month <= 2 {
+        year.saturating_sub(1)
+    } else {
+        year
+    };
+    let era = (if year >= 0 {
+        year
+    } else {
+        year.saturating_sub(399)
+    })
+    .checked_div(400)
+    .unwrap_or(0);
+    let year_of_era = year.saturating_sub(era.saturating_mul(400));
+    let day_of_year = (if month > 2 {
+        month.saturating_sub(3)
+    } else {
+        month.saturating_add(9)
+    })
+    .saturating_mul(153)
+    .saturating_add(2)
+    .checked_div(5)
+    .unwrap_or(0)
+    .saturating_add(day)
+    .saturating_sub(1);
+    let day_of_era = year_of_era
+        .saturating_mul(365)
+        .saturating_add(year_of_era.checked_div(4).unwrap_or(0))
+        .saturating_sub(year_of_era.checked_div(100).unwrap_or(0))
+        .saturating_add(day_of_year);
+    era.saturating_mul(146_097)
+        .saturating_add(day_of_era)
+        .saturating_sub(719_468)
 }
 fn parse_seconds(value: &str) -> Result<Duration> {
     let value = value

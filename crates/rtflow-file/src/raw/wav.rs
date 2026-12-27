@@ -46,7 +46,9 @@ impl WavDemuxer {
                 // header and loop forever.
                 return Err(Error::Media("WAVE file has a zero-length chunk".into()));
             }
-            file.seek(SeekFrom::Start(offset + size + (size & 1)))?;
+            file.seek(SeekFrom::Start(
+                offset.saturating_add(size).saturating_add(size & 1),
+            ))?;
             if format.is_some() && data.is_some() {
                 break;
             }

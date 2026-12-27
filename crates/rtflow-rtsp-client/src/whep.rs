@@ -470,7 +470,9 @@ async fn wait_for(
     notify: &Notify,
     timeout: Duration,
 ) -> bool {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = tokio::time::Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(tokio::time::Instant::now);
     loop {
         if flag.load(std::sync::atomic::Ordering::SeqCst) {
             return true;
@@ -529,7 +531,7 @@ fn candidates_from_sdp(sdp: &str) -> Vec<webrtc::peer_connection::RTCIceCandidat
     for line in sdp.lines() {
         let line = line.trim_end_matches('\r');
         if line.starts_with("m=") {
-            section += 1;
+            section = section.saturating_add(1);
             mid = None;
         } else if let Some(value) = line.strip_prefix("a=mid:") {
             mid = Some(value.trim().to_string());

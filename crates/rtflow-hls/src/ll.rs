@@ -87,7 +87,10 @@ fn layout_of(description: &MediaDescription) -> Option<(Vec<TrackSpec>, Layout)>
             MediaKind::Video => track
                 .frame_rate
                 .map(|(n, d)| {
-                    (u64::from(track.clock_rate) * u64::from(d) / u64::from(n).max(1)) as u32
+                    (u64::from(track.clock_rate)
+                        .checked_mul(u64::from(d))
+                        .and_then(|v| v.checked_div(u64::from(n).max(1)))
+                        .unwrap_or(0)) as u32
                 })
                 .unwrap_or(3_000),
             MediaKind::Audio => 1024,
@@ -130,7 +133,7 @@ fn push_segment(state: &mut State, seq: u32, bytes: Bytes, duration: f64, window
         .collect();
     for seq in dropped {
         state.discontinuity_segments.remove(&seq);
-        state.discontinuity_sequence += 1;
+        state.discontinuity_sequence = state.discontinuity_sequence.saturating_add(1);
     }
     state.segments.retain(|seq, _| *seq >= keep_from);
 }
@@ -203,7 +206,7 @@ impl LlHlsLiveManager {
             .channels
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut stopped = 0;
+        let mut stopped: usize = 0;
         for channel in channels.values() {
             if !*channel
                 .active
@@ -228,7 +231,7 @@ impl LlHlsLiveManager {
                 .take();
             if let Some(tx) = tx {
                 let _ = tx.send(());
-                stopped += 1;
+                stopped = stopped.saturating_add(1);
             }
         }
         stopped
@@ -336,9 +339,14 @@ impl LlHlsLiveManager {
                     continue;
                 };
                 let ticks = |d: std::time::Duration| {
-                    (d.as_secs() * u64::from(timescale)
-                        + u64::from(d.subsec_nanos()) * u64::from(timescale) / 1_000_000_000)
-                        as i64
+                    (d.as_secs()
+                        .saturating_mul(u64::from(timescale))
+                        .saturating_add(
+                            u64::from(d.subsec_nanos())
+                                .saturating_mul(u64::from(timescale))
+                                .checked_div(1_000_000_000)
+                                .unwrap_or(0),
+                        )) as i64
                 };
                 let duration = layout.durations.get(&track_id).copied();
                 // 热重配（分辨率/编码参数变化）：新 IDR 带来新 SPS/PPS。
@@ -390,7 +398,8 @@ impl LlHlsLiveManager {
                                     if let Ok(mut state) = channel.state.lock() {
                                         if !init.is_empty() {
                                             state.init = Bytes::from(init);
-                                            state.init_generation += 1;
+                                            state.init_generation =
+                                                state.init_generation.saturating_add(1);
                                             init_ready = true;
                                         }
                                         // 旧半截分片的 part 作废（新段号与它相同）
@@ -579,11 +588,15 @@ impl LlHlsLiveManager {
         }
         // 断点还没落到分片上（新的一段正在累积 part）：DI 要打在这些 part 之前
         if state.discontinuity_pending
-            && state.parts.range((last_segment + 1, 0)..).next().is_some()
+            && state
+                .parts
+                .range((last_segment.saturating_add(1), 0)..)
+                .next()
+                .is_some()
         {
             out.push_str("#EXT-X-DISCONTINUITY\n");
         }
-        for (&(msn, idx), part) in state.parts.range((last_segment + 1, 0)..) {
+        for (&(msn, idx), part) in state.parts.range((last_segment.saturating_add(1), 0)..) {
             out.push_str(&format!(
                 "#EXT-X-PART:DURATION={:.3},URI=\"{prefix}part-{msn}-{idx}.m4s{}\",INDEPENDENT={}\n",
                 part.duration,
@@ -594,7 +607,7 @@ impl LlHlsLiveManager {
         if let Some(&(msn, _)) = state.parts.keys().next_back() {
             out.push_str(&format!(
                 "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"{prefix}part-{}-0.m4s{}\"\n",
-                msn + 1,
+                msn.saturating_add(1),
                 query_suffix(query)
             ));
         }

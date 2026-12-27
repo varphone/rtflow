@@ -165,8 +165,10 @@ impl KmMessage {
         let sek_len = usize::from(buf.get(15).copied().unwrap_or(0)) * 4;
         let key_len =
             KeyLength::from_bytes(sek_len).ok_or(CryptoError::BadKm("SEK length not 16/24/32"))?;
-        let expected =
-            KM_HEADER_LEN + salt_len + WRAP_ICV_LEN * keys.count() + sek_len * keys.count();
+        let expected = KM_HEADER_LEN
+            .saturating_add(salt_len)
+            .saturating_add(WRAP_ICV_LEN.saturating_mul(keys.count()))
+            .saturating_add(sek_len.saturating_mul(keys.count()));
         if buf.len() != expected {
             return Err(CryptoError::BadKm("KM length does not match its fields"));
         }
@@ -186,7 +188,7 @@ impl KmMessage {
         let mut wrapped = Vec::with_capacity(keys.count());
         let mut offset = KM_HEADER_LEN + KM_SALT_LEN;
         for _ in 0..keys.count() {
-            let end = offset + WRAP_ICV_LEN + sek_len;
+            let end = offset.saturating_add(WRAP_ICV_LEN).saturating_add(sek_len);
             wrapped.push(buf.get(offset..end).unwrap_or(&[]).to_vec());
             offset = end;
         }
@@ -272,14 +274,16 @@ fn pbkdf2_hmac_sha1(password: &[u8], salt: &[u8], iterations: u32, output: &mut 
                 *a ^= *b;
             }
         }
-        let take = (output.len() - offset).min(t.len());
-        if let (Some(dst), Some(src)) = (output.get_mut(offset..offset + take), t.get(..take))
-            && dst.len() == src.len()
+        let take = output.len().saturating_sub(offset).min(t.len());
+        if let (Some(dst), Some(src)) = (
+            output.get_mut(offset..offset.saturating_add(take)),
+            t.get(..take),
+        ) && dst.len() == src.len()
         {
             dst.copy_from_slice(src);
         }
-        offset += take;
-        block_index += 1;
+        offset = offset.saturating_add(take);
+        block_index = block_index.saturating_add(1);
     }
 }
 
@@ -350,7 +354,10 @@ pub fn wrap_key(kek: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
             b[..8].copy_from_slice(&a);
             b[8..].copy_from_slice(block);
             cipher.encrypt(&mut b);
-            let t = n as u64 * j + i as u64 + 1;
+            let t = (n as u64)
+                .saturating_mul(j)
+                .saturating_add(i as u64)
+                .saturating_add(1);
             let t_bytes = t.to_be_bytes();
             for ((dst, src), tweak) in a.iter_mut().zip(b.iter()).zip(t_bytes.iter()) {
                 *dst = *src ^ *tweak;
@@ -362,7 +369,7 @@ pub fn wrap_key(kek: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
             }
         }
     }
-    let mut out = Vec::with_capacity(8 + plaintext.len());
+    let mut out = Vec::with_capacity(8usize.saturating_add(plaintext.len()));
     out.extend_from_slice(&a);
     for block in r {
         out.extend_from_slice(&block);
@@ -376,7 +383,7 @@ pub fn unwrap_key(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoError> {
         return Err(CryptoError::BadKm("wrapped key length"));
     }
     let cipher = AesBlock::new(kek)?;
-    let n = wrapped.len() / 8 - 1;
+    let n = wrapped.len().checked_div(8).unwrap_or(0).saturating_sub(1);
     let mut a: [u8; 8] = wrapped
         .get(..8)
         .ok_or(CryptoError::BadKm("prefix"))?
@@ -391,7 +398,10 @@ pub fn unwrap_key(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoError> {
         .map_err(|_| CryptoError::BadKm("chunk"))?;
     for j in (0..6u64).rev() {
         for i in (0..n).rev() {
-            let t = n as u64 * j + i as u64 + 1;
+            let t = (n as u64)
+                .saturating_mul(j)
+                .saturating_add(i as u64)
+                .saturating_add(1);
             let t_bytes = t.to_be_bytes();
             let mut b = [0u8; 16];
             for ((dst, src), tweak) in b.iter_mut().zip(a.iter()).zip(t_bytes.iter()) {
@@ -418,7 +428,7 @@ pub fn unwrap_key(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoError> {
     if a != WRAP_IV {
         return Err(CryptoError::BadSecret);
     }
-    let mut out = Vec::with_capacity(n * 8);
+    let mut out = Vec::with_capacity(n.checked_mul(8).unwrap_or(0));
     for block in r {
         out.extend_from_slice(&block);
     }
@@ -451,8 +461,8 @@ impl AesCtr {
         let sequence_bytes = sequence.to_be_bytes();
         for index in 0..4 {
             if let (Some(dst), Some(sb), Some(qb)) = (
-                counter.get_mut(10 + index),
-                salt.get(10 + index),
+                counter.get_mut(10usize.saturating_add(index)),
+                salt.get(10usize.saturating_add(index)),
                 sequence_bytes.get(index),
             ) {
                 *dst = *sb ^ *qb;
@@ -462,13 +472,15 @@ impl AesCtr {
         while offset < data.len() {
             let mut block = counter;
             self.cipher.encrypt(&mut block);
-            let take = (data.len() - offset).min(16);
+            let take = data.len().saturating_sub(offset).min(16);
             for index in 0..take {
-                if let (Some(d), Some(bv)) = (data.get_mut(offset + index), block.get(index)) {
+                if let (Some(d), Some(bv)) =
+                    (data.get_mut(offset.saturating_add(index)), block.get(index))
+                {
                     *d ^= *bv;
                 }
             }
-            offset += take;
+            offset = offset.saturating_add(take);
             // Increment the 128-bit counter (big-endian).
             for byte in counter.iter_mut().rev() {
                 *byte = byte.wrapping_add(1);

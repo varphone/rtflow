@@ -94,13 +94,13 @@ pub(super) struct Mp4SegmentWriter {
 }
 
 fn bx(out: &mut Vec<u8>, typ: &[u8; 4], payload: &[u8]) {
-    out.extend_from_slice(&((payload.len() + 8) as u32).to_be_bytes());
+    out.extend_from_slice(&(payload.len().saturating_add(8) as u32).to_be_bytes());
     out.extend_from_slice(typ);
     out.extend_from_slice(payload);
 }
 
 fn full_bx(out: &mut Vec<u8>, typ: &[u8; 4], version: u8, flags: u32, payload: &[u8]) {
-    let mut body = Vec::with_capacity(payload.len() + 4);
+    let mut body = Vec::with_capacity(payload.len().saturating_add(4));
     body.push(version);
     body.extend_from_slice(&flags.to_be_bytes()[1..]);
     body.extend_from_slice(payload);
@@ -108,7 +108,11 @@ fn full_bx(out: &mut Vec<u8>, typ: &[u8; 4], version: u8, flags: u32, payload: &
 }
 
 fn ticks(value: Duration, clock: u32) -> u64 {
-    let t = value.as_micros() * u128::from(clock) / 1_000_000;
+    let t = value
+        .as_micros()
+        .saturating_mul(u128::from(clock))
+        .checked_div(1_000_000)
+        .unwrap_or(0);
     u64::try_from(t).unwrap_or(u64::MAX)
 }
 
@@ -117,7 +121,7 @@ fn mp4_time() -> u32 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-        + 2_082_848_800) as u32
+        .saturating_add(2_082_848_800)) as u32
 }
 
 fn fmtp_param<'a>(fmtp: &'a str, key: &str) -> Option<&'a str> {
@@ -131,24 +135,42 @@ fn decode_b64(text: &str) -> Option<Vec<u8>> {
     // Minimal standard-alphabet base64 for sprop values.
     fn val(b: u8) -> Option<u32> {
         match b {
-            b'A'..=b'Z' => Some(u32::from(b - b'A')),
-            b'a'..=b'z' => Some(u32::from(b - b'a' + 26)),
-            b'0'..=b'9' => Some(u32::from(b - b'0' + 52)),
+            b'A'..=b'Z' => Some(u32::from(b.saturating_sub(b'A'))),
+            b'a'..=b'z' => Some(u32::from(b.saturating_sub(b'a').saturating_add(26))),
+            b'0'..=b'9' => Some(u32::from(b.saturating_sub(b'0').saturating_add(52))),
             b'+' => Some(62),
             b'/' => Some(63),
             _ => None,
         }
     }
     let bytes: Vec<u8> = text.bytes().filter(|b| *b != b'=').collect();
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut out = Vec::with_capacity(
+        bytes
+            .len()
+            .checked_mul(3)
+            .and_then(|v| v.checked_div(4))
+            .unwrap_or(0),
+    );
     for chunk in bytes.chunks(4) {
         let mut acc = 0u32;
         for &b in chunk {
             acc = (acc << 6) | val(b)?;
         }
-        acc <<= 6 * (4 - chunk.len());
+        acc = acc.wrapping_shl((6usize.saturating_mul(4usize.saturating_sub(chunk.len()))) as u32);
         let acc_bytes = acc.to_be_bytes();
-        out.extend_from_slice(acc_bytes.get(1..1 + chunk.len() * 3 / 4).unwrap_or(&[]));
+        out.extend_from_slice(
+            acc_bytes
+                .get(
+                    1..1usize.saturating_add(
+                        chunk
+                            .len()
+                            .checked_mul(3)
+                            .and_then(|v| v.checked_div(4))
+                            .unwrap_or(0),
+                    ),
+                )
+                .unwrap_or(&[]),
+        );
     }
     Some(out)
 }
@@ -241,7 +263,7 @@ impl Mp4SegmentWriter {
         }
         self.pending_bytes = self
             .pending_bytes
-            .saturating_add(unit.data.len() as u64 + 32);
+            .saturating_add((unit.data.len() as u64).saturating_add(32));
         if self.pending_bytes > self.max_pending_bytes {
             return Err(Error::Limit("mp4 recording init pending"));
         }
@@ -434,8 +456,8 @@ impl Mp4SegmentWriter {
         let mut durations: Vec<u32> = Vec::with_capacity(samples.len());
         let mut default_dur = track.default_dur;
         for i in 0..samples.len() {
-            let dur = if i + 1 < samples.len() {
-                let d = match (samples.get(i + 1), samples.get(i)) {
+            let dur = if i.saturating_add(1) < samples.len() {
+                let d = match (samples.get(i.saturating_add(1)), samples.get(i)) {
                     (Some(next), Some(current)) => {
                         ticks(next.dts.saturating_sub(current.dts), clock)
                     }
@@ -446,12 +468,12 @@ impl Mp4SegmentWriter {
                 u64::from(default_dur)
             };
             durations.push(dur.min(u64::from(u32::MAX)) as u32);
-            if i + 1 < samples.len() {
+            if i.saturating_add(1) < samples.len() {
                 default_dur = durations.last().copied().unwrap_or(default_dur);
             }
         }
         track.default_dur = default_dur;
-        self.frag_seq += 1;
+        self.frag_seq = self.frag_seq.saturating_add(1);
         let mut moof: Vec<u8> = Vec::new();
         {
             let mut mfhd = Vec::new();
@@ -472,7 +494,7 @@ impl Mp4SegmentWriter {
         }
         let mut trun: Vec<u8> = Vec::new();
         trun.extend_from_slice(&(samples.len() as u32).to_be_bytes());
-        let data_offset_pos = moof.len() + traf.len() + 24;
+        let data_offset_pos = moof.len().saturating_add(traf.len()).saturating_add(24);
         trun.extend_from_slice(&0u32.to_be_bytes()); // data_offset placeholder
         for (sample, dur) in samples.iter().zip(&durations) {
             let flags: u32 = if sample.keyframe {
@@ -493,24 +515,30 @@ impl Mp4SegmentWriter {
         let mdat_header: u64 = 8;
         // data_offset is measured from the start of the enclosing moof
         // box (default-base-is-moof), including its 8-byte header.
-        let data_offset = (moof.len() as u64 + 8 + mdat_header) as u32;
-        if let Some(dst) = moof.get_mut(data_offset_pos..data_offset_pos + 4) {
+        let data_offset = (moof.len() as u64)
+            .saturating_add(8)
+            .saturating_add(mdat_header) as u32;
+        if let Some(dst) = moof.get_mut(data_offset_pos..data_offset_pos.saturating_add(4)) {
             dst.copy_from_slice(&data_offset.to_be_bytes());
         }
-        let mut moof_box: Vec<u8> = Vec::with_capacity(moof.len() + 8);
-        moof_box.extend_from_slice(&((moof.len() + 8) as u32).to_be_bytes());
+        let mut moof_box: Vec<u8> = Vec::with_capacity(moof.len().saturating_add(8));
+        moof_box.extend_from_slice(&(moof.len().saturating_add(8) as u32).to_be_bytes());
         moof_box.extend_from_slice(b"moof");
         moof_box.extend_from_slice(&moof);
         self.writer.write_all(&moof_box)?;
-        let mut mdat_header = ((samples_bytes + 8) as u32).to_be_bytes().to_vec();
+        let mut mdat_header = (samples_bytes.saturating_add(8) as u32)
+            .to_be_bytes()
+            .to_vec();
         mdat_header.extend_from_slice(b"mdat");
         self.writer.write_all(&mdat_header)?;
         for sample in &samples {
             self.writer.write_all(&sample.data)?;
         }
-        self.bytes = self
-            .bytes
-            .saturating_add(moof_box.len() as u64 + 8 + samples_bytes);
+        self.bytes = self.bytes.saturating_add(
+            (moof_box.len() as u64)
+                .saturating_add(8)
+                .saturating_add(samples_bytes),
+        );
         Ok(())
     }
     fn write_init(&mut self) -> Result<()> {
@@ -552,7 +580,13 @@ impl Mp4SegmentWriter {
                 mvhd.extend_from_slice(&value.to_be_bytes());
             }
             mvhd.extend_from_slice(&[0u8; 24]);
-            let next_id = self.tracks.iter().map(|t| t.mp4_id).max().unwrap_or(0) + 1;
+            let next_id = self
+                .tracks
+                .iter()
+                .map(|t| t.mp4_id)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
             mvhd.extend_from_slice(&next_id.to_be_bytes());
             full_bx(&mut moov, b"mvhd", 0, 0, &mvhd);
         }
@@ -772,8 +806,8 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
         }
     }
     // Wrap the entry in its own size-prefixed box.
-    let mut boxed: Vec<u8> = Vec::with_capacity(entry.len() + 8);
-    boxed.extend_from_slice(&((entry.len() + 8) as u32).to_be_bytes());
+    let mut boxed: Vec<u8> = Vec::with_capacity(entry.len().saturating_add(8));
+    boxed.extend_from_slice(&(entry.len().saturating_add(8) as u32).to_be_bytes());
     // The entry format bytes are the first 4 bytes already in `entry`."
     boxed.extend_from_slice(&entry);
     boxed

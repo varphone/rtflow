@@ -117,7 +117,11 @@ async fn proxy_backoff(
     clock: &Arc<dyn Clock>,
 ) -> bool {
     upstream.set_state(ProxyState::BackingOff {
-        retry_at: clock.now().into_std() + delay,
+        retry_at: clock
+            .now()
+            .into_std()
+            .checked_add(delay)
+            .unwrap_or_else(|| clock.now().into_std()),
         attempts,
     });
     emit(
@@ -206,7 +210,11 @@ async fn run_proxy(
                 if had_subscriber {
                     clock.now().into_std()
                 } else {
-                    clock.now().into_std() + PROXY_WARMUP_HOLDOFF
+                    clock
+                        .now()
+                        .into_std()
+                        .checked_add(PROXY_WARMUP_HOLDOFF)
+                        .unwrap_or_else(|| clock.now().into_std())
                 }
             });
             if !always && idle_since.elapsed() >= no_subscriber_grace {
@@ -389,7 +397,7 @@ async fn run_proxy(
                                         if had_subscriber {
                                             clock.now().into_std()
                                         } else {
-                                            clock.now().into_std() + PROXY_WARMUP_HOLDOFF
+                                            clock.now().into_std().checked_add(PROXY_WARMUP_HOLDOFF).unwrap_or_else(|| clock.now().into_std())
                                         }
                                     });
                                     if !always && since.elapsed() >= no_subscriber_grace {
@@ -443,14 +451,8 @@ async fn run_proxy(
                                                 .map(|dts| dts.saturating_sub(frame.pts));
                                             frame.pts = pts;
                                             frame.dts =
-                                                Some(frame.pts + dts_delta.unwrap_or_default());
-                                            frame.rtp_timestamp = (i128::try_from(
-                                                pts.as_micros(),
-                                            )
-                                            .unwrap_or(0)
-                                                * i128::from(clock)
-                                                / 1_000_000)
-                                                as u32;
+                                                Some(frame.pts.checked_add(dts_delta.unwrap_or_default()).unwrap_or(frame.pts));
+                                            frame.rtp_timestamp = (i128::try_from(pts.as_micros()).unwrap_or(0).saturating_mul(i128::from(clock)).checked_div(1_000_000).unwrap_or(0)) as u32;
                                         }
                                     }
                                     let shift = *epoch_shift.get_or_insert_with(|| {
@@ -462,10 +464,10 @@ async fn run_proxy(
                                         let desired = if last_output_pts.is_empty() {
                                             frame.pts
                                         } else {
-                                            base + Duration::from_millis(1)
+                                            base.checked_add(Duration::from_millis(1)).unwrap_or(base)
                                         };
                                         i128::try_from(desired.as_micros()).unwrap_or(i128::MAX)
-                                            - i128::try_from(frame.pts.as_micros()).unwrap_or(i128::MAX)
+                                            .saturating_sub(i128::try_from(frame.pts.as_micros()).unwrap_or(i128::MAX))
                                     });
                                     if shift != 0 {
                                         frame.pts = shift_duration(frame.pts, shift);
@@ -535,14 +537,21 @@ fn synced_pts(anchor: (i128, u32, u32), epoch: i128, rtp_timestamp: u32) -> Opti
         return None;
     }
     let delta = rtp_timestamp.wrapping_sub(rtp) as i32 as i128;
-    let wall = ntp_us + delta * 1_000_000 / i128::from(clock);
-    let relative = wall - epoch;
+    let wall = ntp_us.saturating_add(
+        delta
+            .saturating_mul(1_000_000)
+            .checked_div(i128::from(clock))
+            .unwrap_or(0),
+    );
+    let relative = wall.saturating_sub(epoch);
     (relative >= 0).then(|| Duration::from_micros(relative as u64))
 }
 
 fn shift_duration(duration: Duration, delta_us: i128) -> Duration {
     let current = i128::try_from(duration.as_micros()).unwrap_or(i128::MAX);
-    let clamped = (current + delta_us).clamp(0, i128::from(u64::MAX));
+    let clamped = current
+        .saturating_add(delta_us)
+        .clamp(0, i128::from(u64::MAX));
     Duration::from_micros(clamped as u64)
 }
 
@@ -570,9 +579,20 @@ fn sender_sync_anchors(
         if track.clock_rate == 0 {
             continue;
         }
-        let ntp_us = i128::from(ntp >> 32) * 1_000_000
-            + i128::from(ntp & 0xFFFF_FFFF) * 1_000_000 / (1i128 << 32);
-        let wall_zero = ntp_us - i128::from(rtp) * 1_000_000 / i128::from(track.clock_rate);
+        let ntp_us = i128::from(ntp >> 32)
+            .saturating_mul(1_000_000)
+            .saturating_add(
+                i128::from(ntp & 0xFFFF_FFFF)
+                    .saturating_mul(1_000_000)
+                    .checked_div((1i128).wrapping_shl(32))
+                    .unwrap_or(0),
+            );
+        let wall_zero = ntp_us.saturating_sub(
+            i128::from(rtp)
+                .saturating_mul(1_000_000)
+                .checked_div(i128::from(track.clock_rate))
+                .unwrap_or(0),
+        );
         anchors.insert(*track_id, (ntp_us, rtp, track.clock_rate));
         epoch = Some(epoch.map_or(wall_zero, |current| current.min(wall_zero)));
     }
@@ -611,7 +631,7 @@ mod sync_tests {
             codec,
             clock_rate: rate,
             channels: None,
-            payload_type: 96 + id,
+            payload_type: 96u8.saturating_add(id),
             fmtp: None,
             control: format!("trackID={id}").into(),
             crypto: None,

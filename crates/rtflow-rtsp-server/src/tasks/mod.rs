@@ -40,7 +40,7 @@ impl RetransmitCache {
         let capacity = max.max(1).next_power_of_two();
         Self {
             slots: (0..capacity).map(|_| None).collect(),
-            mask: capacity - 1,
+            mask: capacity.saturating_sub(1),
             max_bytes: 2 * 1024 * 1024,
             bytes: 0,
         }
@@ -69,12 +69,12 @@ impl RetransmitCache {
     /// Evict from the oldest slot onwards while the byte budget is exceeded.
     fn trim_oldest(&mut self, newest: u16) {
         let newest_index = (newest as usize) & self.mask;
-        let mut cursor = (newest_index + 1) & self.mask;
+        let mut cursor = newest_index.saturating_add(1) & self.mask;
         while self.bytes > self.max_bytes && cursor != newest_index {
             if let Some(entry) = self.slots.get_mut(cursor).and_then(|slot| slot.take()) {
                 self.bytes = self.bytes.saturating_sub(entry.wire.len());
             }
-            cursor = (cursor + 1) & self.mask;
+            cursor = cursor.saturating_add(1) & self.mask;
         }
     }
 
@@ -98,7 +98,7 @@ impl RetransmitCache {
 }
 
 fn build_rtx_packet(original: &RtpPacket, rtx: rtflow_media::RtxConfig, sequence: u16) -> Bytes {
-    let mut payload = BytesMut::with_capacity(2 + original.payload.len());
+    let mut payload = BytesMut::with_capacity(2usize.saturating_add(original.payload.len()));
     payload.extend_from_slice(&original.header.sequence.to_be_bytes());
     payload.extend_from_slice(&original.payload);
     RtpPacket {
@@ -175,8 +175,10 @@ impl RtpNtpClock {
         let raw_delta = rtp_timestamp.wrapping_sub(self.last_rtp) as i32 as i64;
         self.extended_delta = self.extended_delta.wrapping_add(raw_delta);
         self.last_rtp = rtp_timestamp;
-        let delta_ntp =
-            i128::from(self.extended_delta) * (1i128 << 32) / i128::from(self.clock_rate);
+        let delta_ntp = i128::from(self.extended_delta)
+            .saturating_mul((1i128).wrapping_shl(32))
+            .checked_div(i128::from(self.clock_rate))
+            .unwrap_or(0);
         self.anchor_ntp.wrapping_add_signed(delta_ntp as i64)
     }
 }

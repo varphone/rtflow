@@ -96,16 +96,18 @@ pub(super) fn expand_aggregate(msg: RtmpMessage) -> Vec<RtmpMessage> {
     let data = &msg.payload;
     let mut out = Vec::new();
     let mut pos = 0usize;
-    while pos + 11 <= data.len() {
+    while pos.saturating_add(11) <= data.len() {
         let msg_type = data.get(pos).copied().unwrap_or(0);
-        let size = ((data.get(pos + 1).copied().unwrap_or(0) as usize) << 16)
-            | ((data.get(pos + 2).copied().unwrap_or(0) as usize) << 8)
-            | data.get(pos + 3).copied().unwrap_or(0) as usize;
-        let timestamp = ((data.get(pos + 4).copied().unwrap_or(0) as u32) << 16)
-            | ((data.get(pos + 5).copied().unwrap_or(0) as u32) << 8)
-            | data.get(pos + 6).copied().unwrap_or(0) as u32
-            | ((data.get(pos + 7).copied().unwrap_or(0) as u32) << 24);
-        let data_start = pos + 11;
+        let size = ((data.get(pos.saturating_add(1)).copied().unwrap_or(0) as usize)
+            .wrapping_shl(16))
+            | ((data.get(pos.saturating_add(2)).copied().unwrap_or(0) as usize).wrapping_shl(8))
+            | data.get(pos.saturating_add(3)).copied().unwrap_or(0) as usize;
+        let timestamp = ((data.get(pos.saturating_add(4)).copied().unwrap_or(0) as u32)
+            .wrapping_shl(16))
+            | ((data.get(pos.saturating_add(5)).copied().unwrap_or(0) as u32).wrapping_shl(8))
+            | data.get(pos.saturating_add(6)).copied().unwrap_or(0) as u32
+            | ((data.get(pos.saturating_add(7)).copied().unwrap_or(0) as u32).wrapping_shl(24));
+        let data_start = pos.saturating_add(11);
         let Some(data_end) = data_start.checked_add(size) else {
             break;
         };
@@ -213,7 +215,10 @@ pub(super) fn publish_g711(
         codec,
         pts: Duration::from_millis(u64::from(ts_ms)),
         dts: None,
-        rtp_timestamp: ((u64::from(ts_ms) * u64::from(sample_rate.max(1))) / 1_000) as u32,
+        rtp_timestamp: (u64::from(ts_ms)
+            .saturating_mul(u64::from(sample_rate.max(1)))
+            .checked_div(1_000)
+            .unwrap_or(0)) as u32,
         is_keyframe: true,
         data,
     };

@@ -371,7 +371,7 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
 
 /// Convert AVCC (length-prefixed) NALUs to Annex B format.
 pub fn avcc_to_annexb(data: &[u8], sps_pps: Option<&[u8]>) -> Bytes {
-    let mut out = BytesMut::with_capacity(data.len() + 64);
+    let mut out = BytesMut::with_capacity(data.len().saturating_add(64));
     let start_code = [0x00, 0x00, 0x00, 0x01];
 
     // If we have SPS/PPS from sequence header, prepend them for keyframes
@@ -384,21 +384,21 @@ pub fn avcc_to_annexb(data: &[u8], sps_pps: Option<&[u8]>) -> Bytes {
         }
     }
 
-    let mut pos = 0;
-    while pos + 4 <= data.len() {
+    let mut pos: usize = 0;
+    while pos.saturating_add(4) <= data.len() {
         let nalu_len = u32::from_be_bytes([
             data.get(pos).copied().unwrap_or(0),
-            data.get(pos + 1).copied().unwrap_or(0),
-            data.get(pos + 2).copied().unwrap_or(0),
-            data.get(pos + 3).copied().unwrap_or(0),
+            data.get(pos.saturating_add(1)).copied().unwrap_or(0),
+            data.get(pos.saturating_add(2)).copied().unwrap_or(0),
+            data.get(pos.saturating_add(3)).copied().unwrap_or(0),
         ]) as usize;
-        pos += 4;
-        if pos + nalu_len > data.len() {
+        pos = pos.saturating_add(4);
+        if pos.saturating_add(nalu_len) > data.len() {
             break;
         }
         out.put_slice(&start_code);
-        out.put_slice(data.get(pos..pos + nalu_len).unwrap_or(&[]));
-        pos += nalu_len;
+        out.put_slice(data.get(pos..pos.saturating_add(nalu_len)).unwrap_or(&[]));
+        pos = pos.saturating_add(nalu_len);
     }
     out.freeze()
 }
@@ -417,48 +417,48 @@ pub(crate) fn extract_sps_pps_from_avcc_config(config: &[u8]) -> Option<Vec<Byte
     // [5] numOfSequenceParameterSets (reserved + 5 bits)
     let mut params = Vec::new();
     let num_sps = (config.get(5).copied().unwrap_or(0) & 0x1F) as usize;
-    let mut pos = 6;
+    let mut pos: usize = 6;
 
     for _ in 0..num_sps {
-        if pos + 2 > config.len() {
+        if pos.saturating_add(2) > config.len() {
             return None;
         }
         let len = u16::from_be_bytes([
             config.get(pos).copied().unwrap_or(0),
-            config.get(pos + 1).copied().unwrap_or(0),
+            config.get(pos.saturating_add(1)).copied().unwrap_or(0),
         ]) as usize;
-        pos += 2;
-        if pos + len > config.len() {
+        pos = pos.saturating_add(2);
+        if pos.saturating_add(len) > config.len() {
             return None;
         }
         params.push(Bytes::copy_from_slice(
-            config.get(pos..pos + len).unwrap_or(&[]),
+            config.get(pos..pos.saturating_add(len)).unwrap_or(&[]),
         ));
-        pos += len;
+        pos = pos.saturating_add(len);
     }
 
     if pos >= config.len() {
         return Some(params);
     }
     let num_pps = config.get(pos).copied().unwrap_or(0) as usize;
-    pos += 1;
+    pos = pos.saturating_add(1);
 
     for _ in 0..num_pps {
-        if pos + 2 > config.len() {
+        if pos.saturating_add(2) > config.len() {
             break;
         }
         let len = u16::from_be_bytes([
             config.get(pos).copied().unwrap_or(0),
-            config.get(pos + 1).copied().unwrap_or(0),
+            config.get(pos.saturating_add(1)).copied().unwrap_or(0),
         ]) as usize;
-        pos += 2;
-        if pos + len > config.len() {
+        pos = pos.saturating_add(2);
+        if pos.saturating_add(len) > config.len() {
             break;
         }
         params.push(Bytes::copy_from_slice(
-            config.get(pos..pos + len).unwrap_or(&[]),
+            config.get(pos..pos.saturating_add(len)).unwrap_or(&[]),
         ));
-        pos += len;
+        pos = pos.saturating_add(len);
     }
 
     Some(params)
@@ -543,7 +543,7 @@ fn build_video_tag_with_payload(
     is_sequence_header: bool,
     payload: &[u8],
 ) -> Bytes {
-    let mut buf = BytesMut::with_capacity(payload.len() + 16);
+    let mut buf = BytesMut::with_capacity(payload.len().saturating_add(16));
 
     let frame_type = if unit.is_keyframe {
         FLV_KEYFRAME
@@ -600,7 +600,7 @@ fn build_video_tag_with_payload(
 
 /// Build an FLV audio tag body from an AccessUnit (for play output).
 pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
-    let mut buf = BytesMut::with_capacity(unit.data.len() + 8);
+    let mut buf = BytesMut::with_capacity(unit.data.len().saturating_add(8));
 
     match unit.codec {
         Codec::Aac => {
@@ -659,7 +659,8 @@ pub fn build_avc_sequence_header(sps: &[u8], pps: &[u8]) -> Bytes {
     rtflow_media::bitstream::build_avc_config_record(sps, pps).unwrap_or_else(|| {
         // Degenerate SPS: fall back to baseline profile / level 3.0 so the
         // RTMP pipeline still produces a parseable record.
-        let mut buf = BytesMut::with_capacity(sps.len() + pps.len() + 16);
+        let mut buf =
+            BytesMut::with_capacity(sps.len().saturating_add(pps.len()).saturating_add(16));
         buf.put_u8(1); // configurationVersion
         buf.put_u8(0x42); // AVCProfileIndication (baseline)
         buf.put_u8(0x00); // profile_compatibility

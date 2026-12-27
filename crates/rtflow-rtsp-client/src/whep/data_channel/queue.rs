@@ -75,13 +75,13 @@ impl EventQueue {
                         .position(|event| !is_lifecycle(&event.kind))
                     {
                         if let Some(dropped) = state.events.remove(index) {
-                            state.skipped += 1;
+                            state.skipped = state.skipped.saturating_add(1);
                             state.skipped_channel_id = dropped.channel_id;
                             state.skipped_label = dropped.label;
                         }
                         false
                     } else {
-                        state.skipped += 1;
+                        state.skipped = state.skipped.saturating_add(1);
                         state.skipped_channel_id = event.channel_id;
                         state.skipped_label = event.label.clone();
                         true

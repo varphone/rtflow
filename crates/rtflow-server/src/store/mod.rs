@@ -247,8 +247,8 @@ fn decode_key(text: &str) -> StoreResult<[u8; 32]> {
         let raw = text.as_bytes();
         for index in (0..64).step_by(2) {
             let high = hex_digit(raw.get(index).copied().unwrap_or(0));
-            let low = hex_digit(raw.get(index + 1).copied().unwrap_or(0));
-            bytes.push(high.unwrap_or(0) << 4 | low.unwrap_or(0));
+            let low = hex_digit(raw.get(index.saturating_add(1)).copied().unwrap_or(0));
+            bytes.push(high.unwrap_or(0).wrapping_shl(4) | low.unwrap_or(0));
         }
         bytes
     } else {
@@ -264,16 +264,16 @@ fn decode_key(text: &str) -> StoreResult<[u8; 32]> {
 
 fn hex_digit(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
+        b'0'..=b'9' => Some(byte.saturating_sub(b'0')),
+        b'a'..=b'f' => Some(byte.saturating_sub(b'a').saturating_add(10)),
+        b'A'..=b'F' => Some(byte.saturating_sub(b'A').saturating_add(10)),
         _ => None,
     }
 }
 
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
+    let mut output = String::with_capacity(bytes.len().checked_mul(2).unwrap_or(0));
     for byte in bytes {
         output.push(char::from(
             DIGITS.get(usize::from(byte >> 4)).copied().unwrap_or(b'0'),

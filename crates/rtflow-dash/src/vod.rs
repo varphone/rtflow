@@ -307,7 +307,7 @@ fn generate(
     if description.tracks.len() != before {
         tracing::warn!(
             title,
-            dropped = before - description.tracks.len(),
+            dropped = before.saturating_sub(description.tracks.len()),
             "DASH VOD: filtered tracks unsupported by fMP4"
         );
     }
@@ -356,7 +356,7 @@ fn generate(
         lookback_count: 2,
     };
     let audio_segment_duration = if video_tracks.is_empty() {
-        config.segment_duration / 2
+        config.segment_duration.checked_div(2).unwrap_or_default()
     } else {
         config.segment_duration.saturating_mul(2)
     };

@@ -31,7 +31,7 @@ pub(super) fn write_audio_tag(
     is_sequence_header: bool,
 ) {
     let timestamp = unit.pts.as_millis() as u32;
-    let data_size = data.len() + 2; // +2 for audio tag header bytes
+    let data_size = data.len().saturating_add(2); // +2 for audio tag header bytes
     rtflow_media::flv::write_tag_header(
         buf,
         rtflow_media::flv::TAG_TYPE_AUDIO,
@@ -44,14 +44,14 @@ pub(super) fn write_audio_tag(
     buf.put_u8(if is_sequence_header { 0 } else { 1 });
     buf.put_slice(data);
 
-    let tag_total_size = rtflow_media::flv::FLV_TAG_HEADER_SIZE + data_size;
+    let tag_total_size = rtflow_media::flv::FLV_TAG_HEADER_SIZE.saturating_add(data_size);
     buf.put_u32(tag_total_size as u32);
 }
 
 /// Write an MP3 audio FLV tag (classic sound format 2).
 pub(super) fn write_mp3_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
     let timestamp = unit.pts.as_millis() as u32;
-    let data_size = unit.data.len() + 1;
+    let data_size = unit.data.len().saturating_add(1);
     rtflow_media::flv::write_tag_header(
         buf,
         rtflow_media::flv::TAG_TYPE_AUDIO,
@@ -60,14 +60,14 @@ pub(super) fn write_mp3_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
     );
     buf.put_u8((rtflow_media::flv::SOUND_FORMAT_MP3 << 4) | 0x0F);
     buf.put_slice(&unit.data);
-    let tag_total_size = rtflow_media::flv::FLV_TAG_HEADER_SIZE + data_size;
+    let tag_total_size = rtflow_media::flv::FLV_TAG_HEADER_SIZE.saturating_add(data_size);
     buf.put_u32(tag_total_size as u32);
 }
 
 /// Write a G.711 audio FLV tag.
 pub(super) fn write_g711_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
     let timestamp = unit.pts.as_millis() as u32;
-    let data_size = unit.data.len() + 1; // +1 for audio tag header byte
+    let data_size = unit.data.len().saturating_add(1); // +1 for audio tag header byte
     rtflow_media::flv::write_tag_header(
         buf,
         rtflow_media::flv::TAG_TYPE_AUDIO,
@@ -84,6 +84,6 @@ pub(super) fn write_g711_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
     buf.put_u8((sound_format << 4) | 0x0F);
     buf.put_slice(&unit.data);
 
-    let tag_total_size = rtflow_media::flv::FLV_TAG_HEADER_SIZE + data_size;
+    let tag_total_size = rtflow_media::flv::FLV_TAG_HEADER_SIZE.saturating_add(data_size);
     buf.put_u32(tag_total_size as u32);
 }

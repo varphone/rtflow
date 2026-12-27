@@ -315,7 +315,7 @@ pub fn encode_data_packet(pkt: &DataPacket) -> BytesMut {
         pkt.timestamp,
         pkt.socket_id,
     );
-    let mut buf = BytesMut::with_capacity(SRT_HEADER_SIZE + pkt.payload.len());
+    let mut buf = BytesMut::with_capacity(SRT_HEADER_SIZE.saturating_add(pkt.payload.len()));
     buf.put_slice(&header);
     buf.put_slice(&pkt.payload);
     buf
@@ -323,7 +323,7 @@ pub fn encode_data_packet(pkt: &DataPacket) -> BytesMut {
 
 /// Encode a control packet.
 pub fn encode_control_packet(pkt: &ControlPacket) -> BytesMut {
-    let mut buf = BytesMut::with_capacity(SRT_HEADER_SIZE + pkt.data.len());
+    let mut buf = BytesMut::with_capacity(SRT_HEADER_SIZE.saturating_add(pkt.data.len()));
 
     let first_word = 0x8000_0000 | ((pkt.control_type as u32) << 16) | (pkt.type_specific as u32);
     buf.put_u32(first_word);
@@ -396,15 +396,18 @@ pub fn parse_ack(packet: &ControlPacket) -> Option<AckFields> {
         return None;
     }
     let word = |index: usize| -> Option<u32> {
-        let start = index * 4;
-        packet.data.get(start..start + 4).map(|bytes| {
-            u32::from_be_bytes([
-                bytes.first().copied().unwrap_or(0),
-                bytes.get(1).copied().unwrap_or(0),
-                bytes.get(2).copied().unwrap_or(0),
-                bytes.get(3).copied().unwrap_or(0),
-            ])
-        })
+        let start = index.saturating_mul(4);
+        packet
+            .data
+            .get(start..start.saturating_add(4))
+            .map(|bytes| {
+                u32::from_be_bytes([
+                    bytes.first().copied().unwrap_or(0),
+                    bytes.get(1).copied().unwrap_or(0),
+                    bytes.get(2).copied().unwrap_or(0),
+                    bytes.get(3).copied().unwrap_or(0),
+                ])
+            })
     };
     Some(AckFields {
         ack_sequence: packet.additional_info,
@@ -485,7 +488,7 @@ pub fn drop_request_packet(
 /// The loss list is encoded as pairs of (start, end) inclusive sequence ranges.
 /// Single-packet losses use start == end.
 pub fn nak_packet(losses: &[(u32, u32)], socket_id: u32, timestamp: u32) -> ControlPacket {
-    let mut data = BytesMut::with_capacity(losses.len() * 8);
+    let mut data = BytesMut::with_capacity(losses.len().checked_mul(8).unwrap_or(0));
     for &(start, end) in losses {
         if start == end {
             // Single loss: just the sequence number (bit 31 = 0)
@@ -509,26 +512,26 @@ pub fn nak_packet(losses: &[(u32, u32)], socket_id: u32, timestamp: u32) -> Cont
 /// Parse a NAK loss list from control data.
 pub fn parse_nak_loss_list(data: &[u8]) -> Vec<(u32, u32)> {
     let mut losses = Vec::new();
-    let mut i = 0;
-    while i + 4 <= data.len() {
+    let mut i: usize = 0;
+    while i.saturating_add(4) <= data.len() {
         let word = u32::from_be_bytes([
             data.get(i).copied().unwrap_or(0),
-            data.get(i + 1).copied().unwrap_or(0),
-            data.get(i + 2).copied().unwrap_or(0),
-            data.get(i + 3).copied().unwrap_or(0),
+            data.get(i.saturating_add(1)).copied().unwrap_or(0),
+            data.get(i.saturating_add(2)).copied().unwrap_or(0),
+            data.get(i.saturating_add(3)).copied().unwrap_or(0),
         ]);
-        i += 4;
+        i = i.saturating_add(4);
         if (word >> 31) & 1 == 1 {
             // Range: next word is end
             let start = word & 0x7FFF_FFFF;
-            if i + 4 <= data.len() {
+            if i.saturating_add(4) <= data.len() {
                 let end = u32::from_be_bytes([
                     data.get(i).copied().unwrap_or(0),
-                    data.get(i + 1).copied().unwrap_or(0),
-                    data.get(i + 2).copied().unwrap_or(0),
-                    data.get(i + 3).copied().unwrap_or(0),
+                    data.get(i.saturating_add(1)).copied().unwrap_or(0),
+                    data.get(i.saturating_add(2)).copied().unwrap_or(0),
+                    data.get(i.saturating_add(3)).copied().unwrap_or(0),
                 ]);
-                i += 4;
+                i = i.saturating_add(4);
                 losses.push((start, end & 0x7FFF_FFFF));
             }
         } else {

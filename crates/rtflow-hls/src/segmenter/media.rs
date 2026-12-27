@@ -14,7 +14,8 @@ pub(super) fn build_media_segment(tracks: &mut [TrackState], sequence: u64) -> B
         .flat_map(|t| t.samples.iter())
         .map(|s| s.data.len())
         .sum();
-    let mut buf = BytesMut::with_capacity(64 * 1024 + payload_total);
+    let mut buf =
+        BytesMut::with_capacity(64usize.saturating_mul(1024).saturating_add(payload_total));
 
     // styp box (segment type, required by DASH-IF and Chrome MSE)
     write_styp(&mut buf);
@@ -44,28 +45,30 @@ pub(super) fn write_moof(buf: &mut BytesMut, tracks: &[TrackState], sequence: u6
         }
     }
 
-    let moof_size = (buf.len() - moof_start) as u32;
-    if let Some(dst) = buf.get_mut(moof_start..moof_start + 4)
+    let moof_size = (buf.len().saturating_sub(moof_start)) as u32;
+    if let Some(dst) = buf.get_mut(moof_start..moof_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&moof_size.to_be_bytes());
     }
 
-    let mut media_offset = moof_size + 8;
+    let mut media_offset = moof_size.saturating_add(8);
     for (data_offset_position, track) in data_offset_positions
         .into_iter()
         .zip(tracks.iter().filter(|track| !track.samples.is_empty()))
     {
-        if let Some(dst) = buf.get_mut(data_offset_position..data_offset_position + 4)
+        if let Some(dst) = buf.get_mut(data_offset_position..data_offset_position.saturating_add(4))
             && dst.len() == 4
         {
             dst.copy_from_slice(&media_offset.to_be_bytes());
         }
-        media_offset += track
-            .samples
-            .iter()
-            .map(|sample| sample.data.len() as u32)
-            .sum::<u32>();
+        media_offset = media_offset.saturating_add(
+            track
+                .samples
+                .iter()
+                .map(|sample| sample.data.len() as u32)
+                .sum::<u32>(),
+        );
     }
 }
 
@@ -77,7 +80,7 @@ pub(super) fn write_traf(buf: &mut BytesMut, track: &TrackState, track_id: u32) 
     buf.put_u32(16);
     buf.put_slice(b"tfhd");
     buf.put_u32(0x020000);
-    buf.put_u32(track_id + 1);
+    buf.put_u32(track_id.saturating_add(1));
 
     let base_dts = track
         .samples
@@ -94,7 +97,7 @@ pub(super) fn write_traf(buf: &mut BytesMut, track: &TrackState, track_id: u32) 
     // trun flags: data-offset-present(0x01) | sample-duration(0x100) | sample-size(0x200)
     //           | sample-flags(0x400) | sample-cts-offset(0x800) = 0x0F01
     // NOTE: do NOT set first-sample-flags-present(0x10000) unless we write first_sample_flags
-    let trun_size = 20 + sample_count * 16;
+    let trun_size = 20u32.saturating_add(sample_count.saturating_mul(16));
     buf.put_u32(trun_size);
     buf.put_slice(b"trun");
     buf.put_u32(0x000f01);
@@ -119,8 +122,8 @@ pub(super) fn write_traf(buf: &mut BytesMut, track: &TrackState, track_id: u32) 
         buf.put_i32(composition_offset);
     }
 
-    let traf_size = (buf.len() - traf_start) as u32;
-    if let Some(dst) = buf.get_mut(traf_start..traf_start + 4)
+    let traf_size = (buf.len().saturating_sub(traf_start)) as u32;
+    if let Some(dst) = buf.get_mut(traf_start..traf_start.saturating_add(4))
         && dst.len() == 4
     {
         dst.copy_from_slice(&traf_size.to_be_bytes());
@@ -135,7 +138,7 @@ pub(super) fn write_mdat(buf: &mut BytesMut, tracks: &[TrackState]) {
         .map(|s| s.data.len())
         .sum();
 
-    let mdat_size = 8 + mdat_payload_size;
+    let mdat_size = 8usize.saturating_add(mdat_payload_size);
     // `mdat_size as u32` would silently wrap for segments > 4 GiB; the
     // hard time-based cut keeps segments small, but clamp defensively.
     let mdat_size_field = u32::try_from(mdat_size).unwrap_or_else(|_| {

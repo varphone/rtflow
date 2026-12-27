@@ -246,7 +246,8 @@ impl Mapping {
         };
     }
     pub(crate) fn slot_offset(&self, index: u32) -> usize {
-        self.header_size as usize + index as usize * self.slot_size as usize
+        (self.header_size as usize)
+            .saturating_add((index as usize).saturating_mul(self.slot_size as usize))
     }
 }
 
@@ -352,25 +353,27 @@ impl RingWriter {
         let seq = self.next_seq;
         let off = self
             .map
-            .slot_offset((seq.wrapping_sub(1) % slot_count) as u32);
+            .slot_offset(seq.wrapping_sub(1).checked_rem(slot_count).unwrap_or(0) as u32);
         // Payload and header fields first; the seq release-store below is
         // the commit point the consumer synchronizes on.
         self.map
-            .write_payload(off + SLOT_HEADER_SIZE as usize, frame.payload);
+            .write_payload(off.saturating_add(SLOT_HEADER_SIZE as usize), frame.payload);
         self.map
-            .atomic_u64(off + SH_PTS_NS)
+            .atomic_u64(off.saturating_add(SH_PTS_NS))
             .store(frame.pts_ns, Ordering::Relaxed);
         self.map
-            .atomic_u64(off + SH_DTS_NS)
+            .atomic_u64(off.saturating_add(SH_DTS_NS))
             .store(frame.dts_ns.unwrap_or(0) as u64, Ordering::Relaxed);
         self.map
-            .atomic_u32(off + SH_RTP_TS)
+            .atomic_u32(off.saturating_add(SH_RTP_TS))
             .store(frame.rtp_ts, Ordering::Relaxed);
         self.map
-            .atomic_u32(off + SH_LEN)
+            .atomic_u32(off.saturating_add(SH_LEN))
             .store(frame.payload.len() as u32, Ordering::Relaxed);
-        self.map.put_u8(off + SH_TRACK_ID, frame.track_id);
-        self.map.put_u8(off + SH_CODEC, codec_to_wire(frame.codec));
+        self.map
+            .put_u8(off.saturating_add(SH_TRACK_ID), frame.track_id);
+        self.map
+            .put_u8(off.saturating_add(SH_CODEC), codec_to_wire(frame.codec));
         let mut flags = 0u8;
         if frame.keyframe {
             flags |= SLOT_FLAG_KEYFRAME;
@@ -378,15 +381,18 @@ impl RingWriter {
         if frame.dts_ns.is_some() {
             flags |= SLOT_FLAG_HAS_DTS;
         }
-        self.map.put_u8(off + SH_FLAGS, flags);
-        self.map.put_u8(off + SH_RESERVED8, 0);
-        for word in 0..3 {
+        self.map.put_u8(off.saturating_add(SH_FLAGS), flags);
+        self.map.put_u8(off.saturating_add(SH_RESERVED8), 0);
+        for word in 0..3usize {
             self.map
-                .atomic_u32(off + SH_RESERVED32 + word * 4)
+                .atomic_u32(
+                    off.saturating_add(SH_RESERVED32)
+                        .saturating_add(word.saturating_mul(4)),
+                )
                 .store(0, Ordering::Relaxed);
         }
         self.map
-            .atomic_u64(off + SH_SEQ)
+            .atomic_u64(off.saturating_add(SH_SEQ))
             .store(seq, Ordering::Release);
         self.map
             .atomic_u64(RH_PRODUCER_SEQ)
@@ -411,13 +417,24 @@ impl RingReader {
         }
         let capacity = (self.map.slot_size as usize).saturating_sub(SLOT_HEADER_SIZE as usize);
         loop {
-            let off = self
+            let off = self.map.slot_offset(
+                self.next_seq
+                    .wrapping_sub(1)
+                    .checked_rem(slot_count)
+                    .unwrap_or(0) as u32,
+            );
+            if self
                 .map
-                .slot_offset((self.next_seq.wrapping_sub(1) % slot_count) as u32);
-            if self.map.atomic_u64(off + SH_SEQ).load(Ordering::Acquire) != self.next_seq {
+                .atomic_u64(off.saturating_add(SH_SEQ))
+                .load(Ordering::Acquire)
+                != self.next_seq
+            {
                 return None;
             }
-            let len = self.map.atomic_u32(off + SH_LEN).load(Ordering::Relaxed) as usize;
+            let len = self
+                .map
+                .atomic_u32(off.saturating_add(SH_LEN))
+                .load(Ordering::Relaxed) as usize;
             if len > capacity {
                 // Corrupt length from a misbehaving producer: skip this seq so
                 // the stream can resync on the next committed frame. Loop,
@@ -426,20 +443,31 @@ impl RingReader {
                 self.advance();
                 continue;
             }
-            let flags = self.map.u8_at(off + SH_FLAGS);
+            let flags = self.map.u8_at(off.saturating_add(SH_FLAGS));
             let frame = SlotFrame {
-                track_id: self.map.u8_at(off + SH_TRACK_ID),
-                codec_wire: self.map.u8_at(off + SH_CODEC),
-                pts_ns: self.map.atomic_u64(off + SH_PTS_NS).load(Ordering::Relaxed),
+                track_id: self.map.u8_at(off.saturating_add(SH_TRACK_ID)),
+                codec_wire: self.map.u8_at(off.saturating_add(SH_CODEC)),
+                pts_ns: self
+                    .map
+                    .atomic_u64(off.saturating_add(SH_PTS_NS))
+                    .load(Ordering::Relaxed),
                 dts_ns: if flags & SLOT_FLAG_HAS_DTS != 0 {
-                    Some(self.map.atomic_u64(off + SH_DTS_NS).load(Ordering::Relaxed) as i64)
+                    Some(
+                        self.map
+                            .atomic_u64(off.saturating_add(SH_DTS_NS))
+                            .load(Ordering::Relaxed) as i64,
+                    )
                 } else {
                     None
                 },
-                rtp_ts: self.map.atomic_u32(off + SH_RTP_TS).load(Ordering::Relaxed),
+                rtp_ts: self
+                    .map
+                    .atomic_u32(off.saturating_add(SH_RTP_TS))
+                    .load(Ordering::Relaxed),
                 keyframe: flags & SLOT_FLAG_KEYFRAME != 0,
                 payload: Bytes::copy_from_slice(
-                    self.map.payload_bytes(off + SLOT_HEADER_SIZE as usize, len),
+                    self.map
+                        .payload_bytes(off.saturating_add(SLOT_HEADER_SIZE as usize), len),
                 ),
             };
             self.advance();
@@ -473,7 +501,9 @@ pub(crate) fn monotonic_ns() -> u64 {
         tv_nsec: 0,
     };
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
-    (ts.tv_sec as u64) * 1_000_000_000 + (ts.tv_nsec as u64)
+    (ts.tv_sec as u64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(ts.tv_nsec as u64)
 }
 
 #[cfg(target_os = "linux")]
@@ -569,7 +599,7 @@ mod tests {
         let off = writer.map.slot_offset(0);
         writer
             .map
-            .atomic_u32(off + SH_LEN)
+            .atomic_u32(off.saturating_add(SH_LEN))
             .store(999_999, Ordering::Relaxed);
         let frame = reader.poll_frame().expect("resync frame");
         assert_eq!(frame.pts_ns, 33);
@@ -588,12 +618,13 @@ mod tests {
         let fd_writer2 = map.fd.try_clone().unwrap();
         let crashed = RingWriter::new(map);
         let off = crashed.map.slot_offset(0);
+        crashed.map.write_payload(
+            off.saturating_add(SLOT_HEADER_SIZE as usize),
+            b"partial-garbage",
+        );
         crashed
             .map
-            .write_payload(off + SLOT_HEADER_SIZE as usize, b"partial-garbage");
-        crashed
-            .map
-            .atomic_u32(off + SH_LEN)
+            .atomic_u32(off.saturating_add(SH_LEN))
             .store(16, Ordering::Relaxed);
         drop(crashed); // died before the seq commit store
         let mut writer = RingWriter::new(Mapping::from_fd(fd_writer2, total_len(4, 4096)).unwrap());

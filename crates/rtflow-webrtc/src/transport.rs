@@ -323,7 +323,7 @@ pub(crate) fn append_candidates(sdp: &str, candidates: &[String]) -> String {
     let insert_at = out
         .match_indices("\r\nm=")
         .nth(1)
-        .map(|(index, _)| index + 2);
+        .map(|(index, _)| index.saturating_add(2));
     let mut block = String::new();
     for line in candidates {
         block.push_str(line.trim_end_matches('\r'));
@@ -358,7 +358,9 @@ pub(crate) fn ice_credentials_changed(old_sdp: &str, new_sdp: &str) -> bool {
 /// flag before sleeping so notifications that arrived before the waiter was
 /// registered do not add an unnecessary timeout wait.
 pub(crate) async fn wait_for_gathering(state: &PcState, timeout: Duration) {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = tokio::time::Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(tokio::time::Instant::now);
     loop {
         if state.gathered.load(std::sync::atomic::Ordering::SeqCst) {
             return;
@@ -390,7 +392,7 @@ pub(crate) fn candidates_from_sdp(sdp: &str) -> Vec<webrtc::peer_connection::RTC
     for line in sdp.lines() {
         let line = line.trim_end_matches('\r');
         if let Some(rest) = line.strip_prefix("m=") {
-            section += 1;
+            section = section.saturating_add(1);
             mid = None;
             let _ = rest;
         } else if let Some(m) = line.strip_prefix("a=mid:") {

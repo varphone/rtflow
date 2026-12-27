@@ -140,7 +140,7 @@ impl AuditLog {
         }
         for index in (1..self.max_files).rev() {
             let from = rotated_path(&self.file, index);
-            let to = rotated_path(&self.file, index + 1);
+            let to = rotated_path(&self.file, index.saturating_add(1));
             if from.exists() {
                 let _ = fs::rename(&from, to);
             }

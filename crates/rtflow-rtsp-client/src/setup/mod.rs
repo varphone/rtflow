@@ -247,7 +247,7 @@ impl NackTracker {
         } else {
             self.first_delay
         };
-        Some(base + delay)
+        Some(base.checked_add(delay).unwrap_or(base))
     }
 
     /// Sequences to request now; entries that exhausted their attempts are
@@ -263,7 +263,7 @@ impl NackTracker {
         self.last_flush = Some(now);
         self.missing
             .values_mut()
-            .for_each(|attempts| *attempts += 1);
+            .for_each(|attempts| *attempts = attempts.saturating_add(1));
         self.missing.keys().copied().take(32).collect()
     }
 }
@@ -302,7 +302,7 @@ pub(super) fn encode_nack(
             break;
         };
         let mut lost = 0u16;
-        index += 1;
+        index = index.saturating_add(1);
         while index < sequences.len() {
             let Some(current) = sequences.get(index).copied() else {
                 break;
@@ -311,8 +311,10 @@ pub(super) fn encode_nack(
             if offset == 0 || offset > 16 {
                 break;
             }
-            lost |= 1 << (offset - 1);
-            index += 1;
+            lost |= 1u16
+                .checked_shl(offset.saturating_sub(1) as u32)
+                .unwrap_or(0);
+            index = index.saturating_add(1);
         }
         entries.push(rtflow_rtcp::NackEntry { packet_id, lost });
     }
@@ -336,7 +338,9 @@ impl DeadlineTimer {
     pub(super) fn new() -> Self {
         Self {
             sleep: Box::pin(tokio::time::sleep_until(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(3600),
+                tokio::time::Instant::now()
+                    .checked_add(std::time::Duration::from_secs(3600))
+                    .unwrap_or_else(tokio::time::Instant::now),
             )),
             deadline: None,
         }
@@ -348,7 +352,9 @@ impl DeadlineTimer {
         }
         let target = match deadline {
             Some(deadline) => tokio::time::Instant::from_std(deadline),
-            None => tokio::time::Instant::now() + std::time::Duration::from_secs(3600),
+            None => tokio::time::Instant::now()
+                .checked_add(std::time::Duration::from_secs(3600))
+                .unwrap_or_else(tokio::time::Instant::now),
         };
         self.sleep.as_mut().reset(target);
         self.deadline = deadline;

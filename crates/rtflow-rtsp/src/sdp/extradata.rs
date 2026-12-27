@@ -49,7 +49,7 @@ pub(super) fn extradata_from_fmtp(track: &TrackDescription) -> bytes::Bytes {
             };
             let bytes: Option<Vec<u8>> = (0..hex.len())
                 .step_by(2)
-                .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+                .map(|i| u8::from_str_radix(hex.get(i..i.saturating_add(2))?, 16).ok())
                 .collect();
             bytes.map(bytes::Bytes::from).unwrap_or_default()
         }

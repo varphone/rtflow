@@ -25,27 +25,27 @@ impl Depacketizer {
         let first_byte = p.first().copied().unwrap_or(0);
         let typ = first_byte & 0x1f;
         if typ == 24 {
-            let mut offset = 1;
+            let mut offset: usize = 1;
             let mut keyframe = false;
             let mut nals = 0usize;
-            while offset + 2 <= p.len() {
+            while offset.saturating_add(2) <= p.len() {
                 let size = u16::from_be_bytes([
                     p.get(offset).copied().unwrap_or(0),
-                    p.get(offset + 1).copied().unwrap_or(0),
+                    p.get(offset.saturating_add(1)).copied().unwrap_or(0),
                 ]) as usize;
-                offset += 2;
-                if size == 0 || offset + size > p.len() {
+                offset = offset.saturating_add(2);
+                if size == 0 || offset.saturating_add(size) > p.len() {
                     return Err(Error::Media("invalid H264 STAP-A".into()));
                 }
                 self.reserve_au(size + 4)?;
                 self.append_nal_start();
-                let Some(segment) = p.get(offset..offset + size) else {
+                let Some(segment) = p.get(offset..offset.saturating_add(size)) else {
                     return Err(Error::Media("invalid H264 STAP-A".into()));
                 };
                 self.au.extend_from_slice(segment);
                 keyframe |= (segment.first().copied().unwrap_or(0) & 0x1F) == 5;
-                nals += 1;
-                offset += size;
+                nals = nals.saturating_add(1);
+                offset = offset.saturating_add(size);
             }
             if offset != p.len() || nals == 0 {
                 return Err(Error::Media("trailing H264 STAP-A bytes".into()));
@@ -54,7 +54,7 @@ impl Depacketizer {
         }
         if typ != 28 {
             // Single NAL: one copy into the AU buffer, start code included.
-            self.reserve_au(p.len() + 4)?;
+            self.reserve_au(p.len().saturating_add(4))?;
             self.append_nal_start();
             self.au.extend_from_slice(&p);
             return Ok(Some((first_byte & 0x1F) == 5));
@@ -67,7 +67,7 @@ impl Depacketizer {
         let start = second_byte & 0x80 != 0;
         let end = second_byte & 0x40 != 0;
         if start {
-            self.reserve_au(p.len() + 4)?;
+            self.reserve_au(p.len().saturating_add(4))?;
             self.append_nal_start();
             self.au
                 .extend_from_slice(&[(first_byte & 0xe0) | (second_byte & 0x1f)]);
@@ -80,7 +80,7 @@ impl Depacketizer {
             if !self.fu_in_flight {
                 return Err(Error::Media("H264 FU continuation without start".into()));
             }
-            self.reserve_au(p.len() - 2)?;
+            self.reserve_au(p.len().saturating_sub(2))?;
             self.au.extend_from_slice(p.get(2..).unwrap_or(&[]));
         }
         if end {

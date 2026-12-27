@@ -99,7 +99,7 @@ pub fn write_live_playlist_at_q_pdt(
         if mpeg_ts && let Some(base) = program_date_time {
             playlist.push_str(&format!(
                 "#EXT-X-PROGRAM-DATE-TIME:{}\n",
-                format_pdt(base + segment.timestamp)
+                format_pdt(base.checked_add(segment.timestamp).unwrap_or(base))
             ));
         }
         let duration = segment.duration.as_secs_f64();
@@ -195,16 +195,46 @@ fn format_pdt(time: SystemTime) -> String {
 }
 
 fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+    let z = days_since_epoch.saturating_add(719_468);
+    let era = (if z >= 0 { z } else { z.saturating_sub(146_096) })
+        .checked_div(146_097)
+        .unwrap_or(0);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe = doe
+        .saturating_sub(doe.checked_div(1_460).unwrap_or(0))
+        .saturating_add(doe.checked_div(36_524).unwrap_or(0))
+        .saturating_sub(doe.checked_div(146_096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let y = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.checked_div(4).unwrap_or(0))
+            .saturating_sub(yoe.checked_div(100).unwrap_or(0)),
+    );
+    let mp = doy
+        .saturating_mul(5)
+        .saturating_add(2)
+        .checked_div(153)
+        .unwrap_or(0);
+    let d = doy
+        .saturating_sub(
+            mp.saturating_mul(153)
+                .saturating_add(2)
+                .checked_div(5)
+                .unwrap_or(0),
+        )
+        .saturating_add(1);
+    let m = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    (
+        if m <= 2 { y.saturating_add(1) } else { y },
+        m as u32,
+        d as u32,
+    )
 }
 
 #[cfg(test)]
@@ -221,7 +251,7 @@ mod tests {
             starts_with_keyframe: true,
             discontinuity: false,
             discontinuity_sequence: None,
-            timestamp: Duration::from_millis(sequence * 2000),
+            timestamp: Duration::from_millis(sequence.saturating_mul(2000)),
             format: crate::segmenter::SegmentFormat::Fmp4,
         }
     }

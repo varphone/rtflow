@@ -126,7 +126,9 @@ pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<Handsh
         .await
         .map_err(|error| Error::Srt(format!("caller bind: {error}")))?;
     let local_id = random_id();
-    let deadline = Instant::now() + config.connect_timeout;
+    let deadline = Instant::now()
+        .checked_add(config.connect_timeout)
+        .unwrap_or_else(Instant::now);
 
     // --- INDUCTION -> response -------------------------------------
     let induction = Handshake {
@@ -146,7 +148,10 @@ pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<Handsh
     let mut buffer = vec![0u8; 2048];
     let response = 'induction: loop {
         send_control(&socket, &packet, config.remote).await?;
-        let retry_deadline = (Instant::now() + Duration::from_millis(250)).min(deadline);
+        let retry_deadline = Instant::now()
+            .checked_add(Duration::from_millis(250))
+            .unwrap_or_else(Instant::now)
+            .min(deadline);
         loop {
             if Instant::now() >= deadline {
                 return Err(Error::Srt("SRT caller: handshake timeout".into()));
@@ -214,7 +219,10 @@ pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<Handsh
     let packet = control(&conclusion, 0, 1000);
     let (peer_id, latency_ms, timestamp, srt_version) = 'conclusion: loop {
         send_control(&socket, &packet, config.remote).await?;
-        let retry_deadline = (Instant::now() + Duration::from_millis(250)).min(deadline);
+        let retry_deadline = Instant::now()
+            .checked_add(Duration::from_millis(250))
+            .unwrap_or_else(Instant::now)
+            .min(deadline);
         loop {
             if Instant::now() >= deadline {
                 return Err(Error::Srt("SRT caller: conclusion timeout".into()));
@@ -502,7 +510,7 @@ impl SrtCaller {
         if let Some(crypto) = &self.crypto {
             if packet.key_flags & 0x03 == 0 {
                 debug!("SRT caller: cleartext packet on an encrypted link");
-                self.undecryptable += 1;
+                self.undecryptable = self.undecryptable.saturating_add(1);
                 return Ok(());
             }
             if !crypto.decrypt(packet.sequence, packet.key_flags, &mut payload) {
@@ -510,18 +518,18 @@ impl SrtCaller {
                     sequence = packet.sequence,
                     "SRT caller: undecryptable packet"
                 );
-                self.undecryptable += 1;
+                self.undecryptable = self.undecryptable.saturating_add(1);
                 return Ok(());
             }
         } else if packet.key_flags & 0x03 != 0 {
             debug!("SRT caller: encrypted packet without key");
-            self.undecryptable += 1;
+            self.undecryptable = self.undecryptable.saturating_add(1);
             return Ok(());
         }
-        self.packets_received += 1;
-        self.bytes_received += payload.len() as u64;
+        self.packets_received = self.packets_received.saturating_add(1);
+        self.bytes_received = self.bytes_received.saturating_add(payload.len() as u64);
         if packet.retransmitted {
-            self.retransmitted += 1;
+            self.retransmitted = self.retransmitted.saturating_add(1);
         }
         if self.tsbpd.push(
             packet.sequence,
@@ -529,7 +537,7 @@ impl SrtCaller {
             packet.timestamp,
             packet.retransmitted,
         ) {
-            self.pkts_since_ack += 1;
+            self.pkts_since_ack = self.pkts_since_ack.saturating_add(1);
         }
         Ok(())
     }
@@ -551,8 +559,18 @@ impl SrtCaller {
                         self.rtt_us = sample;
                     } else {
                         let delta = sample.abs_diff(self.rtt_us);
-                        self.rtt_var_us = (self.rtt_var_us * 3 + delta) / 4;
-                        self.rtt_us = (self.rtt_us * 7 + sample) / 8;
+                        self.rtt_var_us = self
+                            .rtt_var_us
+                            .saturating_mul(3)
+                            .saturating_add(delta)
+                            .checked_div(4)
+                            .unwrap_or(0);
+                        self.rtt_us = self
+                            .rtt_us
+                            .saturating_mul(7)
+                            .saturating_add(sample)
+                            .checked_div(8)
+                            .unwrap_or(0);
                     }
                 }
             }
@@ -678,7 +696,7 @@ async fn recv_control(
         if now >= deadline {
             return Ok(None);
         }
-        let timeout = deadline - now;
+        let timeout = deadline.saturating_duration_since(now);
         match tokio::time::timeout(timeout, socket.recv_from(buffer)).await {
             Ok(Ok((size, _peer))) => {
                 let data = bytes::Bytes::copy_from_slice(buffer.get(..size).unwrap_or(&[]));

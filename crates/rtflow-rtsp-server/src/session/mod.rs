@@ -166,7 +166,11 @@ pub(super) async fn serve_connection(
     // C implementation (RTSP_KEEPALIVE_MS=65 s). VLC sends GET_PARAMETER just
     // before the advertised timeout, and a strict 60 s read deadline can close
     // a healthy session before that keep-alive reaches us.
-    let control_timeout = state.config.session_timeout + std::time::Duration::from_secs(5);
+    let control_timeout = state
+        .config
+        .session_timeout
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap_or(state.config.session_timeout);
     let mut partial_since: Option<tokio::time::Instant> = None;
     let publisher_activity = Arc::new(AtomicU64::new(epoch_millis()));
     let mut publisher_activity_mark = tokio::time::Instant::now();
@@ -568,7 +572,9 @@ async fn cleanup_session(
     for handle in resources.dynamic_mounts.drain(..) {
         // Aborted receive tasks release their publisher lease asynchronously;
         // wait for the mount notification instead of polling every 10ms.
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_millis(500);
+        let deadline = tokio::time::Instant::now()
+            .checked_add(tokio::time::Duration::from_millis(500))
+            .unwrap_or_else(tokio::time::Instant::now);
         while handle.snapshot().publisher_connected {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() {

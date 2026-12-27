@@ -193,7 +193,10 @@ async fn run_push(
             _ = cancel.cancelled() => return,
             _ = tokio::time::sleep(backoff) => {}
         }
-        backoff = (backoff * 2).min(Duration::from_secs(30));
+        backoff = backoff
+            .checked_mul(2)
+            .unwrap_or(Duration::from_secs(30))
+            .min(Duration::from_secs(30));
     }
 }
 
@@ -304,8 +307,10 @@ impl TsMuxer {
                 MediaKind::Video => track
                     .frame_rate
                     .map(|(num, den)| {
-                        (u64::from(track.clock_rate) * u64::from(den) / u64::from(num).max(1))
-                            as u32
+                        u64::from(track.clock_rate)
+                            .checked_mul(u64::from(den))
+                            .and_then(|v| v.checked_div(u64::from(num).max(1)))
+                            .unwrap_or(0) as u32
                     })
                     .unwrap_or(3_000),
                 MediaKind::Audio => 1024,
@@ -335,8 +340,12 @@ impl TsMuxer {
                 .unwrap_or(90_000),
         );
         let ticks = |duration: Duration| -> i64 {
-            (duration.as_secs() * timescale
-                + u64::from(duration.subsec_nanos()) * timescale / 1_000_000_000) as i64
+            (duration.as_secs().saturating_mul(timescale).saturating_add(
+                u64::from(duration.subsec_nanos())
+                    .saturating_mul(timescale)
+                    .checked_div(1_000_000_000)
+                    .unwrap_or(0),
+            )) as i64
         };
         let duration = self.durations.get(&unit.track_id).copied().unwrap_or(3_000);
         let sample = if unit.codec == Codec::Aac {
@@ -430,7 +439,8 @@ fn track_spec(track: &TrackDescription) -> Option<TrackSpec> {
                 });
                 let sps = nals.next()?;
                 let pps = nals.next()?;
-                let mut config = Vec::with_capacity(sps.len() + pps.len() + 16);
+                let mut config =
+                    Vec::with_capacity(sps.len().saturating_add(pps.len()).saturating_add(16));
                 config.extend_from_slice(&[
                     1,
                     sps.get(1).copied().unwrap_or(0),

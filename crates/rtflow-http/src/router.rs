@@ -177,11 +177,12 @@ impl PathPattern {
                 if s == "*" {
                     PatternSegment::Wildcard
                 } else if s.starts_with('{') && s.ends_with('}') {
-                    PatternSegment::Param(s[1..s.len() - 1].to_string())
+                    PatternSegment::Param(s[1..s.len().saturating_sub(1)].to_string())
                 } else if let Some(brace_start) = s.find('{') {
                     if let Some(brace_end) = s[brace_start..].find('}') {
                         let prefix = s[..brace_start].to_string();
-                        let suffix = s[brace_start + brace_end + 1..].to_string();
+                        let suffix = s[brace_start.saturating_add(brace_end).saturating_add(1)..]
+                            .to_string();
                         PatternSegment::ParamWithAffixes { prefix, suffix }
                     } else {
                         PatternSegment::Literal(s.to_string())
@@ -198,7 +199,7 @@ impl PathPattern {
         let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         if parts.len() != self.segments.len() {
             if let Some(PatternSegment::Wildcard) = self.segments.last() {
-                if parts.len() < self.segments.len() - 1 {
+                if parts.len() < self.segments.len().saturating_sub(1) {
                     return None;
                 }
             } else {

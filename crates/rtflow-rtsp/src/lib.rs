@@ -3,7 +3,7 @@
 //! The umbrella `rtflow` crate re-exports this module as `rtflow::rtsp`,
 //! `rtflow::auth`, `rtflow::transport` and `rtflow::token_auth` so application
 //! code keeps working unchanged.
-#![deny(clippy::indexing_slicing)]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod auth;
 pub mod message;
 pub mod range;

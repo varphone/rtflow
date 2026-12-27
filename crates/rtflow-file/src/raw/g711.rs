@@ -48,8 +48,11 @@ impl G711Demuxer {
         data_offset: u64,
         data_length: u64,
     ) -> Result<Self> {
-        let samples =
-            (frame_duration.as_nanos() * u128::from(sample_rate) / 1_000_000_000) as usize;
+        let samples = (frame_duration
+            .as_nanos()
+            .saturating_mul(u128::from(sample_rate))
+            .checked_div(1_000_000_000)
+            .unwrap_or(0)) as usize;
         let frame_bytes = samples.saturating_mul(usize::from(channels));
         if frame_bytes == 0 || frame_bytes > max_sample_size {
             return Err(Error::Limit("G.711 frame size"));
@@ -90,7 +93,9 @@ impl Demuxer for G711Demuxer {
     }
     fn duration(&self) -> Option<Duration> {
         Some(duration_from_ticks(
-            self.data_length / u64::from(self.channels),
+            self.data_length
+                .checked_div(u64::from(self.channels))
+                .unwrap_or(0),
             u64::from(self.sample_rate),
         ))
     }
@@ -98,7 +103,8 @@ impl Demuxer for G711Demuxer {
         if self.bytes_read >= self.data_length {
             return Ok(None);
         }
-        let remaining = usize::try_from(self.data_length - self.bytes_read).unwrap_or(usize::MAX);
+        let remaining =
+            usize::try_from(self.data_length.saturating_sub(self.bytes_read)).unwrap_or(usize::MAX);
         let length = self.frame_bytes.min(remaining);
         if length > self.max_sample_size {
             return Err(Error::Limit("G.711 frame size"));
@@ -106,12 +112,16 @@ impl Demuxer for G711Demuxer {
         let mut data = vec![0u8; length];
         self.reader.read_exact(&mut data)?;
         let pts = duration_from_ticks(
-            self.bytes_read / u64::from(self.channels),
+            self.bytes_read
+                .checked_div(u64::from(self.channels))
+                .unwrap_or(0),
             u64::from(self.sample_rate),
         );
-        self.bytes_read += length as u64;
+        self.bytes_read = self.bytes_read.saturating_add(length as u64);
         let duration = duration_from_ticks(
-            length as u64 / u64::from(self.channels),
+            (length as u64)
+                .checked_div(u64::from(self.channels))
+                .unwrap_or(0),
             u64::from(self.sample_rate),
         );
         Ok(Some(DemuxedSample {
@@ -132,13 +142,22 @@ impl Demuxer for G711Demuxer {
         let requested_samples = position
             .as_secs()
             .saturating_mul(u64::from(self.sample_rate))
-            + u64::from(position.subsec_nanos()) * u64::from(self.sample_rate) / 1_000_000_000;
+            .saturating_add(
+                u64::from(position.subsec_nanos())
+                    .saturating_mul(u64::from(self.sample_rate))
+                    .checked_div(1_000_000_000)
+                    .unwrap_or(0),
+            );
         let requested_bytes = requested_samples.saturating_mul(u64::from(self.channels));
-        let aligned = (requested_bytes / self.frame_bytes as u64) * self.frame_bytes as u64;
+        let aligned = requested_bytes
+            .checked_div(self.frame_bytes as u64)
+            .and_then(|v| v.checked_mul(self.frame_bytes as u64))
+            .unwrap_or(0);
         self.bytes_read = aligned.min(self.data_length);
         self.reader = BufReader::new(File::open(&self.path)?);
-        self.reader
-            .seek(SeekFrom::Start(self.data_offset + self.bytes_read))?;
+        self.reader.seek(SeekFrom::Start(
+            self.data_offset.saturating_add(self.bytes_read),
+        ))?;
         Ok(())
     }
 }

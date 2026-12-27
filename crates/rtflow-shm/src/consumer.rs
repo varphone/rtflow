@@ -163,7 +163,10 @@ fn slot_to_unit(frame: SlotFrame, description: &MediaDescription) -> Option<Acce
     let rtp_ts = if frame.rtp_ts != 0 {
         frame.rtp_ts
     } else {
-        ((frame.pts_ns as u128 * track.clock_rate as u128) / 1_000_000_000) as u32
+        ((frame.pts_ns as u128)
+            .checked_mul(track.clock_rate as u128)
+            .and_then(|v| v.checked_div(1_000_000_000))
+            .unwrap_or(0)) as u32
     };
     Some(AccessUnit {
         track_id: frame.track_id,
@@ -601,7 +604,8 @@ async fn read_describe_blob(
     if count == 0 || count > crate::protocol::MAX_TRACKS {
         return None;
     }
-    let mut blob = vec![0u8; 4 + count * crate::protocol::TRACK_DESC_SIZE];
+    let mut blob =
+        vec![0u8; 4usize.saturating_add(count.saturating_mul(crate::protocol::TRACK_DESC_SIZE))];
     if let Some(dst) = blob.get_mut(..4) {
         dst.copy_from_slice(&head);
     }

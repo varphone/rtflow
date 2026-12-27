@@ -10,9 +10,18 @@ impl<'a> BitReader<'a> {
         }
         let mut value = 0u64;
         for _ in 0..count {
-            let byte = self.data.get(self.bit / 8).copied().unwrap_or(0);
-            value = (value << 1) | u64::from((byte >> (7 - self.bit % 8)) & 1);
-            self.bit += 1;
+            let byte = self
+                .data
+                .get(self.bit.checked_div(8).unwrap_or(0))
+                .copied()
+                .unwrap_or(0);
+            value = value.wrapping_shl(1)
+                | u64::from(
+                    (byte.wrapping_shr(
+                        7u32.saturating_sub(self.bit.checked_rem(8).unwrap_or(0) as u32),
+                    )) & 1,
+                );
+            self.bit = self.bit.saturating_add(1);
         }
         Some(value)
     }
@@ -20,13 +29,17 @@ impl<'a> BitReader<'a> {
     fn read_ue(&mut self) -> Option<u64> {
         let mut zeros = 0usize;
         while self.read_bits(1)? == 0 {
-            zeros += 1;
+            zeros = zeros.saturating_add(1);
             if zeros > 31 {
                 return None;
             }
         }
         let suffix = self.read_bits(zeros)?;
-        Some((1u64 << zeros) - 1 + suffix)
+        Some(
+            (1u64.wrapping_shl(zeros as u32))
+                .saturating_sub(1)
+                .saturating_add(suffix),
+        )
     }
 }
 
@@ -62,7 +75,11 @@ pub(super) fn h264_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
             continue;
         }
         rbsp.push(byte);
-        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        zeros = if byte == 0 {
+            zeros.saturating_add(1)
+        } else {
+            0
+        };
     }
     let mut bits = BitReader {
         data: &rbsp,
@@ -112,8 +129,8 @@ pub(super) fn h264_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
     }
     bits.read_ue()?; // max_num_ref_frames
     bits.read_bits(1)?; // gaps_in_frame_num_value_allowed_flag
-    let pic_width_in_mbs = bits.read_ue()? + 1;
-    let pic_height_in_map_units = bits.read_ue()? + 1;
+    let pic_width_in_mbs = bits.read_ue()?.saturating_add(1);
+    let pic_height_in_map_units = bits.read_ue()?.saturating_add(1);
     let frame_mbs_only = bits.read_bits(1)? != 0;
     if !frame_mbs_only {
         bits.read_bits(1)?; // mb_adaptive_frame_field_flag
@@ -131,9 +148,13 @@ pub(super) fn h264_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
         (0, 0, 0, 0)
     };
 
-    let width = pic_width_in_mbs * 16 - (crop_left + crop_right) * 2;
-    let height =
-        (2 - frame_mbs_only as u64) * pic_height_in_map_units * 16 - (crop_top + crop_bottom) * 2;
+    let width = pic_width_in_mbs
+        .saturating_mul(16)
+        .saturating_sub((crop_left.saturating_add(crop_right)).saturating_mul(2));
+    let height = (2u64.saturating_sub(frame_mbs_only as u64))
+        .saturating_mul(pic_height_in_map_units)
+        .saturating_mul(16)
+        .saturating_sub((crop_top.saturating_add(crop_bottom)).saturating_mul(2));
     Some((u16::try_from(width).ok()?, u16::try_from(height).ok()?))
 }
 
@@ -143,7 +164,11 @@ fn skip_scaling_list(bits: &mut BitReader, size: usize) -> Option<()> {
     for _ in 0..size {
         if next_scale != 0 {
             let delta = bits.read_ue()? as i64;
-            next_scale = (last_scale + delta + 256) % 256;
+            next_scale = last_scale
+                .saturating_add(delta)
+                .saturating_add(256)
+                .checked_rem(256)
+                .unwrap_or(0);
         }
         last_scale = if next_scale == 0 {
             last_scale
@@ -161,14 +186,18 @@ pub(super) fn h265_dimensions_from_hvcc(config: &[u8]) -> Option<(u16, u16)> {
     let mut position = 23;
     for _ in 0..config.get(22).copied().unwrap_or(0) {
         let nal_type = *config.get(position)? & 0x3f;
-        position += 1;
-        let count =
-            u16::from_be_bytes([*config.get(position)?, *config.get(position + 1)?]) as usize;
-        position += 2;
+        position = position.saturating_add(1);
+        let count = u16::from_be_bytes([
+            *config.get(position)?,
+            *config.get(position.saturating_add(1))?,
+        ]) as usize;
+        position = position.saturating_add(2);
         for _ in 0..count {
-            let length =
-                u16::from_be_bytes([*config.get(position)?, *config.get(position + 1)?]) as usize;
-            position += 2;
+            let length = u16::from_be_bytes([
+                *config.get(position)?,
+                *config.get(position.saturating_add(1))?,
+            ]) as usize;
+            position = position.saturating_add(2);
             let end = position.checked_add(length)?;
             let nal = config.get(position..end)?;
             position = end;
@@ -192,7 +221,11 @@ pub(super) fn h265_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
             continue;
         }
         rbsp.push(byte);
-        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        zeros = if byte == 0 {
+            zeros.saturating_add(1)
+        } else {
+            0
+        };
     }
     let mut bits = BitReader {
         data: &rbsp,
@@ -213,7 +246,7 @@ pub(super) fn h265_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
         }
     }
     if max_sub_layers > 0 {
-        bits.read_bits((8 - max_sub_layers) * 2)?;
+        bits.read_bits((8usize.saturating_sub(max_sub_layers)).saturating_mul(2))?;
     }
     for index in 0..max_sub_layers {
         if profile_present.get(index).copied().unwrap_or(false) {
@@ -246,7 +279,7 @@ pub(super) fn h265_dimensions_from_sps(sps: &[u8]) -> Option<(u16, u16)> {
         2 => (2, 1),
         _ => (1, 1),
     };
-    let width = width.saturating_sub((left + right) * sub_width);
-    let height = height.saturating_sub((top + bottom) * sub_height);
+    let width = width.saturating_sub(left.saturating_add(right).saturating_mul(sub_width));
+    let height = height.saturating_sub(top.saturating_add(bottom).saturating_mul(sub_height));
     Some((u16::try_from(width).ok()?, u16::try_from(height).ok()?))
 }
