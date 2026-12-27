@@ -28,10 +28,6 @@ impl Ctx {
     }
 }
 
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
 fn be_u32(buf: &[u8], at: usize) -> Result<u32, String> {
     buf.get(at..at + 4)
         .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
@@ -39,7 +35,7 @@ fn be_u32(buf: &[u8], at: usize) -> Result<u32, String> {
 }
 
 fn dump_avcc(init: &[u8]) -> Result<(), String> {
-    let Some(pos) = find_subslice(init, b"avcC") else {
+    let Some(pos) = common::find_subslice(init, b"avcC") else {
         return Ok(());
     };
     if pos < 4 {
@@ -83,7 +79,7 @@ fn dump_avcc(init: &[u8]) -> Result<(), String> {
 }
 
 fn dump_first_sample(seg0: &[u8]) -> Result<(), String> {
-    let moof_pos = find_subslice(seg0, b"moof").ok_or("moof not found")? - 4;
+    let moof_pos = common::find_subslice(seg0, b"moof").ok_or("moof not found")? - 4;
     let moof_size = be_u32(seg0, moof_pos)? as usize;
     let mdat_pos = moof_pos + moof_size;
     let mdat_size = be_u32(seg0, mdat_pos)? as usize;
@@ -108,11 +104,7 @@ fn hex(bytes: &[u8]) -> String {
 
 pub fn run() -> i32 {
     let root = common::root();
-    let work = std::env::temp_dir().join(format!(
-        "dash-smoke-{}-{}",
-        common::now_ms(),
-        std::process::id()
-    ));
+    let work = common::temp_unique("dash-smoke");
     std::fs::create_dir_all(&work).expect("create workdir");
     let ffmpeg = common::ffmpeg_bin();
     let mut ctx = Ctx {

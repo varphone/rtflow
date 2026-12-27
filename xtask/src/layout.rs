@@ -1,7 +1,7 @@
 use crate::common::root;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 fn layer_of(name: &str) -> Option<i32> {
     Some(match name {
@@ -312,13 +312,6 @@ pub fn tree(write_baseline: bool) -> i32 {
     println!("tree: ok");
     0
 }
-
-#[allow(dead_code)]
-fn _unused(_p: &Path) {}
-#[allow(dead_code)]
-fn _unused_cmd(_c: &Command) {}
-#[allow(dead_code)]
-fn _unused_stdio(_s: Stdio) {}
 
 #[cfg(test)]
 mod tests {

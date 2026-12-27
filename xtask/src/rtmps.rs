@@ -255,6 +255,9 @@ fn generate_keyframe() -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
     Some((sps, pps, frame))
 }
 
+// ring::default_provider is deprecated upstream (no post-quantum suites);
+// the workspace enables only the `ring` rustls feature, and this loopback
+// test client does not need PQ key exchange, so the allow is intentional.
 #[allow(deprecated)]
 pub fn run(host: &str, port: u16, stream: &str) -> i32 {
     let _ = rustls::crypto::ring::default_provider().install_default();

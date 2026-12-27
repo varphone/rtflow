@@ -13,6 +13,17 @@ pub fn root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Unique temp directory under `temp_dir()` (honors $TMPDIR/%TEMP%).
+pub fn temp_unique(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{tag}-{}-{}", now_ms(), std::process::id()))
+}
+
+/// Path as a forward-slash string for embedding in TOML config text
+/// (Windows backslashes would be parsed as escapes in basic strings).
+pub fn posix_path(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
 pub fn exe_path(p: &Path) -> PathBuf {
     if cfg!(windows) && !p.to_string_lossy().to_ascii_lowercase().ends_with(".exe") {
         let with_exe = p.with_extension("exe");
@@ -357,9 +368,7 @@ pub fn spawn_server_checked(procs: &mut Procs, argv: &[String], log_path: &Path,
     procs.spawn(argv, log_path, None)
 }
 
-#[allow(dead_code)] // code is kept for callers that need the exit status
 pub struct Capture {
-    pub code: Option<i32>,
     pub stdout: String,
     pub timed_out: bool,
 }
@@ -401,16 +410,11 @@ pub fn run_capture_timeout(argv: &[String], timeout: Duration, cwd: Option<&Path
             Err(_) => break,
         }
     }
-    let code = child.try_wait().ok().flatten().and_then(|s| s.code());
     let stdout = rx
         .recv_timeout(Duration::from_secs(2))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    Capture {
-        code,
-        stdout,
-        timed_out,
-    }
+    Capture { stdout, timed_out }
 }
 
 pub fn run_to_log_timeout(
@@ -445,6 +449,28 @@ pub fn run_to_log_timeout(
             }
             Err(_) => return -1,
         }
+    }
+}
+
+/// Run a command to completion (no timeout), stdout+stderr merged into the
+/// log file. Returns the exit code, or 1 when the command cannot start.
+pub fn run_status_to_log(argv: &[String], log_path: &Path, cwd: Option<&Path>) -> i32 {
+    let Ok(log) = File::create(log_path) else {
+        return 1;
+    };
+    let Ok(stdout) = log.try_clone() else {
+        return 1;
+    };
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(log));
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    match cmd.status() {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(_) => 1,
     }
 }
 
@@ -490,7 +516,7 @@ pub fn stream_codecs(ffprobe: &str, url: &str) -> String {
     }
 }
 
-fn last_frame_count(text: &str) -> usize {
+pub fn last_frame_count(text: &str) -> usize {
     let mut result = 0usize;
     let mut rest = text;
     while let Some(pos) = rest.find("frame=") {
@@ -616,16 +642,13 @@ pub fn probe_codecs(ffprobe: &str, url: &str) -> String {
 }
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub enum HttpError {
     Down,
-    Http(u16),
+    Http,
 }
 
-#[allow(dead_code)] // status/headers kept for callers that need them
 pub struct HttpResponse {
     pub status: u16,
-    pub headers: std::collections::HashMap<String, String>,
     pub body: Vec<u8>,
 }
 
@@ -653,6 +676,10 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String, String)> {
         (authority.to_string(), 80)
     };
     Some((host, port, authority.to_string(), path.to_string()))
+}
+
+pub fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 #[allow(clippy::while_let_loop)]
@@ -775,7 +802,7 @@ pub fn http_get(url: &str, timeout: Duration) -> Result<HttpResponse, HttpError>
         }
     }
     if status >= 400 {
-        return Err(HttpError::Http(status));
+        return Err(HttpError::Http);
     }
     let rest = &raw[header_end + 4..];
     let body = if headers
@@ -791,11 +818,7 @@ pub fn http_get(url: &str, timeout: Duration) -> Result<HttpResponse, HttpError>
     } else {
         rest.to_vec()
     };
-    Ok(HttpResponse {
-        status,
-        headers,
-        body,
-    })
+    Ok(HttpResponse { status, body })
 }
 
 pub fn http_get_file(url: &str, dest: &Path, timeout: Duration) -> bool {
@@ -809,7 +832,7 @@ pub fn wait_http(url: &str, tries: usize) -> bool {
     for _ in 0..tries {
         match http_get(url, Duration::from_secs(5)) {
             Ok(_) => return true,
-            Err(HttpError::Http(_)) => return true,
+            Err(HttpError::Http) => return true,
             Err(HttpError::Down) => {}
         }
         std::thread::sleep(Duration::from_secs(1));

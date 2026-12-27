@@ -31,10 +31,6 @@ struct Ctx {
     procs: Procs,
 }
 
-fn temp_unique(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("{tag}-{}-{}", common::now_ms(), std::process::id()))
-}
-
 impl Ctx {
     fn spawn(&mut self, argv: &[String], log_path: &Path, cwd: Option<&Path>) -> u32 {
         self.procs.spawn(argv, log_path, cwd)
@@ -124,7 +120,7 @@ pub fn run() -> i32 {
             })
             .unwrap_or_else(|| "chrome-headless-shell".to_string()),
         procs: Procs::new(),
-        work: temp_unique("rtflow-chrome-smoke"),
+        work: common::temp_unique("rtflow-chrome-smoke"),
         root,
         smoke,
     };
@@ -143,7 +139,7 @@ fn run_inner(ctx: &mut Ctx) -> i32 {
     // Generate the server config in the workdir so state_dir follows
     // temp_dir() on every platform (no hard-coded /tmp path).
     let cfg = ctx.work.join("config.toml");
-    let state_posix = ctx.state_dir.to_string_lossy().replace('\\', "/");
+    let state_posix = common::posix_path(&ctx.state_dir);
     let cfg_text = format!(
         "[server]\nname = \"chrome-smoke\"\nstate_dir = \"{state_posix}\"\n\n[rtsp]\nlisten = \"127.0.0.1:8554\"\n\n[http]\nlisten = \"127.0.0.1:3000\"\nadmin = false\n\n[hls]\nenabled = true\nlow_latency = false\n"
     );

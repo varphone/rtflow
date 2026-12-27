@@ -39,10 +39,6 @@ struct Ctx {
     l5_urlhost: String,
 }
 
-fn temp_unique(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("{tag}-{}-{}", common::now_ms(), std::process::id()))
-}
-
 impl Ctx {
     fn note(&self, msg: &str) {
         println!("== {msg}");
@@ -112,12 +108,11 @@ impl Ctx {
         }
         let tarball = build.join("live.tar.gz");
         if !download_file(&url, &tarball)
-            || run_status(
+            || common::run_status_to_log(
                 &["tar".into(), "xzf".into(), "live.tar.gz".into()],
-                &build,
-                Some(&build.join("extract.log")),
-            )
-            .is_none()
+                &build.join("extract.log"),
+                Some(&build),
+            ) != 0
         {
             eprintln!("live555 build failed: download/extract from {url}");
             return false;
@@ -128,22 +123,20 @@ impl Ctx {
         } else {
             "linux"
         };
-        let ok = run_status(
+        let ok = common::run_status_to_log(
             &["./genMakefiles".into(), gmake_platform.into()],
-            &live,
-            None,
-        )
-        .is_some();
+            &self.work.join("genmakefiles.log"),
+            Some(&live),
+        ) == 0;
         let jobs = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4);
         let ok = ok
-            && run_status(
+            && common::run_status_to_log(
                 &["make".into(), format!("-j{jobs}")],
-                &live,
-                Some(&build.join("make.log")),
-            )
-            .is_some();
+                &build.join("make.log"),
+                Some(&live),
+            ) == 0;
         if !ok {
             eprintln!("live555 build failed");
             return false;
@@ -455,10 +448,9 @@ impl Ctx {
         self.start_live555();
         let cfg = self.work.join("rtflow-proxy.toml");
         let state_dir_b = self.work.join("state-b");
-        let posix = |p: &Path| p.to_string_lossy().replace('\\', "/");
         let mut text = format!(
             "[server]\nname = \"l5-pull\"\nstate_dir = \"{}\"\n\n[rtsp]\nlisten = \"127.0.0.1:8557\"\n\n[http]\nlisten = \"127.0.0.1:3001\"\nadmin = false\n\n",
-            posix(&state_dir_b)
+            common::posix_path(&state_dir_b)
         );
         for (name, file, trans, _expect) in PROXY_ENTRIES {
             text.push_str(&format!("[[proxy.mounts]]\npath = \"/live/{name}\"\nenabled = true\nmode = \"always\"\n[[proxy.mounts.upstreams]]\nurl = \"rtsp://{}:8554/{file}\"\ntransport = \"{trans}\"\n\n", self.l5_urlhost));
@@ -505,7 +497,6 @@ impl Ctx {
                 attempt += 1;
             }
             let ok = !expect.is_empty()
-                && !format!(",{expect},").is_empty()
                 && format!(",{codecs},").contains(&format!(",{expect},"))
                 && (frames > 20 || secs >= 3.0);
             if ok {
@@ -645,7 +636,7 @@ impl Ctx {
         let state_c = self.work.join("state-c");
         let _ = std::fs::remove_dir_all(&state_c);
         let cfg = self.work.join("rtflow-c.toml");
-        let posix = state_c.to_string_lossy().replace('\\', "/");
+        let posix = common::posix_path(&state_c);
         let text = format!(
             "[server]\nname = \"l5-ortsp\"\nstate_dir = \"{posix}\"\n\n[rtsp]\nlisten = \"127.0.0.1:8554\"\n\n[http]\nlisten = \"127.0.0.1:3000\"\nadmin = false\n\n[hls]\nenabled = true\nlow_latency = false\n"
         );
@@ -912,7 +903,7 @@ impl Ctx {
         let state_e = self.work.join("state-e");
         let _ = std::fs::remove_dir_all(&state_e);
         let cfg = self.work.join("rtflow-e.toml");
-        let posix = state_e.to_string_lossy().replace('\\', "/");
+        let posix = common::posix_path(&state_e);
         let text = format!(
             "[server]\nname = \"l5-auth\"\nstate_dir = \"{posix}\"\n\n[rtsp]\nlisten = \"127.0.0.1:8554\"\n\n[http]\nlisten = \"127.0.0.1:3000\"\nadmin = false\n\n[auth]\nmode = \"digest\"\nrealm = \"rtflow\"\n\n[[auth.users]]\nusername = \"alice\"\npassword = \"secret\"\nroles = [\"read\", \"publish\"]\n"
         );
@@ -1032,26 +1023,9 @@ fn download_file(url: &str, dest: &Path) -> bool {
     false
 }
 
-fn run_status(argv: &[String], cwd: &Path, log_path: Option<&Path>) -> Option<()> {
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..]).current_dir(cwd);
-    if let Some(log) = log_path {
-        let f = std::fs::File::create(log).ok()?;
-        let err = f.try_clone().ok()?;
-        cmd.stdout(f).stderr(err);
-    } else {
-        cmd.stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-    }
-    match cmd.status() {
-        Ok(s) if s.success() => Some(()),
-        _ => None,
-    }
-}
-
 pub fn run() -> i32 {
     let root = common::root();
-    let work = temp_unique("rtsp-live555-check");
+    let work = common::temp_unique("rtsp-live555-check");
     std::fs::create_dir_all(&work).expect("create workdir");
     let ffmpeg = common::ffmpeg_bin();
     let mut ctx = Ctx {

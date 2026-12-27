@@ -9,6 +9,8 @@ use std::time::Duration;
 // module only speaks RTSP/1.0 over TCP (plus raw interleaved-frame skipping)
 // and records one JSON line per probe.
 
+use crate::common;
+
 pub struct Conn {
     stream: TcpStream,
     buf: Vec<u8>,
@@ -17,10 +19,6 @@ pub struct Conn {
 }
 
 pub type Resp = (u16, String, HashMap<String, String>, Vec<u8>, usize);
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
 
 impl Conn {
     pub fn connect(host: &str, port: u16) -> Result<Conn, String> {
@@ -72,7 +70,7 @@ impl Conn {
                 self.fill()?;
                 continue;
             }
-            let Some(end) = find_subslice(&self.buf, b"\r\n\r\n") else {
+            let Some(end) = common::find_subslice(&self.buf, b"\r\n\r\n") else {
                 if self.buf.len() > 65536 {
                     return Err("ValueError: header too large".to_string());
                 }
@@ -887,7 +885,7 @@ fn exchange(req_lines: &[String]) -> String {
     let mut data: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 65536];
     loop {
-        if find_subslice(&data, b"\r\n\r\n").is_some() {
+        if common::find_subslice(&data, b"\r\n\r\n").is_some() {
             break;
         }
         match s.read(&mut chunk) {

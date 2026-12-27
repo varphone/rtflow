@@ -82,11 +82,7 @@ pub fn docs_paths() -> i32 {
     }
     let mut hits: Vec<String> = Vec::new();
     for path in &targets {
-        let rel = path
-            .strip_prefix(&root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = rel_posix(&root, path);
         let text = std::fs::read(path)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();

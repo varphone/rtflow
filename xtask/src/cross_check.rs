@@ -1,6 +1,5 @@
 use crate::common::{self, Procs};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 // Cross-tool interoperability check for rtflow (`cargo xtask test cross`).
@@ -42,12 +41,6 @@ struct Ctx {
     skips: i32,
     xfails: i32,
     pub_start_ms: i64,
-}
-
-fn temp_unique(tag: &str) -> PathBuf {
-    let stamp = common::now_ms();
-    let pid = std::process::id();
-    std::env::temp_dir().join(format!("{tag}-{stamp}-{pid}"))
 }
 
 fn mediamtx_bin() -> String {
@@ -128,7 +121,7 @@ impl Ctx {
         let text = std::fs::read(log_path)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
-        last_frame_count(&text)
+        common::last_frame_count(&text)
     }
 
     fn check_stream(&mut self, name: &str, url: &str, expected: &[&str]) {
@@ -239,24 +232,6 @@ impl Ctx {
     }
 }
 
-fn last_frame_count(text: &str) -> usize {
-    let mut result = 0usize;
-    let mut rest = text;
-    while let Some(pos) = rest.find("frame=") {
-        let after = &rest[pos + 6..];
-        let digits: String = after
-            .chars()
-            .skip_while(|c| c.is_whitespace())
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        if let Ok(n) = digits.parse::<usize>() {
-            result = n;
-        }
-        rest = &rest[pos + 6..];
-    }
-    result
-}
-
 fn has_codec(codecs_text: &str, codec: &str) -> bool {
     codecs_text.lines().any(|l| l.trim() == codec)
 }
@@ -298,25 +273,6 @@ fn playlist_seg(path: &Path) -> String {
         .last()
         .map(|s| (*s).clone())
         .unwrap_or_default()
-}
-
-fn run_status_to_log(argv: &[String], log_path: &Path, cwd: Option<&Path>) -> i32 {
-    let Ok(log) = std::fs::File::create(log_path) else {
-        return 1;
-    };
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..]);
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    let Ok(stdout) = log.try_clone() else {
-        return 1;
-    };
-    cmd.stdout(stdout).stderr(log);
-    match cmd.spawn() {
-        Ok(mut child) => child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1),
-        Err(_) => 1,
-    }
 }
 
 fn lavfi_publishers(ffmpeg: &str) -> Vec<(&'static str, Vec<String>)> {
@@ -459,7 +415,7 @@ fn lavfi_publishers(ffmpeg: &str) -> Vec<(&'static str, Vec<String>)> {
 
 pub fn run() -> i32 {
     let root = common::root();
-    let work = temp_unique("cross-check");
+    let work = common::temp_unique("cross-check");
     std::fs::create_dir_all(&work).expect("create workdir");
     let ffmpeg = common::ffmpeg_bin();
     let mut ctx = Ctx {
@@ -492,7 +448,7 @@ fn run_inner(ctx: &mut Ctx) -> i32 {
     ctx.note("build server if needed");
     if !Path::new(&ctx.server_bin).exists() {
         let manifest = ctx.root.join("Cargo.toml");
-        let rc = run_status_to_log(
+        let rc = common::run_status_to_log(
             &[
                 "cargo".into(),
                 "build".into(),
