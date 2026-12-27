@@ -283,7 +283,9 @@ impl SrtSender {
         let payload_start = wire.len();
         wire.extend_from_slice(payload);
         if let Some(crypto) = &self.crypto
-            && !crypto.encrypt(sequence, &mut wire[payload_start..])
+            && !wire
+                .get_mut(payload_start..)
+                .is_some_and(|slice| crypto.encrypt(sequence, slice))
         {
             self.wire = wire;
             return Err(Error::Srt("SRT sender: encryption key missing".into()));
@@ -331,7 +333,7 @@ impl SrtSender {
             match self.socket.try_recv_from(&mut buffer) {
                 Ok((size, _peer)) => {
                     self.last_recv = Instant::now();
-                    let data = Bytes::copy_from_slice(&buffer[..size]);
+                    let data = Bytes::copy_from_slice(buffer.get(..size).unwrap_or(&[]));
                     let Some(SrtPacket::Control(ctrl)) = parse_packet_borrowed(data) else {
                         continue;
                     };
@@ -388,7 +390,9 @@ impl SrtSender {
                     let Some(&index) = index_by_sequence.get(&sequence) else {
                         continue;
                     };
-                    let packet = &self.buffer[index];
+                    let Some(packet) = self.buffer.get(index) else {
+                        continue;
+                    };
                     let (timestamp, position, message_number) =
                         (packet.timestamp, packet.position, packet.message_number);
                     let payload = packet.payload.clone();

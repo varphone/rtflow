@@ -138,31 +138,31 @@ impl KmMessage {
         if buf.len() <= KM_HEADER_LEN {
             return Err(CryptoError::BadKm("not longer than its header"));
         }
-        if buf[0] >> 4 != 0x1 {
+        if buf.first().copied().unwrap_or(0) >> 4 != 0x1 {
             return Err(CryptoError::Unsupported("KM version is not 1"));
         }
-        if buf[0] & 0x0F != 0x2 {
+        if buf.first().copied().unwrap_or(0) & 0x0F != 0x2 {
             return Err(CryptoError::BadKm("payload type is not KM"));
         }
-        if buf[1..3] != [0x20, 0x29] {
+        if buf.get(1).copied() != Some(0x20) || buf.get(2).copied() != Some(0x29) {
             return Err(CryptoError::BadKm("bad HaiCrypt signature"));
         }
-        if buf[10] != 2 {
+        if buf.get(10).copied().unwrap_or(0) != 2 {
             return Err(CryptoError::Unsupported(
                 "stream encapsulation is not TSSRT",
             ));
         }
-        let keys = match buf[3] & 0x03 {
+        let keys = match buf.get(3).copied().unwrap_or(0) & 0x03 {
             0b01 => KmKeys::Even,
             0b10 => KmKeys::Odd,
             0b11 => KmKeys::Both,
             _ => return Err(CryptoError::BadKm("KM carries no key")),
         };
-        let salt_len = usize::from(buf[14]) * 4;
+        let salt_len = usize::from(buf.get(14).copied().unwrap_or(0)) * 4;
         if salt_len != KM_SALT_LEN {
             return Err(CryptoError::Unsupported("salt is not 16 bytes"));
         }
-        let sek_len = usize::from(buf[15]) * 4;
+        let sek_len = usize::from(buf.get(15).copied().unwrap_or(0)) * 4;
         let key_len =
             KeyLength::from_bytes(sek_len).ok_or(CryptoError::BadKm("SEK length not 16/24/32"))?;
         let expected =
@@ -170,19 +170,24 @@ impl KmMessage {
         if buf.len() != expected {
             return Err(CryptoError::BadKm("KM length does not match its fields"));
         }
-        if buf[8] != 2 {
+        if buf.get(8).copied().unwrap_or(0) != 2 {
             return Err(CryptoError::Unsupported("cipher is not AES-CTR"));
         }
-        if buf[9] != 0 {
+        if buf.get(9).copied().unwrap_or(0) != 0 {
             return Err(CryptoError::Unsupported("authentication is not supported"));
         }
         let mut salt = [0u8; KM_SALT_LEN];
-        salt.copy_from_slice(&buf[KM_HEADER_LEN..KM_HEADER_LEN + KM_SALT_LEN]);
+        let salt_slice = buf
+            .get(KM_HEADER_LEN..KM_HEADER_LEN + KM_SALT_LEN)
+            .unwrap_or(&[]);
+        if salt_slice.len() == salt.len() {
+            salt.copy_from_slice(salt_slice);
+        }
         let mut wrapped = Vec::with_capacity(keys.count());
         let mut offset = KM_HEADER_LEN + KM_SALT_LEN;
         for _ in 0..keys.count() {
             let end = offset + WRAP_ICV_LEN + sek_len;
-            wrapped.push(buf[offset..end].to_vec());
+            wrapped.push(buf.get(offset..end).unwrap_or(&[]).to_vec());
             offset = end;
         }
         Ok(Self {
@@ -268,7 +273,11 @@ fn pbkdf2_hmac_sha1(password: &[u8], salt: &[u8], iterations: u32, output: &mut 
             }
         }
         let take = (output.len() - offset).min(t.len());
-        output[offset..offset + take].copy_from_slice(&t[..take]);
+        if let (Some(dst), Some(src)) = (output.get_mut(offset..offset + take), t.get(..take))
+            && dst.len() == src.len()
+        {
+            dst.copy_from_slice(src);
+        }
         offset += take;
         block_index += 1;
     }
@@ -343,10 +352,14 @@ pub fn wrap_key(kek: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
             cipher.encrypt(&mut b);
             let t = n as u64 * j + i as u64 + 1;
             let t_bytes = t.to_be_bytes();
-            for index in 0..8 {
-                a[index] = b[index] ^ t_bytes[index];
+            for ((dst, src), tweak) in a.iter_mut().zip(b.iter()).zip(t_bytes.iter()) {
+                *dst = *src ^ *tweak;
             }
-            block.copy_from_slice(&b[8..]);
+            if let Some(src) = b.get(8..)
+                && src.len() == block.len()
+            {
+                block.copy_from_slice(src);
+            }
         }
     }
     let mut out = Vec::with_capacity(8 + plaintext.len());
@@ -364,10 +377,14 @@ pub fn unwrap_key(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoError> {
     }
     let cipher = AesBlock::new(kek)?;
     let n = wrapped.len() / 8 - 1;
-    let mut a: [u8; 8] = wrapped[..8]
+    let mut a: [u8; 8] = wrapped
+        .get(..8)
+        .ok_or(CryptoError::BadKm("prefix"))?
         .try_into()
         .map_err(|_| CryptoError::BadKm("prefix"))?;
-    let mut r: Vec<[u8; 8]> = wrapped[8..]
+    let mut r: Vec<[u8; 8]> = wrapped
+        .get(8..)
+        .unwrap_or(&[])
         .chunks(8)
         .map(|chunk| chunk.try_into())
         .collect::<Result<_, _>>()
@@ -377,13 +394,25 @@ pub fn unwrap_key(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoError> {
             let t = n as u64 * j + i as u64 + 1;
             let t_bytes = t.to_be_bytes();
             let mut b = [0u8; 16];
-            for index in 0..8 {
-                b[index] = a[index] ^ t_bytes[index];
+            for ((dst, src), tweak) in b.iter_mut().zip(a.iter()).zip(t_bytes.iter()) {
+                *dst = *src ^ *tweak;
             }
-            b[8..].copy_from_slice(&r[i]);
+            if let (Some(dst), Some(src)) = (b.get_mut(8..), r.get(i))
+                && dst.len() == src.len()
+            {
+                dst.copy_from_slice(src);
+            }
             cipher.decrypt(&mut b);
-            a.copy_from_slice(&b[..8]);
-            r[i].copy_from_slice(&b[8..]);
+            if let Some(src) = b.get(..8)
+                && src.len() == a.len()
+            {
+                a.copy_from_slice(src);
+            }
+            if let (Some(dst), Some(src)) = (r.get_mut(i), b.get(8..))
+                && dst.len() == src.len()
+            {
+                dst.copy_from_slice(src);
+            }
         }
     }
     if a != WRAP_IV {
@@ -414,10 +443,20 @@ impl AesCtr {
         }
         // IV: salt[0..10] | salt[10..14] XOR seq | 0x0000 (block counter).
         let mut counter = [0u8; 16];
-        counter[..10].copy_from_slice(&salt[..10]);
+        if let (Some(dst), Some(src)) = (counter.get_mut(..10), salt.get(..10))
+            && dst.len() == src.len()
+        {
+            dst.copy_from_slice(src);
+        }
         let sequence_bytes = sequence.to_be_bytes();
         for index in 0..4 {
-            counter[10 + index] = salt[10 + index] ^ sequence_bytes[index];
+            if let (Some(dst), Some(sb), Some(qb)) = (
+                counter.get_mut(10 + index),
+                salt.get(10 + index),
+                sequence_bytes.get(index),
+            ) {
+                *dst = *sb ^ *qb;
+            }
         }
         let mut offset = 0;
         while offset < data.len() {
@@ -425,7 +464,9 @@ impl AesCtr {
             self.cipher.encrypt(&mut block);
             let take = (data.len() - offset).min(16);
             for index in 0..take {
-                data[offset + index] ^= block[index];
+                if let (Some(d), Some(bv)) = (data.get_mut(offset + index), block.get(index)) {
+                    *d ^= *bv;
+                }
             }
             offset += take;
             // Increment the 128-bit counter (big-endian).

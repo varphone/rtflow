@@ -108,7 +108,7 @@ impl SrtServer {
                         )
                     };
                     if now.duration_since(conn.last_nak_time) >= interval {
-                        debug!(peer = %peer, ranges = losses.len(), first = losses[0].0, last = losses[0].1, changed, "SRT: sending NAK");
+                        debug!(peer = %peer, ranges = losses.len(), first = losses.first().map_or(0, |loss| loss.0), last = losses.first().map_or(0, |loss| loss.1), changed, "SRT: sending NAK");
                         let nak = nak_packet(&losses, conn.peer_socket_id, timestamp);
                         self.send_control(&nak, *peer).await;
                         conn.last_nak_losses = losses.clone();
@@ -390,7 +390,7 @@ fn drop_request_range(packet: &ControlPacket) -> Option<(u32, u32)> {
     if packet.data.len() < 8 {
         return None;
     }
-    let first = u32::from_be_bytes(packet.data[0..4].try_into().ok()?) & 0x7FFF_FFFF;
-    let last = u32::from_be_bytes(packet.data[4..8].try_into().ok()?) & 0x7FFF_FFFF;
+    let first = u32::from_be_bytes(packet.data.get(0..4)?.try_into().ok()?) & 0x7FFF_FFFF;
+    let last = u32::from_be_bytes(packet.data.get(4..8)?.try_into().ok()?) & 0x7FFF_FFFF;
     Some((first, last))
 }

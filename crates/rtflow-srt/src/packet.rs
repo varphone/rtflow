@@ -95,7 +95,12 @@ pub fn parse_packet(data: &[u8]) -> Option<SrtPacket> {
         return None;
     }
 
-    let first_word = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+    let first_word = u32::from_be_bytes([
+        data.first().copied().unwrap_or(0),
+        data.get(1).copied().unwrap_or(0),
+        data.get(2).copied().unwrap_or(0),
+        data.get(3).copied().unwrap_or(0),
+    ]);
     let is_control = (first_word >> 31) & 1 == 1;
 
     if is_control {
@@ -113,7 +118,12 @@ pub fn parse_packet_borrowed(data: Bytes) -> Option<SrtPacket> {
     if data.len() < SRT_HEADER_SIZE {
         return None;
     }
-    let first_word = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+    let first_word = u32::from_be_bytes([
+        data.first().copied().unwrap_or(0),
+        data.get(1).copied().unwrap_or(0),
+        data.get(2).copied().unwrap_or(0),
+        data.get(3).copied().unwrap_or(0),
+    ]);
     let is_control = (first_word >> 31) & 1 == 1;
     if is_control {
         parse_control_fields(&data, first_word).map(|(f, _)| {
@@ -164,14 +174,29 @@ struct ControlFields {
 
 fn parse_data_fields(data: &[u8], first_word: u32) -> Option<(DataFields, &[u8])> {
     let sequence = first_word & 0x7FFF_FFFF;
-    let second_word = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+    let second_word = u32::from_be_bytes([
+        data.get(4).copied().unwrap_or(0),
+        data.get(5).copied().unwrap_or(0),
+        data.get(6).copied().unwrap_or(0),
+        data.get(7).copied().unwrap_or(0),
+    ]);
     let position = ((second_word >> 30) & 0x03) as u8;
     let ordered = (second_word >> 29) & 1 == 1;
     let retransmitted = (second_word >> 26) & 1 == 1;
     let key_flags = ((second_word >> 27) & 0x03) as u8;
     let message_number = second_word & 0x03FF_FFFF;
-    let timestamp = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
-    let socket_id = u32::from_be_bytes([data[12], data[13], data[14], data[15]]);
+    let timestamp = u32::from_be_bytes([
+        data.get(8).copied().unwrap_or(0),
+        data.get(9).copied().unwrap_or(0),
+        data.get(10).copied().unwrap_or(0),
+        data.get(11).copied().unwrap_or(0),
+    ]);
+    let socket_id = u32::from_be_bytes([
+        data.get(12).copied().unwrap_or(0),
+        data.get(13).copied().unwrap_or(0),
+        data.get(14).copied().unwrap_or(0),
+        data.get(15).copied().unwrap_or(0),
+    ]);
     Some((
         DataFields {
             sequence,
@@ -183,7 +208,7 @@ fn parse_data_fields(data: &[u8], first_word: u32) -> Option<(DataFields, &[u8])
             timestamp,
             socket_id,
         },
-        &data[SRT_HEADER_SIZE..],
+        data.get(SRT_HEADER_SIZE..).unwrap_or(&[]),
     ))
 }
 
@@ -191,9 +216,24 @@ fn parse_control_fields(data: &[u8], first_word: u32) -> Option<(ControlFields, 
     let type_field = ((first_word >> 16) & 0x7FFF) as u16;
     let control_type = ControlType::from_u16(type_field)?;
     let type_specific = (first_word & 0xFFFF) as u16;
-    let additional_info = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-    let timestamp = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
-    let socket_id = u32::from_be_bytes([data[12], data[13], data[14], data[15]]);
+    let additional_info = u32::from_be_bytes([
+        data.get(4).copied().unwrap_or(0),
+        data.get(5).copied().unwrap_or(0),
+        data.get(6).copied().unwrap_or(0),
+        data.get(7).copied().unwrap_or(0),
+    ]);
+    let timestamp = u32::from_be_bytes([
+        data.get(8).copied().unwrap_or(0),
+        data.get(9).copied().unwrap_or(0),
+        data.get(10).copied().unwrap_or(0),
+        data.get(11).copied().unwrap_or(0),
+    ]);
+    let socket_id = u32::from_be_bytes([
+        data.get(12).copied().unwrap_or(0),
+        data.get(13).copied().unwrap_or(0),
+        data.get(14).copied().unwrap_or(0),
+        data.get(15).copied().unwrap_or(0),
+    ]);
     Some((
         ControlFields {
             control_type,
@@ -202,7 +242,7 @@ fn parse_control_fields(data: &[u8], first_word: u32) -> Option<(ControlFields, 
             timestamp,
             socket_id,
         },
-        &data[SRT_HEADER_SIZE..],
+        data.get(SRT_HEADER_SIZE..).unwrap_or(&[]),
     ))
 }
 
@@ -357,10 +397,14 @@ pub fn parse_ack(packet: &ControlPacket) -> Option<AckFields> {
     }
     let word = |index: usize| -> Option<u32> {
         let start = index * 4;
-        packet
-            .data
-            .get(start..start + 4)
-            .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        packet.data.get(start..start + 4).map(|bytes| {
+            u32::from_be_bytes([
+                bytes.first().copied().unwrap_or(0),
+                bytes.get(1).copied().unwrap_or(0),
+                bytes.get(2).copied().unwrap_or(0),
+                bytes.get(3).copied().unwrap_or(0),
+            ])
+        })
     };
     Some(AckFields {
         ack_sequence: packet.additional_info,
@@ -467,13 +511,23 @@ pub fn parse_nak_loss_list(data: &[u8]) -> Vec<(u32, u32)> {
     let mut losses = Vec::new();
     let mut i = 0;
     while i + 4 <= data.len() {
-        let word = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        let word = u32::from_be_bytes([
+            data.get(i).copied().unwrap_or(0),
+            data.get(i + 1).copied().unwrap_or(0),
+            data.get(i + 2).copied().unwrap_or(0),
+            data.get(i + 3).copied().unwrap_or(0),
+        ]);
         i += 4;
         if (word >> 31) & 1 == 1 {
             // Range: next word is end
             let start = word & 0x7FFF_FFFF;
             if i + 4 <= data.len() {
-                let end = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+                let end = u32::from_be_bytes([
+                    data.get(i).copied().unwrap_or(0),
+                    data.get(i + 1).copied().unwrap_or(0),
+                    data.get(i + 2).copied().unwrap_or(0),
+                    data.get(i + 3).copied().unwrap_or(0),
+                ]);
                 i += 4;
                 losses.push((start, end & 0x7FFF_FFFF));
             }

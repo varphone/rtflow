@@ -116,13 +116,17 @@ impl TsStreamDemuxer {
 
     fn process_buffer(&mut self) {
         // Find sync byte alignment
-        while !self.buffer.is_empty() && self.buffer[0] != TS_SYNC_BYTE {
+        while self
+            .buffer
+            .first()
+            .is_some_and(|byte| *byte != TS_SYNC_BYTE)
+        {
             let _ = self.buffer.split_to(1);
         }
 
         // Process complete TS packets
         while self.buffer.len() >= TS_PACKET_SIZE {
-            if self.buffer[0] != TS_SYNC_BYTE {
+            if self.buffer.first() != Some(&TS_SYNC_BYTE) {
                 // Lost sync, try to recover
                 let _ = self.buffer.split_to(1);
                 continue;
@@ -134,14 +138,15 @@ impl TsStreamDemuxer {
     }
 
     fn process_ts_packet(&mut self, packet: &[u8]) {
-        let pid = (((packet[1] & 0x1F) as u16) << 8) | (packet[2] as u16);
-        let payload_unit_start = (packet[1] & 0x40) != 0;
-        let adaptation_field_control = (packet[3] >> 4) & 0x03;
+        let pid = (((packet.get(1).copied().unwrap_or(0) & 0x1F) as u16) << 8)
+            | (packet.get(2).copied().unwrap_or(0) as u16);
+        let payload_unit_start = (packet.get(1).copied().unwrap_or(0) & 0x40) != 0;
+        let adaptation_field_control = (packet.get(3).copied().unwrap_or(0) >> 4) & 0x03;
 
         // Calculate payload offset
         let mut offset = 4;
         if adaptation_field_control == 0x02 || adaptation_field_control == 0x03 {
-            let adaptation_length = packet[4] as usize;
+            let adaptation_length = packet.get(4).copied().unwrap_or(0) as usize;
             offset += 1 + adaptation_length;
         }
 
@@ -153,7 +158,7 @@ impl TsStreamDemuxer {
             return;
         }
 
-        let payload = &packet[offset..];
+        let payload = packet.get(offset..).unwrap_or(&[]);
 
         // Handle PAT (PID 0)
         if pid == 0 {
@@ -194,7 +199,8 @@ impl TsStreamDemuxer {
 
         // PAT structure: table_id(8) | section_length(12) | transport_stream_id(16) | ...
         // Program entries start at offset 8, each 4 bytes: program_number(16) | PID(13)
-        let section_length = (((data[1] & 0x0F) as usize) << 8) | (data[2] as usize);
+        let section_length = (((data.get(1).copied().unwrap_or(0) & 0x0F) as usize) << 8)
+            | (data.get(2).copied().unwrap_or(0) as usize);
         // -4 for CRC; a section shorter than its CRC is malformed.
         let entries_end = section_length
             .checked_sub(4)
@@ -202,8 +208,10 @@ impl TsStreamDemuxer {
 
         let mut pos = 8;
         while pos + 4 <= entries_end {
-            let program_number = ((data[pos] as u16) << 8) | (data[pos + 1] as u16);
-            let pmt_pid = (((data[pos + 2] & 0x1F) as u16) << 8) | (data[pos + 3] as u16);
+            let program_number = ((data.get(pos).copied().unwrap_or(0) as u16) << 8)
+                | (data.get(pos + 1).copied().unwrap_or(0) as u16);
+            let pmt_pid = (((data.get(pos + 2).copied().unwrap_or(0) & 0x1F) as u16) << 8)
+                | (data.get(pos + 3).copied().unwrap_or(0) as u16);
 
             if program_number != 0 {
                 // Not network PID
@@ -223,8 +231,10 @@ impl TsStreamDemuxer {
             return;
         }
 
-        let section_length = (((data[1] & 0x0F) as usize) << 8) | (data[2] as usize);
-        let program_info_length = (((data[10] & 0x0F) as usize) << 8) | (data[11] as usize);
+        let section_length = (((data.get(1).copied().unwrap_or(0) & 0x0F) as usize) << 8)
+            | (data.get(2).copied().unwrap_or(0) as usize);
+        let program_info_length = (((data.get(10).copied().unwrap_or(0) & 0x0F) as usize) << 8)
+            | (data.get(11).copied().unwrap_or(0) as usize);
 
         let mut pos = 12 + program_info_length;
         let entries_end = section_length
@@ -232,10 +242,11 @@ impl TsStreamDemuxer {
             .map_or(0, |rest| (3 + rest).min(data.len()));
 
         while pos + 5 <= entries_end {
-            let stream_type = data[pos];
-            let elementary_pid = (((data[pos + 1] & 0x1F) as u16) << 8) | (data[pos + 2] as u16);
-            let es_info_length =
-                (((data[pos + 3] & 0x0F) as usize) << 8) | (data[pos + 4] as usize);
+            let stream_type = data.get(pos).copied().unwrap_or(0);
+            let elementary_pid = (((data.get(pos + 1).copied().unwrap_or(0) & 0x1F) as u16) << 8)
+                | (data.get(pos + 2).copied().unwrap_or(0) as u16);
+            let es_info_length = (((data.get(pos + 3).copied().unwrap_or(0) & 0x0F) as usize) << 8)
+                | (data.get(pos + 4).copied().unwrap_or(0) as usize);
 
             let codec = match stream_type {
                 0x1B => Some(Codec::H264),
@@ -302,21 +313,21 @@ impl TsStreamDemuxer {
         }
 
         // PES header: 0x000001 | stream_id(8) | PES_length(16) | ...
-        if data[0] != 0 || data[1] != 0 || data[2] != 1 {
+        if data.first() != Some(&0) || data.get(1) != Some(&0) || data.get(2) != Some(&1) {
             return;
         }
 
-        let pts_dts_flags = (data[7] >> 6) & 0x03;
-        let pes_header_length = data[8] as usize;
+        let pts_dts_flags = (data.get(7).copied().unwrap_or(0) >> 6) & 0x03;
+        let pes_header_length = data.get(8).copied().unwrap_or(0) as usize;
 
         let mut pts: Option<u64> = None;
         let mut dts: Option<u64> = None;
 
         if pts_dts_flags >= 2 && data.len() >= 14 {
-            pts = Some(parse_timestamp(&data[9..14]));
+            pts = Some(parse_timestamp(data.get(9..14).unwrap_or(&[])));
         }
         if pts_dts_flags == 3 && data.len() >= 19 {
-            dts = Some(parse_timestamp(&data[14..19]));
+            dts = Some(parse_timestamp(data.get(14..19).unwrap_or(&[])));
         }
 
         let payload_start = 9 + pes_header_length;
@@ -324,7 +335,7 @@ impl TsStreamDemuxer {
             return;
         }
 
-        let payload = &data[payload_start..];
+        let payload = data.get(payload_start..).unwrap_or(&[]);
         let Some(track) = self.tracks.get_mut(&pid) else {
             return;
         };
@@ -446,20 +457,25 @@ fn split_adts(payload: &[u8]) -> Option<(u32, u16, Vec<&[u8]>)> {
     let mut sample_rate = 0;
     let mut channels = 0;
     while offset + 7 <= payload.len() {
-        if payload[offset] != 0xFF || payload[offset + 1] & 0xF0 != 0xF0 {
+        if payload.get(offset) != Some(&0xFF)
+            || payload
+                .get(offset + 1)
+                .is_none_or(|byte| byte & 0xF0 != 0xF0)
+        {
             break;
         }
-        let protection_absent = payload[offset + 1] & 0x01;
+        let protection_absent = payload.get(offset + 1).copied().unwrap_or(0) & 0x01;
         let header_len = if protection_absent == 1 { 7 } else { 9 };
         if offset + header_len > payload.len() {
             break;
         }
-        let profile = (payload[offset + 2] >> 6) & 0x03;
-        let rate_index = ((payload[offset + 2] >> 2) & 0x0F) as usize;
-        let channel_config = ((payload[offset + 2] & 0x01) << 2) | (payload[offset + 3] >> 6);
-        let frame_len = ((usize::from(payload[offset + 3] & 0x03)) << 11)
-            | (usize::from(payload[offset + 4]) << 3)
-            | (usize::from(payload[offset + 5]) >> 5);
+        let profile = (payload.get(offset + 2).copied().unwrap_or(0) >> 6) & 0x03;
+        let rate_index = ((payload.get(offset + 2).copied().unwrap_or(0) >> 2) & 0x0F) as usize;
+        let channel_config = ((payload.get(offset + 2).copied().unwrap_or(0) & 0x01) << 2)
+            | (payload.get(offset + 3).copied().unwrap_or(0) >> 6);
+        let frame_len = ((usize::from(payload.get(offset + 3).copied().unwrap_or(0) & 0x03)) << 11)
+            | (usize::from(payload.get(offset + 4).copied().unwrap_or(0)) << 3)
+            | (usize::from(payload.get(offset + 5).copied().unwrap_or(0)) >> 5);
         if rate_index >= SAMPLE_RATES.len()
             || frame_len < header_len
             || offset + frame_len > payload.len()
@@ -467,13 +483,17 @@ fn split_adts(payload: &[u8]) -> Option<(u32, u16, Vec<&[u8]>)> {
             break;
         }
         if sample_rate == 0 {
-            sample_rate = SAMPLE_RATES[rate_index];
+            sample_rate = SAMPLE_RATES.get(rate_index).copied().unwrap_or(0);
             channels = u32::from(channel_config);
         }
         // Only AAC-LC (profile 1 in ADTS's 2-bit field) is supported by the
         // downstream fMP4/TS muxers here, matching the HLS pipeline.
         if profile == 1 {
-            frames.push(&payload[offset + header_len..offset + frame_len]);
+            frames.push(
+                payload
+                    .get(offset + header_len..offset + frame_len)
+                    .unwrap_or(&[]),
+            );
         }
         offset += frame_len;
     }
@@ -495,11 +515,11 @@ fn relative_ticks(ticks: u64, origin: u64) -> u64 {
 fn parse_timestamp(data: &[u8]) -> u64 {
     // PTS/DTS encoding: 4 bits marker | 3 bits TS[32..30] | 1 marker |
     //                   15 bits TS[29..15] | 1 marker | 15 bits TS[14..0] | 1 marker
-    let b0 = data[0] as u64;
-    let b1 = data[1] as u64;
-    let b2 = data[2] as u64;
-    let b3 = data[3] as u64;
-    let b4 = data[4] as u64;
+    let b0 = data.first().copied().unwrap_or(0) as u64;
+    let b1 = data.get(1).copied().unwrap_or(0) as u64;
+    let b2 = data.get(2).copied().unwrap_or(0) as u64;
+    let b3 = data.get(3).copied().unwrap_or(0) as u64;
+    let b4 = data.get(4).copied().unwrap_or(0) as u64;
 
     ((b0 >> 1) & 0x07) << 30 | (b1 << 22) | ((b2 >> 1) << 15) | (b3 << 7) | (b4 >> 1)
 }
@@ -510,16 +530,19 @@ fn is_h264_keyframe(data: &[u8]) -> bool {
     // front, so cap the scan window.
     let limit = data.len().min(2048).saturating_sub(4);
     for i in 0..limit {
-        if data[i] == 0 && data[i + 1] == 0 {
-            let start = if data[i + 2] == 1 {
+        if data.get(i) == Some(&0) && data.get(i + 1) == Some(&0) {
+            let start = if data.get(i + 2) == Some(&1) {
                 i + 3
-            } else if data[i + 2] == 0 && i + 3 < data.len() && data[i + 3] == 1 {
+            } else if data.get(i + 2) == Some(&0)
+                && i + 3 < data.len()
+                && data.get(i + 3) == Some(&1)
+            {
                 i + 4
             } else {
                 continue;
             };
             if start < data.len() {
-                let nal_type = data[start] & 0x1F;
+                let nal_type = data.get(start).copied().unwrap_or(0) & 0x1F;
                 // IDR slice (5), or an SPS (7) that precedes it.
                 if nal_type == 5 || nal_type == 7 {
                     return true;
@@ -535,10 +558,13 @@ fn is_h265_keyframe(data: &[u8]) -> bool {
     // (VPS/SPS/IDR) carry the answer, so only scan the frame head.
     let limit = data.len().min(2048).saturating_sub(4);
     for i in 0..limit {
-        if data[i] == 0 && data[i + 1] == 0 {
-            let start = if data[i + 2] == 1 {
+        if data.get(i) == Some(&0) && data.get(i + 1) == Some(&0) {
+            let start = if data.get(i + 2) == Some(&1) {
                 i + 3
-            } else if data[i + 2] == 0 && i + 3 < data.len() && data[i + 3] == 1 {
+            } else if data.get(i + 2) == Some(&0)
+                && i + 3 < data.len()
+                && data.get(i + 3) == Some(&1)
+            {
                 i + 4
             } else {
                 continue;
@@ -546,7 +572,8 @@ fn is_h265_keyframe(data: &[u8]) -> bool {
             if start < data.len() {
                 // Random access point: IDR/CRA/BLA (16–21); reserved
                 // types 22/23 are not keyframes.
-                if rtflow_media::bitstream::is_h265_random_access(&data[start..]) {
+                if rtflow_media::bitstream::is_h265_random_access(data.get(start..).unwrap_or(&[]))
+                {
                     return true;
                 }
             }

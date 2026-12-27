@@ -141,9 +141,9 @@ impl HsExtFields {
         if content.len() < 12 {
             return None;
         }
-        let srt_version = u32::from_be_bytes(content[0..4].try_into().ok()?);
-        let flags = HsFlags(u32::from_be_bytes(content[4..8].try_into().ok()?));
-        let latency = u32::from_be_bytes(content[8..12].try_into().ok()?);
+        let srt_version = u32::from_be_bytes(content.get(0..4)?.try_into().ok()?);
+        let flags = HsFlags(u32::from_be_bytes(content.get(4..8)?.try_into().ok()?));
+        let latency = u32::from_be_bytes(content.get(8..12)?.try_into().ok()?);
         Some(Self {
             srt_version,
             flags,
@@ -289,25 +289,29 @@ pub fn parse_handshake(data: &[u8]) -> Option<Handshake> {
     if data.len() < 48 {
         return None;
     }
-    let version = u32::from_be_bytes(data[0..4].try_into().ok()?);
-    let encryption = u16::from_be_bytes(data[4..6].try_into().ok()?);
-    let extension_field = u16::from_be_bytes(data[6..8].try_into().ok()?);
-    let initial_sequence = u32::from_be_bytes(data[8..12].try_into().ok()?);
+    let version = u32::from_be_bytes(data.get(0..4)?.try_into().ok()?);
+    let encryption = u16::from_be_bytes(data.get(4..6)?.try_into().ok()?);
+    let extension_field = u16::from_be_bytes(data.get(6..8)?.try_into().ok()?);
+    let initial_sequence = u32::from_be_bytes(data.get(8..12)?.try_into().ok()?);
     // The top bit of the ISN field is reserved and must be clear; the maximum
     // sequence number itself is not a valid initial value.
     if initial_sequence >= 0x7FFF_FFFF {
         return None;
     }
-    let mtu = u32::from_be_bytes(data[12..16].try_into().ok()?);
-    let flow_window = u32::from_be_bytes(data[16..20].try_into().ok()?);
+    let mtu = u32::from_be_bytes(data.get(12..16)?.try_into().ok()?);
+    let flow_window = u32::from_be_bytes(data.get(16..20)?.try_into().ok()?);
     let handshake_type =
-        HandshakeType::from_u32(u32::from_be_bytes(data[20..24].try_into().ok()?))?;
-    let socket_id = u32::from_be_bytes(data[24..28].try_into().ok()?);
-    let cookie = u32::from_be_bytes(data[28..32].try_into().ok()?);
+        HandshakeType::from_u32(u32::from_be_bytes(data.get(20..24)?.try_into().ok()?))?;
+    let socket_id = u32::from_be_bytes(data.get(24..28)?.try_into().ok()?);
+    let cookie = u32::from_be_bytes(data.get(28..32)?.try_into().ok()?);
     let mut peer_ip = [0u8; 16];
-    peer_ip.copy_from_slice(&data[32..48]);
+    if let Some(slice) = data.get(32..48)
+        && slice.len() == peer_ip.len()
+    {
+        peer_ip.copy_from_slice(slice);
+    }
 
-    let extensions = parse_extensions(&data[48..])?;
+    let extensions = parse_extensions(data.get(48..)?)?;
     Some(Handshake {
         version,
         encryption,
@@ -326,15 +330,15 @@ pub fn parse_handshake(data: &[u8]) -> Option<Handshake> {
 fn parse_extensions(mut rest: &[u8]) -> Option<Vec<HsExtension>> {
     let mut extensions = Vec::new();
     while rest.len() >= 4 {
-        let cmd = u16::from_be_bytes(rest[0..2].try_into().ok()?);
-        let words = u16::from_be_bytes(rest[2..4].try_into().ok()?);
+        let cmd = u16::from_be_bytes(rest.get(0..2)?.try_into().ok()?);
+        let words = u16::from_be_bytes(rest.get(2..4)?.try_into().ok()?);
         let length = words as usize * 4;
-        rest = &rest[4..];
+        rest = rest.get(4..)?;
         if rest.len() < length {
             return None;
         }
-        let content = &rest[..length];
-        rest = &rest[length..];
+        let content = rest.get(..length)?;
+        rest = rest.get(length..)?;
         extensions.push(parse_extension(cmd, content));
     }
     Some(extensions)
@@ -410,7 +414,9 @@ pub fn encode_handshake(handshake: &Handshake) -> Bytes {
 fn pack_string_words(value: &str, out: &mut Vec<u8>) {
     for chunk in value.as_bytes().chunks(4) {
         let mut word = [0u8; 4];
-        word[..chunk.len()].copy_from_slice(chunk);
+        if let Some(dst) = word.get_mut(..chunk.len()) {
+            dst.copy_from_slice(chunk);
+        }
         word.reverse();
         out.extend_from_slice(&word);
     }
@@ -420,7 +426,9 @@ fn unpack_string_words(content: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(content.len());
     for chunk in content.chunks(4) {
         let mut word = [0u8; 4];
-        word[..chunk.len()].copy_from_slice(chunk);
+        if let Some(dst) = word.get_mut(..chunk.len()) {
+            dst.copy_from_slice(chunk);
+        }
         word.reverse();
         bytes.extend_from_slice(&word);
     }

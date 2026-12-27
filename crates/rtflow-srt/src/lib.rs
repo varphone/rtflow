@@ -40,6 +40,7 @@
 //! # Ok(())
 //! # }
 //! ```
+#![deny(clippy::indexing_slicing)]
 pub mod caller;
 pub mod crypto;
 pub mod handshake;

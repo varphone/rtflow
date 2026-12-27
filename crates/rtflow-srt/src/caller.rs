@@ -236,7 +236,10 @@ pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<Handsh
                                     Some(payload) if &payload == message => {}
                                     Some(payload) if payload.len() == 4 => {
                                         let state = u32::from_le_bytes([
-                                            payload[0], payload[1], payload[2], payload[3],
+                                            payload.first().copied().unwrap_or(0),
+                                            payload.get(1).copied().unwrap_or(0),
+                                            payload.get(2).copied().unwrap_or(0),
+                                            payload.get(3).copied().unwrap_or(0),
                                         ]);
                                         return Err(Error::Srt(format!(
                                             "SRT caller: encryption rejected (state {state})"
@@ -399,7 +402,7 @@ impl SrtCaller {
             .await
             {
                 Ok(Ok((size, _peer))) => {
-                    let data = bytes::Bytes::copy_from_slice(&buffer[..size]);
+                    let data = bytes::Bytes::copy_from_slice(buffer.get(..size).unwrap_or(&[]));
                     match parse_packet_borrowed(data) {
                         Some(SrtPacket::Control(ctrl)) => self.handle_control(&ctrl).await?,
                         Some(SrtPacket::Data(packet)) => self.handle_data(&packet).await?,
@@ -569,16 +572,16 @@ impl SrtCaller {
             ControlType::DropReq => {
                 if ctrl.data.len() >= 8 {
                     let first = u32::from_be_bytes([
-                        ctrl.data[0],
-                        ctrl.data[1],
-                        ctrl.data[2],
-                        ctrl.data[3],
+                        ctrl.data.first().copied().unwrap_or(0),
+                        ctrl.data.get(1).copied().unwrap_or(0),
+                        ctrl.data.get(2).copied().unwrap_or(0),
+                        ctrl.data.get(3).copied().unwrap_or(0),
                     ]) & 0x7FFF_FFFF;
                     let last = u32::from_be_bytes([
-                        ctrl.data[4],
-                        ctrl.data[5],
-                        ctrl.data[6],
-                        ctrl.data[7],
+                        ctrl.data.get(4).copied().unwrap_or(0),
+                        ctrl.data.get(5).copied().unwrap_or(0),
+                        ctrl.data.get(6).copied().unwrap_or(0),
+                        ctrl.data.get(7).copied().unwrap_or(0),
                     ]) & 0x7FFF_FFFF;
                     let _ = self.tsbpd.drop_range(first, last);
                 }
@@ -678,7 +681,7 @@ async fn recv_control(
         let timeout = deadline - now;
         match tokio::time::timeout(timeout, socket.recv_from(buffer)).await {
             Ok(Ok((size, _peer))) => {
-                let data = bytes::Bytes::copy_from_slice(&buffer[..size]);
+                let data = bytes::Bytes::copy_from_slice(buffer.get(..size).unwrap_or(&[]));
                 if let Some(SrtPacket::Control(ctrl)) = parse_packet_borrowed(data.clone()) {
                     return Ok(Some((ctrl.control_type, ctrl.data, ctrl.timestamp)));
                 }
