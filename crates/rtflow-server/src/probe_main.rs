@@ -42,7 +42,10 @@ async fn main() -> ExitCode {
     };
     match result {
         Ok(value) => {
-            println!("{}", serde_json::to_string_pretty(&value).unwrap());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
             ExitCode::SUCCESS
         }
         Err(error) => {

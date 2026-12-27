@@ -184,11 +184,8 @@ pub(super) fn build_video_chain(
     // 640x480@30 raw YUYV needs ~18 MB/s of USB bandwidth (and UVC cameras
     // often fall back to ~2/3 of the requested rate), while the same stream
     // as MJPEG is a few MB/s.
-    let jpegdec = gst::ElementFactory::find("jpegdec").map(|_| {
-        gst::ElementFactory::make("jpegdec")
-            .build()
-            .expect("jpegdec factory exists")
-    });
+    let jpegdec = gst::ElementFactory::find("jpegdec")
+        .and_then(|_| gst::ElementFactory::make("jpegdec").build().ok());
 
     // `h264parse` is required: without it the encoder hands out
     // `stream-format=avc` (length-prefixed) buffers, while rtflow's RTP

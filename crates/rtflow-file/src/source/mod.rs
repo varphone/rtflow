@@ -99,7 +99,9 @@ impl FileSource {
         let path = path.as_ref().to_owned();
         let format = detect_format(&path, options.format)?;
         let demuxer: Box<dyn Demuxer> = match format {
-            ContainerFormat::Auto => unreachable!(),
+            ContainerFormat::Auto => {
+                return Err(Error::Media("unresolved container format".into()));
+            }
             #[cfg(feature = "mp4")]
             ContainerFormat::Mp4 => Box::new(Mp4Demuxer::open(&path, options.max_sample_size)?),
             #[cfg(feature = "mkv")]

@@ -112,7 +112,10 @@ pub fn extract_token_from_query<'a>(config: &TokenConfig, query: &'a str) -> Opt
 
 fn compute_signature(secret: &[u8], path: &str, expires: u64) -> String {
     let message = format!("{path}.{expires}");
-    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC accepts any key length");
+    let mut mac = match HmacSha256::new_from_slice(secret) {
+        Ok(mac) => mac,
+        Err(_) => return String::new(),
+    };
     mac.update(message.as_bytes());
     let result = mac.finalize();
     URL_SAFE_NO_PAD.encode(result.into_bytes())

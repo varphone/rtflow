@@ -333,10 +333,7 @@ impl TsStreamDemuxer {
         let pts_ticks = pts.unwrap_or(0);
         let dts_ticks = dts.unwrap_or(pts_ticks);
 
-        if self.origin_pts.is_none() {
-            self.origin_pts = Some(dts_ticks);
-        }
-        let origin = self.origin_pts.unwrap();
+        let origin = *self.origin_pts.get_or_insert(dts_ticks);
 
         // Relative to the first PES timestamp, but interpret the 33-bit
         // difference as signed: the first audio PES can legitimately precede

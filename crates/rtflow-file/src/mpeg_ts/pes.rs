@@ -69,7 +69,7 @@ pub(super) fn unwrap_timestamp(value: u64, previous: Option<u64>) -> u64 {
     candidates
         .into_iter()
         .min_by_key(|candidate| candidate.abs_diff(previous))
-        .unwrap()
+        .unwrap_or(previous)
 }
 
 pub(super) fn pes_total_size(data: &[u8]) -> Option<usize> {

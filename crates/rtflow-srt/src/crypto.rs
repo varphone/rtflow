@@ -248,13 +248,19 @@ fn pbkdf2_hmac_sha1(password: &[u8], salt: &[u8], iterations: u32, output: &mut 
     let mut block_index: u32 = 1;
     let mut offset = 0;
     while offset < output.len() {
-        let mut mac = HmacSha1::new_from_slice(password).expect("HMAC accepts any key");
+        let mut mac = match HmacSha1::new_from_slice(password) {
+            Ok(mac) => mac,
+            Err(_) => return,
+        };
         mac.update(salt);
         mac.update(&block_index.to_be_bytes());
         let mut u = mac.finalize().into_bytes();
         let mut t = u;
         for _ in 1..iterations {
-            let mut mac = HmacSha1::new_from_slice(password).expect("HMAC key");
+            let mut mac = match HmacSha1::new_from_slice(password) {
+                Ok(mac) => mac,
+                Err(_) => return,
+            };
             mac.update(&u);
             u = mac.finalize().into_bytes();
             for (a, b) in t.iter_mut().zip(u.iter()) {
@@ -326,8 +332,9 @@ pub fn wrap_key(kek: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let mut a = WRAP_IV;
     let mut r: Vec<[u8; 8]> = plaintext
         .chunks(8)
-        .map(|chunk| chunk.try_into().expect("chunk"))
-        .collect();
+        .map(|chunk| chunk.try_into())
+        .collect::<Result<_, _>>()
+        .map_err(|_| CryptoError::BadKm("chunk"))?;
     for j in 0..6u64 {
         for (i, block) in r.iter_mut().enumerate() {
             let mut b = [0u8; 16];
@@ -357,11 +364,14 @@ pub fn unwrap_key(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoError> {
     }
     let cipher = AesBlock::new(kek)?;
     let n = wrapped.len() / 8 - 1;
-    let mut a: [u8; 8] = wrapped[..8].try_into().expect("prefix");
+    let mut a: [u8; 8] = wrapped[..8]
+        .try_into()
+        .map_err(|_| CryptoError::BadKm("prefix"))?;
     let mut r: Vec<[u8; 8]> = wrapped[8..]
         .chunks(8)
-        .map(|chunk| chunk.try_into().expect("chunk"))
-        .collect();
+        .map(|chunk| chunk.try_into())
+        .collect::<Result<_, _>>()
+        .map_err(|_| CryptoError::BadKm("chunk"))?;
     for j in (0..6u64).rev() {
         for i in (0..n).rev() {
             let t = n as u64 * j + i as u64 + 1;

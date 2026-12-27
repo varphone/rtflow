@@ -21,7 +21,7 @@ impl WavDemuxer {
                 Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
                 Err(error) => return Err(error.into()),
             }
-            let size = u32::from_le_bytes(header[4..8].try_into().unwrap()) as u64;
+            let size = u32::from_le_bytes(header[4..8].try_into().unwrap_or_default()) as u64;
             let offset = file.stream_position()?;
             match &header[..4] {
                 b"fmt " => {
@@ -31,10 +31,10 @@ impl WavDemuxer {
                     let mut bytes = [0u8; 16];
                     file.read_exact(&mut bytes)?;
                     format = Some((
-                        u16::from_le_bytes(bytes[0..2].try_into().unwrap()),
-                        u16::from_le_bytes(bytes[2..4].try_into().unwrap()),
-                        u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
-                        u16::from_le_bytes(bytes[14..16].try_into().unwrap()),
+                        u16::from_le_bytes(bytes[0..2].try_into().unwrap_or_default()),
+                        u16::from_le_bytes(bytes[2..4].try_into().unwrap_or_default()),
+                        u32::from_le_bytes(bytes[4..8].try_into().unwrap_or_default()),
+                        u16::from_le_bytes(bytes[14..16].try_into().unwrap_or_default()),
                     ));
                 }
                 b"data" => data = Some((offset, size)),

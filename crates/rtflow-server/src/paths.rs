@@ -448,9 +448,10 @@ impl PathStore {
         if existing.source == PathSource::Config {
             return Err(PathError::ReadOnly(name.into()));
         }
+        let fallback = existing.clone();
         store::paths::delete(&self.store, name, Some(existing.revision))
             .map_err(path_store_error)?;
-        let record = records.remove(name).expect("checked above");
+        let record = records.remove(name).unwrap_or(fallback);
         Ok(record)
     }
 

@@ -124,7 +124,7 @@ impl Default for RtspSection {
         Self {
             enabled: true,
             tls: None,
-            listen: "0.0.0.0:8554".parse().expect("valid default"),
+            listen: std::net::SocketAddr::from(([0, 0, 0, 0], 8554)),
             session_timeout: Duration::from_secs(60),
             max_sessions: 256,
             max_sessions_per_ip: 32,
@@ -149,7 +149,7 @@ impl Default for RtmpSection {
     fn default() -> Self {
         Self {
             enabled: true,
-            listen: "0.0.0.0:1935".parse().expect("valid default"),
+            listen: std::net::SocketAddr::from(([0, 0, 0, 0], 1935)),
             max_connections: 1024,
             tls: None,
         }
@@ -225,7 +225,7 @@ pub struct HttpSection {
 impl Default for HttpSection {
     fn default() -> Self {
         Self {
-            listen: "0.0.0.0:3000".parse().expect("valid default"),
+            listen: std::net::SocketAddr::from(([0, 0, 0, 0], 3000)),
             tls: None,
             admin: true,
             metrics: true,
@@ -369,7 +369,7 @@ impl Default for FlvSection {
     fn default() -> Self {
         Self {
             enabled: true,
-            ws_listen: "0.0.0.0:8088".parse().expect("valid default"),
+            ws_listen: std::net::SocketAddr::from(([0, 0, 0, 0], 8088)),
         }
     }
 }

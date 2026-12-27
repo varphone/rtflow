@@ -115,7 +115,7 @@ pub fn create_ll_dash_handlers(
             config.segment_duration,
             chunk_samples,
             transmux::segment_log::LogCapacity::Window(
-                NonZeroUsize::new(2).expect("non-zero log window"),
+                NonZeroUsize::new(2).unwrap_or(NonZeroUsize::MIN),
             ),
             pending_limits(),
         ) else {
@@ -222,7 +222,7 @@ pub fn create_ll_dash_handlers(
                             task_config.segment_duration,
                             samples,
                             transmux::segment_log::LogCapacity::Window(
-                                NonZeroUsize::new(2).expect("non-zero log window"),
+                                NonZeroUsize::new(2).unwrap_or(NonZeroUsize::MIN),
                             ),
                             pending_limits(),
                         ) else {
@@ -408,8 +408,8 @@ fn to_sample(unit: &AccessUnit, track: &TrackDescription) -> Option<Sample> {
 /// instead of buffering without limit.
 fn pending_limits() -> transmux::segmenter::PendingLimits {
     transmux::segmenter::PendingLimits {
-        max_samples: NonZeroUsize::new(7_200).expect("non-zero pending sample bound"),
-        max_bytes: NonZeroUsize::new(32 * 1024 * 1024).expect("non-zero pending byte bound"),
+        max_samples: NonZeroUsize::new(7_200).unwrap_or(NonZeroUsize::MIN),
+        max_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap_or(NonZeroUsize::MIN),
     }
 }
 

@@ -99,53 +99,60 @@ impl ServerHandle {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
-            let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
-            let mut hup = signal(SignalKind::hangup()).expect("SIGHUP handler");
-            loop {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => break,
-                    _ = term.recv() => break,
-                    _ = hup.recv() => {
-                        let Some(path) = config_path.as_deref() else {
-                            tracing::warn!("SIGHUP ignored: no config file");
-                            continue;
-                        };
-                        match Config::load(path) {
-                            Ok(config) => match self.reload(config) {
-                                Ok(report) => {
-                                    tracing::info!(
-                                        applied = ?report.applied,
-                                        restart_required = ?report.restart_required,
-                                        "configuration reloaded"
-                                    );
-                                }
+            match (
+                signal(SignalKind::terminate()),
+                signal(SignalKind::hangup()),
+            ) {
+                (Ok(mut term), Ok(mut hup)) => loop {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => break,
+                        _ = term.recv() => break,
+                        _ = hup.recv() => {
+                            let Some(path) = config_path.as_deref() else {
+                                tracing::warn!("SIGHUP ignored: no config file");
+                                continue;
+                            };
+                            match Config::load(path) {
+                                Ok(config) => match self.reload(config) {
+                                    Ok(report) => {
+                                        tracing::info!(
+                                            applied = ?report.applied,
+                                            restart_required = ?report.restart_required,
+                                            "configuration reloaded"
+                                        );
+                                    }
+                                    Err(error) => {
+                                        *self
+                                            .last_reload
+                                            .lock()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                            Some(ReloadReport {
+                                                error: Some(error.clone()),
+                                                finished_at_unix_ms: reload_finished_now_ms(),
+                                                ..Default::default()
+                                            });
+                                        tracing::warn!(%error, "configuration reload failed");
+                                    }
+                                },
                                 Err(error) => {
                                     *self
                                         .last_reload
                                         .lock()
                                         .unwrap_or_else(std::sync::PoisonError::into_inner) =
                                         Some(ReloadReport {
-                                            error: Some(error.clone()),
+                                            error: Some(error.to_string()),
                                             finished_at_unix_ms: reload_finished_now_ms(),
                                             ..Default::default()
                                         });
-                                    tracing::warn!(%error, "configuration reload failed");
+                                    tracing::warn!(%error, path = %path.display(), "configuration reload failed");
                                 }
-                            },
-                            Err(error) => {
-                                *self
-                                    .last_reload
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                    Some(ReloadReport {
-                                        error: Some(error.to_string()),
-                                        finished_at_unix_ms: reload_finished_now_ms(),
-                                        ..Default::default()
-                                    });
-                                tracing::warn!(%error, path = %path.display(), "configuration reload failed");
                             }
                         }
                     }
+                },
+                (Err(e), _) | (_, Err(e)) => {
+                    tracing::warn!(%e, "signal handler registration failed; falling back to Ctrl-C");
+                    let _ = tokio::signal::ctrl_c().await;
                 }
             }
         }

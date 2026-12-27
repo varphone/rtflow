@@ -427,7 +427,7 @@ impl Dechunker {
             // once (previously every chunk was copied on arrival *and* again
             // into a freshly grown `BytesMut`).
             let payload = if state.chunks.len() == 1 {
-                state.chunks.pop().expect("single chunk")
+                state.chunks.pop().unwrap_or_default()
             } else {
                 let mut buffer = BytesMut::with_capacity(state.msg_length as usize);
                 for chunk in state.chunks.drain(..) {

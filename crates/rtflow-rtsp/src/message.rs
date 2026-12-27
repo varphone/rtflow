@@ -369,4 +369,28 @@ mod tests {
         ));
         assert!(b.is_empty())
     }
+
+    #[test]
+    fn truncations_and_mutations_never_panic() {
+        let wire: &[u8] = b"DESCRIBE rtsp://host/live RTSP/1.0\r\nCSeq: 42\r\nAccept: application/sdp\r\nContent-Length: 5\r\n\r\n12345";
+        for len in 0..=wire.len() {
+            let mut input = BytesMut::from(&wire[..len]);
+            let _ = parse(&mut input, 1024, 1024);
+        }
+        // Interleaved-frame prefix truncations too.
+        let mut framed = vec![0x24u8, 0, 0xFF, 0xFF];
+        framed.extend_from_slice(wire);
+        for len in 0..=framed.len() {
+            let mut input = BytesMut::from(&framed[..len]);
+            let _ = parse(&mut input, 1024, 1024);
+        }
+        for pos in 0..wire.len() {
+            for xor in [0xFFu8, 0x20, 0x01] {
+                let mut mutated = wire.to_vec();
+                mutated[pos] ^= xor;
+                let mut input = BytesMut::from(mutated.as_slice());
+                let _ = parse(&mut input, 1024, 1024);
+            }
+        }
+    }
 }

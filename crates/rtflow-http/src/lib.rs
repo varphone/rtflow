@@ -604,7 +604,9 @@ where
 
         let req_method = req.method.clone();
         let req_path = req.path.clone();
-        let mut w = writer.take().expect("writer should be available");
+        let Some(mut w) = writer.take() else {
+            return Err(Error::Http("response writer unavailable".into()));
+        };
         // Keep-alive: the same writer serves multiple requests; clear the
         // previous response's state (headers_written/connection_close)
         // before handing it to the next handler.

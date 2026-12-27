@@ -40,7 +40,10 @@ impl RtpPacket {
             }
         }
         let end = if b0 & 0x20 != 0 {
-            let n = *data.last().unwrap() as usize;
+            let n = match data.last() {
+                Some(last) => *last as usize,
+                None => return Err(Error::Media("invalid RTP padding".into())),
+            };
             if n == 0 || n > data.len() - offset {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
@@ -89,5 +92,37 @@ impl RtpPacket {
         b.extend_from_slice(&self.encode_header());
         b.extend_from_slice(&self.payload);
         Bytes::from(b)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wire() -> Vec<u8> {
+        // V=2, P=1, X=1, CC=2; PT=96; seq=1; ts=2; ssrc=3; 2 CSRCs;
+        // extension profile 0xBEDE len=1 word; payload; 3 padding bytes.
+        let mut w = vec![0xB2u8, 96, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3];
+        w.extend_from_slice(&[0u8; 8]); // CSRCs
+        w.extend_from_slice(&[0xBE, 0xDE, 0, 1, 1, 2, 3, 4]); // ext hdr + data
+        w.extend_from_slice(b"hello");
+        w.extend_from_slice(&[9, 8, 3]); // padding, last byte = count
+        w
+    }
+
+    #[test]
+    fn parse_truncations_and_mutations_never_panic() {
+        let wire = wire();
+        // Every truncation prefix must return Ok/Err, never panic.
+        for len in 0..=wire.len() {
+            let _ = RtpPacket::parse(Bytes::copy_from_slice(&wire[..len]));
+        }
+        // Deterministic single-byte mutations over header-controlled fields.
+        for pos in 0..wire.len() {
+            for xor in [0xFFu8, 0x0F, 0x80, 0x01] {
+                let mut mutated = wire.clone();
+                mutated[pos] ^= xor;
+                let _ = RtpPacket::parse(Bytes::from(mutated));
+            }
+        }
     }
 }

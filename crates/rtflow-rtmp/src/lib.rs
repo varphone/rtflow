@@ -63,7 +63,7 @@ pub struct RtmpConfig {
 impl Default for RtmpConfig {
     fn default() -> Self {
         Self {
-            bind_addr: "0.0.0.0:1935".parse().unwrap(),
+            bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], 1935)),
             session: RtmpSessionConfig::default(),
             max_connections: 100,
             #[cfg(feature = "metrics")]

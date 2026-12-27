@@ -88,7 +88,9 @@ impl Emitter {
 
     fn unit(&mut self, keyframe_interval: u32) -> AccessUnit {
         let forced = std::mem::take(&mut self.force_keyframe);
-        let (data, keyframe) = if let Some(samples) = &self.samples {
+        let (data, keyframe) = if let Some(samples) = &self.samples
+            && !samples.is_empty()
+        {
             let last = samples.len() - 1;
             let index = if self.track.kind == MediaKind::Video {
                 let interval = u64::from(keyframe_interval).max(1);
@@ -142,7 +144,7 @@ impl Emitter {
 /// Packet duration in samples at the codec sample rate. Video is paced by fps
 /// and returns `(1, clock_rate)`; audio returns the real packet duration.
 fn packet_duration(track: &TrackDescription) -> Result<(u64, u64)> {
-    Ok(match track.codec {
+    let pair = match track.codec {
         Codec::Pcma
         | Codec::Pcmu
         | Codec::G726_16
@@ -154,7 +156,11 @@ fn packet_duration(track: &TrackDescription) -> Result<(u64, u64)> {
         Codec::Mp3 => (1152, 44_100),
         _ if track.kind == MediaKind::Audio => (1024, u64::from(track.clock_rate)),
         _ => (1, u64::from(track.clock_rate)),
-    })
+    };
+    if track.kind == MediaKind::Audio && pair.1 == 0 {
+        return Err(Error::Limit("synthetic source sample rate"));
+    }
+    Ok(pair)
 }
 
 impl SyntheticSource {

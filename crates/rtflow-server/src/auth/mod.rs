@@ -429,7 +429,9 @@ impl AppAuth {
             return false;
         };
         let valid_signature = self.config.secrets.iter().any(|secret| {
-            let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC key");
+            let Ok(mut mac) = HmacSha256::new_from_slice(secret) else {
+                return false;
+            };
             mac.update(payload_b64.as_bytes());
             mac.verify_slice(&signature).is_ok()
         });
@@ -470,7 +472,7 @@ impl AppAuth {
         let secret = self.config.secrets.first()?;
         let bytes = serde_json::to_vec(payload).ok()?;
         let payload_b64 = URL_SAFE_NO_PAD.encode(bytes);
-        let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC key");
+        let mut mac = HmacSha256::new_from_slice(secret).ok()?;
         mac.update(payload_b64.as_bytes());
         let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
         Some(format!("{payload_b64}.{signature}"))

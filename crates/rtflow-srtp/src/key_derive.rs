@@ -57,22 +57,22 @@ pub fn derive_session_keys(master_key: &[u8; 16], master_salt: &[u8; 14]) -> Ses
     SessionKeys {
         rtp_cipher_key: derive_key(master_key, master_salt, LABEL_RTP_CIPHER, 16)
             .try_into()
-            .unwrap(),
+            .unwrap_or_default(),
         rtp_auth_key: derive_key(master_key, master_salt, LABEL_RTP_AUTH, 20)
             .try_into()
-            .unwrap(),
+            .unwrap_or_default(),
         rtp_salt: derive_key(master_key, master_salt, LABEL_RTP_SALT, 14)
             .try_into()
-            .unwrap(),
+            .unwrap_or_default(),
         rtcp_cipher_key: derive_key(master_key, master_salt, LABEL_RTCP_CIPHER, 16)
             .try_into()
-            .unwrap(),
+            .unwrap_or_default(),
         rtcp_auth_key: derive_key(master_key, master_salt, LABEL_RTCP_AUTH, 20)
             .try_into()
-            .unwrap(),
+            .unwrap_or_default(),
         rtcp_salt: derive_key(master_key, master_salt, LABEL_RTCP_SALT, 14)
             .try_into()
-            .unwrap(),
+            .unwrap_or_default(),
     }
 }
 

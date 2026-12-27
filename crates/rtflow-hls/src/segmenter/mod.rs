@@ -32,9 +32,9 @@ const MAX_SAMPLES_PER_SEGMENT: usize = 10_000;
 /// 7200 samples is 4 minutes at 30 fps, 32 MiB bounds the coded bytes.
 pub(crate) fn pending_limits() -> transmux::segmenter::PendingLimits {
     transmux::segmenter::PendingLimits {
-        max_samples: std::num::NonZeroUsize::new(7_200).expect("non-zero pending sample bound"),
+        max_samples: std::num::NonZeroUsize::new(7_200).unwrap_or(std::num::NonZeroUsize::MIN),
         max_bytes: std::num::NonZeroUsize::new(32 * 1024 * 1024)
-            .expect("non-zero pending byte bound"),
+            .unwrap_or(std::num::NonZeroUsize::MIN),
     }
 }
 

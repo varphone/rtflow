@@ -155,7 +155,10 @@ impl SrtpContext {
             if ext_end >= packet.len() {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
-            let pad_len = *packet.last().unwrap() as usize;
+            let pad_len = match packet.last() {
+                Some(last) => *last as usize,
+                None => return Err(Error::Media("invalid RTP padding".into())),
+            };
             if pad_len == 0 || pad_len > packet.len() - ext_end {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
@@ -338,7 +341,10 @@ impl SrtpContext {
             if ext_end >= body.len() {
                 return Err(Error::Media("invalid RTP padding".into()));
             }
-            let pad_len = *body.last().unwrap() as usize;
+            let pad_len = match body.last() {
+                Some(last) => *last as usize,
+                None => return Err(Error::Media("invalid RTP padding".into())),
+            };
             if pad_len == 0 || pad_len > body.len() - ext_end {
                 return Err(Error::Media("invalid RTP padding".into()));
             }

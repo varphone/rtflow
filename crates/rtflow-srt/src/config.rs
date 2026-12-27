@@ -69,7 +69,7 @@ impl SrtConfig {
 impl Default for SrtConfig {
     fn default() -> Self {
         Self {
-            bind_addr: "0.0.0.0:9000".parse().unwrap(),
+            bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], 9000)),
             max_connections: 10,
             recv_buffer_size: 8192 * 188,
             latency_ms: 120,

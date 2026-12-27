@@ -338,7 +338,7 @@ impl RtspServer {
                                             let message: Arc<str> = match result {
                                                 Ok(Err(error)) => Arc::from(error.to_string()),
                                                 Err(_) => Arc::from("TLS handshake timeout"),
-                                                Ok(Ok(_)) => unreachable!(),
+                                                Ok(Ok(_)) => Arc::from("TLS handshake result unexpected"),
                                             };
                                             emit(
                                                 &sink,

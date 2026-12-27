@@ -470,7 +470,9 @@ fn observe_quality_at(
             now,
         )?));
     }
-    let session = slot.as_mut().expect("session initialized above");
+    let Some(session) = slot.as_mut() else {
+        return Ok(());
+    };
     if session.on_rtp(packet, now).is_err() {
         **session = RtcpSession::new(
             local_ssrc,

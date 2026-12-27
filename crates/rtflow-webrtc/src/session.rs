@@ -356,10 +356,31 @@ impl SessionRegistry {
         max_sessions_per_mount: usize,
         max_lifetime: Duration,
     ) -> Result<Self> {
+        Ok(Self::build_unchecked(
+            timeout,
+            max_sessions,
+            max_sessions_per_mount,
+            max_lifetime,
+        ))
+    }
+
+    /// Construct without failure (construction itself is infallible; the
+    /// `Result` on `new` exists for API symmetry). Used by fallback paths
+    /// that must always yield a registry.
+    pub(crate) fn new_infallible(timeout: Duration) -> Self {
+        Self::build_unchecked(timeout, 0, 0, Duration::from_secs(12 * 60 * 60))
+    }
+
+    fn build_unchecked(
+        timeout: Duration,
+        max_sessions: usize,
+        max_sessions_per_mount: usize,
+        max_lifetime: Duration,
+    ) -> Self {
         let data_channel_config = DataChannelConfig::default();
         let (data_channel_events, _) =
             broadcast::channel(data_channel_config.event_queue_capacity.max(1));
-        Ok(Self {
+        Self {
             sessions: RwLock::new(HashMap::new()),
             timeout,
             max_sessions,
@@ -369,7 +390,7 @@ impl SessionRegistry {
             data_channel_events,
             #[cfg(feature = "metrics")]
             metrics: None,
-        })
+        }
     }
 
     /// Configure data channels (call before creating sessions or subscribing).

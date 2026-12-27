@@ -18,18 +18,23 @@ impl SecretBox {
     }
 
     pub(crate) fn seal(&self, aad: &str, plaintext: &[u8]) -> Vec<u8> {
-        let cipher = Aes256Gcm::new_from_slice(self.key.as_ref()).expect("32-byte AES key");
+        let Ok(cipher) = Aes256Gcm::new_from_slice(self.key.as_ref()) else {
+            return Vec::new();
+        };
         let mut nonce = [0u8; 12];
-        let _ = getrandom::fill(&mut nonce);
-        let ciphertext = cipher
-            .encrypt(
-                &Nonce::from(nonce),
-                Payload {
-                    msg: plaintext,
-                    aad: aad.as_bytes(),
-                },
-            )
-            .expect("AES-GCM encryption");
+        if getrandom::fill(&mut nonce).is_err() {
+            // Never fall back to a zero/reused GCM nonce.
+            return Vec::new();
+        }
+        let Ok(ciphertext) = cipher.encrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: plaintext,
+                aad: aad.as_bytes(),
+            },
+        ) else {
+            return Vec::new();
+        };
         let mut output = Vec::with_capacity(1 + nonce.len() + ciphertext.len());
         output.push(1);
         output.extend_from_slice(&nonce);

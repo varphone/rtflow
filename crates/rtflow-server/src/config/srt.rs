@@ -33,7 +33,7 @@ impl Default for SrtSection {
     fn default() -> Self {
         Self {
             enabled: true,
-            listen: "0.0.0.0:9000".parse().expect("valid default"),
+            listen: std::net::SocketAddr::from(([0, 0, 0, 0], 9000)),
             latency_ms: 120,
             peer_idle_timeout: Duration::from_secs(30),
             tlpktdrop: true,

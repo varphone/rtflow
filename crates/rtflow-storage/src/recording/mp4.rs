@@ -383,13 +383,9 @@ impl Mp4SegmentWriter {
             track.samples.push(sample);
             track.kind == MediaKind::Audio
                 && track.samples.len() >= 2
-                && track
-                    .samples
-                    .last()
-                    .unwrap()
-                    .pts
-                    .saturating_sub(track.samples[0].pts)
-                    >= Duration::from_secs(1)
+                && track.samples.last().is_some_and(|last| {
+                    last.pts.saturating_sub(track.samples[0].pts) >= Duration::from_secs(1)
+                })
         };
         if span_hit {
             self.flush_track(index)?;
@@ -701,15 +697,18 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             entry.extend_from_slice(&[0u8; 32]);
             entry.extend_from_slice(&0x0018u16.to_be_bytes());
             entry.extend_from_slice(&(-1i16).to_be_bytes());
-            let params = track.params.as_ref().expect("init requires params");
-            let (typ, record) = match params {
-                TrackParams::Avc(record) => (b"avcC" as &[u8; 4], record),
-                TrackParams::Hvc(record) => (b"hvcC" as &[u8; 4], record),
-                _ => unreachable!(),
+            // Missing/mismatched params (init segment not seen yet): emit
+            // the sample entry without a config record instead of panicking.
+            let child_spec = match &track.params {
+                Some(TrackParams::Avc(record)) => Some((b"avcC" as &[u8; 4], record)),
+                Some(TrackParams::Hvc(record)) => Some((b"hvcC" as &[u8; 4], record)),
+                _ => None,
             };
-            let mut child: Vec<u8> = Vec::new();
-            bx(&mut child, typ, record);
-            entry.extend_from_slice(&child);
+            if let Some((typ, record)) = child_spec {
+                let mut child: Vec<u8> = Vec::new();
+                bx(&mut child, typ, record);
+                entry.extend_from_slice(&child);
+            }
         }
         Codec::Opus => {
             entry.extend_from_slice(b"Opus");

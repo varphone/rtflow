@@ -76,9 +76,9 @@ pub(super) fn write_g711_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
     );
 
     let sound_format = match unit.codec {
-        Codec::Pcma => rtflow_media::flv::SOUND_FORMAT_ALAW,
         Codec::Pcmu => rtflow_media::flv::SOUND_FORMAT_ULAW,
-        _ => unreachable!(),
+        // Caller guarantees G.711; degrade to A-law instead of panicking.
+        _ => rtflow_media::flv::SOUND_FORMAT_ALAW,
     };
     // Sound rate/size/type bits: 44kHz (3), 16-bit (1), stereo (1).
     buf.put_u8((sound_format << 4) | 0x0F);

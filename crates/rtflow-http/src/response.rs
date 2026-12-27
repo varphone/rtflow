@@ -75,22 +75,26 @@ impl<W: AsyncWrite + Unpin> ResponseWriter<W> {
     ) -> Result<()> {
         match self.write_timeout {
             Some(timeout) => {
-                let sleep = self
-                    .write_sleep
-                    .as_mut()
-                    .expect("write timer installed with the timeout");
-                sleep.as_mut().reset(tokio::time::Instant::now() + timeout);
-                let inner = &mut self.inner;
-                let write_fut = write_all_slices(inner, slices);
-                tokio::pin!(write_fut);
-                let result = tokio::select! {
-                    biased;
-                    result = &mut write_fut => result,
-                    _ = &mut *sleep => {
-                        return Err(Error::Http("response write timed out".into()));
+                let deadline = tokio::time::Instant::now().checked_add(timeout);
+                match (self.write_sleep.as_mut(), deadline) {
+                    (Some(sleep), Some(deadline)) => {
+                        sleep.as_mut().reset(deadline);
+                        let inner = &mut self.inner;
+                        let write_fut = write_all_slices(inner, slices);
+                        tokio::pin!(write_fut);
+                        let result = tokio::select! {
+                            biased;
+                            result = &mut write_fut => result,
+                            _ = &mut *sleep => {
+                                return Err(Error::Http("response write timed out".into()));
+                            }
+                        };
+                        result?;
                     }
-                };
-                result?;
+                    // Timer slot missing or deadline overflowed: write
+                    // without a timeout instead of panicking.
+                    _ => write_all_slices(&mut self.inner, slices).await?,
+                }
             }
             None => write_all_slices(&mut self.inner, slices).await?,
         }

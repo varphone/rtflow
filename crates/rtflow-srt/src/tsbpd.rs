@@ -251,7 +251,9 @@ impl TsbpdBuffer {
                 // In-order: release once the sender-clock delivery time is
                 // reached (this absorbs network jitter).
                 if now >= packet.deliver_at {
-                    let pkt = self.buffer.remove(&seq).unwrap();
+                    let Some(pkt) = self.buffer.remove(&seq) else {
+                        break;
+                    };
                     self.current_bytes = self.current_bytes.saturating_sub(pkt.payload.len());
                     self.next_deliver_seq = seq.wrapping_add(1);
                     self.delivered_count += 1;

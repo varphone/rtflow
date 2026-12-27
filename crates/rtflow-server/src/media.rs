@@ -227,11 +227,10 @@ pub(crate) fn dash_handler(mounts: Arc<MountRegistry>, config: Arc<Config>) -> H
                         },
                     );
                 }
-                cache
-                    .get(mount_path)
-                    .expect("just inserted")
-                    .handlers
-                    .clone()
+                match cache.get(mount_path) {
+                    Some(entry) => entry.handlers.clone(),
+                    None => Arc::new(create_dash_router(dash_config(&config), &handle)),
+                }
             };
             let handler = match kind {
                 DashKind::Manifest => handlers.manifest.clone(),
@@ -312,11 +311,10 @@ pub(crate) fn ll_dash_handler(mounts: Arc<MountRegistry>, config: Arc<Config>) -
                         },
                     );
                 }
-                cache
-                    .get(mount_path)
-                    .expect("just inserted")
-                    .handlers
-                    .clone()
+                match cache.get(mount_path) {
+                    Some(entry) => entry.handlers.clone(),
+                    None => Arc::new(create_ll_dash_handlers(ll_dash_config(&config), &handle)),
+                }
             };
             let handler = match kind {
                 LlDashKind::Manifest => handlers.manifest.clone(),

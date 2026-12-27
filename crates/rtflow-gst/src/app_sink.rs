@@ -150,6 +150,9 @@ pub fn setup_push_callback_with_clock(
     origin: Arc<OnceLock<Instant>>,
     shared_base: Arc<AtomicU64>,
 ) {
+    // A zero clock rate from a malformed description must not reach the
+    // divisions in the sample callback (panicking across FFI aborts).
+    let clock_rate = clock_rate.max(1);
     // Each track is normalised onto the shared base above; a common origin and
     // base keep audio/video relative timing, and each track is forced strictly
     // increasing because capture PTS can repeat (msec-granularity drivers).

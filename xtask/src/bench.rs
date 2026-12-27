@@ -32,7 +32,7 @@ fn summarize(values: &[f64]) -> serde_json::Value {
         return serde_json::json!({"n": 0});
     }
     let mut s: Vec<f64> = values.to_vec();
-    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let median = if s.len() % 2 == 1 {
         s[s.len() / 2]
     } else {

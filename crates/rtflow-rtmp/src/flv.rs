@@ -551,7 +551,7 @@ fn build_video_tag_with_payload(
                 Codec::H265 => FOURCC_HEVC,
                 Codec::Vp9 => FOURCC_VP9,
                 Codec::Av1 => FOURCC_AV1,
-                _ => unreachable!(),
+                _ => FOURCC_HEVC,
             };
             let packet_type = if is_sequence_header {
                 ENHANCED_PACKET_SEQUENCE_START

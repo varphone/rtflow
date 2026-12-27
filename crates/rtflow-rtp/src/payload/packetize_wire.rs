@@ -103,7 +103,7 @@ impl Packetizer {
                     Codec::G726_24 => 60,
                     Codec::G726_32 => 80,
                     Codec::G726_40 => 100,
-                    _ => unreachable!(),
+                    _ => return Err(Error::Media("unsupported G.726 codec".into())),
                 };
                 if frame.data.is_empty() || !frame.data.len().is_multiple_of(frame_bytes) {
                     return Err(Error::Media("invalid G.726 access unit length".into()));

@@ -151,7 +151,7 @@ pub fn create_webrtc_handlers_with_registry(
             return (
                 error_handler.clone(),
                 error_handler,
-                Arc::new(SessionRegistry::new(Duration::from_secs(60)).expect("session registry")),
+                Arc::new(SessionRegistry::new_infallible(Duration::from_secs(60))),
             );
         }
     };

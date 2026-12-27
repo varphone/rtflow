@@ -10,7 +10,7 @@ use rtflow_core::error::{Error, Result};
 
 fn leb(data: &[u8]) -> Result<(u32, usize)> {
     let mut value = 0u32;
-    for (index, byte) in data.iter().take(8).enumerate() {
+    for (index, byte) in data.iter().take(5).enumerate() {
         value |= u32::from(byte & 0x7f) << (7 * index);
         if byte & 0x80 == 0 {
             return Ok((value, index + 1));
@@ -158,8 +158,12 @@ pub(crate) fn packetize(
                     if start == 0 {
                         payload.push(element.header);
                     }
-                    if head_len > 1 && start <= 1 && head_end > 1 {
-                        payload.push(element.extension.unwrap());
+                    if head_len > 1
+                        && start <= 1
+                        && head_end > 1
+                        && let Some(extension) = element.extension
+                    {
+                        payload.push(extension);
                     }
                 }
                 let payload_start = start.max(head_len);

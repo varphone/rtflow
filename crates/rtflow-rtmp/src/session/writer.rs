@@ -31,7 +31,7 @@ impl RtmpWriterHandle {
         let permit = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => return Err(mpsc::error::SendError(msg)),
-            permit = self.permits.acquire_many(u32::try_from(cost).expect("byte budget fits u32")) => match permit {
+            permit = self.permits.acquire_many(u32::try_from(cost).unwrap_or(u32::MAX)) => match permit {
                 Ok(permit) => permit,
                 Err(_) => return Err(mpsc::error::SendError(msg)),
             },

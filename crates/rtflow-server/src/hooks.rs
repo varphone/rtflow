@@ -203,8 +203,9 @@ async fn run_notifications(
                 .header("Content-Type", "application/json")
                 .header("X-Rtflow-Timestamp", &timestamp)
                 .body(body.clone());
-            if let Some(secret) = config.secret.as_deref() {
-                let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC key");
+            if let Some(secret) = config.secret.as_deref()
+                && let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes())
+            {
                 mac.update(&body);
                 mac.update(timestamp.as_bytes());
                 let signature = hex(&mac.finalize().into_bytes());

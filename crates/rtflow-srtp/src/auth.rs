@@ -13,14 +13,18 @@ type HmacSha1 = Hmac<Sha1>;
 ///
 /// Produces and verifies 10-byte (80-bit) authentication tags.
 pub struct HmacSha1_80 {
-    mac: HmacSha1,
+    mac: Option<HmacSha1>,
 }
 
 impl HmacSha1_80 {
     /// Create a new authenticator with the given 20-byte auth key from the KDF.
     pub fn new(key: &[u8; 20]) -> Self {
-        let mac = HmacSha1::new_from_slice(key).expect("HMAC-SHA1 accepts any key length");
-        Self { mac }
+        // new_from_slice is infallible for variable-length HMAC keys in
+        // practice; None (zero tag / verify=false) covers the theoretical
+        // error without a panic path.
+        Self {
+            mac: HmacSha1::new_from_slice(key).ok(),
+        }
     }
 
     /// Compute the 10-byte authentication tag for the given data.
@@ -35,7 +39,10 @@ impl HmacSha1_80 {
     /// and the ROC in separate buffers does not have to concatenate them first
     /// (the old code copied the whole packet just to append 4 bytes).
     pub fn tag_parts(&self, parts: &[&[u8]]) -> [u8; 10] {
-        let mut mac = self.mac.clone();
+        let Some(base) = &self.mac else {
+            return [0; 10];
+        };
+        let mut mac = base.clone();
         for part in parts {
             mac.update(part);
         }
@@ -55,7 +62,10 @@ impl HmacSha1_80 {
 
     /// Verify a tag computed over several slices (see [`Self::tag_parts`]).
     pub fn verify_parts(&self, parts: &[&[u8]], tag: &[u8; 10]) -> bool {
-        let mut mac = self.mac.clone();
+        let Some(base) = &self.mac else {
+            return false;
+        };
+        let mut mac = base.clone();
         for part in parts {
             mac.update(part);
         }

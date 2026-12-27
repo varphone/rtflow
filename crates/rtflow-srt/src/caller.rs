@@ -49,7 +49,7 @@ pub struct SrtCallerConfig {
 impl Default for SrtCallerConfig {
     fn default() -> Self {
         Self {
-            remote: "127.0.0.1:9000".parse().expect("valid default"),
+            remote: std::net::SocketAddr::from(([127, 0, 0, 1], 9000)),
             stream_id: None,
             latency_ms: 120,
             passphrase: None,
@@ -118,9 +118,9 @@ pub(crate) struct HandshakeOutcome {
 /// Perform the HSv5 caller handshake (induction + conclusion).
 pub(crate) async fn connect_handshake(config: &SrtCallerConfig) -> Result<HandshakeOutcome> {
     let bind: SocketAddr = if config.remote.is_ipv4() {
-        "0.0.0.0:0".parse().expect("valid")
+        std::net::SocketAddr::from(([0, 0, 0, 0], 0))
     } else {
-        "[::]:0".parse().expect("valid")
+        std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0))
     };
     let socket = UdpSocket::bind(bind)
         .await

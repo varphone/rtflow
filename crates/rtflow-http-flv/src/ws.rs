@@ -64,7 +64,7 @@ pub struct WsFlvConfig {
 impl Default for WsFlvConfig {
     fn default() -> Self {
         Self {
-            bind_addr: "0.0.0.0:8088".parse().unwrap(),
+            bind_addr: std::net::SocketAddr::from(([0, 0, 0, 0], 8088)),
             max_connections: 64,
             handshake_timeout: Duration::from_secs(5),
             ping_interval: Some(Duration::from_secs(30)),
@@ -355,7 +355,7 @@ async fn handshake(mut stream: TcpStream, timeout: Duration) -> Result<(String, 
             Ok(Some((request, _))) => break request,
             // parse_request never yields Ok(None) today; keep the branch
             // for forward compatibility with incremental parsing.
-            Ok(None) => unreachable!("parse_request returns Ok(None)"),
+            Ok(None) => continue, // need more bytes (forward-compatible)
             Err(ParseError::Incomplete) => continue,
             Err(_) => {
                 return Err(rtflow_core::error::Error::Http(
