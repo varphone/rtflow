@@ -121,19 +121,21 @@ pub fn parse_video_tag(data: &Bytes) -> Option<VideoData> {
     }
 
     // Check for Enhanced RTMP format (bit 7 set)
-    if data[0] & ENHANCED_RTMP_FLAG != 0 {
+    let first_byte = data.first().copied().unwrap_or(0);
+    if first_byte & ENHANCED_RTMP_FLAG != 0 {
         return parse_enhanced_video_tag(data);
     }
 
-    let frame_type = (data[0] >> 4) & 0x0F;
-    let codec_id = data[0] & 0x0F;
+    let frame_type = (first_byte >> 4) & 0x0F;
+    let codec_id = first_byte & 0x0F;
     let is_keyframe = frame_type == FLV_KEYFRAME;
 
     match codec_id {
         FLV_VIDEO_H264 => {
-            let avc_packet_type = data[1];
-            let composition_time =
-                ((data[2] as i32) << 16) | ((data[3] as i32) << 8) | (data[4] as i32);
+            let avc_packet_type = data.get(1).copied().unwrap_or(0);
+            let composition_time = (i32::from(data.get(2).copied().unwrap_or(0)) << 16)
+                | (i32::from(data.get(3).copied().unwrap_or(0)) << 8)
+                | i32::from(data.get(4).copied().unwrap_or(0));
             // Sign extend 24-bit
             let composition_time = if composition_time & 0x800000 != 0 {
                 composition_time | !0xFFFFFF
@@ -152,9 +154,10 @@ pub fn parse_video_tag(data: &Bytes) -> Option<VideoData> {
             }
         }
         FLV_VIDEO_H265 => {
-            let hevc_packet_type = data[1];
-            let composition_time =
-                ((data[2] as i32) << 16) | ((data[3] as i32) << 8) | (data[4] as i32);
+            let hevc_packet_type = data.get(1).copied().unwrap_or(0);
+            let composition_time = (i32::from(data.get(2).copied().unwrap_or(0)) << 16)
+                | (i32::from(data.get(3).copied().unwrap_or(0)) << 8)
+                | i32::from(data.get(4).copied().unwrap_or(0));
             let composition_time = if composition_time & 0x800000 != 0 {
                 composition_time | !0xFFFFFF
             } else {
@@ -184,10 +187,11 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
         return None;
     }
 
-    let frame_type = (data[0] >> 4) & 0x07;
-    let packet_type = data[0] & 0x0F;
+    let first_byte = data.first().copied().unwrap_or(0);
+    let frame_type = (first_byte >> 4) & 0x07;
+    let packet_type = first_byte & 0x0F;
     let is_keyframe = frame_type == FLV_KEYFRAME;
-    let fourcc = &data[1..5];
+    let fourcc = data.get(1..5).unwrap_or(&[]);
 
     if fourcc == FOURCC_HEVC {
         match packet_type {
@@ -204,8 +208,9 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
                 if data.len() < 8 {
                     return None;
                 }
-                let composition_time =
-                    ((data[5] as i32) << 16) | ((data[6] as i32) << 8) | (data[7] as i32);
+                let composition_time = ((i32::from(data.get(5).copied().unwrap_or(0))) << 16)
+                    | ((i32::from(data.get(6).copied().unwrap_or(0))) << 8)
+                    | i32::from(data.get(7).copied().unwrap_or(0));
                 let composition_time = if composition_time & 0x800000 != 0 {
                     composition_time | !0xFFFFFF
                 } else {
@@ -234,8 +239,9 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
                 if data.len() < 8 {
                     return None;
                 }
-                let composition_time =
-                    ((data[5] as i32) << 16) | ((data[6] as i32) << 8) | (data[7] as i32);
+                let composition_time = ((i32::from(data.get(5).copied().unwrap_or(0))) << 16)
+                    | ((i32::from(data.get(6).copied().unwrap_or(0))) << 8)
+                    | i32::from(data.get(7).copied().unwrap_or(0));
                 let composition_time = if composition_time & 0x800000 != 0 {
                     composition_time | !0xFFFFFF
                 } else {
@@ -266,8 +272,9 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
                 if data.len() < 8 {
                     return None;
                 }
-                let composition_time =
-                    ((data[5] as i32) << 16) | ((data[6] as i32) << 8) | (data[7] as i32);
+                let composition_time = ((i32::from(data.get(5).copied().unwrap_or(0))) << 16)
+                    | ((i32::from(data.get(6).copied().unwrap_or(0))) << 8)
+                    | i32::from(data.get(7).copied().unwrap_or(0));
                 let composition_time = if composition_time & 0x800000 != 0 {
                     composition_time | !0xFFFFFF
                 } else {
@@ -312,15 +319,16 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
     if data.is_empty() {
         return None;
     }
-    let sound_format = (data[0] >> 4) & 0x0F;
+    let first_byte = data.first().copied().unwrap_or(0);
+    let sound_format = (first_byte >> 4) & 0x0F;
     match sound_format {
         FLV_AUDIO_EX_HEADER => {
             // Enhanced RTMP audio: packet type in the low nibble, then a
             // four-byte codec FourCC. Opus has no extra header bytes.
-            if data.len() < 5 || &data[1..5] != FOURCC_OPUS {
+            if data.len() < 5 || data.get(1..5).is_none_or(|fourcc| fourcc != FOURCC_OPUS) {
                 return None;
             }
-            let packet_type = data[0] & 0x0F;
+            let packet_type = first_byte & 0x0F;
             let body = data.slice(5..);
             match packet_type {
                 0 => Some(AudioData::OpusSequenceHeader(body)),
@@ -332,7 +340,7 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
             if data.len() < 2 {
                 return None;
             }
-            let aac_packet_type = data[1];
+            let aac_packet_type = data.get(1).copied().unwrap_or(0);
             let body = data.slice(2..);
             match aac_packet_type {
                 AAC_SEQUENCE_HEADER => Some(AudioData::AacSequenceHeader(body)),
@@ -341,7 +349,7 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
             }
         }
         FLV_AUDIO_MP3 if data.len() > 1 => {
-            let sample_rate = match (data[0] >> 2) & 0x03 {
+            let sample_rate = match (first_byte >> 2) & 0x03 {
                 0 => 5_510,
                 1 => 11_025,
                 2 => 22_050,
@@ -350,7 +358,7 @@ pub fn parse_audio_tag(data: &Bytes) -> Option<AudioData> {
             Some(AudioData::Mp3 {
                 data: data.slice(1..),
                 sample_rate,
-                channels: if data[0] & 0x01 == 1 { 2 } else { 1 },
+                channels: if first_byte & 0x01 == 1 { 2 } else { 1 },
             })
         }
         // G.711 has no sequence header or second header byte; the payload
@@ -378,14 +386,18 @@ pub fn avcc_to_annexb(data: &[u8], sps_pps: Option<&[u8]>) -> Bytes {
 
     let mut pos = 0;
     while pos + 4 <= data.len() {
-        let nalu_len =
-            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        let nalu_len = u32::from_be_bytes([
+            data.get(pos).copied().unwrap_or(0),
+            data.get(pos + 1).copied().unwrap_or(0),
+            data.get(pos + 2).copied().unwrap_or(0),
+            data.get(pos + 3).copied().unwrap_or(0),
+        ]) as usize;
         pos += 4;
         if pos + nalu_len > data.len() {
             break;
         }
         out.put_slice(&start_code);
-        out.put_slice(&data[pos..pos + nalu_len]);
+        out.put_slice(data.get(pos..pos + nalu_len).unwrap_or(&[]));
         pos += nalu_len;
     }
     out.freeze()
@@ -404,38 +416,48 @@ pub(crate) fn extract_sps_pps_from_avcc_config(config: &[u8]) -> Option<Vec<Byte
     // [4] lengthSizeMinusOne (reserved + 2 bits)
     // [5] numOfSequenceParameterSets (reserved + 5 bits)
     let mut params = Vec::new();
-    let num_sps = (config[5] & 0x1F) as usize;
+    let num_sps = (config.get(5).copied().unwrap_or(0) & 0x1F) as usize;
     let mut pos = 6;
 
     for _ in 0..num_sps {
         if pos + 2 > config.len() {
             return None;
         }
-        let len = u16::from_be_bytes([config[pos], config[pos + 1]]) as usize;
+        let len = u16::from_be_bytes([
+            config.get(pos).copied().unwrap_or(0),
+            config.get(pos + 1).copied().unwrap_or(0),
+        ]) as usize;
         pos += 2;
         if pos + len > config.len() {
             return None;
         }
-        params.push(Bytes::copy_from_slice(&config[pos..pos + len]));
+        params.push(Bytes::copy_from_slice(
+            config.get(pos..pos + len).unwrap_or(&[]),
+        ));
         pos += len;
     }
 
     if pos >= config.len() {
         return Some(params);
     }
-    let num_pps = config[pos] as usize;
+    let num_pps = config.get(pos).copied().unwrap_or(0) as usize;
     pos += 1;
 
     for _ in 0..num_pps {
         if pos + 2 > config.len() {
             break;
         }
-        let len = u16::from_be_bytes([config[pos], config[pos + 1]]) as usize;
+        let len = u16::from_be_bytes([
+            config.get(pos).copied().unwrap_or(0),
+            config.get(pos + 1).copied().unwrap_or(0),
+        ]) as usize;
         pos += 2;
         if pos + len > config.len() {
             break;
         }
-        params.push(Bytes::copy_from_slice(&config[pos..pos + len]));
+        params.push(Bytes::copy_from_slice(
+            config.get(pos..pos + len).unwrap_or(&[]),
+        ));
         pos += len;
     }
 
@@ -704,7 +726,7 @@ pub fn tracks_from_rtmp(
             fmtp: Some(
                 format!(
                     "profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config={:02x}{:02x}",
-                    audio_config.map(|c| c[0]).unwrap_or(0x12),
+                    audio_config.map_or(0x12, |c| c.first().copied().unwrap_or(0x12)),
                     audio_config.and_then(|c| c.get(1).copied()).unwrap_or(0x10),
                 )
                 .into(),
@@ -729,8 +751,10 @@ fn parse_aac_config(config: Option<&[u8]>) -> (u32, u8) {
     use rtflow_media::bitstream::aac_sample_rate_for_index;
     match config {
         Some(c) if c.len() >= 2 => {
-            let freq_index = ((c[0] & 0x07) << 1) | ((c[1] >> 7) & 0x01);
-            let channels = (c[1] >> 3) & 0x0F;
+            let byte0 = c.first().copied().unwrap_or(0);
+            let byte1 = c.get(1).copied().unwrap_or(0);
+            let freq_index = ((byte0 & 0x07) << 1) | ((byte1 >> 7) & 0x01);
+            let channels = (byte1 >> 3) & 0x0F;
             let sample_rate = aac_sample_rate_for_index(freq_index).unwrap_or(44_100);
             (sample_rate, channels.max(1))
         }

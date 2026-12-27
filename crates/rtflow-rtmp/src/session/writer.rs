@@ -80,16 +80,22 @@ where
                     // on the stack.
                     let cost = msg.payload.len().clamp(1, RTMP_WRITER_BYTE_BUDGET);
                     chunker.prepare(&msg);
-                    let deadline = tokio::time::Instant::now() + write_timeout;
+                    let deadline = tokio::time::Instant::now()
+                        .checked_add(write_timeout)
+                        .unwrap_or_else(tokio::time::Instant::now);
                     let mut failed = false;
                     for batch in chunker.header_ranges().chunks(16) {
                         let mut slices: [std::io::IoSlice<'_>; 32] = std::array::from_fn(|_| std::io::IoSlice::new(&[][..]));
                         let mut n = 0usize;
                         for (header_range, payload_range) in batch {
-                            slices[n] = std::io::IoSlice::new(&chunker.header_buf()[header_range.clone()]);
-                            n += 1;
-                            if !payload_range.is_empty() {
-                                slices[n] = std::io::IoSlice::new(&msg.payload[payload_range.clone()]);
+                            if let Some(slot) = slices.get_mut(n) {
+                                *slot = std::io::IoSlice::new(chunker.header_buf().get(header_range.clone()).unwrap_or(&[]));
+                                n += 1;
+                            }
+                            if !payload_range.is_empty()
+                                && let Some(slot) = slices.get_mut(n)
+                            {
+                                *slot = std::io::IoSlice::new(msg.payload.get(payload_range.clone()).unwrap_or(&[]));
                                 n += 1;
                             }
                         }
@@ -102,12 +108,12 @@ where
                             let mut skip = 0usize;
                             while idx < n {
                                 let written = if skip == 0 {
-                                    write_stream.write_vectored(&slices[idx..n]).await
+                                    write_stream.write_vectored(slices.get(idx..n).unwrap_or(&[])).await
                                 } else {
                                     let mut effective: Vec<std::io::IoSlice<'_>> =
                                         Vec::with_capacity(n - idx);
-                                    effective.push(std::io::IoSlice::new(&slices[idx][skip..]));
-                                    effective.extend_from_slice(&slices[idx + 1..n]);
+                                    effective.push(std::io::IoSlice::new(slices.get(idx).and_then(|slice| slice.get(skip..)).unwrap_or(&[])));
+                                    effective.extend_from_slice(slices.get(idx + 1..n).unwrap_or(&[]));
                                     write_stream.write_vectored(&effective).await
                                 };
                                 let mut written = written?;
@@ -118,7 +124,7 @@ where
                                     ));
                                 }
                                 while written > 0 && idx < n {
-                                    let available = slices[idx].len() - skip;
+                                    let available = slices.get(idx).map_or(0, |slice| slice.len().saturating_sub(skip));
                                     if written < available {
                                         skip += written;
                                         written = 0;

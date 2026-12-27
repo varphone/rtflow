@@ -20,7 +20,10 @@ fn video_fmtp(codec: Codec, config: Option<&[u8]>) -> Option<String> {
             if params.len() < 2 {
                 return None;
             }
-            Some(rtflow_media::bitstream::h264_fmtp(&params[0], &params[1]))
+            match (params.first(), params.get(1)) {
+                (Some(sps), Some(pps)) => Some(rtflow_media::bitstream::h264_fmtp(sps, pps)),
+                _ => None,
+            }
         }
         Codec::H265 => {
             let (vps, sps, pps) = h265_parameter_sets_from_hvcc(config)?;
@@ -36,10 +39,10 @@ fn video_fmtp(codec: Codec, config: Option<&[u8]>) -> Option<String> {
 
 /// Extract VPS/SPS/PPS from a HEVCDecoderConfigurationRecord (`hvcC`).
 pub(super) fn h265_parameter_sets_from_hvcc(config: &[u8]) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    if config.len() < 23 || config[0] != 1 {
+    if config.len() < 23 || config.first() != Some(&1) {
         return None;
     }
-    let num_arrays = config[22] as usize;
+    let num_arrays = config.get(22).copied().unwrap_or(0) as usize;
     let mut pos = 23usize;
     let mut vps = None;
     let mut sps = None;
@@ -48,20 +51,26 @@ pub(super) fn h265_parameter_sets_from_hvcc(config: &[u8]) -> Option<(Vec<u8>, V
         if pos + 3 > config.len() {
             return None;
         }
-        let nal_type = config[pos] & 0x3f;
+        let nal_type = config.get(pos).copied().unwrap_or(0) & 0x3f;
         pos += 1;
-        let count = u16::from_be_bytes([config[pos], config[pos + 1]]) as usize;
+        let count = u16::from_be_bytes([
+            config.get(pos).copied().unwrap_or(0),
+            config.get(pos + 1).copied().unwrap_or(0),
+        ]) as usize;
         pos += 2;
         for _ in 0..count {
             if pos + 2 > config.len() {
                 return None;
             }
-            let len = u16::from_be_bytes([config[pos], config[pos + 1]]) as usize;
+            let len = u16::from_be_bytes([
+                config.get(pos).copied().unwrap_or(0),
+                config.get(pos + 1).copied().unwrap_or(0),
+            ]) as usize;
             pos += 2;
             if pos + len > config.len() {
                 return None;
             }
-            let nal = config[pos..pos + len].to_vec();
+            let nal = config.get(pos..pos + len).unwrap_or(&[]).to_vec();
             pos += len;
             match nal_type {
                 32 => vps = Some(nal),

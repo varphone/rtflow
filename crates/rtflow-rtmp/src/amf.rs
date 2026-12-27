@@ -168,7 +168,10 @@ fn decode_value_at(buf: &mut &[u8], depth: usize) -> Result<AmfValue, AmfError> 
     if buf.is_empty() {
         return Err(AmfError::UnexpectedEof);
     }
-    let marker = buf[0];
+    let marker = match buf.first() {
+        Some(byte) => *byte,
+        None => return Err(AmfError::UnexpectedEof),
+    };
     buf.advance(1);
 
     match marker {
@@ -182,7 +185,10 @@ fn decode_value_at(buf: &mut &[u8], depth: usize) -> Result<AmfValue, AmfError> 
             if buf.is_empty() {
                 return Err(AmfError::UnexpectedEof);
             }
-            let b = buf[0];
+            let b = match buf.first() {
+                Some(byte) => *byte,
+                None => return Err(AmfError::UnexpectedEof),
+            };
             buf.advance(1);
             match b {
                 0 => Ok(AmfValue::Boolean(false)),
@@ -199,7 +205,7 @@ fn decode_value_at(buf: &mut &[u8], depth: usize) -> Result<AmfValue, AmfError> 
             if buf.remaining() < len {
                 return Err(AmfError::UnexpectedEof);
             }
-            let s = std::str::from_utf8(&buf[..len])
+            let s = std::str::from_utf8(buf.get(..len).ok_or(AmfError::UnexpectedEof)?)
                 .map_err(|_| AmfError::InvalidUtf8)?
                 .to_owned();
             buf.advance(len);
@@ -231,7 +237,7 @@ fn decode_short_string(buf: &mut &[u8]) -> Result<String, AmfError> {
     if buf.remaining() < len {
         return Err(AmfError::UnexpectedEof);
     }
-    let s = std::str::from_utf8(&buf[..len])
+    let s = std::str::from_utf8(buf.get(..len).ok_or(AmfError::UnexpectedEof)?)
         .map_err(|_| AmfError::InvalidUtf8)?
         .to_owned();
     buf.advance(len);
@@ -253,7 +259,10 @@ fn decode_properties_at(
             if buf.is_empty() {
                 return Err(AmfError::UnexpectedEof);
             }
-            let end = buf[0];
+            let end = match buf.first() {
+                Some(byte) => *byte,
+                None => return Err(AmfError::UnexpectedEof),
+            };
             buf.advance(1);
             if end == MARKER_OBJECT_END {
                 break;
@@ -263,7 +272,7 @@ fn decode_properties_at(
         if buf.remaining() < key_len {
             return Err(AmfError::UnexpectedEof);
         }
-        let key = std::str::from_utf8(&buf[..key_len])
+        let key = std::str::from_utf8(buf.get(..key_len).ok_or(AmfError::UnexpectedEof)?)
             .map_err(|_| AmfError::InvalidUtf8)?
             .to_owned();
         buf.advance(key_len);

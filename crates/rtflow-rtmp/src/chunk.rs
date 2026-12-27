@@ -184,10 +184,10 @@ impl Dechunker {
                     // leaves the large message truncated.
                     if msg.msg_type == MessageType::SetChunkSize as u8 && msg.payload.len() >= 4 {
                         let size = u32::from_be_bytes([
-                            msg.payload[0],
-                            msg.payload[1],
-                            msg.payload[2],
-                            msg.payload[3],
+                            msg.payload.first().copied().unwrap_or(0),
+                            msg.payload.get(1).copied().unwrap_or(0),
+                            msg.payload.get(2).copied().unwrap_or(0),
+                            msg.payload.get(3).copied().unwrap_or(0),
                         ]);
                         if (1..=MAX_CHUNK_SIZE).contains(&size) {
                             self.chunk_size = size;
@@ -214,7 +214,7 @@ impl Dechunker {
         let mut pos = 0;
 
         // Basic header.
-        let first = data[pos];
+        let first = data.first().copied().unwrap_or(0);
         pos += 1;
         let fmt = (first >> 6) & 0x03;
         let mut csid = (first & 0x3F) as u32;
@@ -222,13 +222,15 @@ impl Dechunker {
             if pos >= data.len() {
                 return Err(ChunkError::NeedMoreData);
             }
-            csid = data[pos] as u32 + 64;
+            csid = data.get(pos).copied().unwrap_or(0) as u32 + 64;
             pos += 1;
         } else if csid == 1 {
             if pos + 1 >= data.len() {
                 return Err(ChunkError::NeedMoreData);
             }
-            csid = data[pos] as u32 + (data[pos + 1] as u32) * 256 + 64;
+            csid = data.get(pos).copied().unwrap_or(0) as u32
+                + (data.get(pos + 1).copied().unwrap_or(0) as u32) * 256
+                + 64;
             pos += 2;
         }
 
@@ -250,7 +252,10 @@ impl Dechunker {
                 if pos + 11 > data.len() {
                     return Err(ChunkError::NeedMoreData);
                 }
-                let b = &data[pos..pos + 11];
+                let b: [u8; 11] = data
+                    .get(pos..pos + 11)
+                    .and_then(|s| s.try_into().ok())
+                    .unwrap_or_default();
                 let ts = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
                 msg_length = Some(((b[3] as u32) << 16) | ((b[4] as u32) << 8) | (b[5] as u32));
                 msg_type = Some(b[6]);
@@ -261,10 +266,10 @@ impl Dechunker {
                         return Err(ChunkError::NeedMoreData);
                     }
                     timestamp = u32::from_be_bytes([
-                        data[pos],
-                        data[pos + 1],
-                        data[pos + 2],
-                        data[pos + 3],
+                        data.get(pos).copied().unwrap_or(0),
+                        data.get(pos + 1).copied().unwrap_or(0),
+                        data.get(pos + 2).copied().unwrap_or(0),
+                        data.get(pos + 3).copied().unwrap_or(0),
                     ]);
                     pos += 4;
                     extended = true;
@@ -277,7 +282,10 @@ impl Dechunker {
                 if pos + 7 > data.len() {
                     return Err(ChunkError::NeedMoreData);
                 }
-                let b = &data[pos..pos + 7];
+                let b: [u8; 7] = data
+                    .get(pos..pos + 7)
+                    .and_then(|s| s.try_into().ok())
+                    .unwrap_or_default();
                 delta = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
                 msg_length = Some(((b[3] as u32) << 16) | ((b[4] as u32) << 8) | (b[5] as u32));
                 msg_type = Some(b[6]);
@@ -287,10 +295,10 @@ impl Dechunker {
                         return Err(ChunkError::NeedMoreData);
                     }
                     delta = u32::from_be_bytes([
-                        data[pos],
-                        data[pos + 1],
-                        data[pos + 2],
-                        data[pos + 3],
+                        data.get(pos).copied().unwrap_or(0),
+                        data.get(pos + 1).copied().unwrap_or(0),
+                        data.get(pos + 2).copied().unwrap_or(0),
+                        data.get(pos + 3).copied().unwrap_or(0),
                     ]);
                     pos += 4;
                     extended = true;
@@ -300,7 +308,10 @@ impl Dechunker {
                 if pos + 3 > data.len() {
                     return Err(ChunkError::NeedMoreData);
                 }
-                let b = &data[pos..pos + 3];
+                let b: [u8; 3] = data
+                    .get(pos..pos + 3)
+                    .and_then(|s| s.try_into().ok())
+                    .unwrap_or_default();
                 delta = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
                 pos += 3;
                 if delta == 0xFFFFFF {
@@ -308,10 +319,10 @@ impl Dechunker {
                         return Err(ChunkError::NeedMoreData);
                     }
                     delta = u32::from_be_bytes([
-                        data[pos],
-                        data[pos + 1],
-                        data[pos + 2],
-                        data[pos + 3],
+                        data.get(pos).copied().unwrap_or(0),
+                        data.get(pos + 1).copied().unwrap_or(0),
+                        data.get(pos + 2).copied().unwrap_or(0),
+                        data.get(pos + 3).copied().unwrap_or(0),
                     ]);
                     pos += 4;
                     extended = true;
@@ -514,7 +525,7 @@ impl Chunker {
             }
 
             let end = (offset + self.chunk_size as usize).min(payload.len());
-            out.put_slice(&payload[offset..end]);
+            out.put_slice(payload.get(offset..end).unwrap_or(&[]));
             offset = end;
         }
 

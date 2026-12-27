@@ -78,7 +78,7 @@ impl RtmpCommand {
             return None;
         }
 
-        let name = values[0].as_str()?.to_string();
+        let name = values.first().and_then(|value| value.as_str())?.to_string();
         let transaction_id = values.get(1).and_then(|v| v.as_number()).unwrap_or(0.0);
 
         match name.as_str() {

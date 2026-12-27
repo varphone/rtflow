@@ -97,14 +97,14 @@ pub(super) fn expand_aggregate(msg: RtmpMessage) -> Vec<RtmpMessage> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos + 11 <= data.len() {
-        let msg_type = data[pos];
-        let size = ((data[pos + 1] as usize) << 16)
-            | ((data[pos + 2] as usize) << 8)
-            | data[pos + 3] as usize;
-        let timestamp = ((data[pos + 4] as u32) << 16)
-            | ((data[pos + 5] as u32) << 8)
-            | data[pos + 6] as u32
-            | ((data[pos + 7] as u32) << 24);
+        let msg_type = data.get(pos).copied().unwrap_or(0);
+        let size = ((data.get(pos + 1).copied().unwrap_or(0) as usize) << 16)
+            | ((data.get(pos + 2).copied().unwrap_or(0) as usize) << 8)
+            | data.get(pos + 3).copied().unwrap_or(0) as usize;
+        let timestamp = ((data.get(pos + 4).copied().unwrap_or(0) as u32) << 16)
+            | ((data.get(pos + 5).copied().unwrap_or(0) as u32) << 8)
+            | data.get(pos + 6).copied().unwrap_or(0) as u32
+            | ((data.get(pos + 7).copied().unwrap_or(0) as u32) << 24);
         let data_start = pos + 11;
         let Some(data_end) = data_start.checked_add(size) else {
             break;

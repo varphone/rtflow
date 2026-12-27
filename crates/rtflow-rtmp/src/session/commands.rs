@@ -392,7 +392,9 @@ pub(super) async fn handle_command(
                                     .codec_by_track
                                     .read()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    [*track_id as usize]
+                                    .get(*track_id as usize)
+                                    .copied()
+                                    .flatten()
                                     .map(|codec| (*track_id, header.clone(), codec))
                             })
                             .collect()

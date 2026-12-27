@@ -52,10 +52,15 @@ where
 
     // S2: echo of C1 (time from C1 + our time + random echo)
     // Simple handshake: S2 = C1 with time2 set
-    let c1_time = u32::from_be_bytes([c1[0], c1[1], c1[2], c1[3]]);
+    let c1_time = u32::from_be_bytes([
+        c1.first().copied().unwrap_or(0),
+        c1.get(1).copied().unwrap_or(0),
+        c1.get(2).copied().unwrap_or(0),
+        c1.get(3).copied().unwrap_or(0),
+    ]);
     response.put_u32(c1_time); // echo client time
     response.put_u32(s1_time); // our time
-    response.put_slice(&c1[8..]); // echo random data
+    response.put_slice(c1.get(8..).unwrap_or(&[])); // echo random data
 
     stream.write_all(&response).await?;
     stream.flush().await?;
@@ -103,10 +108,15 @@ where
 
     // Send C2: echo of S1
     let mut c2 = BytesMut::with_capacity(HANDSHAKE_SIZE);
-    let s1_time = u32::from_be_bytes([s1[0], s1[1], s1[2], s1[3]]);
+    let s1_time = u32::from_be_bytes([
+        s1.first().copied().unwrap_or(0),
+        s1.get(1).copied().unwrap_or(0),
+        s1.get(2).copied().unwrap_or(0),
+        s1.get(3).copied().unwrap_or(0),
+    ]);
     c2.put_u32(s1_time);
     c2.put_u32(0); // our time
-    c2.put_slice(&s1[8..]);
+    c2.put_slice(s1.get(8..).unwrap_or(&[]));
     stream.write_all(&c2).await?;
     stream.flush().await?;
 

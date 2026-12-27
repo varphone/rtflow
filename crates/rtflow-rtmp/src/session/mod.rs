@@ -154,7 +154,7 @@ where
                     Ok(n) => n,
                 };
                 bytes_received += n as u64;
-                dechunker.feed(&read_buf[..n]);
+                dechunker.feed(read_buf.get(..n).unwrap_or(&[]));
                 if dechunker.overflowed() {
                     debug!(?peer, "RTMP: dechunker overflow, dropping connection");
                     break;
@@ -188,10 +188,10 @@ where
             if msg.msg_type == MessageType::Abort as u8 {
                 if msg.payload.len() >= 4 {
                     let chunk_stream_id = u32::from_be_bytes([
-                        msg.payload[0],
-                        msg.payload[1],
-                        msg.payload[2],
-                        msg.payload[3],
+                        msg.payload.first().copied().unwrap_or(0),
+                        msg.payload.get(1).copied().unwrap_or(0),
+                        msg.payload.get(2).copied().unwrap_or(0),
+                        msg.payload.get(3).copied().unwrap_or(0),
                     ]);
                     dechunker.abort_stream(chunk_stream_id);
                 }
@@ -200,10 +200,10 @@ where
             if msg.msg_type == MessageType::SetChunkSize as u8 {
                 if msg.payload.len() >= 4 {
                     let size = u32::from_be_bytes([
-                        msg.payload[0],
-                        msg.payload[1],
-                        msg.payload[2],
-                        msg.payload[3],
+                        msg.payload.first().copied().unwrap_or(0),
+                        msg.payload.get(1).copied().unwrap_or(0),
+                        msg.payload.get(2).copied().unwrap_or(0),
+                        msg.payload.get(3).copied().unwrap_or(0),
                     ]) & 0x7FFF_FFFF;
                     dechunker.set_chunk_size(size);
                     debug!(?peer, "RTMP: peer chunk size = {size}");
@@ -219,12 +219,12 @@ where
 
             match msg.msg_type {
                 t if t == MessageType::CommandAmf0 as u8 || t == MessageType::CommandAmf3 as u8 => {
-                    let payload = if t == MessageType::CommandAmf3 as u8 && !msg.payload.is_empty()
-                    {
-                        &msg.payload[1..]
-                    } else {
-                        &msg.payload[..]
-                    };
+                    let payload: &[u8] =
+                        if t == MessageType::CommandAmf3 as u8 && !msg.payload.is_empty() {
+                            msg.payload.get(1..).unwrap_or(&[])
+                        } else {
+                            &msg.payload
+                        };
 
                     if let Some(cmd) = RtmpCommand::parse(payload) {
                         let response = handle_command(
@@ -568,8 +568,10 @@ where
                                 *audio_codec = Some(Codec::Opus);
                                 *audio_sample_rate = Some(48_000);
                                 // OpusHead: 8-byte magic, version, channel count.
-                                if data.len() >= 10 && &data[..8] == b"OpusHead" {
-                                    *audio_channels = Some(data[9].max(1));
+                                if data.len() >= 10 && data.get(..8) == Some(b"OpusHead".as_slice())
+                                {
+                                    *audio_channels =
+                                        Some(data.get(9).copied().unwrap_or(1).max(1));
                                 } else {
                                     *audio_channels = Some(2);
                                 }
@@ -690,11 +692,12 @@ where
                     }
                 }
                 t if t == MessageType::DataAmf0 as u8 || t == MessageType::DataAmf3 as u8 => {
-                    let payload = if t == MessageType::DataAmf3 as u8 && !msg.payload.is_empty() {
-                        &msg.payload[1..]
-                    } else {
-                        &msg.payload[..]
-                    };
+                    let payload: &[u8] =
+                        if t == MessageType::DataAmf3 as u8 && !msg.payload.is_empty() {
+                            msg.payload.get(1..).unwrap_or(&[])
+                        } else {
+                            &msg.payload
+                        };
                     if let Some(RtmpCommand::MetaData {
                         data: Some(data), ..
                     }) = RtmpCommand::parse(payload)
