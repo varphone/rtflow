@@ -685,4 +685,28 @@ mod tests {
         pmt[2] = 0x02;
         demuxer.parse_pmt(&pmt, false);
     }
+
+    #[test]
+    fn truncations_and_mutations_never_panic() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/h264-aac.ts");
+        let data = std::fs::read(path).expect("fixture");
+        let sample = &data[..188 * 4];
+        for len in 0..=sample.len() {
+            let mut demuxer = TsStreamDemuxer::new();
+            demuxer.push(&sample[..len]);
+            let _ = demuxer.take_units();
+            let _ = demuxer.description();
+        }
+        for pos in 0..sample.len() {
+            for xor in [0xFFu8, 0x80, 0x01] {
+                let mut mutated = sample.to_vec();
+                mutated[pos] ^= xor;
+                let mut demuxer = TsStreamDemuxer::new();
+                demuxer.push(&mutated);
+                let _ = demuxer.take_units();
+                let _ = demuxer.description();
+            }
+        }
+    }
 }

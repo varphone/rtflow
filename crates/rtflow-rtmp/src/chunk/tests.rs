@@ -178,3 +178,35 @@ fn set_chunk_size_message_encode() {
         4096
     );
 }
+
+#[test]
+fn truncations_and_mutations_never_panic() {
+    let payload: Vec<u8> = (0..=255u8).cycle().take(300).collect();
+    let msg = RtmpMessage {
+        chunk_stream_id: 3,
+        timestamp: 1000,
+        msg_type: MessageType::Video as u8,
+        msg_stream_id: 1,
+        payload: Bytes::from(payload),
+    };
+    let encoded = Chunker::new().encode(&msg);
+    for len in 0..=encoded.len() {
+        let mut dechunker = Dechunker::new();
+        dechunker.feed(&encoded[..len]);
+        let _ = dechunker.poll_messages();
+    }
+    for pos in 0..encoded.len() {
+        for xor in [0xFFu8, 0x80, 0x01] {
+            let mut mutated = encoded.to_vec();
+            mutated[pos] ^= xor;
+            let mut dechunker = Dechunker::new();
+            dechunker.feed(&mutated);
+            let _ = dechunker.poll_messages();
+        }
+    }
+    for garbage in [vec![0xFFu8; 64], vec![0u8; 64], vec![0x03u8; 96]] {
+        let mut dechunker = Dechunker::new();
+        dechunker.feed(&garbage);
+        let _ = dechunker.poll_messages();
+    }
+}

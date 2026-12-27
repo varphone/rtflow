@@ -152,7 +152,11 @@ pub async fn serve_segment<W: AsyncWrite + Unpin>(
         None => (200, 0, segment.data.len()),
     };
     let content_length = (end - start).to_string();
-    let content_range = format!("bytes {start}-{}/{len}", end - 1, len = segment.data.len());
+    let content_range = format!(
+        "bytes {start}-{}/{len}",
+        end.saturating_sub(1),
+        len = segment.data.len()
+    );
     let mut headers = vec![
         ("Content-Type", content_type),
         ("Content-Length", content_length.as_str()),

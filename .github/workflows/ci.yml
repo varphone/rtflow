@@ -140,6 +140,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (all features)
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # Panic-free gate for library code (testkit is test infrastructure
+      # and excluded; test code itself is covered by clippy.toml options).
+      - name: Panic-free library gate
+        run: cargo clippy --workspace --exclude rtflow-testkit --lib -- -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
       - name: Tests
         run: cargo test --workspace --all-targets --no-fail-fast
       - name: All-feature tests

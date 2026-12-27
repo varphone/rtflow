@@ -1,0 +1,6 @@
+# Panic-restriction lints (unwrap_used / expect_used / panic) are denied
+# for library code by the CI panic-free gate; test code may still use
+# unwrap/expect freely as assertion diagnostics.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

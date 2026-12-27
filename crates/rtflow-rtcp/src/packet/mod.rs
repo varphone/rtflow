@@ -602,3 +602,32 @@ fn pad_word(output: &mut BytesMut) {
     let padding = (4 - output.len() % 4) % 4;
     output.extend_from_slice(&[0; 3][..padding]);
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncations_and_mutations_never_panic() {
+        // Sender Report: V=2, RC=0, PT=200, length=6 words-1 (28 bytes).
+        let mut wire = vec![0x80u8, 200, 0, 6];
+        wire.extend_from_slice(&[0u8; 24]);
+        for len in 0..=wire.len() {
+            let _ = Packet::parse(Bytes::copy_from_slice(&wire[..len]));
+        }
+        for pos in 0..wire.len() {
+            for xor in [0xFFu8, 0x80, 0x01] {
+                let mut mutated = wire.clone();
+                mutated[pos] ^= xor;
+                let _ = Packet::parse(Bytes::from(mutated));
+            }
+        }
+        // Padding-bit and report-count variants exercise body parsing.
+        for first in [0x81u8, 0xA0, 0xBE, 0xFF] {
+            let mut variant = wire.clone();
+            variant[0] = first;
+            for len in 0..=variant.len() {
+                let _ = Packet::parse(Bytes::copy_from_slice(&variant[..len]));
+            }
+        }
+    }
+}
