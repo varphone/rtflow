@@ -413,14 +413,14 @@ impl Default for RecordingSection {
 
 // File-directory VOD: media files under each root become addressable by
 // relative path (HLS /vod/{mount}/{relative}/index.m3u8, RTSP /{mount}/{relative}).
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct VodSection {
     pub enabled: bool,
     pub directories: Vec<VodDirectory>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VodDirectory {
     /// Single-segment URL prefix for this root (HLS and RTSP).

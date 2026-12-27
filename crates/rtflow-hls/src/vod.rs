@@ -68,6 +68,7 @@ pub struct HlsVodManager {
     /// per segment. Entries live for the same TTL as the fingerprint and are
     /// dropped whenever the catalog changes.
     validated: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    plays: RwLock<HashMap<String, u64>>,
 }
 
 impl HlsVodManager {
@@ -83,6 +84,7 @@ impl HlsVodManager {
             locks: Mutex::new(HashMap::new()),
             fingerprints: std::sync::Mutex::new(HashMap::new()),
             validated: std::sync::Mutex::new(HashMap::new()),
+            plays: RwLock::new(HashMap::new()),
         }
     }
 
@@ -181,7 +183,30 @@ impl HlsVodManager {
         Some(total)
     }
 
+    /// Number of playlist/manifest requests served for `id` since registration.
+    pub fn play_count(&self, id: &str) -> u64 {
+        self.plays
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn note_play(&self, id: &str) {
+        let mut plays = self
+            .plays
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = plays.entry(id.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+
     pub fn remove_entry(&self, id: &str) -> bool {
+        self.plays
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
         self.fingerprints
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -253,14 +278,11 @@ impl HlsVodManager {
             .insert(id.to_owned(), std::time::Instant::now());
     }
 
-    async fn ensure(&self, id: &str) -> rtflow_core::error::Result<PathBuf> {
+    pub async fn ensure(&self, id: &str) -> rtflow_core::error::Result<PathBuf> {
         let entry = self
             .entry(id)
             .ok_or_else(|| rtflow_core::error::Error::Rtsp("VOD id not found".into()))?;
-        let valid = id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
-        if !valid || id == "." || id == ".." || id.starts_with('.') {
+        if !valid_vod_id(id) {
             return Err(rtflow_core::error::Error::InvalidConfig(
                 "invalid VOD id".into(),
             ));
@@ -334,6 +356,7 @@ impl HlsVodManager {
 
     async fn playlist(&self, id: &str) -> rtflow_core::error::Result<String> {
         let directory = self.ensure(id).await?;
+        self.note_play(id);
         Ok(tokio::fs::read_to_string(directory.join("index.m3u8")).await?)
     }
 
@@ -345,6 +368,17 @@ impl HlsVodManager {
         }
         Ok(Some(tokio::fs::read(path).await?))
     }
+}
+
+fn valid_vod_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.split("/").all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && !segment.starts_with(".")
+                && segment.chars().all(|c| !c.is_control() && c as u32 != 92)
+        })
 }
 
 fn generate(

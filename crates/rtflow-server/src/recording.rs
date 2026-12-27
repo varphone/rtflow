@@ -503,7 +503,7 @@ pub fn recording_directories(root: &Path) -> Vec<PathBuf> {
                     entry
                         .path()
                         .extension()
-                        .is_some_and(|extension| extension == "rtspseg")
+                        .is_some_and(|extension| extension == "rtspseg" || extension == "mp4")
                 })
             })
         })

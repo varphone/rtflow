@@ -1,5 +1,5 @@
 //! Per-connection RTSP state machine and media task ownership.
-use super::vod_runtime::{VodPlayback, spawn_vod_playback};
+use super::vod_runtime::{VodPlayback, VodPlaybackParams, spawn_vod_playback};
 use super::{
     ConnectionPhase, State,
     proxy_runtime::start_proxy_if_idle,

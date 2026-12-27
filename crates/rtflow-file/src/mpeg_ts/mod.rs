@@ -47,6 +47,7 @@ impl MpegTsDemuxer {
         let mut reader = TsReader::open(path)?;
         let program_tracks = probe_program(&mut reader)?;
         let aac_configs = probe_aac(&mut reader, &program_tracks)?;
+        let mp3_configs = probe_mp3(&mut reader, &program_tracks)?;
         let mut tracks = Vec::new();
         let mut descriptions = Vec::new();
         for program in program_tracks {
@@ -66,11 +67,19 @@ impl MpegTsDemuxer {
                     let (sample_rate, channels, fmtp) = aac_audio_specific_config(&asc)?;
                     (sample_rate, Some(channels), Some(fmtp))
                 }
+                Codec::Mp3 => {
+                    let config = mp3_configs.get(&program.pid).ok_or_else(|| {
+                        Error::Media(format!(
+                            "MPEG-TS MP3 PID {} has no readable frame header",
+                            program.pid
+                        ))
+                    })?;
+                    (config.sample_rate, Some(config.channels), None)
+                }
                 Codec::Pcma | Codec::Pcmu => (8_000, Some(1), None),
                 Codec::Opus => (48_000, Some(2), None),
                 Codec::Vp8 | Codec::Vp9 => (90_000, None, None),
-                Codec::Mp3
-                | Codec::G726_16
+                Codec::G726_16
                 | Codec::G726_24
                 | Codec::G726_32
                 | Codec::G726_40
@@ -152,7 +161,7 @@ impl MpegTsDemuxer {
                     for track in self.tracks.iter_mut() {
                         if !track.aac_buffer.is_empty() {
                             tracing::warn!(
-                                "mpeg-ts: discarding {} trailing bytes of an incomplete AAC frame at EOF",
+                                "mpeg-ts: discarding {} trailing bytes of an incomplete audio frame at EOF",
                                 track.aac_buffer.len()
                             );
                             track.aac_buffer.clear();
@@ -259,8 +268,14 @@ impl MpegTsDemuxer {
                 self.max_sample_size,
                 &mut self.pending,
             ),
-            Codec::Mp3
-            | Codec::G726_16
+            Codec::Mp3 => split_mp3_frames(
+                parsed.payload,
+                pts_90k,
+                track,
+                self.max_sample_size,
+                &mut self.pending,
+            ),
+            Codec::G726_16
             | Codec::G726_24
             | Codec::G726_32
             | Codec::G726_40
@@ -372,6 +387,7 @@ impl Demuxer for MpegTsDemuxer {
 }
 
 mod adts;
+mod mp3;
 mod pes;
 mod psi;
 mod reader;
@@ -379,6 +395,7 @@ mod reader;
 mod tests;
 
 use self::adts::{probe_aac, split_adts};
+use self::mp3::{probe_mp3, split_mp3_frames};
 use self::pes::{parse_pes, pes_total_size, unwrap_timestamp};
 use self::psi::probe_program;
 use self::reader::TsReader;

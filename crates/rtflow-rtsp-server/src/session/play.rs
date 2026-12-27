@@ -69,25 +69,33 @@ pub(super) async fn handle_play(
     phase: &mut ConnectionPhase,
     vod_end: &Arc<tokio::sync::Notify>,
 ) -> Result<()> {
-    // Scale/Speed are optional RTSP 1.0 extensions. Only normal speed is
-    // supported; answer 551 instead of silently ignoring a request the
-    // client expects to change playback.
+    // Scale/Speed are optional RTSP 1.0 extensions: for VOD mounts they set
+    // the playback rate multiplier (product when both are present);
+    // unparsable or non-positive values are rejected with 551 instead of
+    // being silently ignored.
+    let mut playback_speed = 1.0f64;
     for header in ["scale", "speed"] {
-        if let Some(value) = req.headers.get(header)
-            && value.trim().parse::<f64>().ok() != Some(1.0)
-        {
-            writer
-                .lock()
-                .await
-                .write_all(&rtsp::encode_response(&simple_response(
-                    551,
-                    "Option Not Supported",
-                    cseq,
-                )))
-                .await?;
-            return Ok(());
+        if let Some(value) = req.headers.get(header) {
+            match value.trim().parse::<f64>() {
+                Ok(parsed) if parsed > 0.0 && parsed.is_finite() => {
+                    playback_speed *= parsed;
+                }
+                _ => {
+                    writer
+                        .lock()
+                        .await
+                        .write_all(&rtsp::encode_response(&simple_response(
+                            551,
+                            "Option Not Supported",
+                            cseq,
+                        )))
+                        .await?;
+                    return Ok(());
+                }
+            }
         }
     }
+
     // Wall-clock values (NPT anchors, `clock=` validation, RTCP SR NTP) are
     // UTC while the device clock stores local time. Read the process-wide
     // correction now: the value captured here is what this PLAY's senders
@@ -102,6 +110,19 @@ pub(super) async fn handle_play(
             MountConfig::Vod { source } => Some(source.clone()),
             _ => None,
         });
+    if vod_source.is_none() && playback_speed != 1.0 {
+        writer
+            .lock()
+            .await
+            .write_all(&rtsp::encode_response(&simple_response(
+                551,
+                "Option Not Supported",
+                cseq,
+            )))
+            .await?;
+        return Ok(());
+    }
+
     // A clock= range (absolute time) is parsed separately: it can only be
     // mapped once the mount timeline mode is known (below).
     let mut requested_clock: Option<rtsp::ClockRange> = None;
@@ -484,15 +505,16 @@ pub(super) async fn handle_play(
             );
         }
         if let (Some(source), Some(output)) = (vod_source, vod_output) {
-            resources.vod = Some(spawn_vod_playback(
-                &state.supervisor,
+            resources.vod = Some(spawn_vod_playback(VodPlaybackParams {
+                supervisor: &state.supervisor,
                 source,
                 output,
                 start,
                 end,
-                state.config.consumer_queue_capacity,
-                vod_end.clone(),
-            )?);
+                prefetch: state.config.consumer_queue_capacity,
+                speed: playback_speed,
+                done: vod_end.clone(),
+            })?);
         }
     }
     Ok(())

@@ -77,6 +77,10 @@ impl Mp4Demuxer {
             let Some(entry) = sample_entry(trak) else {
                 continue;
             };
+            if sample_entry_count(trak) > 1 {
+                tracing::warn!("mp4: track has multiple sample descriptions; skipping track");
+                continue;
+            }
             let (codec, clock_rate, channels, fmtp, video_config, extradata) =
                 match entry.codec.as_str() {
                     "avc1" | "avc2" | "avc3" | "avc4" => {
@@ -363,6 +367,16 @@ fn edit_media_time(trak: &IsoBox) -> i64 {
         .iter()
         .find_map(|entry| (entry.media_time >= 0).then_some(entry.media_time))
         .unwrap_or(0)
+}
+
+fn sample_entry_count(trak: &IsoBox) -> usize {
+    let Some(stsd) = find_descendant(trak, "stsd") else {
+        return 0;
+    };
+    let Some(StructuredData::SampleDescription(data)) = stsd.structured_data.as_ref() else {
+        return 0;
+    };
+    data.entries.len()
 }
 
 fn sample_entry(trak: &IsoBox) -> Option<&mp4box::SampleEntry> {

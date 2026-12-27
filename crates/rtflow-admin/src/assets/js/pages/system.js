@@ -24,13 +24,13 @@ export async function render() {
   }).join("");
   return {
     title: "系统",
-    subtitle: "服务配置与存储诊断，均只读。",
+    subtitle: "服务配置可编辑并热重载，存储诊断只读。",
     actions: `<button class="btn small" data-download-diagnostic>下载诊断</button><button class="btn small" data-copy-diagnostic>复制诊断信息</button>`,
     html: `<div class="stack">
       <div class="two-col">
-        <section class="panel"><div class="panel-head"><h2>服务配置</h2><span class="sub">TOML · 只读</span><div class="actions" style="margin-left:auto"><button class="btn small ghost" data-copy-config>复制</button><button class="btn small ghost" data-download-config>下载</button></div></div>
-          <div class="panel-body"><p class="note">监听、TLS、日志与鉴权仅通过 <code>rtflow.toml</code> 修改；保存后 SIGHUP 或重启。</p>
-          <pre class="code" style="max-height:420px">${esc(config.toml || "")}</pre></div></section>
+        <section class="panel"><div class="panel-head"><h2>服务配置</h2><span class="sub">TOML · 可编辑</span><div class="actions" style="margin-left:auto"><button class="btn small" data-save-config>保存并重载</button><button class="btn small ghost" data-copy-config>复制</button><button class="btn small ghost" data-download-config>下载</button></div></div>
+          <div class="panel-body"><p class="note">编辑后点「保存并重载」写回 <code>rtflow.toml</code> 并触发 SIGHUP（路径/录制/点播目录等热生效；监听、TLS、日志与鉴权变更需重启，见重载报告）。脱敏字段（<redacted>）保存前需补回真实值。</p>
+          <textarea id="config-toml" class="code" style="width:100%;height:420px;box-sizing:border-box" spellcheck="false">${esc(config.toml || "")}</textarea></div></section>
         <div class="stack">
           <section class="panel"><div class="panel-head"><h2>运行</h2></div><div class="panel-body"><dl class="kv">
             <dt>版本</dt><dd class="mono">${esc(system.version || "—")}</dd><dt>运行时长</dt><dd data-system-uptime>${esc(uptime(system.uptime_seconds))}</dd>
@@ -130,6 +130,13 @@ export async function render() {
         link.remove();
         URL.revokeObjectURL(url);
         toast("配置已下载", "ok");
+      };
+      root.querySelector("[data-save-config]").onclick = async () => {
+        const ta = root.querySelector("#config-toml");
+        try {
+          const res = await apiV1("/config", { method: "PUT", body: { toml: ta.value } });
+          toast(res.reload_signalled ? "配置已保存并已触发重载" : "配置已保存；当前平台需手动重启或发送 SIGHUP", "ok");
+        } catch (e) { toast(`保存失败: ${e.message || e}`, "bad"); }
       };
       return () => clearInterval(timer);
     },

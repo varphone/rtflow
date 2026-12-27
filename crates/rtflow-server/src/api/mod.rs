@@ -25,6 +25,7 @@ use rtflow::{
 use serde::Deserialize;
 use serde_json::json;
 use status::{proxy_json, srt_status_json};
+use std::path::PathBuf;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
@@ -48,6 +49,7 @@ pub(crate) async fn register_api_routes(
     proxy_event_sink: Arc<dyn rtflow::EventSink>,
     proxy_cancel: tokio_util::sync::CancellationToken,
     last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
+    config_path: Option<PathBuf>,
 ) {
     let state = ApiState {
         config,
@@ -67,6 +69,7 @@ pub(crate) async fn register_api_routes(
         proxy_event_sink,
         proxy_cancel,
         last_reload,
+        config_path,
         idempotency: std::sync::Mutex::new(std::collections::HashMap::new()),
     };
     let state = Arc::new(state);
@@ -428,6 +431,27 @@ pub(crate) async fn register_api_routes(
     )
     .await;
     http.add_route(
+        Method::Put,
+        "/admin/api/v1/config",
+        api_write(state.clone(), |state, req| async move {
+            let Some(config_path) = state.config_path.clone() else {
+                return Err((409, "no config file configured for this server".to_string()));
+            };
+            let body: ConfigWriteBody = serde_json::from_slice(&req.body)
+                .map_err(|error| (400, format!("invalid config payload: {error}")))?;
+            if body.toml.contains("<redacted>") {
+                return Err((400, "config contains redacted secrets; replace <redacted> with real values before saving".to_string()));
+            }
+            let new_config = Config::from_toml(&body.toml).map_err(|error| (400, error.to_string()))?;
+            new_config.validate().map_err(|error| (400, error.to_string()))?;
+            write_config_atomic(&config_path, &body.toml)?;
+            audit(&state, AuditEvent::new("config.write", "ok").detail(format!("path={}", config_path.display())));
+            let signalled = signal_self_reload();
+            Ok(json!({"written": true, "reload_signalled": signalled, "config_path": config_path.display().to_string()}))
+        }),
+    )
+    .await;
+    http.add_route(
         Method::Get,
         "/admin/api/v1/config/schema",
         api_json(state.clone(), |_state, _req| async move {
@@ -629,6 +653,7 @@ struct ApiState {
     proxy_config: Arc<std::sync::RwLock<crate::config::ProxySection>>,
     proxy_event_sink: Arc<dyn rtflow::EventSink>,
     proxy_cancel: tokio_util::sync::CancellationToken,
+    config_path: Option<PathBuf>,
     last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
     /// Replayed responses for `Idempotency-Key` POSTs.
     idempotency: std::sync::Mutex<
@@ -682,4 +707,43 @@ fn config_schema_json() -> serde_json::Value {
         })
         .unwrap_or_default();
     json!({"sections": sections})
+}
+
+#[derive(Deserialize)]
+struct ConfigWriteBody {
+    toml: String,
+}
+
+/// Write `toml` to `path` atomically (temp file in the same directory +
+/// rename) so a crash mid-write cannot truncate the live config.
+fn write_config_atomic(path: &std::path::Path, toml: &str) -> Result<(), (u16, String)> {
+    let tmp = path.with_extension(format!("toml.tmp-{}", std::process::id()));
+    let write_result = (|| -> std::io::Result<()> {
+        std::fs::write(&tmp, toml)?;
+        std::fs::rename(&tmp, path)
+    })();
+    write_result.map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        (
+            500,
+            format!("failed to write config {}: {error}", path.display()),
+        )
+    })
+}
+
+/// Ask our own process to reload via SIGHUP (the same path an operator
+/// would trigger externally). Returns false on non-unix platforms.
+fn signal_self_reload() -> bool {
+    #[cfg(unix)]
+    {
+        std::process::Command::new("kill")
+            .arg("-HUP")
+            .arg(std::process::id().to_string())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }

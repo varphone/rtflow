@@ -14,7 +14,7 @@ use rtflow_storage::VodSource;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -43,24 +43,46 @@ struct BatchJob {
     max_samples: usize,
     reply: oneshot::Sender<Result<(Vec<DemuxedSample>, Option<Duration>)>>,
 }
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
 struct Pool {
-    sender: mpsc::Sender<BatchJob>,
+    senders: Vec<mpsc::Sender<BatchJob>>,
 }
+
+static DISCONNECTED: OnceLock<mpsc::Sender<BatchJob>> = OnceLock::new();
+
+impl Pool {
+    /// Route by playback token so a session batches stay on one worker
+    /// (its demuxer cache then serves sequential reads without reseeks).
+    fn sender_for(&self, token: u64) -> &mpsc::Sender<BatchJob> {
+        let index = (token as usize)
+            .checked_rem(self.senders.len())
+            .unwrap_or(0);
+        self.senders
+            .get(index)
+            .or_else(|| self.senders.first())
+            .unwrap_or_else(|| DISCONNECTED.get_or_init(|| mpsc::channel::<BatchJob>().0))
+    }
+}
+
 static POOL: OnceLock<Pool> = OnceLock::new();
+
 fn pool() -> &'static Pool {
     POOL.get_or_init(|| {
-        let (sender, receiver) = mpsc::channel::<BatchJob>();
-        let receiver = Arc::new(Mutex::new(receiver));
         let workers = std::thread::available_parallelism()
             .map(|n| n.get().min(8))
-            .unwrap_or(4);
+            .unwrap_or(4)
+            .max(1);
+        let mut senders = Vec::new();
         for _ in 0..workers {
-            let receiver = receiver.clone();
+            let (sender, receiver) = mpsc::channel::<BatchJob>();
             std::thread::spawn(move || worker_loop(receiver));
+            senders.push(sender);
         }
-        Pool { sender }
+        Pool { senders }
     })
 }
+
 struct CacheEntry {
     // Held so the source allocation (our cache key) outlives the entry and
     // its address can never be recycled for a different source.
@@ -68,17 +90,11 @@ struct CacheEntry {
     demuxer: Box<dyn Demuxer>,
     peeked: Option<DemuxedSample>,
 }
-fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<BatchJob>>>) {
+fn worker_loop(receiver: mpsc::Receiver<BatchJob>) {
     let mut cache: HashMap<usize, CacheEntry> = HashMap::new();
     let mut order: VecDeque<usize> = VecDeque::new();
     loop {
-        let job = {
-            let guard = receiver
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.recv()
-        };
-        let Ok(job) = job else { return };
+        let Ok(job) = receiver.recv() else { return };
         let BatchJob {
             source,
             seek_to,
@@ -103,6 +119,7 @@ fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<BatchJob>>>) {
         let _ = reply.send(result);
     }
 }
+
 fn run_job(
     cache: &mut HashMap<usize, CacheEntry>,
     order: &mut VecDeque<usize>,
@@ -173,19 +190,38 @@ fn run_job(
     let next_pts = entry.peeked.as_ref().map(|sample| sample.unit.pts);
     Ok((batch, next_pts))
 }
-pub(super) fn spawn_vod_playback(
-    supervisor: &TaskSupervisor,
-    source: Arc<dyn VodSource>,
-    output: Arc<rtflow_mount::FrameBus>,
-    start: Duration,
-    end: Option<Duration>,
-    prefetch: usize,
-    done: Arc<Notify>,
-) -> Result<VodPlayback> {
+pub(super) struct VodPlaybackParams<'a> {
+    pub(super) supervisor: &'a TaskSupervisor,
+    pub(super) source: Arc<dyn VodSource>,
+    pub(super) output: Arc<rtflow_mount::FrameBus>,
+    pub(super) start: Duration,
+    pub(super) end: Option<Duration>,
+    pub(super) prefetch: usize,
+    pub(super) speed: f64,
+    pub(super) done: Arc<Notify>,
+}
+
+pub(super) fn spawn_vod_playback(params: VodPlaybackParams<'_>) -> Result<VodPlayback> {
+    let VodPlaybackParams {
+        supervisor,
+        source,
+        output,
+        start,
+        end,
+        prefetch,
+        speed,
+        done,
+    } = params;
     if prefetch == 0 {
         return Err(Error::Limit("VOD prefetch"));
     }
     let max_samples = prefetch.clamp(1, 128);
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
+    let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     let position_us = Arc::new(AtomicU64::new(duration_us(start)));
     let task_position = position_us.clone();
     let task = supervisor.spawn(
@@ -198,7 +234,7 @@ pub(super) fn spawn_vod_playback(
             while !finished {
                 let (reply_tx, reply_rx) = oneshot::channel();
                 pool()
-                    .sender
+                    .sender_for(token)
                     .send(BatchJob {
                         source: source.clone(),
                         seek_to: seek_to.take(),
@@ -219,8 +255,11 @@ pub(super) fn spawn_vod_playback(
                         finished = true;
                         break;
                     }
+                    let scaled_offset = Duration::from_secs_f64(
+                        position.saturating_sub(start).as_secs_f64() / speed,
+                    );
                     let deadline = wall_origin
-                        .checked_add(position.saturating_sub(start))
+                        .checked_add(scaled_offset)
                         .ok_or(Error::Limit("VOD playback deadline"))?;
                     tokio::time::sleep_until(deadline).await;
                     task_position.store(duration_us(position).saturating_add(1), Ordering::Release);

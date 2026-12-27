@@ -99,6 +99,15 @@ impl ServerApp {
     pub async fn start(
         config: Config,
     ) -> Result<ServerHandle, Box<dyn std::error::Error + Send + Sync>> {
+        Self::start_with_config_path(config, None).await
+    }
+
+    /// Start with the on-disk config path recorded (enables the config
+    /// write API; `None` disables it with a 409).
+    pub async fn start_with_config_path(
+        config: Config,
+        config_path: Option<PathBuf>,
+    ) -> Result<ServerHandle, Box<dyn std::error::Error + Send + Sync>> {
         crate::install_crypto_provider();
         let mut config = crate::proxy_control::load_overlay(config);
         config.validate()?;
@@ -685,6 +694,7 @@ impl ServerApp {
             event_sink.clone(),
             cancel.clone(),
             last_reload.clone(),
+            config_path.clone(),
         )
         .await;
         // The console's catch-all assets route must be registered after the

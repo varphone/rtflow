@@ -24,6 +24,8 @@ pub struct VodStatus {
     pub duration_seconds: f64,
     pub playlist: String,
     pub dash: String,
+    /// HLS playlist requests served for this entry since registration.
+    pub plays: u64,
     /// RTSP mount path for file-backed entries (`/media/sub/movie.mp4`);
     /// recording-directory entries are HLS/DASH-only and carry `None`.
     pub rtsp: Option<String>,
@@ -44,14 +46,15 @@ pub struct VodCatalog {
     manager: Arc<HlsVodManager>,
     dash: Arc<DashVodManager>,
     mounts: Arc<MountRegistry>,
-    root: PathBuf,
-    directories: Vec<VodDirectory>,
+    root: RwLock<PathBuf>,
+    directories: RwLock<Vec<VodDirectory>>,
     max_sample_size: usize,
     known: RwLock<HashMap<String, KnownState>>,
     /// File ids whose current fingerprint failed to open (warn once).
     failed: RwLock<HashMap<String, String>>,
     /// RTSP mount paths currently registered by this catalog.
     rtsp_mounted: RwLock<HashSet<String>>,
+    prewarm_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl VodCatalog {
@@ -61,25 +64,77 @@ impl VodCatalog {
         dash: Arc<DashVodManager>,
         mounts: Arc<MountRegistry>,
     ) -> Self {
+        if config.vod.enabled {
+            for directory in &config.vod.directories {
+                if std::fs::canonicalize(&directory.root).is_err() {
+                    tracing::warn!(mount = %directory.mount, root = %directory.root.display(), "vod directory does not exist; entries appear once it is created");
+                }
+            }
+        }
         Self {
             manager,
             dash,
             mounts,
-            root: config.recording.root.clone(),
-            directories: if config.vod.enabled {
+            root: RwLock::new(config.recording.root.clone()),
+            directories: RwLock::new(if config.vod.enabled {
                 config.vod.directories.clone()
             } else {
                 Vec::new()
-            },
+            }),
             max_sample_size: 8 * 1024 * 1024,
             known: RwLock::new(HashMap::new()),
             failed: RwLock::new(HashMap::new()),
             rtsp_mounted: RwLock::new(HashSet::new()),
+            prewarm_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         }
     }
 
     pub fn manager(&self) -> &Arc<HlsVodManager> {
         &self.manager
+    }
+
+    /// Point the recording catalog at a new recording root (SIGHUP reload).
+    pub fn set_recording_root(&self, root: PathBuf) {
+        *self
+            .root
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = root;
+    }
+
+    /// Replace the file VOD directories (SIGHUP reload); takes effect on
+    /// the next refresh (at most one maintenance tick away).
+    pub fn set_directories(&self, directories: Vec<VodDirectory>) {
+        *self
+            .directories
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = directories;
+    }
+
+    /// Kick off HLS+DASH segment generation for a fresh/changed entry so
+    /// the first viewer usually hits the cache instead of waiting for a
+    /// whole-file generation. Bounded to 2 concurrent generations.
+    fn prewarm(&self, id: &str) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let hls_id = id.to_owned();
+        let hls = self.manager.clone();
+        let slots = self.prewarm_slots.clone();
+        handle.spawn(async move {
+            let Ok(_permit) = slots.acquire().await else {
+                return;
+            };
+            let _ = hls.ensure(&hls_id).await;
+        });
+        let dash_id = id.to_owned();
+        let dash = self.dash.clone();
+        let slots = self.prewarm_slots.clone();
+        handle.spawn(async move {
+            let Ok(_permit) = slots.acquire().await else {
+                return;
+            };
+            let _ = dash.ensure(&dash_id).await;
+        });
     }
 
     /// Original mount path for a VOD id, so playback can be authorized
@@ -111,6 +166,7 @@ impl VodCatalog {
                     .unwrap_or(0.0),
                 playlist: format!("/vod/{}/index.m3u8", entry.id),
                 dash: format!("/dash-vod/{}/manifest.mpd", entry.id),
+                plays: self.manager.play_count(&entry.id),
                 rtsp: known
                     .get(&entry.id)
                     .and_then(|state| state.rtsp_mount.clone()),
@@ -121,9 +177,14 @@ impl VodCatalog {
     /// Scan recordings and file directories, upsert/remove HLS/DASH entries
     /// and keep RTSP file mounts in sync. Returns entries now known.
     pub fn refresh(&self) -> usize {
+        let root = self
+            .root
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let mut found: HashMap<String, PathBuf> = HashMap::new();
-        for directory in recording_directories(&self.root) {
-            let Some(id) = vod_id(&self.root, &directory) else {
+        for directory in recording_directories(&root) {
+            let Some(id) = vod_id(&root, &directory) else {
                 continue;
             };
             if found.contains_key(&id) {
@@ -137,7 +198,7 @@ impl VodCatalog {
                 continue;
             };
             let duration = catalog.duration();
-            let title = relative_title(&self.root, &directory);
+            let title = relative_title(&root, &directory);
             let source: Arc<dyn rtflow::storage::VodSource> = Arc::new(source);
             self.dash.upsert_entry(DashVodEntry {
                 id: id.clone(),
@@ -155,7 +216,7 @@ impl VodCatalog {
                 watch: directory.clone(),
                 fingerprint: format!("{}:{duration:?}", catalog.segments.len()),
                 duration,
-                auth_path: recording_auth_path(&self.root, &directory).unwrap_or_default(),
+                auth_path: recording_auth_path(&root, &directory).unwrap_or_default(),
                 rtsp_mount: None,
             };
             let changed = self
@@ -173,7 +234,7 @@ impl VodCatalog {
             }
             found.insert(id, directory);
         }
-        let file_found = self.refresh_file_directories();
+        let file_found = self.refresh_file_directories(&root);
         let stale: Vec<(String, Option<String>)> = {
             let known = self
                 .known
@@ -212,9 +273,15 @@ impl VodCatalog {
             .len()
     }
 
-    fn refresh_file_directories(&self) -> HashSet<String> {
+    fn refresh_file_directories(&self, recording_root: &Path) -> HashSet<String> {
         let mut found: HashSet<String> = HashSet::new();
-        for directory in &self.directories {
+        let directories = self
+            .directories
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let recording_root_canon = std::fs::canonicalize(recording_root).ok();
+        for directory in &directories {
             let Ok(root) = std::fs::canonicalize(&directory.root) else {
                 tracing::debug!(root = %directory.root.display(), "vod directory missing, skipping");
                 continue;
@@ -223,9 +290,12 @@ impl VodCatalog {
             collect_media_files(&root, directory.recursive, 0, &mut files);
             files.sort();
             for path in files {
-                let Some((id, rtsp_mount, canon)) =
-                    file_vod_identity(&root, &directory.mount, &path)
-                else {
+                let Some((id, rtsp_mount, canon)) = file_vod_identity(
+                    &root,
+                    recording_root_canon.as_deref(),
+                    &directory.mount,
+                    &path,
+                ) else {
                     continue;
                 };
                 found.insert(id.clone());
@@ -284,6 +354,7 @@ impl VodCatalog {
                     duration,
                     source: source.clone(),
                 });
+                self.prewarm(&id);
                 if self.mounts.get(&rtsp_mount).is_some() {
                     self.mounts.unregister(&rtsp_mount);
                 }
@@ -330,7 +401,12 @@ impl VodCatalog {
 
     /// Prune expired recording sessions by directory mtime.
     pub fn prune(&self, retention: Duration) -> usize {
-        crate::recording::prune_recordings(&self.root, retention)
+        let root = self
+            .root
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        crate::recording::prune_recordings(&root, retention)
     }
 }
 
@@ -385,7 +461,22 @@ fn has_media_extension(path: &Path) -> bool {
         .is_some_and(|ext| {
             matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "mp4" | "mov" | "m4v" | "m4a" | "mkv" | "ts" | "m2ts" | "wav"
+                "mp4"
+                    | "mov"
+                    | "m4v"
+                    | "m4a"
+                    | "mkv"
+                    | "ts"
+                    | "m2ts"
+                    | "wav"
+                    | "h264"
+                    | "264"
+                    | "avc"
+                    | "h265"
+                    | "265"
+                    | "hevc"
+                    | "aac"
+                    | "adts"
             )
         })
 }
@@ -423,21 +514,39 @@ fn posix_rel(path: &Path) -> String {
 /// symlinks that escape the canonical vod root.
 fn file_vod_identity(
     canonical_root: &Path,
+    recording_root: Option<&Path>,
     mount: &str,
     path: &Path,
 ) -> Option<(String, String, PathBuf)> {
-    let canon = std::fs::canonicalize(path).ok()?;
-    if !canon.starts_with(canonical_root) || !canon.is_file() {
+    let symlink_md = std::fs::symlink_metadata(path).ok()?;
+    let (canon, relative) = if symlink_md.file_type().is_symlink() {
+        let canon = std::fs::canonicalize(path).ok()?;
+        if !canon.starts_with(canonical_root) {
+            return None;
+        }
+        let relative = canon.strip_prefix(canonical_root).ok()?.to_path_buf();
+        (canon, relative)
+    } else {
+        // The walk starts at the canonical root and never recurses into
+        // symlinked dirs, so plain files are already root-relative.
+        let relative = path.strip_prefix(canonical_root).ok()?.to_path_buf();
+        (path.to_path_buf(), relative)
+    };
+    if !canon.is_file() {
         return None;
     }
-    let relative = canon.strip_prefix(canonical_root).ok()?;
+    if let Some(recording_root) = recording_root
+        && canon.starts_with(recording_root)
+    {
+        return None;
+    }
     if relative.as_os_str().is_empty() {
         return None;
     }
     let mut without_ext = relative.to_path_buf();
     without_ext.set_extension("");
     let id = format!("{}/{}", mount, posix_rel(&without_ext));
-    let rtsp_mount = format!("/{}/{}", mount, posix_rel(relative));
+    let rtsp_mount = format!("/{}/{}", mount, posix_rel(&relative));
     Some((id, rtsp_mount, canon))
 }
 

@@ -148,7 +148,7 @@ async fn run_server(args: Args, config: Config, config_path: PathBuf) -> ExitCod
     init_logging(filter, config.log.format);
 
     let config_path = config_path.exists().then(|| config_path.clone());
-    let handle = match ServerApp::start(config).await {
+    let handle = match ServerApp::start_with_config_path(config, config_path.clone()).await {
         Ok(handle) => handle,
         Err(error) => {
             eprintln!("startup failed: {error}");

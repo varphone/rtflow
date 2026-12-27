@@ -56,6 +56,15 @@ impl ServerHandle {
         crate::proxy_control::save_overlay(&self.config.server.state_dir, &config.proxy);
 
         let old = &self.config;
+        self.vod.set_recording_root(config.recording.root.clone());
+        self.vod.set_directories(if config.vod.enabled {
+            config.vod.directories.clone()
+        } else {
+            Vec::new()
+        });
+        if old.vod != config.vod {
+            report.applied.push("vod");
+        }
         if old.rtsp.listen != config.rtsp.listen || old.rtsp.enabled != config.rtsp.enabled {
             report.restart_required.push("rtsp listen/enabled");
         }

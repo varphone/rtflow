@@ -160,6 +160,7 @@ pub(super) fn parse_pmt(section: &[u8]) -> Result<Vec<ProgramTrack>> {
             return Err(Error::Media("truncated MPEG-TS PMT entry".into()));
         }
         let codec = match stream_type {
+            0x03 | 0x04 => Some(Codec::Mp3),
             0x1b => Some(Codec::H264),
             0x24 => Some(Codec::H265),
             0x0f => Some(Codec::Aac),
