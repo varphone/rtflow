@@ -65,6 +65,16 @@
 
 - SCTE-35 支持：rtflow-media 新增 SCTE-35 段解析器（splice_insert/time_signal/segmentation 描述符）与 MediaKind::Metadata/Codec::Scte35；文件与 SRT 的 TS 解复用器识别 stream_type 0x86 并输出元数据样本；HLS/DASH 的 fMP4 分片在 moof 内写入 emsg 盒（urn:scte:scte35:2013:xml，含 EventID/Duration/CueOutStart 等字段），DASH VOD 将元数据轨并入首个视频 segmenter 收集事件。TS pipeline 直播与 LL-HLS 暂不携带 emsg。
 
+- CEA-708 字幕解码：rtflow-media 新增 caption708 模块（DTVCC 包重组、服务块分发、窗口/光标/可见性模型，G0/G1/G2/G3/P16 字符），按帧可见文本变化输出 cue；文件与 SRT 的 TS 解复用器探针识别 cc_type 2/3 并合成字幕轨，同一 PID 上有文本时 708 优先于 608 避免重复。
+
+- Teletext 字幕解码（EN 300 472 基础）：rtflow-media 新增 teletext 模块解析 PES 数据单元（data_identifier 0x10-0x1F、46 字节单元、Hamming 8/4 MRAG、位逆序字符），按杂志组装行 20-23 字幕页面出 cue；文件与 SRT 的 TS 解复用器识别 PMT teletext 描述符（tag 0x56）并输出 Text 轨样本。G0 字符按 ASCII 映射，控制码为空格，暂不处理国家子集/增强行。
+
+- LL-HLS 字幕与 emsg：低延迟端有字幕轨时 index.m3u8 改发主列表（媒体移至 media.m3u8），新增 subs.m3u8 滚动播放列表与 subs-N.vtt 分片（X-TIMESTAMP-MAP 与媒体同轴）；SCTE-35 事件按 part/segment 窗口后处理注入 transmux 分片的 moof（emsg 盒 + moof 大小与 trun data_offset 同步调整）。附带修复 SRT 会话只注册一次描述的问题：注册后发现新轨道（teletext、迟到字幕轨等）时调用 update_description 传播到挂载点。
+
+- WebRTC 字幕 cue 通道：WHEP 服务端在挂载有字幕轨且 offer 带 m=application 时创建 "subtitles" 数据通道，独立任务订阅挂载点 Text 单位并按 JSON {start_ms,end_ms,text} 推送（下一条到达时补上条 end，空文本为擦除），try_send 不阻塞媒体；管理端播放页据此用 addTextTrack+VTTCue 渲染字幕（播放器先建同名通道保证 offer 协商数据段）。
+
+- WebRTC 发送侧 BWE 细化（GCC 延迟型）：WHEP 发送任务新增按 transport-cc 序号的发送时刻环（主发与 NACK 重发都记录），解析入站 TransportLayerCc 反馈把接收间隔与发送间隔逐对比较，持续正趋势（队列积压）时按比例压低 delay_factor（下限 0.05），负趋势时以 2%/批恢复到 1，与既有 RR 丢失 AIMD 估计相乘驱动 Pacer。不声明 goog-remb。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 

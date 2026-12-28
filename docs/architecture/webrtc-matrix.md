@@ -84,12 +84,12 @@
 
 | 项 | 现状 |
 |---|---|
-| BWE（TWCC/REMB） | 接收侧：register_default_interceptors 生成 TWCC 反馈（引擎拦截器）；发送侧：transport-cc 扩展盖章 + 基于 RTCP RR 丢失率的 AIMD 限速器（media.rs Pacer）。不声明 goog-remb；延迟型 GCC 估计未实现 |
+| BWE（TWCC/REMB） | 接收侧：register_default_interceptors 生成 TWCC 反馈（引擎拦截器）；发送侧：transport-cc 扩展盖章 + 基于 RTCP RR 丢失率的 AIMD 限速器（media.rs Pacer）。不声明 goog-remb；延迟型 GCC 估计已实现（TransportLayerCc 到达间隔 vs 发送间隔的趋势驱动 delay_factor，与 RR-AIMD 相乘） |
 | simulcast / rid | 支持：WHIP 多 SSRC 层全量摄入（每层独立 depacketizer，以独立内部轨道发布、共享 `simulcast_id` 分组）；WHEP 按层生成多编码（SSRC+RID）单 m 段并逐层附带 rid 扩展头，浏览器自适应选层 |
 | ICE-TCP / `ice-lite` | 不支持 |
 | 服务端 trickle | 不支持（answer 内联候选） |
 | WHIP 自动建 mount | 不支持，目标 mount 必须已配置为 Publisher |
-| DataChannel | WHIP/WHEP 服务端与 WHEP Rust 客户端均支持 SCTP/DCEP；支持元数据/按 id 寻址、单通道关闭、try_send 与缓冲水位、结构化错误、协商/动态创建、远端接受策略与资源上限 |
+| DataChannel | WHIP/WHEP 服务端与 WHEP Rust 客户端均支持 SCTP/DCEP；支持元数据/按 id 寻址、单通道关闭、try_send 与缓冲水位、结构化错误、协商/动态创建、远端接受策略与资源上限；WHEP 服务端在有字幕轨时创建 subtitles 通道推送 cue JSON（播放器先建同名通道触发 m=application 协商） |
 | DataChannel 初始协商 | Rust 客户端默认通过内部 bootstrap 流在初始 offer 预协商 SCTP，动态创建无需重协商；关闭 `pre_negotiate_data_channels` 且未配置 `data_channels` 时需预先配置通道；连接后 SDP 重协商/ICE restart 由 `renegotiate()` / `restart_ice()` 提供（不支持协商后再新增 SCTP）；浏览器可发完整 SDP PATCH offer 重协商 |
 | 浏览器实机 | Playwright 无头 Chromium/Firefox 已验证 data channel（浏览器/服务端创建通道、文本/二进制）与 VP8 媒体播放 + WHEP PATCH ICE restart（视频帧续流）；H.264 浏览器互操作按下方手测清单 |
 
