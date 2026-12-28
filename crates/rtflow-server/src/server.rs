@@ -807,6 +807,48 @@ impl ServerApp {
                 )
                 .await;
             }
+            {
+                let paths_route = paths.clone();
+                let paths_token = config.ha.heartbeat_token.clone();
+                http.add_route(
+                    Method::Get,
+                    "/ha/paths",
+                    Arc::new(move |req, mut writer: rtflow::http::ResponseWriter<_>| {
+                        let paths_route = paths_route.clone();
+                        let paths_token = paths_token.clone();
+                        Box::pin(async move {
+                            let authorized = match paths_token.as_deref() {
+                                None => true,
+                                Some("") => true,
+                                Some(expected) => req
+                                    .header("x-rtflow-heartbeat-token")
+                                    .is_some_and(|provided| {
+                                        rtflow::ha::token_eq(provided, expected)
+                                    }),
+                            };
+                            if !authorized {
+                                writer
+                                    .write_body(
+                                        401,
+                                        "application/json",
+                                        br#"{"error":"unauthorized"}"#,
+                                    )
+                                    .await?;
+                                return Ok(writer);
+                            }
+                            let body = serde_json::to_string(
+                                &serde_json::json!({"paths": paths_route.snapshot_api()}),
+                            )
+                            .unwrap_or_default();
+                            writer
+                                .write_body(200, "application/json", body.as_bytes())
+                                .await?;
+                            Ok(writer)
+                        })
+                    }),
+                )
+                .await;
+            }
             rtflow::ha::spawn_watchdog(rtflow::ha::WatchdogConfig {
                 mounts: mounts.clone(),
                 peers: config.ha.peers(),
@@ -835,8 +877,9 @@ impl ServerApp {
                 cluster.clone(),
                 cancel.clone(),
             );
-            crate::key_sync::spawn_key_sync(
+            crate::control_sync::spawn_control_sync(
                 keys.clone(),
+                paths.clone(),
                 cluster.clone(),
                 config.ha.heartbeat_token.clone(),
                 cancel.clone(),

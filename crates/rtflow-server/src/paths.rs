@@ -318,6 +318,60 @@ impl PathStore {
             .collect()
     }
 
+    /// API-sourced records only, for cluster control-plane sync.
+    /// Config-sourced rules stay authoritative from each node's
+    /// configuration file and are never replicated.
+    pub fn snapshot_api(&self) -> Vec<PathRecord> {
+        self.records
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|record| record.source == PathSource::Api)
+            .cloned()
+            .collect()
+    }
+
+    /// Merge a peer snapshot: per-name last-write-wins by revision
+    /// for API-sourced records; config-sourced locals always win.
+    /// `deleted` names (present in the peer's previous snapshot but
+    /// gone now) are removed when locally API-sourced. Returns the
+    /// number of locally changed records.
+    pub fn apply_remote(&self, remote: Vec<PathRecord>, deleted: &[String]) -> usize {
+        let mut changed: usize = 0;
+        let mut records = self
+            .records
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for record in remote {
+            if record.source != PathSource::Api || validate_name(&record.name).is_err() {
+                continue;
+            }
+            let skip = records.get(&record.name).is_some_and(|local| {
+                local.source == PathSource::Config || record.revision <= local.revision
+            });
+            if skip {
+                continue;
+            }
+            if store::paths::upsert(&self.store, &record).is_ok() {
+                records.insert(record.name.clone(), record);
+                changed = changed.saturating_add(1);
+            }
+        }
+        for name in deleted {
+            let removable = records
+                .get(name)
+                .is_some_and(|local| local.source == PathSource::Api);
+            if removable
+                && let Some(local) = records.get(name)
+                && store::paths::delete(&self.store, name, Some(local.revision)).is_ok()
+            {
+                records.remove(name);
+                changed = changed.saturating_add(1);
+            }
+        }
+        changed
+    }
+
     pub fn create(&self, name: &str, spec: PathSpec) -> Result<PathRecord, PathError> {
         validate_name(name)?;
         let mut records = self
@@ -672,6 +726,34 @@ mod tests {
         }
         assert_eq!(store.remove_expired(), vec!["live/temp".to_owned()]);
         assert!(store.get("live/temp").is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn apply_remote_merges_revisions_and_deletes() {
+        let (store, dir) = store();
+        let created = store.create("live/remote", PathSpec::default()).unwrap();
+        assert_eq!(created.source, PathSource::Api);
+        // Stale revision is ignored.
+        let mut stale = created.clone();
+        stale.read = false;
+        assert_eq!(store.apply_remote(vec![stale], &[]), 0);
+        assert!(store.resolve("live/remote").read);
+        // Newer revision wins.
+        let mut newer = created.clone();
+        newer.read = false;
+        newer.revision = created.revision.saturating_add(1);
+        assert_eq!(store.apply_remote(vec![newer], &[]), 1);
+        assert!(!store.resolve("live/remote").read);
+        // Config-sourced snapshot entries are never imported.
+        let mut config_side = created.clone();
+        config_side.source = PathSource::Config;
+        config_side.revision = created.revision.saturating_add(9);
+        assert_eq!(store.apply_remote(vec![config_side], &[]), 0);
+        // Deletion propagation removes the API record; resolve falls
+        // back to the config rule.
+        assert_eq!(store.apply_remote(vec![], &["live/remote".to_string()]), 1);
+        assert_eq!(store.resolve("live/remote").source, PathSource::Config);
         let _ = fs::remove_dir_all(dir);
     }
 }
