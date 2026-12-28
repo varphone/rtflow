@@ -690,16 +690,19 @@ impl ServerApp {
                 Some(cluster) => cluster.clone(),
                 None => rtflow::ha::ClusterTable::new(),
             };
+            let mut ha_recording = config.recording.clone();
+            ha_recording.root = std::path::PathBuf::new();
             let ha_state = Arc::new(rtflow::ha::HeartbeatState {
                 mounts: mounts.clone(),
                 metrics: metrics.clone(),
                 // Drift digest covers only the shared surface (path
-                // rules, keys policy, recording): node-local fields
-                // (listen addrs, state_dir, peers, node_id, storage)
-                // differ by design and must not trip drift detection.
+                // rules, keys policy, recording settings): node-local
+                // fields (listen addrs, state_dir, peers, node_id,
+                // storage, recording.root above) differ by design and
+                // must not trip drift detection.
                 config_digest: rtflow::ha::config_digest_of(&(
                     &config.paths,
-                    &config.recording,
+                    &ha_recording,
                     &config.keys,
                 )),
                 epoch: ha_epoch,
