@@ -40,3 +40,18 @@ HTTP/RTSP/RTMPS 的 TLS 证书文件支持热重载：certbot 或 acme.sh 原地
     failover_timeout = "10s"
 
 rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它确认故障转移是否发生。
+
+## 转码（外部 ffmpeg 监督器，v1）
+
+定位：v1 不做内置转码器，用外部 ffmpeg 子进程做阶梯转码——每路源挂载被拉到本机 RTSP 环回口转码后以新挂载发布。创建 [[transcode]] 配置后，/transcoded/<name>/<height>p 即为可播放的 rendition 挂载（HLS/RTSP/WHEP 照常）。前置条件：系统 ffmpeg 含 libx264、RTSP 动态发布开启。局限：各 rendition 是独立挂载，HLS 主播放列表的自适应切换未聚合；转码 worker 退出后按 1-30s 退避自动拉起，ffmpeg 不存在则只告警一次并停工。
+
+    [[transcode]]
+    name = "cam1"
+    source = "/live/camera1"
+    [[transcode.renditions]]
+    height = 720
+    video_bitrate_kbps = 2500
+    [[transcode.renditions]]
+    height = 360
+    video_bitrate_kbps = 800
+    audio_bitrate_kbps = 96

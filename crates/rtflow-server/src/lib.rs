@@ -24,6 +24,7 @@ pub mod srt_push;
 mod srt_supervisor;
 mod store;
 pub mod testing;
+pub mod transcode;
 pub mod vod;
 
 pub use config::{Config, ConfigError};

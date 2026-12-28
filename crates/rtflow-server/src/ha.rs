@@ -10,8 +10,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rtflow::http::{Handler, ResponseWriter};
 use rtflow::MountRegistry;
+use rtflow::http::{Handler, ResponseWriter};
 
 /// GET /ha/heartbeat: reports whether this instance accepts publishes.
 pub(crate) fn heartbeat_handler(mounts: Arc<MountRegistry>) -> Handler {
@@ -44,9 +44,7 @@ pub(crate) fn spawn_watchdog(
         watch_loop(
             move || {
                 let base = base.clone();
-                async move {
-                    probe_peer(&base, interval.min(Duration::from_secs(2))).await
-                }
+                async move { probe_peer(&base, interval.min(Duration::from_secs(2))).await }
             },
             mounts,
             interval,
@@ -103,15 +101,12 @@ async fn probe_peer(base_url: &str, timeout: Duration) -> Option<bool> {
     if authority.is_empty() {
         return None;
     }
-    let mut stream =
-        tokio::time::timeout(timeout, tokio::net::TcpStream::connect(authority))
-            .await
-            .ok()?
-            .ok()?;
+    let mut stream = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(authority))
+        .await
+        .ok()?
+        .ok()?;
     let path = format!("{base_path}/ha/heartbeat");
-    let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
-    );
+    let request = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     stream.write_all(request.as_bytes()).await.ok()?;
     let mut raw: Vec<u8> = Vec::with_capacity(1024);

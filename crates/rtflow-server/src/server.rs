@@ -796,6 +796,7 @@ impl ServerApp {
             &cancel,
         );
         crate::rtmp_pull::spawn(&config, mounts.clone(), cancel.clone(), &mut tasks);
+        crate::transcode::spawn(&config, cancel.clone(), &mut tasks);
         crate::rtmp_push::spawn(&config, mounts.clone(), cancel.clone(), &mut tasks);
         crate::pull_schedule::spawn(
             proxy_config.clone(),

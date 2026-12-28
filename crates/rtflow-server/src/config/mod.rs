@@ -46,6 +46,7 @@ pub struct Config {
     pub srt: SrtSection,
     pub webrtc: WebrtcSection,
     pub ha: HaSection,
+    pub transcode: Vec<TranscodeSource>,
     pub http: HttpSection,
     pub hls: HlsSection,
     pub dash: DashSection,
@@ -261,6 +262,27 @@ pub struct HaSection {
     pub heartbeat_interval: Option<Duration>,
     #[serde(default, with = "humantime_serde")]
     pub failover_timeout: Option<Duration>,
+}
+/// One transcoded source: one input mount, N rendition outputs.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct TranscodeSource {
+    /// Output naming: renditions land at /transcoded/<name>/<height>p.
+    pub name: String,
+    /// Source mount path pulled over RTSP loopback, e.g. /live/camera1.
+    pub source: String,
+    /// ffmpeg binary path (default: ffmpeg from PATH).
+    pub ffmpeg: Option<String>,
+    pub renditions: Vec<TranscodeRendition>,
+}
+
+/// One rendition rung of a transcode source.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct TranscodeRendition {
+    pub height: u32,
+    pub video_bitrate_kbps: u32,
+    pub audio_bitrate_kbps: Option<u32>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -673,6 +695,33 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        {
+            let mut seen_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            for source in &self.transcode {
+                if source.name.is_empty() || !seen_names.insert(source.name.as_str()) {
+                    return Err(ConfigError::Invalid(
+                        "transcode source name is empty or duplicated".into(),
+                    ));
+                }
+                if !source.source.starts_with('/') {
+                    return Err(ConfigError::Invalid(
+                        "transcode source mount must start with /".into(),
+                    ));
+                }
+                if source.renditions.is_empty() {
+                    return Err(ConfigError::Invalid(
+                        "transcode source has no renditions".into(),
+                    ));
+                }
+                for rendition in &source.renditions {
+                    if rendition.height == 0 || rendition.video_bitrate_kbps == 0 {
+                        return Err(ConfigError::Invalid(
+                            "transcode rendition height/bitrate must be positive".into(),
+                        ));
+                    }
+                }
+            }
+        }
         if self.ha.enabled {
             if self.ha.peer_url.is_empty() {
                 return Err(ConfigError::Invalid(
