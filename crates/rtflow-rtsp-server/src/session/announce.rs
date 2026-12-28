@@ -81,7 +81,7 @@ pub(super) async fn handle_announce(
             .timeline(state.config.timeline)
             .build();
         if (!state.mounts.publish_active() || state.mounts.publish_fenced(&path))
-            && let Some(location) = state.publish_steering_target(&path)
+            && let Some(location) = state.mounts.publish_steering_target(&path)
         {
             tracing::info!(
                 path = %path,

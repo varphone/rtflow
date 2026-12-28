@@ -171,13 +171,25 @@ pub async fn handle_whip_post(
                 },
             ) {
                 Ok(mount) => mount,
-                Err(_) => mounts
-                    .get_handle(&path)
-                    .ok_or_else(|| Error::Http("WHIP: mount registration failed".into()))?,
+                Err(_) => {
+                    if let Some(location) = mounts.publish_steering_target(&path) {
+                        let id = session.read().await.id.clone();
+                        sessions.remove_session(&id).await;
+                        return respond_redirect(writer, &location).await;
+                    }
+                    mounts
+                        .get_handle(&path)
+                        .ok_or_else(|| Error::Http("WHIP: mount registration failed".into()))?
+                }
             }
         }
     };
     if mount.publisher().is_err() {
+        if let Some(location) = mounts.publish_steering_target(&path) {
+            let id = session.read().await.id.clone();
+            sessions.remove_session(&id).await;
+            return respond_redirect(writer, &location).await;
+        }
         let id = session.read().await.id.clone();
         sessions.remove_session(&id).await;
         return respond_plain(writer, 409, "WHIP: mount is not a publisher mount").await;
@@ -812,6 +824,16 @@ fn session_id_from_path(path: &str) -> Option<String> {
         .next()
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
+}
+
+async fn respond_redirect(
+    mut writer: ResponseWriter<rtflow_http::ConnWriter>,
+    location: &str,
+) -> Result<ResponseWriter<rtflow_http::ConnWriter>> {
+    writer
+        .write_headers(302, &[("Location", location), ("Content-Length", "0")])
+        .await?;
+    Ok(writer)
 }
 
 async fn respond_plain(

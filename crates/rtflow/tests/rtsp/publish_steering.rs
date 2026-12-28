@@ -42,9 +42,11 @@ async fn announce_redirects_when_publish_gated() {
     config.dynamic_publishers = true;
     let server = RtspServer::bind(config).await.unwrap();
     server.registry().set_publish_active(false);
-    server.set_publish_steering(Arc::new(|path: &str| {
-        Some(format!("rtsp://127.0.0.1:8554{path}"))
-    }));
+    server
+        .registry()
+        .set_publish_steering(Arc::new(|path: &str| {
+            Some(format!("rtsp://127.0.0.1:8554{path}"))
+        }));
     let addr = server.local_addr();
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let head = announce(&mut stream, addr).await;
@@ -64,7 +66,9 @@ async fn announce_without_steering_target_is_refused_locally() {
     config.dynamic_publishers = true;
     let server = RtspServer::bind(config).await.unwrap();
     server.registry().set_publish_active(false);
-    server.set_publish_steering(Arc::new(|_path: &str| None));
+    server
+        .registry()
+        .set_publish_steering(Arc::new(|_path: &str| None));
     let addr = server.local_addr();
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let head = announce(&mut stream, addr).await;
@@ -83,9 +87,11 @@ async fn announce_redirects_when_fenced_by_peer() {
     server
         .registry()
         .set_publish_fence(Arc::new(|path: &str| path == "/live/steer"));
-    server.set_publish_steering(Arc::new(|path: &str| {
-        Some(format!("rtsp://127.0.0.1:8554{path}"))
-    }));
+    server
+        .registry()
+        .set_publish_steering(Arc::new(|path: &str| {
+            Some(format!("rtsp://127.0.0.1:8554{path}"))
+        }));
     let addr = server.local_addr();
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let head = announce(&mut stream, addr).await;

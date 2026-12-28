@@ -75,7 +75,6 @@ struct State {
     connection_rate_limiter: ConnectionRateLimiter,
     timeline_epoch: std::time::Instant,
     proxies: Arc<ProxyService>,
-    publish_steering: Mutex<Option<PublishSteering>>,
 }
 
 struct PeerSessionLease {
@@ -118,16 +117,6 @@ impl State {
         })
     }
 }
-impl State {
-    fn publish_steering_target(&self, path: &str) -> Option<String> {
-        let slot = self
-            .publish_steering
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slot.as_ref().and_then(|steering| steering(path))
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ConnectionPhase {
     Init,
@@ -136,10 +125,6 @@ enum ConnectionPhase {
     Recording,
     Paused,
 }
-
-/// Publish steering hook: given a mount path, return the redirect
-/// Location URL for a gated ANNOUNCE, or None to refuse locally.
-pub type PublishSteering = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub struct RtspServer {
     local_addr: SocketAddr,
@@ -183,15 +168,6 @@ impl RtspServer {
     /// gates publisher registration (for example an HA standby):
     /// the ANNOUNCE handler then answers 302 with the
     /// closure-provided Location instead of a local refusal.
-    pub fn set_publish_steering(&self, steering: PublishSteering) {
-        let mut slot = self
-            .state
-            .publish_steering
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = Some(steering);
-    }
-
     async fn bind_with_proxies(
         config: ServerConfig,
         mounts: Arc<MountRegistry>,
@@ -242,7 +218,6 @@ impl RtspServer {
             timeline_epoch: std::time::Instant::now(),
             config,
             proxies,
-            publish_steering: Mutex::new(None),
         });
         // Gateway-style registries may already hold proxy mounts before the
         // RTSP server binds; start their subscriber watchers now.

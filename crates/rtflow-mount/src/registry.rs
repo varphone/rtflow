@@ -8,6 +8,10 @@ use super::*;
 /// new Publisher registration (served by a higher-order peer).
 pub type PublishFence = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Publish steering hook: given a gated/fenced mount path, return
+/// a redirect Location URL on another node, if any.
+pub type PublishSteering = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// Shared mount registry accessible by all protocol servers.
 pub struct MountRegistry {
     mounts: RwLock<HashMap<MountId, Arc<Mount>>>,
@@ -22,6 +26,7 @@ pub struct MountRegistry {
     global: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
     event_sink: std::sync::Mutex<Option<Arc<dyn EventSink>>>,
     publish_fence: std::sync::Mutex<Option<PublishFence>>,
+    publish_steering: std::sync::Mutex<Option<PublishSteering>>,
 }
 
 /// Default per-consumer buffering limit (bytes) applied to every mount
@@ -148,6 +153,7 @@ impl MountRegistry {
             publish_active: RwLock::new(true),
             event_sink: std::sync::Mutex::new(None),
             publish_fence: std::sync::Mutex::new(None),
+            publish_steering: std::sync::Mutex::new(None),
         }
     }
 
@@ -187,6 +193,26 @@ impl MountRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         hook.is_some_and(|fence| fence(path))
+    }
+
+    /// Install the publish steering hook consulted when a Publisher
+    /// registration is rejected by the HA gate or fence (RTSP
+    /// ANNOUNCE and WHIP answer 302 to the returned Location).
+    pub fn set_publish_steering(&self, steering: PublishSteering) {
+        *self
+            .publish_steering
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(steering);
+    }
+
+    /// Steering Location for a gated/fenced publish path, if any.
+    pub fn publish_steering_target(&self, path: &str) -> Option<String> {
+        let hook = self
+            .publish_steering
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        hook.and_then(|steering| steering(path))
     }
 
     /// Cancel every Publisher mount with a connected publisher

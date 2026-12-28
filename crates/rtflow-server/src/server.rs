@@ -363,7 +363,7 @@ impl ServerApp {
                 let epoch = *epoch;
                 let node_id = node_id.clone();
                 let sharded = config.ha.sharded();
-                server.set_publish_steering(Arc::new(move |path: &str| {
+                mounts.set_publish_steering(Arc::new(move |path: &str| {
                     let ttl = std::time::Duration::from_secs(30);
                     if sharded {
                         let alive = cluster.alive(ttl);

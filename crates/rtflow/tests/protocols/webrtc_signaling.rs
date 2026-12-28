@@ -169,6 +169,39 @@ async fn whip_post_returns_201_with_sdp_answer() {
 }
 
 #[tokio::test]
+async fn whip_post_redirects_when_publish_gated() {
+    let mounts = Arc::new(MountRegistry::new(10));
+    mounts.set_publish_active(false);
+    mounts.set_publish_steering(Arc::new(|path: &str| {
+        Some(format!("rtsp://127.0.0.1:8554{path}"))
+    }));
+    let (whip_handler, _whep) = create_webrtc_handlers(WebRtcConfig::default(), mounts);
+    let mut http = HttpServer::bind(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
+    let addr = http.local_addr();
+    http.add_route(Method::Post, "/whip/live/steer", whip_handler)
+        .await;
+    let _ = http.run().await;
+
+    let (status, headers, _body) = http_request(
+        addr,
+        "POST",
+        "/whip/live/steer",
+        Some(&sdp_offer()),
+        Some("application/sdp"),
+    )
+    .await;
+    assert_eq!(status, 302, "gated WHIP POST should redirect");
+    assert!(
+        headers
+            .to_lowercase()
+            .contains("location: rtsp://127.0.0.1:8554/live/steer"),
+        "{headers}"
+    );
+}
+
+#[tokio::test]
 async fn whep_post_returns_201_with_sdp_answer() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("rtflow=debug,webrtc=debug")
