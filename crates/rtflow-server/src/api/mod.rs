@@ -52,6 +52,7 @@ pub(crate) async fn register_api_routes(
     last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
     config_path: Option<PathBuf>,
     ha_cluster: Option<Arc<rtflow::ha::ClusterTable>>,
+    ha_identity: Option<(u64, String)>,
 ) {
     let state = ApiState {
         config,
@@ -73,6 +74,7 @@ pub(crate) async fn register_api_routes(
         last_reload,
         config_path,
         ha_cluster,
+        ha_identity,
         idempotency: std::sync::Mutex::new(std::collections::HashMap::new()),
     };
     let state = Arc::new(state);
@@ -659,6 +661,7 @@ struct ApiState {
     proxy_cancel: tokio_util::sync::CancellationToken,
     config_path: Option<PathBuf>,
     ha_cluster: Option<Arc<rtflow::ha::ClusterTable>>,
+    ha_identity: Option<(u64, String)>,
     last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
     /// Replayed responses for `Idempotency-Key` POSTs.
     idempotency: std::sync::Mutex<

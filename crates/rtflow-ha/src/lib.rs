@@ -371,18 +371,34 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 let heartbeat_token = heartbeat_token.clone();
                 let own_node_id = probe_own_id.clone();
                 async move {
-                    let mut results = Vec::with_capacity(bases.len());
-                    for base in &bases {
-                        let status = probe_peer(
-                            base,
-                            interval.min(Duration::from_secs(2)),
-                            heartbeat_token.as_deref(),
-                        )
-                        .await;
+                    let mut tasks = tokio::task::JoinSet::new();
+                    for (index, base) in bases.iter().enumerate() {
+                        let base = base.clone();
+                        let token = heartbeat_token.clone();
+                        tasks.spawn(async move {
+                            let status = probe_peer(
+                                &base,
+                                interval.min(Duration::from_secs(2)),
+                                token.as_deref(),
+                            )
+                            .await;
+                            (index, base, status)
+                        });
+                    }
+                    let mut collected: Vec<(usize, String, Option<PeerStatus>)> =
+                        Vec::with_capacity(bases.len());
+                    while let Some(joined) = tasks.join_next().await {
+                        if let Ok(item) = joined {
+                            collected.push(item);
+                        }
+                    }
+                    collected.sort_by_key(|(index, _, _)| *index);
+                    let mut results = Vec::with_capacity(collected.len());
+                    for (_, base, status) in collected {
                         if let Some(status) = &status
                             && status.node_id.as_deref() != Some(own_node_id.as_str())
                         {
-                            cluster.observe(base, status.clone());
+                            cluster.observe(&base, status.clone());
                         }
                         results.push(status);
                     }

@@ -33,10 +33,14 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
                         })
                         .collect()
                 });
+            let node_id = state.ha_identity.as_ref().map_or_else(
+                || state.config.ha.node_id.clone(),
+                |(_, id)| Some(id.clone()),
+            );
             Ok(json!({
                 "ha_enabled": true,
                 "ha_role": state.config.ha.role,
-                "node_id": state.config.ha.node_id,
+                "node_id": node_id,
                 "publish_active": state.mounts.publish_active(),
                 "heartbeat_version": rtflow::ha::HEARTBEAT_VERSION,
                 "quorum": state.config.ha.quorum,
@@ -54,6 +58,27 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
         Method::Post,
         "/admin/api/v1/ha/promote",
         api_write(state.clone(), |state, _req| async move {
+            // Safety gate: refuse to promote over a higher-order
+            // active peer (demote that peer first). A lower-order
+            // active peer is legitimately outranked and allowed.
+            if let (Some(cluster), Some((epoch, node_id))) = (&state.ha_cluster, &state.ha_identity)
+            {
+                let blocker = cluster
+                    .alive(Duration::from_secs(30))
+                    .into_iter()
+                    .find(|peer| {
+                        peer.status.active && (peer.status.epoch, &peer.node_id) > (*epoch, node_id)
+                    });
+                if let Some(peer) = blocker {
+                    return Err((
+                        409,
+                        format!(
+                            "higher-order peer {} is active; demote it first",
+                            peer.node_id
+                        ),
+                    ));
+                }
+            }
             state.mounts.set_publish_active(true);
             audit(&state, AuditEvent::new("ha.promote", "ok"));
             tracing::warn!("HA switchover: promoted by admin API");

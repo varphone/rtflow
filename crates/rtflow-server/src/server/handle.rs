@@ -170,6 +170,14 @@ impl ServerHandle {
             let _ = config_path;
             let _ = tokio::signal::ctrl_c().await;
         }
+        if self.config.ha.enabled && self.mounts.publish_active() {
+            tracing::warn!("HA graceful shutdown: demoting and draining publishers before exit");
+            self.mounts.set_publish_active(false);
+            let drained = self.mounts.drain_publishers();
+            if drained > 0 {
+                tracing::warn!(drained, "HA graceful shutdown: publisher mounts drained");
+            }
+        }
         self.shutdown().await;
     }
 

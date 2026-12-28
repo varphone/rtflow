@@ -73,6 +73,7 @@ pub struct ServerHandle {
     config: Arc<Config>,
     testing: Arc<crate::testing::TestJobManager>,
     last_reload: Arc<std::sync::Mutex<Option<ReloadReport>>>,
+    mounts: Arc<MountRegistry>,
 }
 
 /// What a SIGHUP reload applied and what still needs a restart.
@@ -958,6 +959,7 @@ impl ServerApp {
             last_reload.clone(),
             config_path.clone(),
             ha_cluster.clone(),
+            ha_identity.clone(),
         )
         .await;
         // The console's catch-all assets route must be registered after the
@@ -1058,6 +1060,7 @@ impl ServerApp {
             config,
             testing,
             last_reload,
+            mounts,
         })
     }
 }
