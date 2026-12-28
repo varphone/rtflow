@@ -658,6 +658,7 @@ impl ServerApp {
                     recording.clone(),
                     counters.clone(),
                     hooks.clone(),
+                    config.http.tls.as_ref().map(|tls| tls.certificate.clone()),
                 ),
             )
             .await;

@@ -12,9 +12,18 @@ use std::sync::{
 };
 
 /// Counters owned by the application (not the framework registry).
-#[derive(Default)]
 pub struct ServerCounters {
     pub(crate) auth_failures: AtomicU64,
+    started_at: std::time::Instant,
+}
+
+impl Default for ServerCounters {
+    fn default() -> Self {
+        Self {
+            auth_failures: AtomicU64::new(0),
+            started_at: std::time::Instant::now(),
+        }
+    }
 }
 
 impl ServerCounters {
@@ -29,6 +38,7 @@ pub(crate) fn metrics_handler(
     recording: Arc<RecordingSupervisor>,
     counters: Arc<ServerCounters>,
     hooks: Option<Arc<HookClient>>,
+    tls_cert_path: Option<std::path::PathBuf>,
 ) -> Handler {
     Arc::new(move |_req, mut writer: ResponseWriter<_>| {
         let registry = registry.clone();
@@ -36,6 +46,7 @@ pub(crate) fn metrics_handler(
         let recording = recording.clone();
         let counters = counters.clone();
         let hooks = hooks.clone();
+        let tls_cert_path = tls_cert_path.clone();
         Box::pin(async move {
             let mut body = render_prometheus(&registry);
             let total = mounts.paths().len();
@@ -71,6 +82,17 @@ pub(crate) fn metrics_handler(
                 "# HELP rtflow_hook_failures_total Authorization hook failures\n# TYPE rtflow_hook_failures_total counter\nrtflow_hook_failures_total {}\n",
                 hooks.as_ref().map(|hooks| hooks.failures()).unwrap_or(0)
             ));
+            body.push_str(&format!(
+                "# HELP rtflow_uptime_seconds Seconds since server start\n# TYPE rtflow_uptime_seconds gauge\nrtflow_uptime_seconds {}\n",
+                counters.started_at.elapsed().as_secs()
+            ));
+            if let Some(path) = &tls_cert_path
+                && let Some(days) = rtflow::security::cert_days_remaining(path)
+            {
+                body.push_str(&format!(
+                    "# HELP rtflow_tls_cert_expiry_days Days until HTTP TLS certificate expiry\n# TYPE rtflow_tls_cert_expiry_days gauge\nrtflow_tls_cert_expiry_days {days}\n"
+                ));
+            }
             writer
                 .write_body(
                     200,

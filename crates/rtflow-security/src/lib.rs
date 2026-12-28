@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 #[cfg(feature = "tls")]
-pub use tls::{TlsClientConfig, TlsServerConfig};
+pub use tls::{TlsClientConfig, TlsServerConfig, cert_days_remaining};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum IpCidr {

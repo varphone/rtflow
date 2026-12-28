@@ -1,0 +1,71 @@
+groups:
+  - name: rtflow
+    rules:
+      - alert: RtflowNoPublisher
+        expr: rtflow_paths_online == 0 and rtflow_paths_total > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "rtflow 所有已注册路径均无发布者"
+          description: "paths_total={{ $value }} paths online=0 持续 2 分钟，检查推流源或线上行。"
+      - alert: RtflowProcessAbsent
+        expr: absent(rtflow_uptime_seconds)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "rtflow 进程失联（/metrics 无数据）"
+      - alert: RtflowAuthFailuresSpike
+        expr: rate(rtflow_auth_failures_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "鉴权失败率升高"
+          description: "5 分钟内鉴权拒绝速率超过 0.1/s，可能存在未授权访问尝试。"
+      - alert: RtflowHookFailures
+        expr: increase(rtflow_hook_failures_total[5m]) > 20
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "外部鉴权 hook 失败次数激增"
+          description: "hook fail-closed 期间的请求会被拒绝，检查 hook 服务健康。"
+      - alert: RtflowFramesDropped
+        expr: rate(rtflow_frames_dropped_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "丢帧速率过高"
+          description: "mount 帧总线丢帧超过 100/s，可能是消费端跟不上或入流码率突增。"
+      - alert: RtflowSrtHandshakeFailures
+        expr: increase(rtflow_srt_handshake_failures_total[10m]) > 50
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SRT 握手失败激增"
+      - alert: RtflowRtcpLossHigh
+        expr: histogram_quantile(0.95, sum(rate(rtflow_rtcp_loss_ratio_bucket[5m])) by (le)) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RTCP 丢包率 p95 超过 10%"
+      - alert: RtflowTlsCertExpiring
+        expr: rtflow_tls_cert_expiry_days < 14
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP TLS 证书将在 14 天内过期"
+          description: "检查 ACME 续期（certbot/acme.sh）或手工更新证书文件；服务会自动热重载。"
+      - alert: RtflowProxyFailovers
+        expr: increase(rtflow_proxy_failovers_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "代理路径发生故障转移"

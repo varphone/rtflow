@@ -91,15 +91,35 @@ fn build_server_config(
     Ok(Arc::new(config))
 }
 
+fn cert_expiry_unix(cert: &rustls::pki_types::CertificateDer<'_>) -> Option<i64> {
+    use x509_parser::prelude::FromDer;
+    let (_, parsed) = x509_parser::certificate::X509Certificate::from_der(cert.as_ref()).ok()?;
+    Some(parsed.validity().not_after.to_datetime().unix_timestamp())
+}
+
+/// Days until the leaf certificate in `certificate_path` expires
+/// (negative once expired), for expiry monitoring scrapes.
+pub fn cert_days_remaining(certificate_path: &Path) -> Option<i64> {
+    let pem = std::fs::read(certificate_path).ok()?;
+    let certificates = certs(&mut Cursor::new(&pem))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .ok()?;
+    let expires_unix = cert_expiry_unix(certificates.first()?)?;
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        });
+    Some(expires_unix.saturating_sub(now_unix) / 86_400)
+}
+
 fn warn_if_expiring_soon(certificates: &[rustls::pki_types::CertificateDer<'_>]) {
     let Some(leaf) = certificates.first() else {
         return;
     };
-    use x509_parser::prelude::FromDer;
-    let Ok((_, cert)) = x509_parser::certificate::X509Certificate::from_der(leaf.as_ref()) else {
+    let Some(expires_unix) = cert_expiry_unix(leaf) else {
         return;
     };
-    let expires_unix = cert.validity().not_after.to_datetime().unix_timestamp();
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {

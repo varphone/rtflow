@@ -1,0 +1,78 @@
+{
+  "title": "rtflow overview",
+  "uid": "rtflow-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "timezone": "browser",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Paths online / total",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rtflow_paths_online", "legendFormat": "online" },
+        { "expr": "rtflow_paths_total", "legendFormat": "total" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Active sessions",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rtflow_sessions_active", "legendFormat": "rtsp" },
+        { "expr": "rtflow_webrtc_sessions_active", "legendFormat": "webrtc" },
+        { "expr": "rtflow_srt_streams_active", "legendFormat": "srt" },
+        { "expr": "rtflow_rtmp_publishers_active + rtflow_rtmp_players_active", "legendFormat": "rtmp" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Frames accepted / dropped rate",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rate(rtflow_frames_accepted_total[5m])", "legendFormat": "accepted/s" },
+        { "expr": "rate(rtflow_frames_dropped_total[5m])", "legendFormat": "dropped/s" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "SRT RTT (ms)",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rtflow_srt_rtt_microseconds / 1000", "legendFormat": "rtt ms" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "RTCP loss ratio p95",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(rtflow_rtcp_loss_ratio_bucket[5m])) by (le))", "legendFormat": "loss p95" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Auth failures rate / TLS cert days",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rate(rtflow_auth_failures_total[5m])", "legendFormat": "auth failures/s" },
+        { "expr": "rtflow_tls_cert_expiry_days", "legendFormat": "cert days left" },
+        { "expr": "rtflow_uptime_seconds", "legendFormat": "uptime s" }
+      ]
+    }
+  ]
+}
