@@ -31,95 +31,141 @@ use bytes::Bytes;
 use std::{sync::Arc, time::Duration};
 pub type TrackId = u8;
 pub type RtpTimestamp = u32;
-/// Codec identity, anchored on industry FourCC codes: each
-/// variant discriminant is the canonical BMFF/Matroska/RTMP-
-/// Enhanced sample-entry FourCC (big-endian u32), so `fourcc()`
-/// is the single source of truth every muxer/demuxer derives
-/// its container code from. Codes without an industry standard
-/// (G.72x rates, Text, Scte35) are project-private tags.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-#[non_exhaustive]
-#[repr(u32)]
-pub enum Codec {
-    H264 = u32::from_be_bytes(*b"avc1"),
-    H265 = u32::from_be_bytes(*b"hvc1"),
-    Aac = u32::from_be_bytes(*b"mp4a"),
-    Pcma = u32::from_be_bytes(*b"alaw"),
-    Pcmu = u32::from_be_bytes(*b"ulaw"),
-    Opus = u32::from_be_bytes(*b"Opus"),
-    Vp8 = u32::from_be_bytes(*b"vp08"),
-    Vp9 = u32::from_be_bytes(*b"vp09"),
-    /// MPEG-1/2 Audio (MP3), RFC 2250/5219.
-    Mp3 = u32::from_be_bytes(*b".mp3"),
-    /// AC-3 audio, RFC 4184.
-    Ac3 = u32::from_be_bytes(*b"ac-3"),
-    /// Enhanced AC-3 audio, RFC 4598.
-    Eac3 = u32::from_be_bytes(*b"ec-3"),
-    /// G.726 at 16 kbit/s (RFC 3551). Private tag: no standard
-    /// BMFF FourCC exists for G.726 rates.
-    G726_16 = u32::from_be_bytes(*b"g716"),
-    /// G.726 at 24 kbit/s.
-    G726_24 = u32::from_be_bytes(*b"g724"),
-    /// G.726 at 32 kbit/s.
-    G726_32 = u32::from_be_bytes(*b"g732"),
-    /// G.726 at 40 kbit/s.
-    G726_40 = u32::from_be_bytes(*b"g740"),
-    /// G.722 wideband audio (RFC 3551; RTP clock 8000 Hz).
-    G722 = u32::from_be_bytes(*b"g722"),
-    /// AV1 video (draft-ietf-payload-av1).
-    Av1 = u32::from_be_bytes(*b"av01"),
-    /// Motion JPEG (RFC 2435).
-    Jpeg = u32::from_be_bytes(*b"jpeg"),
-    /// H.263 (RFC 4629, `H263-1998`).
-    H263 = u32::from_be_bytes(*b"h263"),
-    /// MPEG-4 Part 2 Visual (RFC 3016, `MP4V-ES`).
-    Mpeg4 = u32::from_be_bytes(*b"mp4v"),
-    /// SCTE-35 splice information (stream_type 0x86 sections).
-    /// Private tag.
-    Scte35 = u32::from_be_bytes(*b"scte"),
-    /// Timed-text subtitle samples (plain cue text). Private tag;
-    /// deliberately distinct from the tx3g sample-entry format.
-    Text = u32::from_be_bytes(*b"text"),
-}
+/// Codec identity as a universal FourCC: the wrapped u32 is the
+/// canonical BMFF/Matroska/RTMP-Enhanced sample-entry FourCC in
+/// big-endian order (for example avc1, hvc1, mp4a, av01). Any
+/// FourCC value is a valid Codec, so unknown codes round-trip
+/// through demuxers instead of being dropped; use is_known to
+/// test membership in the built-in set. Codes without an industry
+/// standard (G.72x rates, Text, Scte35) are project-private tags.
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+pub struct Codec(pub u32);
 
 impl Codec {
+    pub const H264: Self = Self(u32::from_be_bytes(*b"avc1"));
+    pub const H265: Self = Self(u32::from_be_bytes(*b"hvc1"));
+    pub const Aac: Self = Self(u32::from_be_bytes(*b"mp4a"));
+    pub const Pcma: Self = Self(u32::from_be_bytes(*b"alaw"));
+    pub const Pcmu: Self = Self(u32::from_be_bytes(*b"ulaw"));
+    pub const Opus: Self = Self(u32::from_be_bytes(*b"Opus"));
+    pub const Vp8: Self = Self(u32::from_be_bytes(*b"vp08"));
+    pub const Vp9: Self = Self(u32::from_be_bytes(*b"vp09"));
+    /// MPEG-1/2 Audio (MP3), RFC 2250/5219.
+    pub const Mp3: Self = Self(u32::from_be_bytes(*b".mp3"));
+    /// AC-3 audio, RFC 4184.
+    pub const Ac3: Self = Self(u32::from_be_bytes(*b"ac-3"));
+    /// Enhanced AC-3 audio, RFC 4598.
+    pub const Eac3: Self = Self(u32::from_be_bytes(*b"ec-3"));
+    /// G.726 at 16 kbit/s (RFC 3551). Private tag: no standard
+    /// BMFF FourCC exists for G.726 rates.
+    pub const G726_16: Self = Self(u32::from_be_bytes(*b"g716"));
+    /// G.726 at 24 kbit/s.
+    pub const G726_24: Self = Self(u32::from_be_bytes(*b"g724"));
+    /// G.726 at 32 kbit/s.
+    pub const G726_32: Self = Self(u32::from_be_bytes(*b"g732"));
+    /// G.726 at 40 kbit/s.
+    pub const G726_40: Self = Self(u32::from_be_bytes(*b"g740"));
+    /// G.722 wideband audio (RFC 3551; RTP clock 8000 Hz).
+    pub const G722: Self = Self(u32::from_be_bytes(*b"g722"));
+    /// AV1 video (draft-ietf-payload-av1).
+    pub const Av1: Self = Self(u32::from_be_bytes(*b"av01"));
+    /// Motion JPEG (RFC 2435).
+    pub const Jpeg: Self = Self(u32::from_be_bytes(*b"jpeg"));
+    /// H.263 (RFC 4629, H263-1998).
+    pub const H263: Self = Self(u32::from_be_bytes(*b"h263"));
+    /// MPEG-4 Part 2 Visual (RFC 3016, MP4V-ES).
+    pub const Mpeg4: Self = Self(u32::from_be_bytes(*b"mp4v"));
+    /// SCTE-35 splice information (stream_type 0x86 sections).
+    /// Private tag.
+    pub const Scte35: Self = Self(u32::from_be_bytes(*b"scte"));
+    /// Timed-text subtitle samples (plain cue text). Private tag;
+    /// deliberately distinct from the tx3g sample-entry format.
+    pub const Text: Self = Self(u32::from_be_bytes(*b"text"));
+
+    /// Every codec with a built-in constant.
+    pub const KNOWN: [Self; 22] = [
+        Self::H264,
+        Self::H265,
+        Self::Aac,
+        Self::Pcma,
+        Self::Pcmu,
+        Self::Opus,
+        Self::Vp8,
+        Self::Vp9,
+        Self::Mp3,
+        Self::Ac3,
+        Self::Eac3,
+        Self::G726_16,
+        Self::G726_24,
+        Self::G726_32,
+        Self::G726_40,
+        Self::G722,
+        Self::Av1,
+        Self::Jpeg,
+        Self::H263,
+        Self::Mpeg4,
+        Self::Scte35,
+        Self::Text,
+    ];
+
     /// Canonical FourCC bytes of this codec (big-endian order as
     /// written into BMFF sample entries / Enhanced-RTMP tags).
     pub const fn fourcc(self) -> [u8; 4] {
-        (self as u32).to_be_bytes()
+        self.0.to_be_bytes()
     }
 
-    /// The codec whose canonical FourCC equals `fourcc`, if any.
-    /// Container aliases (avc2/avc3/avc4, hev1) are not accepted;
-    /// demuxers map those onto the canonical codec themselves.
-    pub fn from_fourcc(fourcc: [u8; 4]) -> Option<Self> {
-        match u32::from_be_bytes(fourcc) {
-            x if x == Self::H264 as u32 => Some(Self::H264),
-            x if x == Self::H265 as u32 => Some(Self::H265),
-            x if x == Self::Aac as u32 => Some(Self::Aac),
-            x if x == Self::Pcma as u32 => Some(Self::Pcma),
-            x if x == Self::Pcmu as u32 => Some(Self::Pcmu),
-            x if x == Self::Opus as u32 => Some(Self::Opus),
-            x if x == Self::Vp8 as u32 => Some(Self::Vp8),
-            x if x == Self::Vp9 as u32 => Some(Self::Vp9),
-            x if x == Self::Mp3 as u32 => Some(Self::Mp3),
-            x if x == Self::Ac3 as u32 => Some(Self::Ac3),
-            x if x == Self::Eac3 as u32 => Some(Self::Eac3),
-            x if x == Self::G726_16 as u32 => Some(Self::G726_16),
-            x if x == Self::G726_24 as u32 => Some(Self::G726_24),
-            x if x == Self::G726_32 as u32 => Some(Self::G726_32),
-            x if x == Self::G726_40 as u32 => Some(Self::G726_40),
-            x if x == Self::G722 as u32 => Some(Self::G722),
-            x if x == Self::Av1 as u32 => Some(Self::Av1),
-            x if x == Self::Jpeg as u32 => Some(Self::Jpeg),
-            x if x == Self::H263 as u32 => Some(Self::H263),
-            x if x == Self::Mpeg4 as u32 => Some(Self::Mpeg4),
-            x if x == Self::Scte35 as u32 => Some(Self::Scte35),
-            x if x == Self::Text as u32 => Some(Self::Text),
-            _ => None,
+    /// Wrap any FourCC as a Codec. Unknown codes are preserved
+    /// as-is; container aliases (avc2/avc3/avc4, hev1) stay
+    /// distinct values and demuxers map them onto the canonical
+    /// codec themselves.
+    pub const fn from_fourcc(fourcc: [u8; 4]) -> Self {
+        Self(u32::from_be_bytes(fourcc))
+    }
+
+    /// Whether this codec is one of the built-in constants.
+    pub fn is_known(self) -> bool {
+        Self::KNOWN.contains(&self)
+    }
+
+    /// Conventional short name (used by probe/admin surfaces).
+    /// Unknown codes fall back to their FourCC text.
+    pub fn name(self) -> String {
+        match self {
+            Self::H264 => "h264".to_string(),
+            Self::H265 => "h265".to_string(),
+            Self::Aac => "aac".to_string(),
+            Self::Pcma => "pcma".to_string(),
+            Self::Pcmu => "pcmu".to_string(),
+            Self::Opus => "opus".to_string(),
+            Self::Vp8 => "vp8".to_string(),
+            Self::Vp9 => "vp9".to_string(),
+            Self::Mp3 => "mp3".to_string(),
+            Self::Ac3 => "ac-3".to_string(),
+            Self::Eac3 => "e-ac-3".to_string(),
+            Self::G726_16 => "g726-16".to_string(),
+            Self::G726_24 => "g726-24".to_string(),
+            Self::G726_32 => "g726-32".to_string(),
+            Self::G726_40 => "g726-40".to_string(),
+            Self::G722 => "g722".to_string(),
+            Self::Av1 => "av1".to_string(),
+            Self::Jpeg => "jpeg".to_string(),
+            Self::H263 => "h263".to_string(),
+            Self::Mpeg4 => "mpeg4".to_string(),
+            Self::Scte35 => "scte35".to_string(),
+            Self::Text => "text".to_string(),
+            _ => String::from_utf8_lossy(&self.fourcc()).into_owned(),
         }
     }
 }
+
+impl std::fmt::Debug for Codec {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let bytes = self.fourcc();
+        let text = String::from_utf8_lossy(&bytes);
+        write!(formatter, "Codec({text})")
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum MediaKind {
@@ -207,6 +253,7 @@ impl AccessUnit {
             | Codec::G722 => MediaKind::Audio,
             Codec::Text => MediaKind::Subtitle,
             Codec::Scte35 => MediaKind::Metadata,
+            _ => MediaKind::Audio,
         }
     }
 
@@ -789,12 +836,15 @@ mod fourcc_tests {
             Codec::Text,
             Codec::Scte35,
         ] {
-            assert_eq!(Codec::from_fourcc(codec.fourcc()), Some(codec));
+            assert_eq!(Codec::from_fourcc(codec.fourcc()), codec);
         }
         assert_eq!(Codec::H264.fourcc(), *b"avc1");
         assert_eq!(Codec::H265.fourcc(), *b"hvc1");
         assert_eq!(Codec::Aac.fourcc(), *b"mp4a");
-        assert_eq!(Codec::from_fourcc(*b"avc2"), None);
-        assert_eq!(Codec::from_fourcc(*b"xxxx"), None);
+        assert_eq!(
+            Codec::from_fourcc(*b"avc2"),
+            Codec(u32::from_be_bytes(*b"avc2"))
+        );
+        assert!(!Codec::from_fourcc(*b"xxxx").is_known());
     }
 }

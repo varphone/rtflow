@@ -43,7 +43,7 @@ pub(super) fn track_view(track: &TrackDescription) -> TrackView {
             MediaKind::Audio => "audio",
             _ => "unknown",
         },
-        codec: format!("{:?}", track.codec),
+        codec: track.codec.name(),
         width: track.width,
         height: track.height,
         frame_rate: track.frame_rate.map(|(num, den)| {

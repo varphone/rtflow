@@ -59,7 +59,7 @@ fn track_json(track: &rtflow::TrackDescription) -> serde_json::Value {
     serde_json::json!({
         "id": track.id,
         "kind": match track.kind { MediaKind::Video => "video", MediaKind::Audio => "audio", _ => "unknown" },
-        "codec": format!("{:?}", track.codec).to_lowercase(),
+        "codec": track.codec.name(),
         "clock_rate": track.clock_rate,
         "channels": track.channels,
         "width": track.width,
