@@ -258,6 +258,10 @@ pub struct HaSection {
     pub role: String,
     /// Peer base URL, e.g. http://10.0.0.2:13080 (heartbeat at /ha/heartbeat).
     pub peer_url: String,
+    /// Additional peer base URLs for multi-node probing (mesh).
+    /// When non-empty, takes precedence over peer_url.
+    #[serde(default)]
+    pub peer_urls: Vec<String>,
     /// Stable node identity advertised in heartbeats
     /// (default: node-<boot epoch>).
     pub node_id: Option<String>,
@@ -266,6 +270,20 @@ pub struct HaSection {
     #[serde(default, with = "humantime_serde")]
     pub failover_timeout: Option<Duration>,
 }
+impl HaSection {
+    /// Effective peer base URLs: the explicit list wins, else the
+    /// legacy single peer_url, else empty.
+    pub fn peers(&self) -> Vec<String> {
+        if !self.peer_urls.is_empty() {
+            self.peer_urls.clone()
+        } else if self.peer_url.is_empty() {
+            Vec::new()
+        } else {
+            vec![self.peer_url.clone()]
+        }
+    }
+}
+
 /// One transcoded source: one input mount, N rendition outputs.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -726,9 +744,9 @@ impl Config {
             }
         }
         if self.ha.enabled {
-            if self.ha.peer_url.is_empty() {
+            if self.ha.peers().is_empty() {
                 return Err(ConfigError::Invalid(
-                    "ha.peer_url is required when ha.enabled".into(),
+                    "ha.peer_url or ha.peer_urls is required when ha.enabled".into(),
                 ));
             }
             if self.ha.role != "primary" && self.ha.role != "standby" {

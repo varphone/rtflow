@@ -185,6 +185,11 @@ impl ServerApp {
         });
 
         let cancel = CancellationToken::new();
+        let ha_cluster = if config.ha.enabled {
+            Some(rtflow::ha::ClusterTable::new())
+        } else {
+            None
+        };
         let proxy_supervisor = rtflow::runtime::TaskSupervisor::new(event_sink.clone());
         let proxy_config = Arc::new(std::sync::RwLock::new(config.proxy.clone()));
         let proxies = rtflow::server::ProxyService::new_with_policy_and_cache(
@@ -659,7 +664,10 @@ impl ServerApp {
                 .node_id
                 .clone()
                 .unwrap_or_else(|| format!("node-{ha_epoch}"));
-            let cluster = rtflow::ha::ClusterTable::new();
+            let cluster = match &ha_cluster {
+                Some(cluster) => cluster.clone(),
+                None => rtflow::ha::ClusterTable::new(),
+            };
             let ha_state = Arc::new(rtflow::ha::HeartbeatState {
                 mounts: mounts.clone(),
                 metrics: metrics.clone(),
@@ -676,7 +684,8 @@ impl ServerApp {
             .await;
             rtflow::ha::spawn_watchdog(rtflow::ha::WatchdogConfig {
                 mounts: mounts.clone(),
-                peer_url: config.ha.peer_url.clone(),
+                peers: config.ha.peers(),
+                own_node_id: ha_node_id.clone(),
                 interval: config
                     .ha
                     .heartbeat_interval
@@ -690,7 +699,7 @@ impl ServerApp {
                 own_epoch: ha_state.epoch,
                 cluster: cluster.clone(),
             });
-            tracing::info!(role = %config.ha.role, peer = %config.ha.peer_url, "HA watchdog started");
+            tracing::info!(role = %config.ha.role, peers = %config.ha.peers().join(","), "HA watchdog started");
             crate::cluster_sync::spawn_cluster_sync(
                 mounts.clone(),
                 proxies.clone(),

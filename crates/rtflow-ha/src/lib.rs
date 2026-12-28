@@ -190,7 +190,8 @@ pub fn boot_epoch() -> u64 {
 /// Parameters for spawn_watchdog.
 pub struct WatchdogConfig {
     pub mounts: Arc<MountRegistry>,
-    pub peer_url: String,
+    pub peers: Vec<String>,
+    pub own_node_id: String,
     pub interval: Duration,
     pub failover_timeout: Duration,
     pub counters: Arc<MetricsRegistry>,
@@ -199,18 +200,27 @@ pub struct WatchdogConfig {
     pub cluster: Arc<ClusterTable>,
 }
 
-/// Spawn the heartbeat watchdog for a peer base URL such as
-/// http://10.0.0.2:13080 (heartbeat path appended). Probe results
-/// also feed the cluster table for mount-aware selection.
+/// Total-order tie-break between simultaneously active nodes:
+/// higher epoch wins, then higher node_id (lexicographic).
+fn peer_beats(peer: &PeerStatus, own_epoch: u64, own_node_id: &str) -> bool {
+    (peer.epoch, peer.node_id.as_deref().unwrap_or("")) > (own_epoch, own_node_id)
+}
+
+/// Spawn the heartbeat watchdog probing every peer base URL such
+/// as http://10.0.0.2:13080 (heartbeat path appended) each round.
+/// Probe results also feed the cluster table for mount-aware
+/// selection. Promotion happens only when no peer reports active;
+/// demotion uses the (epoch, node_id) total order in peer_beats.
 pub fn spawn_watchdog(config: WatchdogConfig) {
     let WatchdogConfig {
         mounts,
-        peer_url,
+        peers,
         interval,
         failover_timeout,
         counters,
         own_digest,
         own_epoch,
+        own_node_id,
         cluster,
     } = config;
     let prune_cluster = cluster.clone();
@@ -222,133 +232,161 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         }
     });
     tokio::spawn(async move {
-        let base = peer_url.trim_end_matches('/').to_string();
+        let bases: Vec<String> = peers
+            .iter()
+            .map(|peer| peer.trim_end_matches('/').to_string())
+            .collect();
         watch_loop(
             move || {
-                let base = base.clone();
+                let bases = bases.clone();
                 let cluster = cluster.clone();
                 async move {
-                    let status = probe_peer(&base, interval.min(Duration::from_secs(2))).await;
-                    if let Some(status) = &status {
-                        cluster.observe(&base, status.clone());
+                    let mut results = Vec::with_capacity(bases.len());
+                    for base in &bases {
+                        let status = probe_peer(base, interval.min(Duration::from_secs(2))).await;
+                        if let Some(status) = &status {
+                            cluster.observe(base, status.clone());
+                        }
+                        results.push(status);
                     }
-                    status
+                    results
                 }
             },
-            mounts,
-            interval,
-            failover_timeout,
-            counters,
-            own_digest,
-            own_epoch,
+            LoopParams {
+                mounts,
+                interval,
+                failover_timeout,
+                counters,
+                own_digest,
+                own_epoch,
+                own_node_id,
+            },
         )
         .await;
     });
 }
 
-async fn watch_loop<F, Fut>(
-    mut probe: F,
+struct LoopParams {
     mounts: Arc<MountRegistry>,
     interval: Duration,
     failover_timeout: Duration,
     counters: Arc<MetricsRegistry>,
     own_digest: String,
     own_epoch: u64,
-) where
+    own_node_id: String,
+}
+
+async fn watch_loop<F, Fut>(mut probe: F, params: LoopParams)
+where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Option<PeerStatus>>,
+    Fut: std::future::Future<Output = Vec<Option<PeerStatus>>>,
 {
+    let LoopParams {
+        mounts,
+        interval,
+        failover_timeout,
+        counters,
+        own_digest,
+        own_epoch,
+        own_node_id,
+    } = params;
     let mut misses = Duration::ZERO;
     let mut last_peer_mounts: Vec<String> = Vec::new();
     loop {
         tokio::time::sleep(interval).await;
-        let peer = probe().await;
-        let mine = mounts.publish_active();
-        if let Some(status) = &peer {
-            last_peer_mounts = status.mounts.clone();
-            let drifted = status
-                .digest
-                .as_ref()
-                .is_some_and(|digest| digest != &own_digest);
+        let results = probe().await;
+        let alive: Vec<&PeerStatus> = results.iter().filter_map(Option::as_ref).collect();
+        if let Some(first) = alive.first() {
+            last_peer_mounts = first.mounts.clone();
+        }
+        if !alive.is_empty() {
+            let drifted = alive.iter().any(|status| {
+                status
+                    .digest
+                    .as_ref()
+                    .is_some_and(|digest| digest != &own_digest)
+            });
             if drifted != counters.ha_config_drift() {
                 tracing::warn!(
-                    peer_digest = ?status.digest,
+                    peer_digest = ?alive.iter().find_map(|status| status.digest.clone()),
                     own_digest = %own_digest,
                     "HA config drift detected vs peer"
                 );
             }
             counters.set_ha_config_drift(drifted);
         }
-        match (mine, peer) {
-            (true, Some(ref status)) if status.active => {
-                // Deterministic split-brain resolution: the newer
-                // epoch stays active; unknown/older peer epoch demotes.
-                if own_epoch <= status.epoch {
-                    tracing::warn!("HA split-brain: peer also active; demoting self to standby");
-                    counters.record_ha_demotion();
-                    mounts.set_publish_active(false);
-                    // Drain: after a grace window, cancel publisher
-                    // mounts so producers reconnect to the active peer
-                    // instead of splitting the data plane.
-                    let drain_mounts = mounts.clone();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        let drained = drain_mounts.drain_publishers();
-                        if drained > 0 {
-                            tracing::warn!(
-                                drained,
-                                "HA demotion drain: cancelled publisher mounts; producers will reconnect to the active peer"
-                            );
-                        }
-                    });
-                    misses = Duration::ZERO;
-                }
-            }
-            (false, Some(ref status)) if status.active => {
-                misses = Duration::ZERO;
-            }
-            (true, _) => {
-                misses = Duration::ZERO;
-            }
-            (false, _) => {
-                misses = misses.saturating_add(interval);
-                if misses >= failover_timeout {
-                    // Re-probe once after a short jitter before
-                    // promoting, so a transient hiccup at the
-                    // deadline does not cause a spurious failover.
-                    let step = u32::from(random_bytes(1).first().copied().unwrap_or(0) % 10);
-                    tokio::time::sleep(
-                        interval
-                            .checked_div(10)
-                            .and_then(|unit| unit.checked_mul(step))
-                            .unwrap_or(Duration::ZERO),
-                    )
-                    .await;
-                    let confirm = probe().await;
-                    let peer_now_active = confirm.as_ref().is_some_and(|status| status.active);
-                    if !peer_now_active {
-                        if let Some(status) = &confirm {
-                            last_peer_mounts = status.mounts.clone();
-                        }
-                        let local = mounts.paths();
-                        let missing: Vec<&String> = last_peer_mounts
-                            .iter()
-                            .filter(|path| {
-                                !local.iter().any(|known| known.as_str() == path.as_str())
-                            })
-                            .collect();
-                        if !missing.is_empty() {
-                            tracing::warn!(
-                                missing_mounts = ?missing,
-                                "HA promotion: peer mounts without local counterpart (awaiting publisher reconnect)"
-                            );
-                        }
-                        tracing::warn!("HA failover: peer inactive or unreachable; promoting self");
-                        counters.record_ha_promotion();
-                        mounts.set_publish_active(true);
+        let any_active = alive.iter().any(|status| status.active);
+        let mine = mounts.publish_active();
+        if mine && any_active {
+            // Deterministic split-brain resolution across all active
+            // peers: the (epoch, node_id) maximum stays active.
+            let beaten = alive
+                .iter()
+                .filter(|status| status.active)
+                .any(|status| peer_beats(status, own_epoch, &own_node_id));
+            if beaten {
+                tracing::warn!(
+                    "HA split-brain: active peer wins tie-break; demoting self to standby"
+                );
+                counters.record_ha_demotion();
+                mounts.set_publish_active(false);
+                // Drain: after a grace window, cancel publisher
+                // mounts so producers reconnect to the active peer
+                // instead of splitting the data plane.
+                let drain_mounts = mounts.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    let drained = drain_mounts.drain_publishers();
+                    if drained > 0 {
+                        tracing::warn!(
+                            drained,
+                            "HA demotion drain: cancelled publisher mounts; producers will reconnect to the active peer"
+                        );
                     }
-                    misses = Duration::ZERO;
+                });
+                misses = Duration::ZERO;
+            }
+        } else if any_active || mine {
+            misses = Duration::ZERO;
+        } else {
+            misses = misses.saturating_add(interval);
+            if misses >= failover_timeout {
+                // Re-probe once after a short jitter before
+                // promoting, so a transient hiccup at the
+                // deadline does not cause a spurious failover.
+                let step = u32::from(random_bytes(1).first().copied().unwrap_or(0) % 10);
+                tokio::time::sleep(
+                    interval
+                        .checked_div(10)
+                        .and_then(|unit| unit.checked_mul(step))
+                        .unwrap_or(Duration::ZERO),
+                )
+                .await;
+                let confirm = probe().await;
+                let confirm_active = confirm
+                    .iter()
+                    .filter_map(Option::as_ref)
+                    .any(|status| status.active);
+                if !confirm_active {
+                    if let Some(first) = confirm.iter().filter_map(Option::as_ref).next() {
+                        last_peer_mounts = first.mounts.clone();
+                    }
+                    let local = mounts.paths();
+                    let missing: Vec<&String> = last_peer_mounts
+                        .iter()
+                        .filter(|path| !local.iter().any(|known| known.as_str() == path.as_str()))
+                        .collect();
+                    if !missing.is_empty() {
+                        tracing::warn!(
+                            missing_mounts = ?missing,
+                            "HA promotion: peer mounts without local counterpart (awaiting publisher reconnect)"
+                        );
+                    }
+                    tracing::warn!("HA failover: no active peer reachable; promoting self");
+                    counters.record_ha_promotion();
+                    mounts.set_publish_active(true);
                 }
+                misses = Duration::ZERO;
             }
         }
     }
@@ -540,19 +578,24 @@ mod tests {
                 move || {
                     let probe_script = probe_script.clone();
                     async move {
-                        probe_script
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .pop_front()
-                            .unwrap_or(None)
+                        vec![
+                            probe_script
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .pop_front()
+                                .unwrap_or(None),
+                        ]
                     }
                 },
-                probe_mounts,
-                Duration::from_millis(10),
-                Duration::from_millis(35),
-                counters,
-                "digest-a".to_string(),
-                100,
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                },
             )
             .await;
         });
@@ -566,6 +609,116 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!mounts.publish_active());
         handle.abort();
+    }
+
+    #[tokio::test]
+    async fn watchdog_mesh_promotes_only_when_all_peers_inactive() {
+        let mounts = Arc::new(MountRegistry::new(16));
+        mounts.set_publish_active(false);
+        let counters = Arc::new(MetricsRegistry::default());
+        let peer = |epoch: u64, node: &str| {
+            Some(PeerStatus {
+                active: true,
+                mounts: Vec::new(),
+                digest: None,
+                epoch,
+                node_id: Some(node.to_string()),
+                rtsp_port: 8554,
+                sessions_active: 0,
+            })
+        };
+        // Each entry is one probe round over two peers (a, b):
+        // alternating actives, then all silent (promotes on the 4th
+        // miss plus confirm), then an older active (no demotion),
+        // finally an equal-epoch higher node_id (demotes).
+        let script: Arc<std::sync::Mutex<std::collections::VecDeque<Vec<Option<PeerStatus>>>>> =
+            Arc::new(std::sync::Mutex::new(
+                [
+                    vec![peer(10, "node-a"), None],
+                    vec![None, peer(10, "node-b")],
+                    vec![None, None],
+                    vec![None, None],
+                    vec![None, None],
+                    vec![None, None],
+                    vec![None, None],
+                    vec![peer(10, "node-a"), None],
+                    vec![peer(10, "node-a"), None],
+                    vec![peer(10, "node-a"), None],
+                    vec![peer(10, "node-a"), None],
+                    vec![peer(10, "node-a"), None],
+                    vec![None, peer(100, "node-zzz")],
+                ]
+                .into_iter()
+                .collect(),
+            ));
+        let probe_mounts = mounts.clone();
+        let handle = tokio::spawn(async move {
+            let probe_script = script.clone();
+            watch_loop(
+                move || {
+                    let probe_script = probe_script.clone();
+                    async move {
+                        probe_script
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .pop_front()
+                            .unwrap_or_else(|| vec![None, None])
+                    }
+                },
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                },
+            )
+            .await;
+        });
+        // Rounds 1-3: some peer active or too few misses to promote.
+        tokio::time::sleep(Duration::from_millis(35)).await;
+        assert!(!mounts.publish_active());
+        // Rounds 4-7 (misses reach timeout, confirm probe): promoted.
+        for _ in 0..40 {
+            if mounts.publish_active() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(mounts.publish_active());
+        // Older peer stays active for several rounds: no demotion.
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(mounts.publish_active());
+        // Equal epoch with higher node_id wins the tie-break: demoted.
+        for _ in 0..40 {
+            if !mounts.publish_active() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!mounts.publish_active());
+        handle.abort();
+    }
+
+    #[test]
+    fn peer_beats_uses_epoch_then_node_id_order() {
+        let mk = |epoch: u64, node: Option<&str>| PeerStatus {
+            active: true,
+            mounts: Vec::new(),
+            digest: None,
+            epoch,
+            node_id: node.map(str::to_string),
+            rtsp_port: 0,
+            sessions_active: 0,
+        };
+        assert!(peer_beats(&mk(101, None), 100, "node-100"));
+        assert!(peer_beats(&mk(100, Some("node-zzz")), 100, "node-100"));
+        assert!(!peer_beats(&mk(99, Some("node-zzz")), 100, "node-100"));
+        assert!(!peer_beats(&mk(100, Some("node-099")), 100, "node-100"));
+        assert!(!peer_beats(&mk(100, Some("node-100")), 100, "node-100"));
+        assert!(!peer_beats(&mk(100, None), 100, "node-100"));
     }
 
     #[test]
