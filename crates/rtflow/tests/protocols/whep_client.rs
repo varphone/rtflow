@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! WHEP client end-to-end: the client connects to this repository WHEP server
 //! over real ICE/DTLS/SRTP and receives H.264 access units.

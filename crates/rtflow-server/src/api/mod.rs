@@ -1,7 +1,7 @@
 //! HTTP control-plane API (paths, keys, recordings, VOD, discovery).
 mod helper;
 use helper::expected_revision;
-#[cfg(feature = "onvif")]
+#[cfg(feature = "onvif-discovery")]
 mod onvif;
 mod proxy;
 mod respond;
@@ -506,7 +506,7 @@ pub(crate) async fn register_api_routes(
     )
     .await;
     proxy::register(http, state.clone()).await;
-    #[cfg(feature = "onvif")]
+    #[cfg(feature = "onvif-discovery")]
     onvif::register(http, state.clone()).await;
     srt::register(http, state.clone()).await;
     http.add_route(

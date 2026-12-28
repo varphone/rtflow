@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! WHEP client data channel bootstrap and dynamic creation tests.
 

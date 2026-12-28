@@ -3,7 +3,7 @@
 //!
 //! These drive the wire format directly (no client crate) so a deviation is
 //! reported as a protocol expectation, not as a client workaround.
-#![cfg(feature = "server")]
+#![cfg(feature = "rtsp-server")]
 
 use bytes::BytesMut;
 use rtflow::{

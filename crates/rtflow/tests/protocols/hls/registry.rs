@@ -267,7 +267,7 @@ async fn live_handler_hot_reconfigure_rotates_generation_token() {
     );
 }
 
-#[cfg(all(feature = "file-storage", feature = "mp4", feature = "server"))]
+#[cfg(all(feature = "file-storage", feature = "mp4", feature = "rtsp-server"))]
 #[tokio::test]
 async fn vod_handler_generates_playlist_and_segments_from_file() {
     use rtflow::{

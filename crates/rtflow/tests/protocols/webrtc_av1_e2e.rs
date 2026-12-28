@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! AV1 end-to-end WebRTC tests: WHIP publish and WHEP playback of AV1 RTP
 //! over real ICE/DTLS/SRTP sessions on loopback UDP.

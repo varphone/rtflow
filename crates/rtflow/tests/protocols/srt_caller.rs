@@ -1,4 +1,4 @@
-#![cfg(all(feature = "srt", feature = "server"))]
+#![cfg(all(feature = "srt", feature = "rtsp-server"))]
 
 //! SRT caller (pull) integration: pull MPEG-TS from an ffmpeg SRT listener.
 //!

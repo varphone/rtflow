@@ -20,8 +20,8 @@ path = "src/probe_main.rs"
 
 [features]
 default = []
-# ONVIF device discovery and stream URI resolution (WS-Discovery + SOAP).
-onvif = ["rtflow/onvif"]
+# ONVIF WS-Discovery and stream URI resolution (discovery client only).
+onvif-discovery = ["rtflow/onvif-discovery"]
 # 第三方工具（FFmpeg）依赖的端到端测试：默认不编译，见 scripts/third-party/。
 third-party = []
 

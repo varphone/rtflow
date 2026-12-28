@@ -1,5 +1,5 @@
 //! UDP NACK retransmission end-to-end: raw RTSP client + real RTP/RTCP sockets.
-#![cfg(feature = "server")]
+#![cfg(feature = "rtsp-server")]
 
 use bytes::{Bytes, BytesMut};
 use rtflow::{

@@ -22,12 +22,12 @@ features = ["rtmp", "srt", "dash", "webrtc", "srtp", "tls"]
 [features]
 default = ["full"]
 full = [
-    "tls", "mp4", "mkv", "client", "server", "file-storage",
-    "metrics", "http", "http-flv", "hls", "ws-flv", "logging",
-    "media-protocols", "onvif",
+    "tls", "mp4", "mkv", "rtsp-client", "rtsp-server", "file-storage",
+    "metrics", "http-server", "http-flv", "hls", "ws-flv", "logging",
+    "media-protocols", "onvif-discovery",
 ]
 server-bundle = [
-    "protocol-gateway", "client", "server", "tls", "metrics", "http",
+    "protocol-gateway", "rtsp-client", "rtsp-server", "tls", "metrics", "http-server",
     "http-flv", "hls", "ws-flv", "rtmp", "srt",
 ]
 protocol-gateway = ["dep:rtflow-protocol-gateway"]
@@ -49,8 +49,8 @@ tls = [
 ]
 mp4 = ["rtflow-file/mp4"]
 mkv = ["rtflow-file/mkv"]
-client = ["dep:rtflow-rtsp-client"]
-server = ["dep:rtflow-rtsp-server"]
+rtsp-client = ["dep:rtflow-rtsp-client"]
+rtsp-server = ["dep:rtflow-rtsp-server"]
 file-storage = ["dep:rtflow-file", "dep:rtflow-storage"]
 metrics = [
     "dep:rtflow-metrics",
@@ -64,17 +64,17 @@ metrics = [
     "rtflow-webrtc/metrics",
     "rtflow-rtsp-server/metrics",
 ]
-http = ["dep:rtflow-http"]
-http-flv = ["http", "dep:rtflow-http-flv"]
+http-server = ["dep:rtflow-http"]
+http-flv = ["http-server", "dep:rtflow-http-flv"]
 ws-flv = ["http-flv", "rtflow-http-flv/ws"]
-hls = ["http", "mp4", "dep:rtflow-hls"]
+hls = ["http-server", "mp4", "dep:rtflow-hls"]
 dash = ["hls", "dep:rtflow-dash"]
 rtmp = ["dep:rtflow-rtmp", "rtflow-rtmp/tls"]
 srt = ["dep:rtflow-srt"]
-onvif = ["dep:rtflow-onvif"]
+onvif-discovery = ["dep:rtflow-onvif-discovery"]
 # Low-level RTSP/interleaved framer (exposed for fuzzing and tooling).
-framing = ["dep:rtflow-framing"]
-webrtc = ["http", "dep:rtflow-webrtc", "rtflow-webrtc/turn", "rtflow-rtsp-client/webrtc"]
+rtsp-framing = ["dep:rtflow-rtsp-framing"]
+webrtc = ["http-server", "dep:rtflow-webrtc", "rtflow-webrtc/turn", "rtflow-rtsp-client/webrtc"]
 srtp = ["dep:rtflow-srtp", "rtflow-rtsp/srtp", "rtflow-rtsp-client/srtp", "rtflow-rtsp-server/srtp"]
 multicast = [
     "rtflow-media/multicast",
@@ -84,9 +84,9 @@ multicast = [
     "rtflow-mount/multicast",
     "rtflow-hls/multicast",
 ]
-test-source = ["dep:rtflow-source"]
+test-source = ["dep:rtflow-test-source"]
 gstreamer = ["dep:rtflow-gst"]
-admin = ["http", "server", "hls", "dep:rtflow-admin"]
+admin = ["http-server", "rtsp-server", "hls", "dep:rtflow-admin"]
 # Optional logging initializer (`rtflow::logging`). Applications that install
 # their own tracing subscriber can leave it off.
 logging = ["dep:tracing-subscriber"]
@@ -109,7 +109,7 @@ path = "examples/server/live_stream_demo.rs"
 [[example]]
 name = "local_source"
 path = "examples/server/local_source.rs"
-required-features = ["test-source", "server"]
+required-features = ["test-source", "rtsp-server"]
 [[example]]
 name = "pipeline_server"
 path = "examples/server/pipeline_server.rs"
@@ -131,47 +131,47 @@ path = "examples/client/play_client.rs"
 [[example]]
 name = "dash_server"
 path = "examples/protocols/dash_server.rs"
-required-features = ["dash", "server"]
+required-features = ["dash", "rtsp-server"]
 [[example]]
 name = "gstreamer_live_play"
 path = "examples/protocols/gstreamer_live_play.rs"
 [[example]]
 name = "rtmp_server"
 path = "examples/protocols/rtmp_server.rs"
-required-features = ["rtmp", "server"]
+required-features = ["rtmp", "rtsp-server"]
 [[example]]
 name = "srt_server"
 path = "examples/protocols/srt_server.rs"
-required-features = ["srt", "server"]
+required-features = ["srt", "rtsp-server"]
 [[example]]
 name = "webrtc_server"
 path = "examples/protocols/webrtc_server.rs"
-required-features = ["webrtc", "http", "server"]
+required-features = ["webrtc", "http-server", "rtsp-server"]
 [[example]]
 name = "live_vod_gateway"
 path = "examples/gateway/live_vod_gateway.rs"
-required-features = ["protocol-gateway", "server", "rtmp", "hls", "admin", "file-storage", "mp4", "mkv"]
+required-features = ["protocol-gateway", "rtsp-server", "rtmp", "hls", "admin", "file-storage", "mp4", "mkv"]
 [[example]]
 name = "multi_protocol_gateway"
 path = "examples/gateway/multi_protocol_gateway.rs"
-required-features = ["protocol-gateway", "rtmp", "srt", "dash", "webrtc", "server", "hls", "http-flv"]
+required-features = ["protocol-gateway", "rtmp", "srt", "dash", "webrtc", "rtsp-server", "hls", "http-flv"]
 [[example]]
 name = "ffmpeg_live_publish"
 path = "examples/embedded/ffmpeg_live_publish.rs"
 [[example]]
 name = "camera_h264_opus"
 path = "examples/server/camera_h264_opus.rs"
-required-features = ["gstreamer", "server", "logging"]
+required-features = ["gstreamer", "rtsp-server", "logging"]
 
 [[example]]
 name = "camera_h264_aac"
 path = "examples/server/camera_h264_aac.rs"
-required-features = ["gstreamer", "server", "logging"]
+required-features = ["gstreamer", "rtsp-server", "logging"]
 
 [[example]]
 name = "camera_live"
 path = "examples/server/camera_live.rs"
-required-features = ["capture", "server", "logging"]
+required-features = ["capture", "rtsp-server", "logging"]
 
 [[example]]
 name = "ipc_camera"
@@ -211,7 +211,7 @@ broadcast-dash.workspace = true
 rtflow-core.workspace = true
 rtflow-dash = { workspace = true, optional = true }
 rtflow-file = { workspace = true, optional = true }
-rtflow-framing = { workspace = true, optional = true }
+rtflow-rtsp-framing = { workspace = true, optional = true }
 rtflow-protocol-gateway = { workspace = true, optional = true }
 rtflow-ha = { workspace = true, optional = true }
 rtflow-gst = { workspace = true, optional = true }
@@ -222,7 +222,7 @@ rtflow-media.workspace = true
 rtflow-metrics = { workspace = true, optional = true }
 rtflow-mount.workspace = true
 rtflow-multicast.workspace = true
-rtflow-onvif = { workspace = true, optional = true }
+rtflow-onvif-discovery = { workspace = true, optional = true }
 rtflow-pipeline.workspace = true
 rtflow-rtcp.workspace = true
 rtflow-rtmp = { workspace = true, optional = true }
@@ -232,7 +232,7 @@ rtflow-rtsp-server = { workspace = true, optional = true }
 rtflow-rtsp.workspace = true
 rtflow-runtime.workspace = true
 rtflow-security.workspace = true
-rtflow-source = { workspace = true, optional = true }
+rtflow-test-source = { workspace = true, optional = true }
 rtflow-srt = { workspace = true, optional = true }
 rtflow-srtp = { workspace = true, optional = true }
 rtflow-storage = { workspace = true, optional = true }

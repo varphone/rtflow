@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! WebRTC data channel end-to-end: a real peer connection exchanges SCTP
 //! messages with the WHIP/WHEP handlers over ICE/DTLS on loopback UDP.

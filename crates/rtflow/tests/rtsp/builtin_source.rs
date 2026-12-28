@@ -4,7 +4,7 @@
 use rtflow::{
     Codec, MountConfig, RtspServer, ServerConfig,
     client::{ClientOptions, RtspClient},
-    source::{SyntheticSource, SyntheticSourceConfig},
+    test_source::{SyntheticSource, SyntheticSourceConfig},
     transport::UpstreamTransport,
 };
 use rtflow_testkit::description;

@@ -1,4 +1,4 @@
-#![cfg(all(feature = "dash", feature = "http", feature = "server"))]
+#![cfg(all(feature = "dash", feature = "http-server", feature = "rtsp-server"))]
 
 //! DASH playback integration tests.
 //!

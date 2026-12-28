@@ -1,4 +1,4 @@
-#![cfg(feature = "client")]
+#![cfg(feature = "rtsp-client")]
 
 //! RFC 5576 a=ssrc pre-anchoring: the client validates the sender SSRC from
 //! the SDP before the first media packet arrives.

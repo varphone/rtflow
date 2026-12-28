@@ -11,12 +11,21 @@ fn layer_of(name: &str) -> Option<i32> {
         "rtflow-rtcp" | "rtflow-srtp" | "rtflow-multicast" | "rtflow-security" => 3,
         "rtflow-rtsp" => 4,
         "rtflow-runtime" => 5,
-        "rtflow-framing" | "rtflow-mount" | "rtflow-pipeline" | "rtflow-http" | "rtflow-file" => 6,
+        "rtflow-rtsp-framing"
+        | "rtflow-mount"
+        | "rtflow-pipeline"
+        | "rtflow-http"
+        | "rtflow-file" => 6,
         "rtflow-storage" | "rtflow-metrics" | "rtflow-ha" => 7,
-        "rtflow-rtsp-client" | "rtflow-rtsp-server" | "rtflow-source" | "rtflow-capture"
+        "rtflow-rtsp-client" | "rtflow-rtsp-server" | "rtflow-test-source" | "rtflow-capture"
         | "rtflow-shm" => 8,
-        "rtflow-hls" | "rtflow-http-flv" | "rtflow-rtmp" | "rtflow-srt" | "rtflow-onvif"
-        | "rtflow-webrtc" | "rtflow-gst" => 9,
+        "rtflow-hls"
+        | "rtflow-http-flv"
+        | "rtflow-rtmp"
+        | "rtflow-srt"
+        | "rtflow-onvif-discovery"
+        | "rtflow-webrtc"
+        | "rtflow-gst" => 9,
         "rtflow-dash" | "rtflow-admin" | "rtflow-protocol-gateway" => 10,
         "rtflow" => 11,
         "rtflow-server" => 12,

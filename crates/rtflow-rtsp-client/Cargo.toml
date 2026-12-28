@@ -18,7 +18,7 @@ webrtc = ["dep:webrtc", "dep:rtc", "dep:reqwest", "dep:rustls", "dep:async-trait
 
 [dependencies]
 rtflow-core.workspace = true
-rtflow-framing.workspace = true
+rtflow-rtsp-framing.workspace = true
 rtflow-media.workspace = true
 rtflow-rtcp.workspace = true
 rtflow-rtp.workspace = true

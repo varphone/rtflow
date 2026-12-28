@@ -602,7 +602,7 @@ fn pcmu_segment_uses_ulaw_sample_entry() {
     );
 }
 
-#[cfg(feature = "server")]
+#[cfg(feature = "rtsp-server")]
 #[test]
 fn video_segments_never_start_mid_gop() {
     let mut segmenter = Segmenter::new(

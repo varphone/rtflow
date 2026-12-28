@@ -1,5 +1,5 @@
 //! ONVIF inspect flow against a fake SOAP endpoint.
-use rtflow_onvif as onvif;
+use rtflow_onvif_discovery as onvif;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

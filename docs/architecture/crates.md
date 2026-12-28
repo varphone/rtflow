@@ -19,7 +19,7 @@
 | 3 | `rtflow-security` | IP ACL、连接限流、TLS 配置 | `tls` |
 | 4 | `rtflow-rtsp` | RTSP 消息、SDP、Range、鉴权、Transport | `srtp`, `multicast`, `tls` |
 | 5 | `rtflow-runtime` | 任务监督、时钟抽象、控制连接、UDP 批量发送 | — |
-| 6 | `rtflow-framing` | RTSP/interleaved 帧化 | — |
+| 6 | `rtflow-rtsp-framing` | RTSP/interleaved 帧化 | — |
 | 6 | `rtflow-mount` | 流注册表、FrameBus、启动缓存、代理上游状态 | `tls`, `multicast` |
 | 6 | `rtflow-pipeline` | Element DAG 管线 | — |
 | 6 | `rtflow-http` | HTTP/1.1 服务、路由、鉴权中间件 | — |
@@ -29,14 +29,14 @@
 | 7 | `rtflow-ha` | 双实例主备：发布门禁消费方、心跳看门狗、提升/降级与 drain | — |
 | 8 | `rtflow-rtsp-client` | RTSP 播放/发布客户端 | `tls`, `srtp`, `multicast` |
 | 8 | `rtflow-rtsp-server` | RTSP 服务端会话、代理、VOD | `tls`, `srtp`, `multicast`, `file-storage`, `metrics` |
-| 8 | `rtflow-source` | 内置合成测试源 | — |
+| 8 | `rtflow-test-source` | 内置合成测试源 | — |
 | 8 | `rtflow-shm` | 共享内存摄入（memfd ring + eventfd；Linux 功能，其他平台存根） | — |
 | 8 | `rtflow-capture` | 本机摄像头（V4L2）与麦克风（ALSA）采集 | `camera`, `microphone` |
 | 9 | `rtflow-hls` | HLS live（注册表路径 MPEG-TS 优先、fMP4 回退；经典路径 fMP4）、VOD（fMP4）、LL-HLS | `multicast` |
 | 9 | `rtflow-http-flv` | HTTP-FLV / WS-FLV | `ws` |
 | 9 | `rtflow-rtmp` | RTMP 推拉流 | — |
 | 9 | `rtflow-srt` | SRT ingest | — |
-| 9 | `rtflow-onvif` | ONVIF WS-Discovery 与 SOAP 客户端 | — |
+| 9 | `rtflow-onvif-discovery` | ONVIF WS-Discovery 与 SOAP 客户端 | — |
 | 9 | `rtflow-webrtc` | WHIP/WHEP（可选内置 TURN 中继） | `turn`, `metrics` |
 | 9 | `rtflow-gst` | GStreamer 源/汇 | — |
 | 10 | `rtflow-dash` | DASH MPD 与分片端点 | — |
@@ -50,27 +50,27 @@
 
 | `rtflow` feature | 打开的子 crate / feature |
 |---|---|
-| `client` | `rtflow-rtsp-client` |
-| `server` | `rtflow-rtsp-server` |
-| `http` | `rtflow-http` |
+| `rtsp-client` | `rtflow-rtsp-client` |
+| `rtsp-server` | `rtflow-rtsp-server` |
+| `http-server` | `rtflow-http` |
 | `metrics` | `rtflow-metrics` |
 | `file-storage` | `rtflow-file` + `rtflow-storage` |
 | `mp4` / `mkv` | `rtflow-file/{mp4,mkv}` |
-| `hls` | `rtflow-hls`（并启用 `http`、`mp4`） |
+| `hls` | `rtflow-hls`（并启用 `http-server`、`mp4`） |
 | `dash` | `rtflow-dash`（并启用 `hls`） |
 | `http-flv` | `rtflow-http-flv` |
 | `ws-flv` | `rtflow-http-flv/ws` |
-| `rtmp` / `srt` / `onvif` | `rtflow-rtmp` / `rtflow-srt` / `rtflow-onvif` |
+| `rtmp` / `srt` / `onvif-discovery` | `rtflow-rtmp` / `rtflow-srt` / `rtflow-onvif-discovery` |
 | `webrtc` | `rtflow-webrtc`（并启用其 `turn`） |
 | `ha` | `rtflow-ha`（双实例主备看门狗/心跳） |
 | `gateway` | `rtflow-protocol-gateway`（多协议编排） |
 | `srtp` | `rtflow-srtp` + RTSP/客户端/服务端 `srtp` |
 | `multicast` | media/rtsp/client/server/mount/hls `multicast` |
 | `tls` | `rtflow-security/tls` + client/server/mount `tls` |
-| `test-source` | `rtflow-source` |
+| `test-source` | `rtflow-test-source` |
 | `capture-camera` / `capture-microphone` | `rtflow-capture/{camera,microphone}`（仅 Linux 有设备后端）；`capture` 为两者聚合别名 |
 | `gstreamer` | `rtflow-gst` |
-| `admin` | `rtflow-admin`（并启用 `http`、`server`、`hls`） |
+| `admin` | `rtflow-admin`（并启用 `http-server`、`rtsp-server`、`hls`） |
 | `logging` | `tracing-subscriber` + `rtflow::logging`（`full` 默认包含） |
 | `full`（默认） | 生产常用集合（`srtp`/`multicast` 仍为显式 opt-in） |
 | `server-bundle` | gateway + RTSP + TLS + metrics + HTTP-FLV + HLS + RTMP + SRT |

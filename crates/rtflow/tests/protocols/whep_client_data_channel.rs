@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! WHEP client data channel integration tests: controls, limits, policy,
 //! dynamic channels and event-stream shutdown.

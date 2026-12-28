@@ -1,5 +1,5 @@
 //! The multi-protocol gateway must share its mount registry with RTSP.
-#![cfg(feature = "server")]
+#![cfg(feature = "rtsp-server")]
 
 use rtflow::{
     Codec, MountConfig, ServerConfig,
@@ -12,7 +12,7 @@ use std::{sync::Arc, time::Duration};
 
 #[tokio::test]
 async fn gateway_mount_is_visible_to_rtsp() {
-    let mut gateway = Gateway::new(16);
+    let mut gateway = ProtocolGateway::new(16);
     gateway
         .start_rtsp(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
@@ -44,11 +44,11 @@ async fn gateway_mount_is_visible_to_rtsp() {
     let _ = tokio::time::timeout(Duration::from_secs(2), gateway.shutdown()).await;
 }
 
-#[cfg(feature = "http")]
+#[cfg(feature = "http-server")]
 #[tokio::test]
 async fn dropping_gateway_stops_http_accept_loop() {
     use rtflow::http::HttpConfig;
-    let mut gateway = Gateway::new(8);
+    let mut gateway = ProtocolGateway::new(8);
     gateway
         .start_http(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
@@ -63,13 +63,13 @@ async fn dropping_gateway_stops_http_accept_loop() {
     }
     panic!("HTTP accept loop kept the port after Gateway drop");
 }
-#[cfg(feature = "http")]
+#[cfg(feature = "http-server")]
 #[tokio::test]
 async fn gateway_http_actually_serves_requests() {
     use rtflow::http::HttpConfig;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let mut gateway = Gateway::new(8);
+    let mut gateway = ProtocolGateway::new(8);
     gateway
         .start_http(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
         .await

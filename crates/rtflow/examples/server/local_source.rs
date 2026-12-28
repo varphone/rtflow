@@ -1,7 +1,7 @@
 use clap::Parser;
 use rtflow::{
     MountConfig, RtspServer, ServerConfig,
-    source::{SyntheticSource, SyntheticSourceConfig},
+    test_source::{SyntheticSource, SyntheticSourceConfig},
 };
 use rtflow_testkit::example::{CodecArg, advertised_url, description, init_tracing, mount_path};
 use std::{collections::HashSet, net::SocketAddr};

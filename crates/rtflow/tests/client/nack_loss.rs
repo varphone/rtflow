@@ -1,4 +1,4 @@
-#![cfg(feature = "client")]
+#![cfg(feature = "rtsp-client")]
 
 //! Loss recovery: the client must ask for a missing RTP packet (RTCP NACK)
 //! and deliver the frame once the upstream retransmits it.

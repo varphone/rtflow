@@ -3,7 +3,7 @@
 
 use rtflow::{
     Codec, MountConfig, RtspServer, ServerConfig,
-    source::{SyntheticSource, SyntheticSourceConfig},
+    test_source::{SyntheticSource, SyntheticSourceConfig},
 };
 use rtflow_testkit::description;
 use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};

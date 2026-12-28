@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! WHEP/WHIP signaling conformance: session URLs, ETag/If-Match, trickle ICE
 //! updates, renegotiation PATCH and the ICE-server link. No ICE/DTLS is

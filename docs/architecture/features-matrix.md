@@ -42,12 +42,12 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 | 设备 | capture-camera | dep rtflow-capture/camera（Linux V4L2） | 否 |
 | 设备 | capture-microphone | dep rtflow-capture/microphone（Linux ALSA） | 否 |
 | 设备 | capture | capture-camera + capture-microphone（聚合别名） | 否 |
-| 设备 | onvif | dep rtflow-onvif（WS-Discovery + SOAP） | 是 |
+| 设备 | onvif | dep rtflow-onvif-discovery（WS-Discovery + SOAP） | 是 |
 | 网络 | multicast | media/rtsp/rtsp-client/rtsp-server/mount/hls 的 multicast | 否 |
 | 适配 | gstreamer | dep rtflow-gst（系统 GStreamer 库） | 否 |
 | 组合 | protocol-gateway | dep rtflow-protocol-gateway（多协议编排） | 否 |
-| 工具 | framing | dep rtflow-framing（低层帧器，fuzz/工具用） | 否 |
-| 工具 | test-source | dep rtflow-source（合成测试源） | 否 |
+| 工具 | framing | dep rtflow-rtsp-framing（低层帧器，fuzz/工具用） | 否 |
+| 工具 | test-source | dep rtflow-test-source（合成测试源） | 否 |
 | 工具 | third-party | 空标记（第三方互通测试专用，默认不编译） | 否 |
 | 管理 | admin | http + server + hls + dep rtflow-admin | 否（服务端二进制开启） |
 
@@ -63,9 +63,9 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 
 ## 裁剪配方
 
-- 纯 RTSP 客户端（嵌入式最小）：--no-default-features --features client
+- 纯 RTSP 客户端（嵌入式最小）：--no-default-features --features rtsp-client
 - 仅播放端点（HLS/FLV）：--no-default-features --features hls,http-flv
-- 多协议网关：--features server-bundle
+- 多协议网关：--features rtsp-server-bundle
 - 完整服务器：--features full，或直接使用 rtflow-server 二进制
   （其 Cargo 已固定开启 full + admin + media-protocols + srtp +
   multicast + logging + ha）

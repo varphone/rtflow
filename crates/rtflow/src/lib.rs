@@ -16,7 +16,7 @@
 //! | Primitives | [`core`] (error/identity/observe/metrics registry), [`media`] |
 //! | Wire formats | [`rtsp`], [`rtp`], [`rtcp`], [`srtp`], [`security`] |
 //! | Streaming | [`mount`], [`pipeline`], [`runtime`] |
-//! | Endpoints | [`server`], [`client`], [`http`], [`metrics`] |
+//! | Endpoints | [`rtsp-server`], [`rtsp-client`], [`http-server`], [`metrics`] |
 //! | Adapters | [`protocols`] (HLS, DASH, HTTP-FLV, RTMP, SRT, WebRTC, GStreamer) |
 //! | Composition | [`protocol_gateway`] |
 //!
@@ -43,38 +43,38 @@ pub use rtflow_capture as capture;
 pub use rtflow_core as core;
 #[cfg(feature = "file-storage")]
 pub use rtflow_file as file;
-#[cfg(feature = "framing")]
-pub use rtflow_framing as framing;
 #[cfg(feature = "ha")]
 pub use rtflow_ha as ha;
 #[cfg(feature = "protocol-gateway")]
 pub use rtflow_protocol_gateway as protocol_gateway;
+#[cfg(feature = "rtsp-framing")]
+pub use rtflow_rtsp_framing as rtsp_framing;
 #[cfg(feature = "logging")]
 pub mod logging;
-#[cfg(feature = "http")]
+#[cfg(feature = "http-server")]
 pub use rtflow_http as http;
 pub use rtflow_media as media;
 #[cfg(feature = "metrics")]
 pub use rtflow_metrics as metrics;
 pub use rtflow_mount as mount;
-#[cfg(feature = "onvif")]
-pub use rtflow_onvif as onvif;
+#[cfg(feature = "onvif-discovery")]
+pub use rtflow_onvif_discovery as onvif_discovery;
 pub use rtflow_pipeline as pipeline;
 pub use rtflow_rtcp as rtcp;
 pub use rtflow_rtp as rtp;
 pub use rtflow_rtsp as rtsp;
-#[cfg(feature = "client")]
+#[cfg(feature = "rtsp-client")]
 pub use rtflow_rtsp_client as client;
-#[cfg(feature = "server")]
+#[cfg(feature = "rtsp-server")]
 pub use rtflow_rtsp_server as server;
 pub use rtflow_runtime as runtime;
 pub use rtflow_security as security;
-#[cfg(feature = "test-source")]
-pub use rtflow_source as source;
 #[cfg(feature = "srtp")]
 pub use rtflow_srtp as srtp;
 #[cfg(feature = "file-storage")]
 pub use rtflow_storage as storage;
+#[cfg(feature = "test-source")]
+pub use rtflow_test_source as test_source;
 
 /// Error, identity and event primitives (moved to `rtflow-core`).
 pub use rtflow_core::error::{self};
@@ -138,7 +138,7 @@ pub use rtflow_rtsp::auth::{
     ManagedDigestAuthenticator, NonceStatus,
 };
 pub use rtflow_rtsp::{auth, token_auth, transport};
-#[cfg(feature = "server")]
+#[cfg(feature = "rtsp-server")]
 pub use rtflow_rtsp_server::{
     ConfigError, ResourceLimits, RtspServer, ServerConfig, ServerConfigBuilder, TimelineMode,
 };
@@ -166,11 +166,11 @@ pub mod prelude {
         AccessUnit, Codec, Error, MediaDescription, MediaKind, Result, TrackDescription,
     };
 
-    #[cfg(feature = "client")]
+    #[cfg(feature = "rtsp-client")]
     pub use crate::client::{
         ClientOptions, ClientQualitySnapshot, PlaySession, ReconnectingPlaySession, RecordSession,
         RtspClient, UpstreamTransport,
     };
-    #[cfg(feature = "server")]
+    #[cfg(feature = "rtsp-server")]
     pub use crate::server::{RtspServer, ServerConfig, TimelineMode};
 }

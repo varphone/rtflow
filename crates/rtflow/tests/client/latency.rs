@@ -1,4 +1,4 @@
-#![cfg(feature = "client")]
+#![cfg(feature = "rtsp-client")]
 
 //! RTSP end-to-end latency probes (in-process, loopback).
 //!

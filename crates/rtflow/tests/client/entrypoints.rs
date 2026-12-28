@@ -1,4 +1,4 @@
-#![cfg(feature = "client")]
+#![cfg(feature = "rtsp-client")]
 
 //! RTSP client entry-point regressions: URL credentials and Auto fallback when
 //! the caller supplies the SDP (no DESCRIBE).

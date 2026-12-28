@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! End-to-end WebRTC (WHEP) integration test: a real peer connection
 //! inside the test process receives H.264 RTP from the server over a

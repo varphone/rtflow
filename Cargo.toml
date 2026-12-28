@@ -17,7 +17,7 @@ rtflow-capture = { path = "crates/rtflow-capture", version = "0.13.0" }
 rtflow-core = { path = "crates/rtflow-core", version = "0.13.0" }
 rtflow-dash = { path = "crates/rtflow-dash", version = "0.13.0" }
 rtflow-file = { path = "crates/rtflow-file", version = "0.13.0" }
-rtflow-framing = { path = "crates/rtflow-framing", version = "0.13.0" }
+rtflow-rtsp-framing = { path = "crates/rtflow-rtsp-framing", version = "0.13.0" }
 rtflow-protocol-gateway = { path = "crates/rtflow-protocol-gateway", version = "0.13.0" }
 rtflow-gst = { path = "crates/rtflow-gst", version = "0.13.0" }
 rtflow-ha = { path = "crates/rtflow-ha", version = "0.13.0" }
@@ -28,7 +28,7 @@ rtflow-media = { path = "crates/rtflow-media", version = "0.13.0" }
 rtflow-metrics = { path = "crates/rtflow-metrics", version = "0.13.0" }
 rtflow-mount = { path = "crates/rtflow-mount", version = "0.13.0" }
 rtflow-multicast = { path = "crates/rtflow-multicast", version = "0.13.0" }
-rtflow-onvif = { path = "crates/rtflow-onvif", version = "0.13.0" }
+rtflow-onvif-discovery = { path = "crates/rtflow-onvif-discovery", version = "0.13.0" }
 rtflow-pipeline = { path = "crates/rtflow-pipeline", version = "0.13.0" }
 rtflow-rtcp = { path = "crates/rtflow-rtcp", version = "0.13.0" }
 rtflow-rtmp = { path = "crates/rtflow-rtmp", version = "0.13.0" }
@@ -39,7 +39,7 @@ rtflow-rtsp-server = { path = "crates/rtflow-rtsp-server", version = "0.13.0" }
 rtflow-runtime = { path = "crates/rtflow-runtime", version = "0.13.0" }
 rtflow-security = { path = "crates/rtflow-security", version = "0.13.0" }
 rtflow-shm = { path = "crates/rtflow-shm", version = "0.13.0" }
-rtflow-source = { path = "crates/rtflow-source", version = "0.13.0" }
+rtflow-test-source = { path = "crates/rtflow-test-source", version = "0.13.0" }
 rtflow-srt = { path = "crates/rtflow-srt", version = "0.13.0" }
 rtflow-srtp = { path = "crates/rtflow-srtp", version = "0.13.0" }
 rtflow-storage = { path = "crates/rtflow-storage", version = "0.13.0" }

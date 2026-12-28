@@ -1,5 +1,5 @@
 //! `register_mount_with` must pass per-mount options through to the mount.
-#![cfg(feature = "server")]
+#![cfg(feature = "rtsp-server")]
 
 use rtflow::{
     Codec, MountConfig, MountOptions, RtspServer, ServerConfig,

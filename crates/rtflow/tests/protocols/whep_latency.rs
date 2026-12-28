@@ -1,4 +1,4 @@
-#![cfg(all(feature = "webrtc", feature = "http", feature = "server"))]
+#![cfg(all(feature = "webrtc", feature = "http-server", feature = "rtsp-server"))]
 
 //! Opt-in live WHEP latency/throughput probe against a running server and a
 //! real camera (or any RTSP upstream).
