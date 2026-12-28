@@ -26,7 +26,7 @@ full = [
     "metrics", "http", "http-flv", "hls", "ws-flv", "logging",
     "media-protocols", "onvif",
 ]
-embedded-gateway = [
+multi-protocol = [
     "gateway", "client", "server", "tls", "metrics", "http",
     "http-flv", "hls", "ws-flv", "rtmp", "srt",
 ]

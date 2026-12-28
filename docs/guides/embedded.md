@@ -123,13 +123,13 @@ rustup target add aarch64-unknown-linux-gnu
 # linker = "aarch64-linux-gnu-gcc"   # 或海思 SDK 的交叉 gcc
 
 cargo build --release --target aarch64-unknown-linux-gnu \
-    --no-default-features --features embedded-gateway
+    --no-default-features --features multi-protocol
 ```
 
 - **musl vs glibc**：板子用 glibc（海思 SDK 通常如此）→
   `aarch64-unknown-linux-gnu` + SDK 的交叉 gcc；静态/极简部署 →
   `aarch64-unknown-linux-musl`（需 musl 交叉工具链）。
-- `embedded-gateway` profile 已含：`client`、`server`、`tls`、`metrics`、
+- `multi-protocol` profile 已含：`client`、`server`、`tls`、`metrics`、
   `http`、`http-flv`、`hls`。IPC 只需 RTSP 时可再裁剪（如
   `--no-default-features --features client,server`）。
 - 二进制 footprint 实测（本仓库 HEAD，release + strip，见
@@ -137,8 +137,8 @@ cargo build --release --target aarch64-unknown-linux-gnu \
 
   | 特性组合 | ROM |
   |---|---|
-  | `embedded-gateway`（默认 release profile） | **2.2 MB** |
-  | `embedded-gateway`（lto+abort+strip 前） | 4.8 MB |
+  | `multi-protocol`（默认 release profile） | **2.2 MB** |
+  | `multi-protocol`（lto+abort+strip 前） | 4.8 MB |
   | 全特性（含 webrtc/srt/dash/rtmp/mkv） | ≈ 7 MB |
 
   release profile 已固化 `lto`/`panic=abort`/`strip=symbols`/
@@ -183,7 +183,7 @@ cargo build --release --target aarch64-unknown-linux-gnu \
 
 ## 7. 部署检查清单
 
-1. `cargo build --target aarch64-... --features embedded-gateway` 通过
+1. `cargo build --target aarch64-... --features multi-protocol` 通过
 2. 板子上跑 `examples/ipc_camera`（或你的接入代码），`RUST_LOG=rtflow=info`
 3. PC 上 `ffprobe -v trace rtsp://<ip>:8554/cam/main`：能看到
    `a=fmtp:96 profile-level-id=...;sprop-parameter-sets=...` 且能出帧

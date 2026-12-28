@@ -16,7 +16,7 @@
 
 理由：
 
-1. 嵌入式用户需要一个依赖 + feature 选择（`embedded-gateway`），拆 crate 会让
+1. 嵌入式用户需要一个依赖 + feature 选择（`multi-protocol`），拆 crate 会让
    feature 统一（feature unification）与依赖声明变复杂。
 2. 各子系统没有独立版本节奏或外部使用者；拆分的收益主要是并行编译，而当前
    全量 `cargo test` 的门槛仍在可接受范围。

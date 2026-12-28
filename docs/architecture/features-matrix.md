@@ -10,7 +10,7 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
    watchdog 基础设施不设开关（没有它们上层协议无法工作）。
 2. 协议与格式按需开关：每个网络协议、每种容器格式一个 feature，
    命名为小写 kebab-case 的能力名（rtmp、srt、webrtc、dash、mp4、mkv）。
-3. 预设只组合、不发明：full 与 embedded-gateway 是常用组合的别名，
+3. 预设只组合、不发明：full 与 multi-protocol 是常用组合的别名，
    不包含任何预设所独有的代码路径。
 4. crate 级细粒度 feature 与 facade feature 一一对应（如
    rtflow-webrtc/turn、rtflow-file/mp4），裁剪可以下探到单 crate。
@@ -56,7 +56,7 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 - full（facade 默认 = full）：核心服务器全量——tls、mp4、mkv、client、
   server、file-storage、metrics、http、http-flv、hls、ws-flv、logging、
   media-protocols（dash/rtmp/srt/webrtc）、onvif。
-- embedded-gateway：gateway + client + server + tls + metrics + http +
+- multi-protocol：gateway + client + server + tls + metrics + http +
   http-flv + hls + ws-flv + rtmp + srt，面向嵌入式多协议网关的最小可跑集合。
 - media-protocols：dash + rtmp + srt + webrtc 四个网络协议的聚合。
 - capture：capture-camera + capture-microphone 的聚合别名。
@@ -65,7 +65,7 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 
 - 纯 RTSP 客户端（嵌入式最小）：--no-default-features --features client
 - 仅播放端点（HLS/FLV）：--no-default-features --features hls,http-flv
-- 多协议网关：--features embedded-gateway
+- 多协议网关：--features multi-protocol
 - 完整服务器：--features full，或直接使用 rtflow-server 二进制
   （其 Cargo 已固定开启 full + admin + media-protocols + srtp +
   multicast + logging + ha）
