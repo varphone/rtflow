@@ -665,16 +665,27 @@ impl ServerApp {
         if config.http.health {
             http.add_route(Method::Get, "/healthz", crate::media::health_handler())
                 .await;
-            http.add_route(Method::Get, "/readyz", crate::media::health_handler())
-                .await;
+            http.add_route(
+                Method::Get,
+                "/readyz",
+                crate::media::ready_handler(
+                    mounts.clone(),
+                    if config.ha.enabled {
+                        config.ha.role.clone()
+                    } else {
+                        "none".to_string()
+                    },
+                ),
+            )
+            .await;
         }
         if config.ha.enabled {
-            let ha_epoch = rtflow::ha::boot_epoch();
+            let ha_epoch = rtflow::ha::persisted_boot_epoch(&config.server.state_dir);
             let ha_node_id = config
                 .ha
                 .node_id
                 .clone()
-                .unwrap_or_else(|| format!("node-{ha_epoch}"));
+                .unwrap_or_else(|| rtflow::ha::persisted_node_id(&config.server.state_dir));
             let cluster = match &ha_cluster {
                 Some(cluster) => cluster.clone(),
                 None => rtflow::ha::ClusterTable::new(),

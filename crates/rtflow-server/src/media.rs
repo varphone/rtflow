@@ -26,6 +26,28 @@ pub(crate) fn health_handler() -> Handler {
     })
 }
 
+/// Readiness with HA role: liveness stays static; readiness also
+/// reports whether this node currently accepts publish
+/// registrations so a load balancer can tell a standby apart.
+/// (Playback keeps working on a standby via cluster backhaul, so
+/// a standby still reports ready.)
+pub(crate) fn ready_handler(mounts: Arc<MountRegistry>, ha_role: String) -> Handler {
+    Arc::new(move |_req, mut writer| {
+        let mounts = mounts.clone();
+        let ha_role = ha_role.clone();
+        Box::pin(async move {
+            let publish_active = mounts.publish_active();
+            let body = format!(
+                "{{\"status\":\"ok\",\"ha_role\":{ha_role:?},\"publish_active\":{publish_active}}}"
+            );
+            writer
+                .write_body(200, "application/json", body.as_bytes())
+                .await?;
+            Ok(writer)
+        })
+    })
+}
+
 pub(crate) fn auth_guard(
     inner: Handler,
     auth: Arc<AppAuth>,

@@ -20,6 +20,10 @@ pub struct HeartbeatState {
     pub heartbeat_token: Option<String>,
 }
 
+/// Heartbeat payload protocol version (bump on incompatible
+/// heartbeat schema changes; absent field parses as 0 = legacy).
+pub const HEARTBEAT_VERSION: u32 = 1;
+
 fn token_eq(provided: &str, expected: &str) -> bool {
     let mut diff = provided.len() ^ expected.len();
     for (a, b) in provided.bytes().zip(expected.bytes()) {
@@ -68,7 +72,7 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
             let mut node_id = String::new();
             json_escape(&state.node_id, &mut node_id);
             let body = format!(
-                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{}}}",
+                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{}}}",
                 state.mounts.publish_active(),
                 paths.len(),
                 state.config_digest,
@@ -81,7 +85,8 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                 state
                     .metrics
                     .mounts_active
-                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                HEARTBEAT_VERSION,
             );
             writer
                 .write_body(200, "application/json", body.as_bytes())
@@ -92,7 +97,7 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
 }
 
 /// Parsed peer heartbeat response.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PeerStatus {
     pub active: bool,
     pub mounts: Vec<String>,
@@ -101,6 +106,7 @@ pub struct PeerStatus {
     pub node_id: Option<String>,
     pub rtsp_port: u16,
     pub sessions_active: i64,
+    pub version: u32,
 }
 
 /// One cluster member observed via heartbeat.
@@ -200,6 +206,8 @@ pub fn config_digest_of<T: std::fmt::Debug>(value: &T) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// Prefer persisted_boot_epoch for HA roles so the sequence stays
+/// strictly increasing across restarts on the same node.
 /// Boot epoch (unix seconds) used for split-brain tie-breaking:
 /// between two simultaneously active instances the newer epoch
 /// stays active.
@@ -207,6 +215,43 @@ pub fn boot_epoch() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// Persisted boot epoch: strictly increasing across restarts on
+/// the same node (wall clock max with the stored high-water mark,
+/// then stored incremented). Falls back to the wall clock when the
+/// state dir is not writable.
+pub fn persisted_boot_epoch(state_dir: &std::path::Path) -> u64 {
+    let path = state_dir.join("ha-epoch");
+    let stored = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let epoch = boot_epoch().max(stored);
+    let _ = std::fs::create_dir_all(state_dir);
+    let _ = std::fs::write(&path, epoch.saturating_add(1).to_string());
+    epoch
+}
+
+/// Stable node identity persisted in the state dir: generated once
+/// (boot second + random suffix), then reused across restarts so
+/// cluster membership and tie-breaking refer to the same node.
+pub fn persisted_node_id(state_dir: &std::path::Path) -> String {
+    let path = state_dir.join("node-id");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let existing = text.trim();
+        if !existing.is_empty() {
+            return existing.to_string();
+        }
+    }
+    let suffix: String = random_bytes(6)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let node_id = format!("node-{}-{suffix}", boot_epoch());
+    let _ = std::fs::create_dir_all(state_dir);
+    let _ = std::fs::write(&path, &node_id);
+    node_id
 }
 
 /// Parameters for spawn_watchdog.
@@ -547,6 +592,7 @@ fn parse_peer_body(text: &str) -> Option<PeerStatus> {
         node_id: extract_string_field(text, "node_id"),
         rtsp_port: u16::try_from(extract_i64_field(text, "rtsp_port", 0)).unwrap_or(0),
         sessions_active: extract_i64_field(text, "sessions_active", 0),
+        version: u32::try_from(extract_i64_field(text, "version", 0)).unwrap_or(0),
     })
 }
 
@@ -563,6 +609,7 @@ mod tests {
             node_id: None,
             rtsp_port: 0,
             sessions_active: 0,
+            version: 0,
         })
     }
 
@@ -591,6 +638,7 @@ mod tests {
                         node_id: None,
                         rtsp_port: 0,
                         sessions_active: 0,
+                        version: 0,
                     }),
                     Some(PeerStatus {
                         active: true,
@@ -600,6 +648,7 @@ mod tests {
                         node_id: None,
                         rtsp_port: 0,
                         sessions_active: 0,
+                        version: 0,
                     }),
                 ]
                 .into_iter()
@@ -659,6 +708,7 @@ mod tests {
                 node_id: Some(node.to_string()),
                 rtsp_port: 8554,
                 sessions_active: 0,
+                version: 0,
             })
         };
         // Each entry is one probe round over two peers (a, b):
@@ -746,6 +796,7 @@ mod tests {
             node_id: node.map(str::to_string),
             rtsp_port: 0,
             sessions_active: 0,
+            version: 0,
         };
         assert!(peer_beats(&mk(101, None), 100, "node-100"));
         assert!(peer_beats(&mk(100, Some("node-zzz")), 100, "node-100"));
@@ -757,7 +808,7 @@ mod tests {
 
     #[test]
     fn parse_peer_body_extracts_fields() {
-        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42,\"node_id\":\"node-1\",\"rtsp_port\":8554,\"sessions_active\":3}";
+        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42,\"node_id\":\"node-1\",\"rtsp_port\":8554,\"sessions_active\":3,\"version\":1}";
         let parsed = parse_peer_body(body).unwrap();
         assert!(parsed.active);
         assert_eq!(
@@ -769,12 +820,14 @@ mod tests {
         assert_eq!(parsed.node_id.as_deref(), Some("node-1"));
         assert_eq!(parsed.rtsp_port, 8554);
         assert_eq!(parsed.sessions_active, 3);
+        assert_eq!(parsed.version, 1);
         let body =
             "{\"active\":false,\"mounts\":0,\"mount_list\":[],\"config_digest\":\"\",\"epoch\":0}";
         let parsed = parse_peer_body(body).unwrap();
         assert!(!parsed.active);
         assert!(parsed.mounts.is_empty());
         assert_eq!(parsed.digest, None);
+        assert_eq!(parsed.version, 0);
     }
 
     #[test]
@@ -788,6 +841,7 @@ mod tests {
             node_id: Some(node.to_string()),
             rtsp_port: 8554,
             sessions_active: sessions,
+            version: 0,
         };
         table.observe("http://10.0.0.1:13080", mk("n1", true, 9, &["/live/a"]));
         table.observe("http://10.0.0.2:13080", mk("n2", true, 2, &["/live/a"]));
@@ -809,6 +863,34 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         table.prune(Duration::from_millis(1));
         assert!(table.alive(Duration::from_millis(1)).is_empty());
+    }
+    #[test]
+    fn persisted_epoch_strictly_increases_across_calls() {
+        let root =
+            std::env::temp_dir().join(format!("rtflow-ha-epoch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let first = persisted_boot_epoch(&root);
+        let second = persisted_boot_epoch(&root);
+        assert!(second > first);
+        assert_eq!(
+            std::fs::read_to_string(root.join("ha-epoch"))
+                .expect("epoch file")
+                .trim(),
+            second.saturating_add(1).to_string()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn persisted_node_id_is_stable_across_calls() {
+        let root =
+            std::env::temp_dir().join(format!("rtflow-ha-nodeid-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let first = persisted_node_id(&root);
+        let second = persisted_node_id(&root);
+        assert_eq!(first, second);
+        assert!(first.starts_with("node-"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
@@ -832,7 +914,7 @@ mod probe_http_tests {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = text.to_string();
                 }
-                let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7,\"node_id\":\"node-9\",\"rtsp_port\":8554,\"sessions_active\":4}";
+                let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7,\"node_id\":\"node-9\",\"rtsp_port\":8554,\"sessions_active\":4,\"version\":1}";
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -860,6 +942,7 @@ mod probe_http_tests {
         assert_eq!(status.node_id.as_deref(), Some("node-9"));
         assert_eq!(status.rtsp_port, 8554);
         assert_eq!(status.sessions_active, 4);
+        assert_eq!(status.version, 1);
         server.abort();
         let gone = probe_peer(&format!("http://{addr}"), Duration::from_millis(300), None).await;
         assert!(gone.is_none());
