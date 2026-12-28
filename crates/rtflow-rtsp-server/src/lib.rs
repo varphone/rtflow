@@ -327,7 +327,7 @@ impl RtspServer {
                                 stream.set_nodelay(true)?;
                                 #[cfg(feature = "tls")]
                                 let connection = if let Some(tls) = tls {
-                                    let acceptor = tokio_rustls::TlsAcceptor::from(tls.config);
+                                    let acceptor = tokio_rustls::TlsAcceptor::from(tls.server_config());
                                     match tokio::time::timeout(
                                         tls.handshake_timeout,
                                         acceptor.accept(stream),

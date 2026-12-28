@@ -375,7 +375,7 @@ impl HttpServer {
                                 #[cfg(feature = "tls")]
                                 {
                                     if let Some(tls) = tls {
-                                        let acceptor = tokio_rustls::TlsAcceptor::from(tls.config);
+                                        let acceptor = tokio_rustls::TlsAcceptor::from(tls.server_config());
                                         match tokio::time::timeout(
                                             tls_handshake_timeout,
                                             acceptor.accept(stream),

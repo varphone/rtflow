@@ -145,7 +145,7 @@ impl RtmpServer {
             .config
             .tls
             .as_ref()
-            .map(|tls| tokio_rustls::TlsAcceptor::from(tls.config.clone()));
+            .map(|tls| tokio_rustls::TlsAcceptor::from(tls.server_config()));
         #[cfg(feature = "tls")]
         let tls_timeout = self
             .config

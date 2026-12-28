@@ -265,11 +265,9 @@ impl ServerApp {
             rtsp_config.startup_window = config.rtsp.startup_window;
             rtsp_config.authenticator = auth.clone();
             if let Some(tls) = &config.rtsp.tls {
-                let certificate = std::fs::read(&tls.certificate)?;
-                let private_key = std::fs::read(&tls.private_key)?;
-                rtsp_config.tls = Some(rtflow::security::TlsServerConfig::from_pem(
-                    &certificate,
-                    &private_key,
+                rtsp_config.tls = Some(rtflow::security::TlsServerConfig::from_files(
+                    &tls.certificate,
+                    &tls.private_key,
                 )?);
                 tracing::info!(
                     cert = %tls.certificate.display(),
@@ -297,12 +295,10 @@ impl ServerApp {
             };
             let rtmp_tls = match &config.rtmp.tls {
                 Some(tls) => {
-                    let certificate = std::fs::read(&tls.certificate)?;
-                    let private_key = std::fs::read(&tls.private_key)?;
                     tracing::info!(cert = %tls.certificate.display(), "RTMPS enabled");
-                    Some(Arc::new(rtflow::security::TlsServerConfig::from_pem(
-                        &certificate,
-                        &private_key,
+                    Some(Arc::new(rtflow::security::TlsServerConfig::from_files(
+                        &tls.certificate,
+                        &tls.private_key,
                     )?))
                 }
                 None => None,
@@ -403,11 +399,9 @@ impl ServerApp {
 
         let mut http_config = HttpConfig::new(config.http.listen);
         if let Some(tls) = &config.http.tls {
-            let certificate = std::fs::read(&tls.certificate)?;
-            let private_key = std::fs::read(&tls.private_key)?;
-            http_config = http_config.with_tls(rtflow::security::TlsServerConfig::from_pem(
-                &certificate,
-                &private_key,
+            http_config = http_config.with_tls(rtflow::security::TlsServerConfig::from_files(
+                &tls.certificate,
+                &tls.private_key,
             )?);
             tracing::info!(cert = %tls.certificate.display(), "HTTPS enabled");
         }
