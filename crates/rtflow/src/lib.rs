@@ -23,7 +23,7 @@
 //! # Feature profiles
 //!
 //! - default: `full`
-//! - `multi-protocol`: multi-protocol gateway preset (gateway crate + RTSP/RTMP/SRT/HTTP-FLV/HLS + TLS + metrics)
+//! - `gateway-server`: gateway-server gateway preset (gateway crate + RTSP/RTMP/SRT/HTTP-FLV/HLS + TLS + metrics)
 //! - `media-protocols`: DASH, RTMP, SRT, WebRTC (included in `full`)
 //! - `gstreamer` is opt-in (system GStreamer libraries required).
 //!

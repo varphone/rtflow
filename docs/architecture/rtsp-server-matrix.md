@@ -98,7 +98,7 @@ AV1/JPEG/H.263/MPEG-4 Part 2 提供基础打包/解包与 SDP 映射，未做 pr
 | `test-source` | `rtflow::source::SyntheticSource` | 否，显式启用 |
 | `admin` | 独立管理控制台（登录/直播/点播/状态，`rtflow::admin`） | 否，显式启用 |
 | `dash` / `rtmp` / `srt` / `webrtc` | 对应协议；`experimental-protocols` 一次启用四者 | 否 |
-| `multi-protocol` | RTSP + TLS + metrics + HTTP-FLV/HLS/WS-FLV（嵌入式 profile） | 否（profile） |
+| `gateway-server` | RTSP + TLS + metrics + HTTP-FLV/HLS/WS-FLV（嵌入式 profile） | 否（profile） |
 
 ## 6. 资源上限与实测
 
