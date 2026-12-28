@@ -7,6 +7,7 @@
 
 ### Added
 
+- 投票任期采纳：probe_vote 回传对端当前 term，候选轮未过半时若收票见证的最高 term 高于本轮候选任期，本地投票记录跟进该 term 并清空低任期自投票后落盘，下一轮直接越过对端已投票的任期（只动投票记录、不动集群 term，避免未当选节点以虚高 term 压过在位主）。新增任期采纳看门狗用例与探针 term 解析断言。
 - Docker 构建修复与验证：Dockerfile 去掉 --locked（仓库不提交 Cargo.lock，新鲜检出中该标志必然构建失败；解析安全由工作区已有的 broadcast 版本 pin 保证）。用 git archive 干净副本实测 builder 阶段等价命令冷构建通过；本机无容器运行时（userns 被拒、无免密 sudo），运行时阶段的真实 docker build 仍待有 docker 环境时于发版前验一次。代理同步 chaos 扩展覆盖 enabled 挂载同步后的运行时流式注册。
 - 代理挂载加密跨节点同步：控制面同步扩至 proxy_mounts——拉取方发送临时 X25519 公钥，源端以转录绑定派生密钥 AES-256-GCM 封存快照回传，凭据永不以明文上网线、落盘按本机主密钥 reseal；端点强制 heartbeat_token（未配置则拒绝服务且拉取方跳过），弱公钥（零共享秘密）直接拒绝。表结构 v4 新增 deleted 墓碑列：删除软删递增 revision、墓碑不携凭据、重建 upsert 复活递增，种子导入改判快照空避免墓碑库重启复活配置挂载；应用端镜像管理 API 的运行时注册/注销与调度延迟注册。新增密码学往返/篡改拒绝、存储层墓碑与 LWW、双节点 chaos（密封线形态、无 token 拒绝、同步与墓碑传播）测试。补记格式矩阵含 /ha/proxies 与 /ha/vote。
 - 多数派投票提升：quorum 开启时提升由多数派可达升级为真正的投票——候选任期取本地 term、确认轮见证 term 与自身投票记录 term 的最大值加一，自投并落盘（ha-state.toml 新增 voted_term/voted_for，一任期一票）后经 POST /ha/vote 向各对端收票（按 voter 去重、过滤自身防双计），得票严格过半才提升，未过半留守；未开 quorum 保持确认探针直接提升。新增 grant_vote 与持久化往返、真实 socket 收票解析、无多数票阻断提升等测试。
