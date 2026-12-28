@@ -523,6 +523,27 @@ impl MountRegistry {
         })
     }
 
+    /// Paths originated locally: connected publishers and local
+    /// (file/VOD) mounts. Proxy mounts are never origins. Used as
+    /// relay anchors by cluster relay chaining.
+    pub fn origin_paths(&self) -> Vec<String> {
+        let mounts = self
+            .mounts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        mounts
+            .values()
+            .filter(|mount| match &mount.config {
+                MountConfig::Publisher { .. } => {
+                    mount.publishers.load(std::sync::atomic::Ordering::Relaxed) > 0
+                }
+                MountConfig::Local { .. } | MountConfig::Vod { .. } => true,
+                MountConfig::Proxy { .. } => false,
+            })
+            .map(|mount| mount.id.as_str().to_string())
+            .collect()
+    }
+
     /// Snapshot all registered mounts (identity + stats).
     pub fn snapshots(&self) -> Vec<(MountId, MountSnapshot)> {
         let mut snapshots = self

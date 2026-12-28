@@ -193,6 +193,8 @@ impl ServerApp {
         });
 
         let cancel = CancellationToken::new();
+        let relay_pulling: Arc<std::sync::Mutex<Vec<String>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
         let ha_cluster = if config.ha.enabled {
             Some(rtflow::ha::ClusterTable::new())
         } else {
@@ -837,6 +839,7 @@ impl ServerApp {
                 term: ha_term
                     .clone()
                     .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicU64::new(0))),
+                pulling: relay_pulling.clone(),
             });
             http.add_route(
                 Method::Get,
@@ -959,6 +962,7 @@ impl ServerApp {
                 mounts.clone(),
                 proxies.clone(),
                 cluster.clone(),
+                relay_pulling.clone(),
                 cancel.clone(),
             );
             crate::control_sync::spawn_control_sync(

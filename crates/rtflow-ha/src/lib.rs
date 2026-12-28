@@ -20,6 +20,7 @@ pub struct HeartbeatState {
     pub heartbeat_token: Option<String>,
     pub members: Arc<Mutex<Vec<String>>>,
     pub term: Arc<std::sync::atomic::AtomicU64>,
+    pub pulling: Arc<Mutex<Vec<String>>>,
 }
 
 /// Heartbeat payload protocol version (bump on incompatible
@@ -90,8 +91,23 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                 .map(|member| format!("\"{member}\""))
                 .collect::<Vec<_>>()
                 .join(",");
+            let origins = state
+                .mounts
+                .origin_paths()
+                .into_iter()
+                .map(|path| format!("\"{path}\""))
+                .collect::<Vec<_>>()
+                .join(",");
+            let pulling = state
+                .pulling
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .map(|path| format!("\"{path}\""))
+                .collect::<Vec<_>>()
+                .join(",");
             let body = format!(
-                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{},\"members\":[{members}],\"mounts_digest\":\"{digest}\",\"mounts_unchanged\":{},\"term\":{}}}",
+                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{},\"members\":[{members}],\"mounts_digest\":\"{digest}\",\"mounts_unchanged\":{},\"origins\":[{origins}],\"pulling\":[{pulling}],\"term\":{}}}",
                 state.mounts.publish_active(),
                 paths.len(),
                 state.config_digest,
@@ -132,6 +148,8 @@ pub struct PeerStatus {
     pub members: Vec<String>,
     pub mounts_digest: String,
     pub mounts_unchanged: bool,
+    pub origins: Vec<String>,
+    pub pulling: Vec<String>,
 }
 
 /// One cluster member observed via heartbeat.
@@ -1015,6 +1033,8 @@ fn parse_peer_body(text: &str) -> Option<PeerStatus> {
         members: extract_string_array(text, "members"),
         mounts_digest: extract_string_field(text, "mounts_digest").unwrap_or_default(),
         mounts_unchanged: text.contains("\"mounts_unchanged\":true"),
+        origins: extract_string_array(text, "origins"),
+        pulling: extract_string_array(text, "pulling"),
     })
 }
 
@@ -1036,6 +1056,8 @@ mod tests {
             members: Vec::new(),
             mounts_digest: String::new(),
             mounts_unchanged: false,
+            origins: Vec::new(),
+            pulling: Vec::new(),
         })
     }
 
@@ -1069,6 +1091,8 @@ mod tests {
                         members: Vec::new(),
                         mounts_digest: String::new(),
                         mounts_unchanged: false,
+                        origins: Vec::new(),
+                        pulling: Vec::new(),
                     }),
                     Some(PeerStatus {
                         active: true,
@@ -1083,6 +1107,8 @@ mod tests {
                         members: Vec::new(),
                         mounts_digest: String::new(),
                         mounts_unchanged: false,
+                        origins: Vec::new(),
+                        pulling: Vec::new(),
                     }),
                 ]
                 .into_iter()
@@ -1152,6 +1178,8 @@ mod tests {
                 members: Vec::new(),
                 mounts_digest: String::new(),
                 mounts_unchanged: false,
+                origins: Vec::new(),
+                pulling: Vec::new(),
             })
         };
         // Each entry is one probe round over two peers (a, b):
@@ -1249,6 +1277,8 @@ mod tests {
             members: Vec::new(),
             mounts_digest: String::new(),
             mounts_unchanged: false,
+            origins: Vec::new(),
+            pulling: Vec::new(),
         };
         assert!(peer_beats(&mk(101, None), 0, 100, "node-100"));
         assert!(peer_beats(&mk(100, Some("node-zzz")), 0, 100, "node-100"));
@@ -1306,6 +1336,8 @@ mod tests {
             members: Vec::new(),
             mounts_digest: String::new(),
             mounts_unchanged: false,
+            origins: Vec::new(),
+            pulling: Vec::new(),
         };
         table.observe("http://10.0.0.1:13080", mk("n1", true, 9, &["/live/a"]));
         table.observe("http://10.0.0.2:13080", mk("n2", true, 2, &["/live/a"]));
