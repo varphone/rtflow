@@ -86,6 +86,8 @@
 
 - HA 深度补强：心跳 v2 携带挂载清单、config digest 与 boot epoch（提升时告警对端缺失挂载、漂移置位 rtflow_ha_config_drift、双 active 按 epoch 确定性破平局）；提升前复探+抖动防误提升；降级排空（10 秒宽限后取消发布者挂载）；新增 rtflow_ha_promotions_total/demotions_total/last_failover_timestamp_seconds 指标与三条 HA 告警规则；docs/ops 补会话恢复契约。双实例活体验证：杀主后备机自动提升并接受新发布。
 
+- 架构与裁剪：HA 看门狗/心跳抽为独立 crate rtflow-ha（计数器迁入核心 MetricsRegistry）；facade features 规范化——experimental-protocols 更名 media-protocols 并入 full、embedded-gateway 补 gateway/rtmp/srt 且真正门控 rtflow-gateway 依赖、capture 拆为 capture-camera/capture-microphone、rtflow-webrtc 新增 turn feature 门控 TURN 与 crypto 依赖；新增 docs/architecture/features-matrix.md，空集/client/embedded-gateway/无 TURN 等裁剪构建均验证通过。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
