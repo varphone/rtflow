@@ -23,7 +23,7 @@
 //! # Feature profiles
 //!
 //! - default: `full`
-//! - `single-node`: single-node gateway preset (gateway crate + RTSP/RTMP/SRT/HTTP-FLV/HLS + TLS + metrics)
+//! - `server-bundle`: packaged server preset (gateway crate + RTSP/RTMP/SRT/HTTP-FLV/HLS + TLS + metrics)
 //! - `media-protocols`: DASH, RTMP, SRT, WebRTC (included in `full`)
 //! - `gstreamer` is opt-in (system GStreamer libraries required).
 //!
