@@ -43,7 +43,7 @@ core
   `rtflow-capture`（本机摄像头/麦克风采集，Linux 设备后端）。
 - 协议适配器：`rtflow-hls`、`rtflow-dash`、`rtflow-http-flv`、`rtflow-rtmp`、
   `rtflow-srt`、`rtflow-onvif`、`rtflow-webrtc`、`rtflow-gst`。
-- `rtflow-admin`（可选控制台）、`rtflow-gateway`（多协议编排）。
+- `rtflow-admin`（可选控制台）、`rtflow-protocol-gateway`（多协议编排）。
 - `rtflow`：唯一对外稳定入口，所有路径保持 `rtflow::*`；`rtflow-testkit` 为
   dev-only 线束。
 

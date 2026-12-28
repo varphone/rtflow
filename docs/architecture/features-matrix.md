@@ -45,7 +45,7 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 | 设备 | onvif | dep rtflow-onvif（WS-Discovery + SOAP） | 是 |
 | 网络 | multicast | media/rtsp/rtsp-client/rtsp-server/mount/hls 的 multicast | 否 |
 | 适配 | gstreamer | dep rtflow-gst（系统 GStreamer 库） | 否 |
-| 组合 | gateway | dep rtflow-gateway（多协议编排） | 否 |
+| 组合 | protocol-gateway | dep rtflow-protocol-gateway（多协议编排） | 否 |
 | 工具 | framing | dep rtflow-framing（低层帧器，fuzz/工具用） | 否 |
 | 工具 | test-source | dep rtflow-source（合成测试源） | 否 |
 | 工具 | third-party | 空标记（第三方互通测试专用，默认不编译） | 否 |

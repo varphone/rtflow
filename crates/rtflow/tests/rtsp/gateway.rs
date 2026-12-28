@@ -4,7 +4,7 @@
 use rtflow::{
     Codec, MountConfig, ServerConfig,
     client::{ClientOptions, RtspClient},
-    gateway::Gateway,
+    protocol_gateway::ProtocolGateway,
     transport::UpstreamTransport,
 };
 use rtflow_testkit::description;

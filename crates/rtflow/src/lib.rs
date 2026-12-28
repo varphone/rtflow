@@ -18,7 +18,7 @@
 //! | Streaming | [`mount`], [`pipeline`], [`runtime`] |
 //! | Endpoints | [`server`], [`client`], [`http`], [`metrics`] |
 //! | Adapters | [`protocols`] (HLS, DASH, HTTP-FLV, RTMP, SRT, WebRTC, GStreamer) |
-//! | Composition | [`gateway`] |
+//! | Composition | [`protocol_gateway`] |
 //!
 //! # Feature profiles
 //!
@@ -45,10 +45,10 @@ pub use rtflow_core as core;
 pub use rtflow_file as file;
 #[cfg(feature = "framing")]
 pub use rtflow_framing as framing;
-#[cfg(feature = "gateway")]
-pub use rtflow_gateway as gateway;
 #[cfg(feature = "ha")]
 pub use rtflow_ha as ha;
+#[cfg(feature = "protocol-gateway")]
+pub use rtflow_protocol_gateway as protocol_gateway;
 #[cfg(feature = "logging")]
 pub mod logging;
 #[cfg(feature = "http")]

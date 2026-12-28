@@ -18,7 +18,7 @@ rtflow-core = { path = "crates/rtflow-core", version = "0.13.0" }
 rtflow-dash = { path = "crates/rtflow-dash", version = "0.13.0" }
 rtflow-file = { path = "crates/rtflow-file", version = "0.13.0" }
 rtflow-framing = { path = "crates/rtflow-framing", version = "0.13.0" }
-rtflow-gateway = { path = "crates/rtflow-gateway", version = "0.13.0" }
+rtflow-protocol-gateway = { path = "crates/rtflow-protocol-gateway", version = "0.13.0" }
 rtflow-gst = { path = "crates/rtflow-gst", version = "0.13.0" }
 rtflow-ha = { path = "crates/rtflow-ha", version = "0.13.0" }
 rtflow-hls = { path = "crates/rtflow-hls", version = "0.13.0" }

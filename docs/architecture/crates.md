@@ -41,7 +41,7 @@
 | 9 | `rtflow-gst` | GStreamer 源/汇 | — |
 | 10 | `rtflow-dash` | DASH MPD 与分片端点 | — |
 | 10 | `rtflow-admin` | 管理控制台（API + SPA） | — |
-| 10 | `rtflow-gateway` | 多协议编排 | — |
+| 10 | `rtflow-protocol-gateway` | 多协议编排 | — |
 | 11 | `rtflow` | 门面：re-export 全部公开路径与 feature 开关 | 见下表 |
 | 12 | `rtflow-server` | 官方应用：协议编排、录制/VOD、路径控制面、部署资产 | — |
 | 13 | `rtflow-testkit` | dev-only 测试线束（不发布） | — |
@@ -63,7 +63,7 @@
 | `rtmp` / `srt` / `onvif` | `rtflow-rtmp` / `rtflow-srt` / `rtflow-onvif` |
 | `webrtc` | `rtflow-webrtc`（并启用其 `turn`） |
 | `ha` | `rtflow-ha`（双实例主备看门狗/心跳） |
-| `gateway` | `rtflow-gateway`（多协议编排） |
+| `gateway` | `rtflow-protocol-gateway`（多协议编排） |
 | `srtp` | `rtflow-srtp` + RTSP/客户端/服务端 `srtp` |
 | `multicast` | media/rtsp/client/server/mount/hls `multicast` |
 | `tls` | `rtflow-security/tls` + client/server/mount `tls` |

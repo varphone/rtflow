@@ -1,5 +1,5 @@
 [package]
-name = "rtflow-gateway"
+name = "rtflow-protocol-gateway"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

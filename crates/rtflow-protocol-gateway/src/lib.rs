@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 /// All protocol servers share the same mount registry so that a stream
 /// published via one protocol (e.g. RTMP) can be played via another
 /// (e.g. RTSP, HLS, HTTP-FLV).
-pub struct Gateway {
+pub struct ProtocolGateway {
     mounts: Arc<MountRegistry>,
     rtsp: Option<RtspServer>,
     http_handle: Option<HttpServerHandle>,
@@ -31,7 +31,7 @@ pub struct Gateway {
     srt_task: Option<tokio::task::JoinHandle<rtflow_core::error::Result<()>>>,
 }
 
-impl Gateway {
+impl ProtocolGateway {
     /// Create a gateway with the given maximum mount capacity.
     pub fn new(max_mounts: usize) -> Self {
         Self {
@@ -199,7 +199,7 @@ impl Gateway {
     }
 }
 
-impl Drop for Gateway {
+impl Drop for ProtocolGateway {
     fn drop(&mut self) {
         if let Some(cancel) = self.rtmp_cancel.take() {
             cancel.cancel();

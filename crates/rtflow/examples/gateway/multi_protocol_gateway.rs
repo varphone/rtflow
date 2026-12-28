@@ -1,10 +1,10 @@
 use clap::Parser;
 use rtflow::dash::{DashConfig, create_dash_router};
-use rtflow::gateway::Gateway;
 use rtflow::hls::{HlsConfig, create_hls_router};
 use rtflow::http::auth_middleware::with_token_auth_bypass;
 use rtflow::http::{HttpConfig, Method};
 use rtflow::http_flv::create_flv_handler;
+use rtflow::protocol_gateway::ProtocolGateway;
 use rtflow::token_auth::{TokenConfig, generate_token};
 use rtflow::webrtc::{WebRtcConfig, create_webrtc_router};
 use rtflow::{MountConfig, ServerConfig};
@@ -73,7 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mount_path = mount_path(&args.mount)?;
 
     // Create gateway with shared mount registry
-    let mut gateway = Gateway::new(100);
+    let mut gateway = ProtocolGateway::new(100);
 
     // Start RTSP server
     gateway

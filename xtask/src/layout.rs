@@ -17,7 +17,7 @@ fn layer_of(name: &str) -> Option<i32> {
         | "rtflow-shm" => 8,
         "rtflow-hls" | "rtflow-http-flv" | "rtflow-rtmp" | "rtflow-srt" | "rtflow-onvif"
         | "rtflow-webrtc" | "rtflow-gst" => 9,
-        "rtflow-dash" | "rtflow-admin" | "rtflow-gateway" => 10,
+        "rtflow-dash" | "rtflow-admin" | "rtflow-protocol-gateway" => 10,
         "rtflow" => 11,
         "rtflow-server" => 12,
         "rtflow-testkit" => 13,

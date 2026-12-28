@@ -27,10 +27,10 @@ full = [
     "media-protocols", "onvif",
 ]
 server-bundle = [
-    "gateway", "client", "server", "tls", "metrics", "http",
+    "protocol-gateway", "client", "server", "tls", "metrics", "http",
     "http-flv", "hls", "ws-flv", "rtmp", "srt",
 ]
-gateway = ["dep:rtflow-gateway"]
+protocol-gateway = ["dep:rtflow-protocol-gateway"]
 ha = ["dep:rtflow-ha"]
 media-protocols = ["dash", "rtmp", "srt", "webrtc"]
 # Local camera (V4L2) and microphone (ALSA) capture; Linux only.
@@ -150,11 +150,11 @@ required-features = ["webrtc", "http", "server"]
 [[example]]
 name = "live_vod_gateway"
 path = "examples/gateway/live_vod_gateway.rs"
-required-features = ["gateway", "server", "rtmp", "hls", "admin", "file-storage", "mp4", "mkv"]
+required-features = ["protocol-gateway", "server", "rtmp", "hls", "admin", "file-storage", "mp4", "mkv"]
 [[example]]
 name = "multi_protocol_gateway"
 path = "examples/gateway/multi_protocol_gateway.rs"
-required-features = ["gateway", "rtmp", "srt", "dash", "webrtc", "server", "hls", "http-flv"]
+required-features = ["protocol-gateway", "rtmp", "srt", "dash", "webrtc", "server", "hls", "http-flv"]
 [[example]]
 name = "ffmpeg_live_publish"
 path = "examples/embedded/ffmpeg_live_publish.rs"
@@ -212,7 +212,7 @@ rtflow-core.workspace = true
 rtflow-dash = { workspace = true, optional = true }
 rtflow-file = { workspace = true, optional = true }
 rtflow-framing = { workspace = true, optional = true }
-rtflow-gateway = { workspace = true, optional = true }
+rtflow-protocol-gateway = { workspace = true, optional = true }
 rtflow-ha = { workspace = true, optional = true }
 rtflow-gst = { workspace = true, optional = true }
 rtflow-hls = { workspace = true, optional = true }
