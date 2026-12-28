@@ -168,6 +168,7 @@ pub(super) fn parse_pmt(section: &[u8]) -> Result<Vec<ProgramTrack>> {
             0x91 => Some(Codec::Pcmu),
             0x81 => Some(Codec::Ac3),
             0x87 => Some(Codec::Eac3),
+            0x86 => Some(Codec::Scte35),
             0x06 => private_stream_codec(
                 section
                     .get(position.saturating_add(5)..info_end)

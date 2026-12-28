@@ -163,6 +163,9 @@ pub struct Segment {
     /// Subtitle cues whose PTS falls in this segment (empty when the
     /// source has no subtitle track or no cues in this window).
     pub subtitles: Vec<SubtitleCue>,
+    /// SCTE-35 splice events in this segment as (sample PTS, event);
+    /// written as emsg boxes by the fMP4 builder.
+    pub events: Vec<(Duration, rtflow_media::scte35::SpliceInsert)>,
 }
 
 struct TrackState {
@@ -203,11 +206,27 @@ pub struct Segmenter {
     discontinuity_counter: u32,
     ts_pipeline: Option<TsPipeline>,
     pending_subtitles: std::collections::VecDeque<(Duration, String)>,
+    pending_events: std::collections::VecDeque<(Duration, rtflow_media::scte35::SpliceInsert)>,
     mpeg_ts: bool,
 }
 
 /// Drain queued subtitle cues with PTS before `segment_end`, stamping
 /// each cue's end from the next cue or the segment end.
+/// Drain queued SCTE-35 events with sample PTS before `segment_end`.
+pub fn take_events(
+    pending: &mut std::collections::VecDeque<(Duration, rtflow_media::scte35::SpliceInsert)>,
+    segment_end: Duration,
+) -> Vec<(Duration, rtflow_media::scte35::SpliceInsert)> {
+    let mut out = Vec::new();
+    while pending.front().is_some_and(|(pts, _)| *pts < segment_end) {
+        let Some(pair) = pending.pop_front() else {
+            break;
+        };
+        out.push(pair);
+    }
+    out
+}
+
 pub fn take_subtitles(
     pending: &mut std::collections::VecDeque<(Duration, String)>,
     segment_end: Duration,
@@ -266,6 +285,7 @@ impl Segmenter {
             discontinuity_counter: 0,
             ts_pipeline: None,
             pending_subtitles: std::collections::VecDeque::new(),
+            pending_events: std::collections::VecDeque::new(),
             mpeg_ts: false,
         }
     }
@@ -332,11 +352,18 @@ impl Segmenter {
             .track_indices
             .get(&unit.track_id)
             .and_then(|&index| self.tracks.get(index))
-            .is_some_and(|track| track.kind == MediaKind::Subtitle)
+            .is_some_and(|track| {
+                track.kind == MediaKind::Subtitle || track.kind == MediaKind::Metadata
+            })
         {
             if unit.codec == Codec::Text {
                 let text = String::from_utf8_lossy(&unit.data).into_owned();
                 self.pending_subtitles.push_back((unit.pts, text));
+            } else if unit.codec == Codec::Scte35
+                && let Some(rtflow_media::scte35::Scte35Command::SpliceInsert(event)) =
+                    rtflow_media::scte35::parse_scte35_section(&unit.data)
+            {
+                self.pending_events.push_back((unit.pts, event));
             }
             return;
         }
@@ -350,6 +377,7 @@ impl Segmenter {
                 // time from the same origin as cue PTS, so the window
                 // [timestamp-duration, timestamp) aligns the cues.
                 segment.subtitles = take_subtitles(&mut self.pending_subtitles, segment.timestamp);
+                segment.events = take_events(&mut self.pending_events, segment.timestamp);
                 let _ = self.tx.send(segment);
             }
             return;
@@ -491,9 +519,12 @@ impl Segmenter {
             self.init_segment = Some(build_init_segment(&self.description, &self.tracks));
         }
 
-        // Build media segment
-        let segment_data = build_media_segment(&mut self.tracks, self.sequence);
         let segment_pts = self.current_segment_pts.unwrap_or(end_pts);
+        let subtitles = take_subtitles(&mut self.pending_subtitles, end_pts);
+        let events = take_events(&mut self.pending_events, end_pts);
+        // Build media segment
+        let segment_data =
+            build_media_segment(&mut self.tracks, self.sequence, &events, segment_pts);
         let segment_duration = end_pts.saturating_sub(segment_pts);
 
         let starts_with_keyframe = self.tracks.iter().any(|track| {
@@ -511,7 +542,6 @@ impl Segmenter {
         } else {
             None
         };
-        let subtitles = take_subtitles(&mut self.pending_subtitles, end_pts);
         let segment = Segment {
             sequence: self.sequence,
             duration: segment_duration,
@@ -523,6 +553,7 @@ impl Segmenter {
             timestamp: segment_pts,
             format: SegmentFormat::Fmp4,
             subtitles,
+            events,
         };
 
         tracing::debug!(sequence = segment.sequence, ?segment.duration, "HLS segment finalized");
@@ -570,6 +601,7 @@ impl Segmenter {
         }
         self.current_segment_pts = None;
         self.pending_subtitles.clear();
+        self.pending_events.clear();
         self.init_segment = None;
         self.next_discontinuity = true;
     }
@@ -593,9 +625,7 @@ impl Segmenter {
             self.init_segment = Some(build_init_segment(&self.description, &self.tracks));
         }
 
-        let segment_data = build_media_segment(&mut self.tracks, self.sequence);
         let segment_pts = self.current_segment_pts.unwrap_or_default();
-
         let end_pts = self
             .tracks
             .iter()
@@ -603,6 +633,10 @@ impl Segmenter {
             .map(|sample| sample.pts.saturating_add(sample.duration))
             .max()
             .unwrap_or(segment_pts);
+        let subtitles = take_subtitles(&mut self.pending_subtitles, end_pts);
+        let events = take_events(&mut self.pending_events, end_pts);
+        let segment_data =
+            build_media_segment(&mut self.tracks, self.sequence, &events, segment_pts);
         let discontinuity_flag = std::mem::take(&mut self.next_discontinuity);
         let segment_discontinuity_sequence = if discontinuity_flag {
             self.discontinuity_counter = self.discontinuity_counter.saturating_add(1);
@@ -610,7 +644,6 @@ impl Segmenter {
         } else {
             None
         };
-        let subtitles = take_subtitles(&mut self.pending_subtitles, end_pts);
         let segment = Segment {
             sequence: self.sequence,
             duration: end_pts.saturating_sub(segment_pts),
@@ -628,6 +661,7 @@ impl Segmenter {
             timestamp: segment_pts,
             format: SegmentFormat::Fmp4,
             subtitles,
+            events,
         };
 
         let _ = self.tx.send(segment);

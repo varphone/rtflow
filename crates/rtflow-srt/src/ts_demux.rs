@@ -95,6 +95,7 @@ impl TsStreamDemuxer {
                 kind: match t.codec {
                     Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 => MediaKind::Video,
                     Codec::Text => MediaKind::Subtitle,
+                    Codec::Scte35 => MediaKind::Metadata,
                     _ => MediaKind::Audio,
                 },
                 codec: t.codec,
@@ -264,6 +265,7 @@ impl TsStreamDemuxer {
             let codec = match stream_type {
                 0x1B => Some(Codec::H264),
                 0x24 => Some(Codec::H265),
+                0x86 => Some(Codec::Scte35),
                 0x0F | 0x11 => Some(Codec::Aac),
                 _ => None,
             };
@@ -275,7 +277,7 @@ impl TsStreamDemuxer {
                 self.next_track_id = self.next_track_id.saturating_add(1);
 
                 let (clock_rate, channels) = match codec {
-                    Codec::H264 | Codec::H265 => (90000, None),
+                    Codec::H264 | Codec::H265 | Codec::Scte35 => (90000, None),
                     Codec::Aac => (44100, Some(2)),
                     _ => (90000, None),
                 };

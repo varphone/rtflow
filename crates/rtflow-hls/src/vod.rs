@@ -42,7 +42,7 @@ impl HlsVodConfig {
 
 /// Bump when the generated fMP4 layout/codec handling changes so existing
 /// on-disk VOD caches are regenerated instead of serving stale corrupt data.
-const VOD_CACHE_VERSION: u32 = 5;
+const VOD_CACHE_VERSION: u32 = 6;
 
 /// How long a computed source fingerprint is trusted. Long enough to serve a
 /// playlist plus its segments without rescanning, short enough that a growing

@@ -565,6 +565,7 @@ pub(crate) fn track_description(
             | Codec::H263
             | Codec::Mpeg4 => MediaKind::Video,
             Codec::Text => MediaKind::Subtitle,
+            Codec::Scte35 => MediaKind::Metadata,
             _ => MediaKind::Audio,
         },
         codec,

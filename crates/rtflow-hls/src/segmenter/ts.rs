@@ -341,6 +341,7 @@ impl TsPipeline {
                 timestamp: self.timestamp,
                 format: SegmentFormat::MpegTs,
                 subtitles: Vec::new(),
+                events: Vec::new(),
             });
         }
         out

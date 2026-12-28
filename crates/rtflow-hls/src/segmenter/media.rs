@@ -3,9 +3,15 @@ use super::init::write_styp;
 use super::util::{composition_offset_ticks, duration_to_ticks};
 use bytes::{BufMut, Bytes, BytesMut};
 use rtflow_media::MediaKind;
+use std::time::Duration;
 
 /// Build fMP4 media segment (styp + moof + mdat).
-pub(super) fn build_media_segment(tracks: &mut [TrackState], sequence: u64) -> Bytes {
+pub(super) fn build_media_segment(
+    tracks: &mut [TrackState],
+    sequence: u64,
+    events: &[(Duration, rtflow_media::scte35::SpliceInsert)],
+    segment_start: Duration,
+) -> Bytes {
     // Pre-size the buffer: the mdat payload total is known up front, and
     // high-bitrate segments far exceed the old fixed 64 KiB start (which
     // forced repeated geometric reallocations of the whole segment).
@@ -21,14 +27,20 @@ pub(super) fn build_media_segment(tracks: &mut [TrackState], sequence: u64) -> B
     write_styp(&mut buf);
 
     // moof box
-    write_moof(&mut buf, tracks, sequence);
+    write_moof(&mut buf, tracks, sequence, events, segment_start);
 
     // mdat box
     write_mdat(&mut buf, tracks);
 
     buf.freeze()
 }
-pub(super) fn write_moof(buf: &mut BytesMut, tracks: &[TrackState], sequence: u64) {
+pub(super) fn write_moof(
+    buf: &mut BytesMut,
+    tracks: &[TrackState],
+    sequence: u64,
+    events: &[(Duration, rtflow_media::scte35::SpliceInsert)],
+    segment_start: Duration,
+) {
     let moof_start = buf.len();
     buf.put_u32(0);
     buf.put_slice(b"moof");
@@ -37,6 +49,11 @@ pub(super) fn write_moof(buf: &mut BytesMut, tracks: &[TrackState], sequence: u6
     buf.put_slice(b"mfhd");
     buf.put_u32(0);
     buf.put_u32((sequence as u32).wrapping_add(1));
+
+    // SCTE-35 events as emsg boxes (DASH/HLS fMP4 timed events).
+    for (sample_pts, event) in events {
+        write_emsg(buf, event, sample_pts.saturating_sub(segment_start));
+    }
 
     let mut data_offset_positions = Vec::new();
     for (track_id, track) in tracks.iter().enumerate() {
@@ -69,6 +86,32 @@ pub(super) fn write_moof(buf: &mut BytesMut, tracks: &[TrackState], sequence: u6
                 .map(|sample| sample.data.len() as u32)
                 .sum::<u32>(),
         );
+    }
+}
+
+/// One ISO-BMFF emsg box (version 1) carrying a splice_insert as
+/// SCTE-35 XML (urn:scte:scte35:2013:xml), presentation delta in
+/// 90 kHz ticks relative to the segment start.
+fn write_emsg(buf: &mut BytesMut, event: &rtflow_media::scte35::SpliceInsert, delta: Duration) {
+    let start = buf.len();
+    buf.put_u32(0);
+    buf.put_slice(b"emsg");
+    buf.put_u32(0x0100_0000); // version 1, flags 0
+    buf.put_slice(b"urn:scte:scte35:2013:xml\0");
+    buf.put_slice(rtflow_media::scte35::splice_insert_xml(event).as_bytes());
+    buf.put_u8(0);
+    buf.put_u32(90_000); // timescale
+    buf.put_u32(duration_to_ticks(delta, 90_000) as u32);
+    let event_duration = event
+        .duration
+        .map_or(0, |d| duration_to_ticks(d, 90_000) as u32);
+    buf.put_u32(event_duration);
+    buf.put_u32(event.event_id);
+    let size = (buf.len().saturating_sub(start)) as u32;
+    if let Some(dst) = buf.get_mut(start..start.saturating_add(4))
+        && dst.len() == 4
+    {
+        dst.copy_from_slice(&size.to_be_bytes());
     }
 }
 

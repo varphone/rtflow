@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const VOD_CACHE_VERSION: u32 = 7;
+const VOD_CACHE_VERSION: u32 = 9;
 
 /// How long a computed source fingerprint is trusted (it stats every segment
 /// file in the recording directory, and `ensure` runs per request).
@@ -353,7 +353,7 @@ fn generate(
                 | rtflow_media::Codec::Opus
                 | rtflow_media::Codec::Ac3
                 | rtflow_media::Codec::Eac3
-        )
+        ) || track.kind == rtflow_media::MediaKind::Metadata
     });
     if description.tracks.len() != before {
         tracing::warn!(
@@ -380,11 +380,23 @@ fn generate(
         .filter(|track| track.kind == MediaKind::Audio)
         .cloned()
         .collect();
+    let metadata_tracks: Vec<rtflow_media::TrackDescription> = description
+        .tracks
+        .iter()
+        .filter(|track| track.kind == MediaKind::Metadata)
+        .cloned()
+        .collect();
     let video_descriptions: Vec<rtflow_media::MediaDescription> = video_tracks
         .iter()
-        .map(|track| {
+        .enumerate()
+        .map(|(index, track)| {
             let mut filtered = description.clone();
             filtered.tracks = vec![track.clone()];
+            // Metadata (SCTE-35) rides the first video segmenter so its
+            // samples become emsg boxes in that rendition's segments.
+            if index == 0 {
+                filtered.tracks.extend(metadata_tracks.iter().cloned());
+            }
             filtered
         })
         .collect();
@@ -444,7 +456,11 @@ fn generate(
     let mut audio_segments: Vec<Vec<Segment>> = vec![Vec::new(); audio_segmenters.len()];
     let mut demuxer = source.open()?;
     while let Some(sample) = demuxer.next_sample()? {
-        if let Some(index) = video_index.get(&sample.unit.track_id).copied() {
+        if sample.unit.codec == rtflow_media::Codec::Scte35 {
+            if let Some(segmenter) = video_segmenters.first_mut() {
+                segmenter.push(sample.unit);
+            }
+        } else if let Some(index) = video_index.get(&sample.unit.track_id).copied() {
             if let Some(segmenter) = video_segmenters.get_mut(index) {
                 segmenter.push(sample.unit);
             }

@@ -14,6 +14,7 @@ pub mod crypto;
 pub mod demux;
 pub mod flv;
 pub mod mux;
+pub mod scte35;
 pub mod vod;
 
 pub use connection::SdpConnection;
@@ -63,6 +64,8 @@ pub enum Codec {
     H263,
     /// MPEG-4 Part 2 Visual (RFC 3016, `MP4V-ES`).
     Mpeg4,
+    /// SCTE-35 splice information (stream_type 0x86 sections).
+    Scte35,
     /// Timed-text subtitle samples (plain cue text).
     Text,
 }
@@ -72,6 +75,8 @@ pub enum MediaKind {
     Video,
     Audio,
     Subtitle,
+    /// Timed metadata (e.g. SCTE-35 splice events).
+    Metadata,
 }
 
 /// SDP media direction (`a=sendonly`/`a=recvonly`/`a=sendrecv`/`a=inactive`).
@@ -150,6 +155,7 @@ impl AccessUnit {
             | Codec::Eac3
             | Codec::G722 => MediaKind::Audio,
             Codec::Text => MediaKind::Subtitle,
+            Codec::Scte35 => MediaKind::Metadata,
         }
     }
 

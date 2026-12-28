@@ -89,7 +89,7 @@ pub(super) fn write_moov(
 
     // trak boxes
     for (i, track) in description.tracks.iter().enumerate() {
-        if track.kind == MediaKind::Subtitle {
+        if track.kind == MediaKind::Subtitle || track.kind == MediaKind::Metadata {
             continue;
         }
         write_trak(
@@ -106,7 +106,7 @@ pub(super) fn write_moov(
         description
             .tracks
             .iter()
-            .filter(|track| track.kind != MediaKind::Subtitle)
+            .filter(|track| track.kind != MediaKind::Subtitle && track.kind != MediaKind::Metadata)
             .count(),
     );
 

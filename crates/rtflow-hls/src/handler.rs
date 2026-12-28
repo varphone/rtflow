@@ -233,6 +233,7 @@ mod tests {
             timestamp: Duration::from_millis(seq.saturating_mul(2000)),
             format: crate::segmenter::SegmentFormat::Fmp4,
             subtitles: Vec::new(),
+            events: Vec::new(),
         }
     }
 

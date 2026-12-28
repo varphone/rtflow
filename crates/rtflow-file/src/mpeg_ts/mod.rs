@@ -58,7 +58,7 @@ impl MpegTsDemuxer {
         let mut descriptions = Vec::new();
         for program in program_tracks {
             let (clock_rate, channels, fmtp) = match program.codec {
-                Codec::H264 | Codec::H265 => (90_000, None, None),
+                Codec::H264 | Codec::H265 | Codec::Scte35 => (90_000, None, None),
                 Codec::Aac => {
                     let config = aac_configs.get(&program.pid).ok_or_else(|| {
                         Error::Media(format!(
@@ -363,6 +363,26 @@ impl MpegTsDemuxer {
                     let frame_pid = track.pid;
                     state.push_frame(frame_pid, hevc, pts, parsed.payload, &mut self.pending);
                 }
+                Ok(())
+            }
+            Codec::Scte35 => {
+                if parsed.payload.len() > self.max_sample_size {
+                    return Err(Error::Limit("MPEG-TS SCTE-35 section size"));
+                }
+                let pts = duration_from_ticks(pts_90k, 90_000);
+                self.pending.push_back(DemuxedSample {
+                    unit: AccessUnit {
+                        nal_offsets: None,
+                        track_id: track.track_id,
+                        codec: track.codec,
+                        pts,
+                        dts: Some(pts),
+                        rtp_timestamp: rtp_timestamp(pts, 90_000),
+                        is_keyframe: true,
+                        data: Bytes::copy_from_slice(parsed.payload),
+                    },
+                    duration: None,
+                });
                 Ok(())
             }
             Codec::Pcma | Codec::Pcmu => {

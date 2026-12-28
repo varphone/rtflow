@@ -304,6 +304,10 @@ pub fn create_dash_handlers(
         let mut base_pts: Option<Duration> = None;
         let mut last_pts: HashMap<u8, Duration> = HashMap::new();
         let mut initialized = false;
+        let mut pending_events: std::collections::VecDeque<(
+            Duration,
+            rtflow_media::scte35::SpliceInsert,
+        )> = std::collections::VecDeque::new();
         let mut pending_subtitles: std::collections::VecDeque<(Duration, String)> =
             std::collections::VecDeque::new();
         let mut video_fmtp: Option<String> = None;
@@ -473,6 +477,7 @@ pub fn create_dash_handlers(
             // them from dedup keeps the first cue (the broadcast replay
             // is suppressed by the pending-cue dedup below instead).
             if unit.codec != rtflow_media::Codec::Text
+                && unit.codec != rtflow_media::Codec::Scte35
                 && startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp)
             {
                 continue;
@@ -541,6 +546,14 @@ pub fn create_dash_handlers(
             if let Some(dts) = unit.dts {
                 unit.dts = Some(dts.saturating_sub(base));
             }
+            if unit.codec == rtflow_media::Codec::Scte35 {
+                if let Some(rtflow_media::scte35::Scte35Command::SpliceInsert(event)) =
+                    rtflow_media::scte35::parse_scte35_section(&unit.data)
+                {
+                    pending_events.push_back((unit.pts, event));
+                }
+                continue;
+            }
             if unit.codec == rtflow_media::Codec::Text {
                 let text = String::from_utf8_lossy(&unit.data).into_owned();
                 let duplicate = pending_subtitles
@@ -572,6 +585,10 @@ pub fn create_dash_handlers(
                     }
                     segment.subtitles = rtflow_hls::segmenter::take_subtitles(
                         &mut pending_subtitles,
+                        segment.timestamp.saturating_add(segment.duration),
+                    );
+                    segment.events = rtflow_hls::segmenter::take_events(
+                        &mut pending_events,
                         segment.timestamp.saturating_add(segment.duration),
                     );
                     apply_offset(&state_task, &mut segment);
@@ -630,6 +647,10 @@ pub fn create_dash_handlers(
             while let Ok(mut segment) = receiver.try_recv() {
                 segment.subtitles = rtflow_hls::segmenter::take_subtitles(
                     &mut pending_subtitles,
+                    segment.timestamp.saturating_add(segment.duration),
+                );
+                segment.events = rtflow_hls::segmenter::take_events(
+                    &mut pending_events,
                     segment.timestamp.saturating_add(segment.duration),
                 );
                 apply_offset(&state_task, &mut segment);
@@ -736,6 +757,9 @@ fn apply_offset(state: &DashState, segment: &mut Segment) {
     let offset = state.timeline_offset();
     if !offset.is_zero() {
         segment.timestamp = segment.timestamp.saturating_add(offset);
+        for (pts, _) in &mut segment.events {
+            *pts = pts.saturating_add(offset);
+        }
         for cue in &mut segment.subtitles {
             cue.start = cue.start.saturating_add(offset);
             cue.end = cue.end.saturating_add(offset);

@@ -65,6 +65,7 @@ fn segment(sequence: u64, timestamp_secs: u64) -> Segment {
         timestamp: Duration::from_secs(timestamp_secs),
         format: rtflow_hls::segmenter::SegmentFormat::Fmp4,
         subtitles: Vec::new(),
+        events: Vec::new(),
     }
 }
 

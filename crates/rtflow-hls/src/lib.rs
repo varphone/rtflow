@@ -77,10 +77,13 @@ impl HlsHandlers {
 /// 封进 moov 会让 hls.js 的 appendBuffer 抛 bufferAppendingError，整条流连视频都放不出来。
 pub(crate) fn retain_hls_playable(description: &mut rtflow_media::MediaDescription) -> usize {
     let before = description.tracks.len();
-    // Subtitle tracks are kept: they are never muxed into the segments,
-    // but the segmenter collects their cues for the WebVTT rendition.
+    // Subtitle/metadata tracks are kept: they are never muxed into
+    // the media payloads, but the segmenter collects their cues/events
+    // for the WebVTT rendition and emsg boxes respectively.
     description.tracks.retain(|track| {
-        hls_playable(track.codec) || track.kind == rtflow_media::MediaKind::Subtitle
+        hls_playable(track.codec)
+            || track.kind == rtflow_media::MediaKind::Subtitle
+            || track.kind == rtflow_media::MediaKind::Metadata
     });
     before.saturating_sub(description.tracks.len())
 }
