@@ -40,17 +40,21 @@ HTTP/RTSP/RTMPS 的 TLS 证书文件支持热重载：certbot 或 acme.sh 原地
     heartbeat_interval = "2s"
     failover_timeout = "10s"
 
-rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它确认故障转移是否发生。
+rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它确认故障转移是否发生。心跳端点在配置 [ha] heartbeat_token 后要求请求头 X-Rtflow-Heartbeat-Token，未配置时端点对所有能连到它的人开放（会广播挂载清单也可被伪造）——心跳跨越不可信网络时必须配 token 并在防火墙上限制来源。
 
 ## 集群：成员表与集群中继（cluster relay）
 
-在主备之上，心跳 v3 额外广告 node_id、rtsp_port 与负载计数（sessions_active、mounts_active），看门狗每轮探测 peer_urls 配置的全部对端（顺序探测，单轮耗时随对端数上升）并逐个喂入 ClusterTable 成员表（observe/alive/prune）；成员表内是全部已配置对端，自身状态由心跳端点直接读本机注册表，不查成员表。对端靠显式配置列全：自动发现/gossip 成员加入未做，新节点上线要逐台补 peer_urls。网络分区时两侧可能各自提升（无 quorum/lease），分区愈合后按 (epoch, node_id) 全序收敛为单一 active。
+在主备之上，心跳 v3 广告 node_id、rtsp_port、负载计数（sessions_active、mounts_active）与协议 version（当前 1，缺失按 0=旧对端）。看门狗每轮探测对端集合：静态 peer_urls 与 peer_file 名单（每轮重读、合并去重）取并集，逐个喂入 ClusterTable 成员表（observe/alive/prune）；自身状态由心跳端点直接读本机注册表，不查成员表。节点身份持久化：node_id 未配置时从 state_dir/node-id 读取或生成一次后复用；epoch 以 state_dir/ha-epoch 高水位保证同节点重启间严格递增（不再纯墙钟）。对端靠显式配置或文件名单列全：自动发现/gossip 未做，增删节点改名单文件即可、各节点下一轮自动互探。提升纪律：全部对端无 active 才进入提升流程；配置 quorum = true（3+ 节点）时还要求确认轮多数派可达，少数派分区永不提升；未开 quorum 时分区两侧仍可能各自提升，愈合后按 (epoch, node_id) 全序收敛为单一 active。
 
 ClusterTable 提供 select_for_mount（TTL 内广告了该挂载的存活节点中取 sessions_active 最低者）与 select_active（存活且 active 的节点中取负载最低者）。接线现状：select_active 已接进 RTSP 发布重定向——向门禁关闭的 standby 做 RTSP 动态发布 ANNOUNCE 时，本机回 302 Found + Location: rtsp://目标host:目标rtsp_port/路径（目标为成员表中负载最低的 active 节点），跟随重定向的客户端一次落点。select_for_mount 仍仅内部与单测使用。边界如实说明：并非所有发布器都跟随 RTSP 重定向（须实测你的发布端），发布端仍应配置双地址或自身重连兜底；RTMP/SRT/WHIP 向 standby 发布仍本地拒绝、无重定向；播放侧不做重定向，靠下文集群中继解决。
 
-集群中继（cluster_sync）解决播放侧跨节点可达：节点 A 的心跳广告了挂载 /live/cam1 而节点 B 本机无此挂载时，B 每 2 秒同步一轮，把它注册为指向 A 的按需 RTSP 代理挂载（上游为 rtsp://A地址:A的rtsp_port/live/cam1，TCP interleaved）。注册时只做一次上游 DESCRIBE 确认描述，媒体拉流仍惰性（仅当 B 上出现订阅者时才从 A 拉流，订阅消失后按代理空闲回收策略停拉）。注册失败按路径 10 秒退避重试；A 消失（心跳 TTL 过期）或不再广告该路径时，B 自动注销该代理挂载。注意回程媒体流要走节点间网络，跨机房部署需评估带宽与时延；rtsp_port 为 0 的旧对端（不支持 v3 心跳）会被跳过。
+集群中继（cluster_relay 模块）解决播放侧跨节点可达：节点 A 的心跳广告了挂载 /live/cam1 而节点 B 本机无此挂载时，B 每 2 秒同步一轮，把它注册为指向 A 的按需 RTSP 代理挂载（上游为 rtsp://A地址:A的rtsp_port/live/cam1，TCP interleaved）。注册时只做一次上游 DESCRIBE 确认描述，媒体拉流仍惰性（仅当 B 上出现订阅者时才从 A 拉流，订阅消失后按代理空闲回收策略停拉）。注册失败按路径 10 秒退避重试；A 消失（心跳 TTL 过期）或不再广告该路径时，B 自动注销该代理挂载。注意中继媒体流要走节点间网络，跨机房部署需评估带宽与时延；rtsp_port 为 0 的旧对端（不支持 v3 心跳）会被跳过。
 
-边界：HA 仍是主备门禁形态（standby 拒绝 Publisher 注册，RTSP 动态发布按上段重定向），集群中继只让已收到成员表的节点能播放对端挂载，不构成双活；无 quorum/lease，分区期间可能双主、愈合后按 (epoch, node_id) 收敛；会话不跨机迁移，故障转移与会话恢复契约见下文。
+边界：HA 仍是主备门禁形态（standby 拒绝 Publisher 注册，RTSP 动态发布按上段重定向），集群中继只让已收到成员表的节点能播放对端挂载，不构成双活；分区双主的收敛靠 (epoch, node_id) 全序降级，开启 quorum 后少数派分区连提升都不会发生；会话不跨机迁移，故障转移与会话恢复契约见下文。
+
+手动切换与状态查询走管理 API（与其它管理接口同一鉴权，[ha] 启用时注册）：GET /admin/api/v1/ha/status 返回本机角色、发布门禁状态与成员表快照；POST /admin/api/v1/ha/demote 先在旧主执行（关门禁并 10 秒后排空 publisher），再 POST /admin/api/v1/ha/promote 在新机执行（开门禁）。顺序不可反：对端仍在 active 且全序占优时，看门狗会在下一轮把手动提升再降回去，这是保护不是故障。/readyz 响应带 ha_role 与 publish_active，LB/K8s 可据此把发布流量摘离 standby（播放流量 standby 仍可 serving，靠集群中继）；/healthz 保持纯存活语义不变。
+
+Kubernetes 部署见 deploy/helm/rtflow-ha/：StatefulSet 三副本（0 号 primary）、无头服务按 Pod DNS 互探、peer_file 名单由副本数自动生成、各自独立 PVC；对外仍需在端口前放 LB/Ingress。
 
 ## 转码（外部 ffmpeg 监督器，v1）
 
@@ -71,16 +75,16 @@ ClusterTable 提供 select_for_mount（TTL 内广告了该挂载的存活节点�
 
 故障转移（备机提升）时，在途会话不迁移，按协议逐项保证：
 
-- 发布端：内建 RTMP/SRT pull/push 监督器与 RTSP 拉流端带退避自动重连；外部发布端（OBS、相机）取决于其自身重连策略。旧主降级时有 10 秒排空窗口，之后发布者挂载被回收、发布端在新主重连。
+- 发布端：内建 RTMP/SRT pull/push 监督器与 RTSP 拉流端带退避自动重连；外部发布端（OBS、相机）取决于其自身重连策略。向 standby 的 RTSP 动态发布若客户端跟随 302 重定向会一次落到 active 节点（见集群章节），不跟随者仍靠双地址重连。旧主降级时有 10 秒排空窗口，之后发布者挂载被回收、发布端在新主重连。
 - HLS/DASH 播放：客户端持续轮询播放列表，自动跟随到新主，无需重建会话（窗口内的旧分片在备机上不可见，表现为短暂卡顿后恢复）。
 - RTSP 播放：session 不迁移，客户端重新 DESCRIBE/PLAY 即可。
 - WebRTC：DTLS/SRTP 会话密钥不可跨机迁移（协议限制，不做密钥导出），WHEP 播放器断开后重新 POST 建连；WHIP 发布端同理重新发布。管理端播放页断线可手动重试，SDK 客户端应实现自动重建。
 
 同机双实例联调时注意：两实例必须错开全部监听端口（http/rtsp/rtmp/srt/ws-flv），并使用独立 state/media/recordings 目录（SQLite 与录制文件不可双开）。
 
-集群联调参数：各实例的 heartbeat_interval 与 failover_timeout 建议成对调整——联调可用 1s/3s 快速收敛，生产按机房时延与抖动放大（如默认 2s/10s），failover_timeout 过小会把短暂网络抖动误判为对端失联并触发提升。多节点时每个实例的 peer_urls 须列全其余节点（看门狗逐个探测，节点数大时单轮耗时随之上升）。同机联调时对端地址用 127.0.0.1 回环，各实例的 state_dir、media、recordings 全部独立（各用一份 SQLite，靠心跳同步挂载清单而非共享库文件）。
+集群联调参数：各实例的 heartbeat_interval 与 failover_timeout 建议成对调整——联调可用 1s/3s 快速收敛，生产按机房时延与抖动放大（如默认 2s/10s），failover_timeout 过小会把短暂网络抖动误判为对端失联并触发提升。peer_urls 与 peer_file 可混用（取并集去重），扩缩容时只改文件名单、节点无需重启；quorum = true 需要 3+ 节点（少于 2 个对端且无 peer_file 时配置校验拒绝），两节点维持超时故障转移。心跳 token 必须全节点一致（不一致时互相 401、全体误判失联），同机联调时对端地址用 127.0.0.1 回环，各实例的 state_dir、media、recordings 全部独立（各用一份 SQLite，靠心跳同步挂载清单而非共享库文件）。
 
-节点身份与 epoch：[ha] node_id 未配置时默认 node-<启动时刻秒>。破平局为 (epoch, node_id) 全序：epoch 为启动时刻秒，同秒启动时由 node_id 字典序决定胜负，不再双双降级；仅当 epoch 与 node_id 全同（同秒启动且未配 node_id、或多台误配相同 node_id）时全序无法区分，双方可能同时降级并在超时后重新提升，表现为短暂不可用。规避办法是每台显式配置不同的 node_id（生产推荐），同秒启动便无碍。
+节点身份与 epoch：[ha] node_id 未配置时从 state_dir/node-id 持久生成（启动秒+随机后缀）并跨重启复用；epoch 是持久化单调值（state_dir/ha-epoch 高水位，重启严格递增），不再纯依赖墙钟，同节点重启不会再出现 epoch 相同——跨节点同秒启动由 node_id 字典序定胜负，仅 epoch 与 node_id 全同（多台误配相同 node_id）时全序退化。生产推荐显式配置不同的 node_id。
 
 ## 备灾：打包备份与恢复
 
@@ -109,5 +113,6 @@ RPO 与 RTO：
 约束：
 
 - 同一 SQLite 数据库文件不可被两个实例同时打开（文件锁/单写）；不要把同一 state_dir 挂到两台机器上共享运行。备灾恢复始终是文件级拷贝。
+- state_dir 内的 node-id 与 ha-epoch 不在备份包内（包只含 state.sqlite 与配置）：恢复到新机后身份重新生成、epoch 取墙钟与新机文件的高水位，属预期；需要保留原身份时手动拷回这两个小文件。
 - 恢复到新机后如该实例仍与旧节点互为 ha peer，必须先确认旧节点已下线或网络隔离，再启动恢复实例，避免双主（epoch 破平局只兜底收敛，不替代停旧流程）。
 - 建议用定时任务周期执行 --backup-dir 并落到独立于数据盘的备份存储；MANIFEST.txt 中的 version 与 ha_role 可用于恢复前核对来源节点与版本是否匹配目标二进制。
