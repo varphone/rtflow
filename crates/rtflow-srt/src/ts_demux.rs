@@ -88,6 +88,10 @@ impl TsStreamDemuxer {
     }
 
     /// Get the media description based on discovered tracks.
+    pub fn track_count(&self) -> usize {
+        self.tracks.len()
+    }
+
     pub fn description(&self) -> Option<MediaDescription> {
         if self.tracks.is_empty() || self.tracks.values().any(|track| !track.configured) {
             return None;

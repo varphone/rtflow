@@ -3,12 +3,21 @@ use super::*;
 fn mount_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/llhls/")?;
     if let Some(mount) = rest.strip_suffix("/index.m3u8") {
-        return Some((mount, "playlist"));
+        return Some((mount, "index"));
     }
     if let Some(mount) = rest.strip_suffix("/init.m4s") {
         return Some((mount, "init"));
     }
+    if let Some(mount) = rest.strip_suffix("/media.m3u8") {
+        return Some((mount, "playlist"));
+    }
+    if let Some(mount) = rest.strip_suffix("/subs.m3u8") {
+        return Some((mount, "subs"));
+    }
     let (mount, file) = rest.rsplit_once('/')?;
+    if file.starts_with("subs-") && file.ends_with(".vtt") {
+        return Some((mount, "subs_segment"));
+    }
     if file.starts_with("part-") && file.ends_with(".m4s") {
         return Some((mount, "part"));
     }
@@ -37,6 +46,15 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
             let channel = manager.channel(&registry_path);
             LlHlsLiveManager::touch(&channel);
             manager.start(mount, channel.clone());
+            // 有字幕轨时 index.m3u8 发主列表（媒体在 media.m3u8）；
+            // 无字幕轨时保持旧行为：index.m3u8 直接是媒体列表。
+            let kind = if kind == "index" && manager.has_subtitles(&channel) {
+                "master"
+            } else if kind == "index" {
+                "playlist"
+            } else {
+                kind
+            };
             match kind {
                 "playlist" => {
                     // 这里**不能**用 tokio::time::timeout 等切片器就绪：实测在该运行
@@ -133,6 +151,78 @@ pub fn create_ll_hls_handler(manager: Arc<LlHlsLiveManager>) -> Handler {
                         )
                         .await?;
                     writer.write_raw(body.as_bytes()).await?;
+                }
+                "master" => {
+                    let query = req
+                        .query
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect::<Vec<_>>()
+                        .join("&");
+                    let body = manager.master_playlist(&query);
+                    writer
+                        .write_headers(
+                            200,
+                            &[
+                                ("Content-Type", "application/vnd.apple.mpegurl"),
+                                ("Content-Length", &body.len().to_string()),
+                                ("Cache-Control", "no-cache"),
+                                ("Access-Control-Allow-Origin", "*"),
+                                ("Connection", "keep-alive"),
+                            ],
+                        )
+                        .await?;
+                    writer.write_raw(body.as_bytes()).await?;
+                }
+                "subs" => {
+                    let query = req
+                        .query
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect::<Vec<_>>()
+                        .join("&");
+                    let body = manager.subs_playlist(&channel, &query);
+                    writer
+                        .write_headers(
+                            200,
+                            &[
+                                ("Content-Type", "application/vnd.apple.mpegurl"),
+                                ("Content-Length", &body.len().to_string()),
+                                ("Cache-Control", "no-cache"),
+                                ("Access-Control-Allow-Origin", "*"),
+                                ("Connection", "keep-alive"),
+                            ],
+                        )
+                        .await?;
+                    writer.write_raw(body.as_bytes()).await?;
+                }
+                "subs_segment" => {
+                    let seq = req
+                        .path
+                        .rsplit('/')
+                        .next()
+                        .and_then(|f| f.strip_prefix("subs-"))
+                        .and_then(|f| f.strip_suffix(".vtt"))
+                        .and_then(|v| v.parse::<u32>().ok());
+                    let bytes = seq.and_then(|seq| manager.subs_segment(&channel, seq));
+                    let Some(bytes) = bytes else {
+                        writer
+                            .write_body(404, "text/plain", b"Subtitle segment not found")
+                            .await?;
+                        return Ok(writer);
+                    };
+                    writer
+                        .write_headers(
+                            200,
+                            &[
+                                ("Content-Type", "text/vtt"),
+                                ("Content-Length", &bytes.len().to_string()),
+                                ("Cache-Control", "no-store"),
+                                ("Access-Control-Allow-Origin", "*"),
+                            ],
+                        )
+                        .await?;
+                    writer.write_raw(&bytes).await?;
                 }
                 "init" => {
                     let init = {

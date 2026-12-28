@@ -26,6 +26,10 @@ pub struct SrtConnection {
     pub(super) mount_path: Option<String>,
     /// Whether the mount has been registered.
     pub(super) mount_registered: bool,
+    /// Track IDs in the description the mount was registered/updated
+    /// with; a change means the demuxer discovered tracks late
+    /// (e.g. teletext/synthetic captions) and the mount must be updated.
+    pub(super) registered_track_ids: Vec<u8>,
     /// Cached mount for this connection.
     pub(super) mount: Option<Arc<rtflow_mount::Mount>>,
     /// Publisher lease held for the lifetime of the connection, so the mount

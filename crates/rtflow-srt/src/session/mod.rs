@@ -319,6 +319,7 @@ impl SrtServer {
 
         if !conn.mount_registered {
             if let Some(desc) = conn.demuxer.description() {
+                let track_ids: Vec<u8> = desc.tracks.iter().map(|track| track.id).collect();
                 let mount_path = mount_path_for(&conn.stream_id, peer);
                 let config = MountConfig::Publisher {
                     description: desc,
@@ -334,6 +335,7 @@ impl SrtServer {
                         }
                         conn.mount_path = Some(mount_path);
                         conn.mount_registered = true;
+                        conn.registered_track_ids = track_ids;
                         conn.mount = Some(handle.mount().clone());
                         match handle.publisher() {
                             Ok(publisher) => {
@@ -351,6 +353,20 @@ impl SrtServer {
                 }
             }
         } else if let Some(mount) = &conn.mount {
+            // Tracks discovered after registration (late PMT entries,
+            // synthetic caption tracks) must reach the mount
+            // description, or consumers never learn they exist.
+            if conn.demuxer.track_count() != conn.registered_track_ids.len()
+                && let Some(desc) = conn.demuxer.description()
+            {
+                let track_ids: Vec<u8> = desc.tracks.iter().map(|track| track.id).collect();
+                if track_ids != conn.registered_track_ids {
+                    if mount.update_description(desc).is_ok() {
+                        info!("SRT: mount description updated tracks={track_ids:?}");
+                    }
+                    conn.registered_track_ids = track_ids;
+                }
+            }
             for unit in units {
                 let _ = mount.publish_cached(unit);
             }

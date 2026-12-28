@@ -650,6 +650,7 @@ impl SrtServer {
                 demuxer: ts_demux::TsStreamDemuxer::new(),
                 mount_path: None,
                 mount_registered: false,
+                registered_track_ids: Vec::new(),
                 mount: None,
                 publisher: None,
                 crypto: crypto_ctx,
