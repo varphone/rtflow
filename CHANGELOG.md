@@ -7,6 +7,10 @@
 
 ### Added
 
+- 发布 fencing 前移：MountRegistry 新增 PublishFence 钩子，同一路径已有更高 (epoch,node_id) 的 active 对端在播时，本机 Publisher 注册在注册时刻即被拒（全协议），RTSP ANNOUNCE 同路径直接 302 到在播对端——双主收敛不再依赖事后降级排空的双写窗口。节点身份/任期在启动早期计算一次供心跳、fence 与 steering 共享。
+- 控制面同步扩至 API 路径规则：/ha/paths 快照（仅 source=api）每 10 秒随 keys 一并拉取合并（按名 revision last-write-wins，config 来源永不被覆盖）；删除改墓碑传播（disabled+revision 递增记录，陈旧快照无法复活，pull 托管记录豁免墓碑保持硬删语义）。模块 key_sync 泛化为 control_sync；proxy_mounts 因上游凭据按节点主密钥封存不纳入同步。
+- 优雅关机与手动切换安全门：SIGTERM/Ctrl-C 退出前先降级并排空 publisher 再走关闭流程；POST /ha/promote 在更高序对端仍 active 时返回 409 提示先降级（两步切换由代码强制，低序 active 仍可被合法高序接管）；status 的 node_id 改报生效的持久化身份。心跳探测改并发（JoinSet 按索引回收保持顺序），单轮耗时不再随成员数线性累加。
+- 管理台新增“高可用”页面（系统组）：本机角色/门禁/quorum/版本概览、成员表、提升/降级按钮（确认对话框，409 等错误 toast 展示后端信息）、15 秒自动刷新，数据走既有 HA 管理 API。
 - mounts_active 计数配对修复：挂载生命周期事件（Registered/Unregistered）从 RTSP 层三处分散发射收敛到 MountRegistry 的 insert/remove/cancel_all 统一发出，全部协议路径（RTSP/RTMP/SRT/代理/网关）的挂载都恰好计数一次——此前动态发布挂载只减不加（冒烟实测可漂移为负数），且非 RTSP-API 路径注册的挂载从不计数。
 - HA 可观测性补洞：新增 rtflow_ha_lease_lost_total 计数器区分租约过期降级与全序降级并配 RtflowHaLeaseLost 告警；心跳 version 与对端版本不一致时在状态翻转时告警一次（混部可见）；/ha/keys 路由与心跳统一使用常量时间 token 比较（rtflow::ha::token_eq 公开复用）。
 - 容器镜像发布链：新增多阶段 Dockerfile（rust:1-bookworm 构建 rtflow-server + debian-slim 非 root 运行，/work/state 状态卷）与 release 工作流 docker job，tag 发布时推送 ghcr.io/varphone/rtflow-server 的版本号（去 v 前缀）与 latest 标签，与 deploy/helm/rtflow-ha 默认镜像对齐。
