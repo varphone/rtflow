@@ -7,6 +7,10 @@
 
 ### Added
 
+- 配置体系收敛：HA 本地状态由 node-id/ha-epoch/ha-term 三个散文件收敛为单个托管 ha-state.toml（旧文件首次读取自动导入、写入后清理）；proxy 挂载消除 proxies.toml overlay 双写（业务数据库为唯一真源，旧 overlay 仅在空库时一次性导入并归档，persist_runtime 保留兼容标注弃用）；新增 architecture/configuration.md 作为格式矩阵与优先级、state_dir 文件地图、新状态落位规则的单一口径（运维只写 TOML、状态归 SQLite、JSON 只作线协议/审计/可删缓存、YAML 只限生态强制场景）。
+- publish steering 统一到注册表并覆盖 WHIP：steering 钩子从 RtspServer 私有状态下沉为 MountRegistry 的 PublishSteering（与 fence 同居），RTSP ANNOUNCE 与 WHIP 注册冲突共用同一目标计算（sharded owner 优先，其次高序在播、再 select_active）；WHIP 在门禁/围栏时回 302 + Location 并清理会话，补齐三协议里最后一个无引导的发布入口（RTMP/SRT 仍靠 LB 门禁+重试）。新增 WHIP 门禁重定向集成测试。
+- 心跳挂载列表增量同步：心跳响应恒带 mounts_digest，探针回带 X-Ha-Mount-Digest，digest 一致时只回摘要（mount_list 置空 + mounts_unchanged），探针侧用本地缓存回填后继续喂成员表/中继，任意挂载增删使 digest 变化即自动回全量。附带修复 active 字段被朴素子串匹配误判的 bug：增量响应里的 mounts_unchanged=true 曾让所有对端被误判 active（chaos 演练抓出：主节点启动误降级、幸存者永不提升），现改为按 active 键精确匹配布尔值。
+- 部署 artifacts 真机校验与修复（下载真 helm/haproxy/keepalived/libfaketime 校验）：Helm peers 渲染的 until 需 int 转换已修（此前手动渲染掩盖），两种 sharedRecordings 分支渲染与 lint 通过；HAProxy 2.8 不支持通用 UDP 转发已确认，删除无效 SRT 段改为说明（SRT 走 keepalived VIP 或云 UDP LB）；keepalived 四份配置 -t 解析通过；Dockerfile 过 hadolint（DL3008 豁免理由已注释）。外部进程 chaos 新增 SIGSTOP 分区与 libfaketime 时钟偏移实测场景（RTFLOW_FAKETIME_LIB 覆盖路径），偏移断言为广告 epoch 领先校验。
 - 集群任期 (term)：任期经心跳交换高水位并以 state_dir/ha-term 持久化，换主时递增落盘并广播；胜负全序升级为 (term, epoch, node_id)，不再依赖各机器墙钟的相对偏差（时钟回拨/快慢机不再系统性扭曲选主）；fence、steering、手动 promote 安全门与看门狗降级统一使用三元组全序，HA status 暴露 term。旧对端无 term 字段按 0 兼容。
 - sharded 多活发布分片模式：[ha] mode = "sharded" 时全部节点门禁常开（role/quorum 校验跳过，看门狗只维护成员表/gossip/任期不翻门禁），每条路径按 rendezvous (HRW) 哈希归属在存活成员中唯一的 owner——非 owner 的 Publisher 注册经 fence 在注册表层拒绝，RTSP ANNOUNCE 直接 302 到 owner；成员变化只重映射新发布、存量发布不受影响。promote/demote 在该模式返回 409，status 暴露 mode。实测三节点全 active 且同路径仅 owner 可发布、其余节点经中继可播。
 - HA chaos 回归演练：新增进程内三节点 chaos 测试（cargo xtask test ha，默认忽略）：peer_file 逐台入网、发布中继传播、stream key 同步、主节点关闭后恰一幸存者提升、孤立节点租约过期自降级全程断言。演练抓出并修复心跳广告端口在 :0 监听时为 0、导致中继/steering 跳过对端的问题（改为广告实际绑定端口）。
