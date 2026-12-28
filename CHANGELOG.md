@@ -7,6 +7,8 @@
 
 ### Added
 
+- gossip 成员发现与多数派租约：心跳 payload 新增 members 数组，各节点从对端心跳学习成员基址并纳入探测集合（种子连通即可传递发现全员，上限 64、仅 http(s)、自探针按 node_id 过滤）；quorum 改三态（未配置时成员数达 3 自动启用），提升要求多数派可达之外，active 节点的租约每轮续验、持续失去多数派即自动降级（与全序降级共用 10 秒排空路径），少数派分区既不能提升也不能保住旧主。
+- stream keys 跨节点同步与 publish 就绪端点：[ha] 启用时各节点每 10 秒从存活对端拉取 token 门禁保护的 /ha/keys 快照（含 Argon2 哈希无明文），按 kid 以 revision last-write-wins 合并入本机存储——任意节点新建/吊销的 key 一个周期后全员可见，故障提升后新主立即可验签（路径规则仍由配置文件统一管理、录制索引与代理登记仍为本地存储）；新增 GET /readyz/publish（可发布时 200、门禁时 503）供标准 LB/K8s readiness 门禁发布流量，/readyz 保持恒 200 保障 standby 播放面语义不变。
 - HA 审计修复（身份与鉴权面）：心跳端点新增可选 [ha] heartbeat_token（请求头校验，未配保持开放兼容）；config digest 改为只哈希共享面（paths 路规则、recording 设置（root 清零）、keys 策略），消除节点本地字段造成的漂移恒假阳性；节点身份与任期持久化（state_dir/node-id 跨重启不变、ha-epoch 高水位保证 epoch 严格递增）；心跳 payload 新增 version（当前 1，缺失按 0 兼容旧对端）；/readyz 返回 ha_role 与 publish_active 实时值，/healthz 不变。
 - 集群成员动态化与多数派纪律：[ha] peer_file 支持每轮重读成员名单并与 peer_urls 合并去重（增删节点免重启）；quorum = true 时提升要求确认轮多数派可达（reachable*2 > total），少数派分区永不提升（需 3+ 节点，两节点维持超时故障转移）。原 backhaul 术语更名为 cluster relay（集群中继），模块与日志同步改名。
 - HA 管理 API 与 Helm 部署：GET /admin/api/v1/ha/status（成员表快照）、POST /admin/api/v1/ha/demote 与 /promote 两步手动切换（同一管理鉴权与审计，demote 按 10 秒排空 publisher）；新增 deploy/helm/rtflow-ha 部署模板（StatefulSet 三副本，0 号 primary，peer_file 自动生成成员名单，quorum 无头服务发现，各 Pod 独立 PVC）。
