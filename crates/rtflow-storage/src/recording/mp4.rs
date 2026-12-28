@@ -583,7 +583,7 @@ impl Mp4SegmentWriter {
             ftyp.extend_from_slice(brand);
         }
         if self.tracks.iter().any(|t| t.codec == Codec::H264) {
-            ftyp.extend_from_slice(b"avc1");
+            ftyp.extend_from_slice(&rtflow_media::Codec::H264.fourcc());
         }
         if self.tracks.iter().any(|t| t.codec == Codec::H265) {
             ftyp.extend_from_slice(b"hevc");
@@ -782,7 +782,14 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
     match track.codec {
         Codec::H264 | Codec::H265 => {
             let is_h264 = track.codec == Codec::H264;
-            entry.extend_from_slice(if is_h264 { b"avc1" } else { b"hvc1" });
+            entry.extend_from_slice(
+                &if is_h264 {
+                    rtflow_media::Codec::H264
+                } else {
+                    rtflow_media::Codec::H265
+                }
+                .fourcc(),
+            );
             entry.extend_from_slice(&[0u8; 6]);
             entry.extend_from_slice(&1u16.to_be_bytes());
             entry.extend_from_slice(&[0u8; 16]);
@@ -808,7 +815,7 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             }
         }
         Codec::Opus => {
-            entry.extend_from_slice(b"Opus");
+            entry.extend_from_slice(&rtflow_media::Codec::Opus.fourcc());
             audio_entry_prefix(&mut entry, track);
             let mut dops = vec![0u8, track.channels.min(255) as u8];
             dops.extend_from_slice(&0u16.to_be_bytes());
@@ -819,7 +826,7 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             entry.extend_from_slice(&child);
         }
         Codec::Ac3 => {
-            entry.extend_from_slice(b"ac-3");
+            entry.extend_from_slice(&rtflow_media::Codec::Ac3.fourcc());
             audio_entry_prefix(&mut entry, track);
             if let Some(TrackParams::Ac3(config)) = &track.params {
                 let mut child: Vec<u8> = Vec::new();
@@ -828,7 +835,7 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             }
         }
         Codec::Eac3 => {
-            entry.extend_from_slice(b"ec-3");
+            entry.extend_from_slice(&rtflow_media::Codec::Eac3.fourcc());
             audio_entry_prefix(&mut entry, track);
             if let Some(TrackParams::Eac3(config)) = &track.params {
                 let mut child: Vec<u8> = Vec::new();
@@ -837,7 +844,7 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             }
         }
         _ => {
-            entry.extend_from_slice(b"mp4a");
+            entry.extend_from_slice(&rtflow_media::Codec::Aac.fourcc());
             audio_entry_prefix(&mut entry, track);
             let (object_type, specific): (u8, Bytes) = match &track.params {
                 Some(TrackParams::Aac(asc)) => (0x40, asc.clone()),

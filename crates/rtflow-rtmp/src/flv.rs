@@ -25,10 +25,10 @@ const ENHANCED_PACKET_SEQUENCE_END: u8 = 2;
 const ENHANCED_PACKET_CODED_FRAMES_X: u8 = 3; // no composition time
 
 /// Enhanced RTMP FourCC codes.
-const FOURCC_HEVC: &[u8; 4] = b"hvc1";
-const FOURCC_AV1: &[u8; 4] = b"av01";
-const FOURCC_VP9: &[u8; 4] = b"vp09";
-const FOURCC_AVC: &[u8; 4] = b"avc1";
+const FOURCC_HEVC: [u8; 4] = rtflow_media::Codec::H265.fourcc();
+const FOURCC_AV1: [u8; 4] = rtflow_media::Codec::Av1.fourcc();
+const FOURCC_VP9: [u8; 4] = rtflow_media::Codec::Vp9.fourcc();
+const FOURCC_AVC: [u8; 4] = rtflow_media::Codec::H264.fourcc();
 
 /// FLV audio codec IDs
 const FLV_AUDIO_AAC: u8 = 10;
@@ -37,9 +37,9 @@ const FLV_AUDIO_MP3: u8 = 2;
 const FLV_AUDIO_ALAW: u8 = 7;
 const FLV_AUDIO_ULAW: u8 = 8;
 const FLV_AUDIO_EX_HEADER: u8 = 9;
-const FOURCC_OPUS: &[u8; 4] = b"Opus";
-const FOURCC_AC3: &[u8; 4] = b"ac-3";
-const FOURCC_EAC3: &[u8; 4] = b"ec-3";
+const FOURCC_OPUS: [u8; 4] = rtflow_media::Codec::Opus.fourcc();
+const FOURCC_AC3: [u8; 4] = rtflow_media::Codec::Ac3.fourcc();
+const FOURCC_EAC3: [u8; 4] = rtflow_media::Codec::Eac3.fourcc();
 
 /// AVC packet types
 const AVC_SEQUENCE_HEADER: u8 = 0;
@@ -203,7 +203,7 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
     let is_keyframe = frame_type == FLV_KEYFRAME;
     let fourcc = data.get(1..5).unwrap_or(&[]);
 
-    if fourcc == FOURCC_HEVC {
+    if fourcc == FOURCC_HEVC.as_slice() {
         match packet_type {
             ENHANCED_PACKET_SEQUENCE_START => {
                 // HEVC decoder configuration record
@@ -242,7 +242,7 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
             }
             _ => None,
         }
-    } else if fourcc == FOURCC_AVC {
+    } else if fourcc == FOURCC_AVC.as_slice() {
         match packet_type {
             ENHANCED_PACKET_SEQUENCE_START => Some(VideoData::AvcSequenceHeader(data.slice(5..))),
             ENHANCED_PACKET_CODED_FRAMES => {
@@ -270,8 +270,8 @@ fn parse_enhanced_video_tag(data: &Bytes) -> Option<VideoData> {
             }),
             _ => None,
         }
-    } else if fourcc == FOURCC_VP9 || fourcc == FOURCC_AV1 {
-        let sequence = fourcc == FOURCC_AV1;
+    } else if fourcc == FOURCC_VP9.as_slice() || fourcc == FOURCC_AV1.as_slice() {
+        let sequence = fourcc == FOURCC_AV1.as_slice();
         match packet_type {
             ENHANCED_PACKET_SEQUENCE_START => Some(if sequence {
                 VideoData::Av1SequenceHeader(data.slice(5..))
@@ -620,7 +620,7 @@ fn build_video_tag_with_payload(
                 ENHANCED_PACKET_CODED_FRAMES
             };
             buf.put_u8(ENHANCED_RTMP_FLAG | ((frame_type & 0x07) << 4) | packet_type);
-            buf.put_slice(fourcc);
+            buf.put_slice(&fourcc);
             if !is_sequence_header {
                 // Same composition-time (PTS-DTS) computation as H.264:
                 // enhanced-RTMP players expect B-frame offset here too.
@@ -664,7 +664,7 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
             // syncframe (audio has no composition offset in this layout).
             let packet_type = if is_sequence_header { 0u8 } else { 1u8 };
             buf.put_u8((FLV_AUDIO_EX_HEADER << 4) | packet_type);
-            buf.put_slice(if unit.codec == Codec::Ac3 {
+            buf.put_slice(&if unit.codec == Codec::Ac3 {
                 FOURCC_AC3
             } else {
                 FOURCC_EAC3
@@ -676,7 +676,7 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
             // then the OpusHead (sequence start) or raw Opus packet.
             let packet_type = if is_sequence_header { 0u8 } else { 1u8 };
             buf.put_u8((FLV_AUDIO_EX_HEADER << 4) | packet_type);
-            buf.put_slice(FOURCC_OPUS);
+            buf.put_slice(&FOURCC_OPUS);
             buf.put_slice(&unit.data);
         }
         Codec::Vp8

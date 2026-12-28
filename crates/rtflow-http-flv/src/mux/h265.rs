@@ -25,7 +25,7 @@ pub(super) fn write_h265_video_tag(
     buf.put_u8(0x80 | (frame_type << 4) | packet_type);
 
     // FourCC: "hvc1"
-    buf.put_slice(b"hvc1");
+    buf.put_slice(&rtflow_media::Codec::H265.fourcc());
 
     // Data: HVCC (SequenceStart) or AVCC NALUs (CodedFramesX)
     buf.put_slice(data);
@@ -47,7 +47,7 @@ pub(super) fn write_h265_video_tag_inplace(buf: &mut BytesMut, unit: &AccessUnit
     // Enhanced RTMP header byte: keyframe + CodedFramesX (no CompositionTime)
     buf.put_u8(0x80 | (frame_type << 4) | 3);
 
-    buf.put_slice(b"hvc1");
+    buf.put_slice(&rtflow_media::Codec::H265.fourcc());
 
     write_converted(buf, data, layout);
 
