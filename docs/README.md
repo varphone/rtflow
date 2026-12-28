@@ -41,7 +41,7 @@
 | [guides/absolute-timeline.md](guides/absolute-timeline.md) | 绝对时间进度（NPT/clock）模式 |
 | [guides/storage.md](guides/storage.md) | 业务数据、SQLite 与录制索引 |
 | [guides/logging.md](guides/logging.md) | 日志级别、字段与排查方法 |
-| [guides/embedded.md](guides/embedded.md) | 嵌入式交叉编译、`gateway-server` profile、资源预算 |
+| [guides/embedded.md](guides/embedded.md) | 嵌入式交叉编译、`single-node` profile、资源预算 |
 | [guides/camera.md](guides/camera.md) | 本机摄像头（V4L2）与麦克风（ALSA）采集、格式与排查 |
 | [guides/test-source.md](guides/test-source.md) | 内置编码源：codec 覆盖与用法 |
 | [guides/examples.md](guides/examples.md) | 示例导航与联调命令 |
