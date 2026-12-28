@@ -11,7 +11,7 @@
 | RTMP | ✅ 发布接入+播放（RTMPS 经 `[rtmp.tls]` 启用） | ✅ 拉流（`[rtmp] pull`）/发布（`[rtmp] push`） | Enhanced RTMP（HEVC/VP9/AV1/Opus/AC3） |
 | SRT | ✅ 监听接入 | ✅ Caller 推送 + 服务器拉流代理 | 加密可选；TS 内识别 H264/H265/AAC/AC3/EAC3/SCTE-35，CEA-608/708 内嵌提取、teletext 字幕提取 |
 | WebRTC WHIP | ✅ 发布接入 | ❌ Rust 发布客户端未提供 | 浏览器/OBS 发布 |
-| WebRTC WHEP | ✅ 播放 | ✅ Rust 客户端播放 | 含 DataChannel（含字幕 cue 通道）、重协商、ICE restart |
+| WebRTC WHEP | ✅ 播放 | ✅ Rust 客户端播放 | 含 DataChannel（含字幕 cue 通道）、重协商、ICE restart、内置 UDP TURN 中继 |
 | HLS | ✅ live/VOD/LL | —（输出） | fMP4；MSE 可播集门控见 §2 |
 | DASH | ✅ live/VOD/LL | —（输出） | 经典与 LL 门控见 §2 |
 | HTTP-FLV / WS-FLV | ✅ 播放 | — | 经典 FLV 映射见 §2 |

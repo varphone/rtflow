@@ -75,6 +75,13 @@
 
 - WebRTC 发送侧 BWE 细化（GCC 延迟型）：WHEP 发送任务新增按 transport-cc 序号的发送时刻环（主发与 NACK 重发都记录），解析入站 TransportLayerCc 反馈把接收间隔与发送间隔逐对比较，持续正趋势（队列积压）时按比例压低 delay_factor（下限 0.05），负趋势时以 2%/批恢复到 1，与既有 RR 丢失 AIMD 估计相乘驱动 Pacer。不声明 goog-remb。
 
+- 编码类型定义锚定行业 FourCC：rtflow-media 的 Codec 改为 #[repr(u32)] 枚举，判别值即 canonical FourCC（avc1/hvc1/mp4a/Opus/vp08/vp09/av01/ac-3/ec-3/.mp3/alaw/ulaw/jpeg/h263/mp4v），无行业标准者（G.72x 分率/Text/Scte35）用项目私有标签；新增 fourcc()/from_fourcc() 单一事实来源，storage 录制 MP4、HTTP-FLV 增强头、RTMP Enhanced 的字面量改由 Codec 派生。
+- TLS 证书热重载：TlsServerConfig 支持从文件加载并按 mtime 自动重载（5 秒节流，失败保留旧配置），外部 ACME（certbot/acme.sh）续期无需重启；叶证书剩余 <14 天告警，新增 cert_days_remaining 供指标使用。
+- 内置 TURN 中继（RFC 8656 UDP）：Binding/Allocate/Refresh/CreatePermission/ChannelBind/ChannelData 与 Send Indication，长期凭据 HMAC-SHA1 鉴权与 nonce 管理；[webrtc] turn_listen 配置开启后自动注入 turn: URL。ICE 收集提前应答：出现 srflx/relay 候选即组装 answer，不再等全部接口收集完。
+- Prometheus 运维闭环：/metrics 新增 rtflow_uptime_seconds 与 rtflow_tls_cert_expiry_days；新增 docs/ops（9 条告警规则、6 面板 Grafana 仪表盘、抓取与续期/TURN/HA 说明）。
+- 双实例 HA（主备最小形态）：MountRegistry 发布门禁 + [ha] 心跳看门狗（备机超时自动提升、旧主恢复后自动降级防双主），rtflow_ha_active 指标暴露当前角色。
+- 转码监督器 v1：[[transcode]] 配置以外部 ffmpeg 把源挂载转码为 /transcoded/<name>/<height>p rendition 挂载（RTSP 环回拉流再发布），worker 退出退避自动拉起；定位声明为独立 rendition，未做 HLS 自适应聚合。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
