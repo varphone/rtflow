@@ -4,6 +4,10 @@ use super::*;
 // MountRegistry
 // ---------------------------------------------------------------------------
 
+/// Publish fence hook: returns true when a path must not accept a
+/// new Publisher registration (served by a higher-order peer).
+pub type PublishFence = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Shared mount registry accessible by all protocol servers.
 pub struct MountRegistry {
     mounts: RwLock<HashMap<MountId, Arc<Mount>>>,
@@ -17,6 +21,7 @@ pub struct MountRegistry {
     publish_active: RwLock<bool>,
     global: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
     event_sink: std::sync::Mutex<Option<Arc<dyn EventSink>>>,
+    publish_fence: std::sync::Mutex<Option<PublishFence>>,
 }
 
 /// Default per-consumer buffering limit (bytes) applied to every mount
@@ -142,6 +147,7 @@ impl MountRegistry {
             global: None,
             publish_active: RwLock::new(true),
             event_sink: std::sync::Mutex::new(None),
+            publish_fence: std::sync::Mutex::new(None),
         }
     }
 
@@ -159,6 +165,28 @@ impl MountRegistry {
             .publish_active
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = active;
+    }
+
+    /// Install a publish fence consulted on Publisher registration:
+    /// when the hook returns true for a path, registration is
+    /// rejected with Conflict (a higher-order active peer already
+    /// serves the path). HA split-brain fencing hook.
+    pub fn set_publish_fence(&self, fence: PublishFence) {
+        *self
+            .publish_fence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(fence);
+    }
+
+    /// Whether publish registration for `path` is currently fenced
+    /// by the installed hook (false when no hook is installed).
+    pub fn publish_fenced(&self, path: &str) -> bool {
+        let hook = self
+            .publish_fence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        hook.is_some_and(|fence| fence(path))
     }
 
     /// Cancel every Publisher mount with a connected publisher
@@ -356,6 +384,11 @@ impl MountRegistry {
             return Err(Error::Conflict(
                 "standby: publish registration disabled until HA promotion".into(),
             ));
+        }
+        if matches!(config, MountConfig::Publisher { .. }) && self.publish_fenced(&path) {
+            return Err(Error::Conflict(format!(
+                "fenced: path {path} is served by a higher-order active peer"
+            )));
         }
         let description = description_for(&config)?;
         let queue_capacity = options
@@ -731,5 +764,25 @@ mod ha_gate_tests {
         assert!(registry.unregister("/live/lifecycle").is_none());
         assert_eq!(sink.unregistered.load(Ordering::Relaxed), 1);
         drop(handle);
+    }
+
+    #[test]
+    fn publish_fence_rejects_only_fenced_paths() {
+        let registry = MountRegistry::new(16);
+        registry.set_publish_fence(Arc::new(|path: &str| path == "/live/fenced"));
+        match registry.register("/live/fenced".into(), publisher_config()) {
+            Ok(_) => panic!("fenced registration must fail"),
+            Err(error) => assert!(
+                error.to_string().contains("fenced"),
+                "gate error must mention fence: {error}"
+            ),
+        }
+        assert!(registry.publish_fenced("/live/fenced"));
+        assert!(!registry.publish_fenced("/live/open"));
+        assert!(
+            registry
+                .register("/live/open".into(), publisher_config())
+                .is_ok()
+        );
     }
 }

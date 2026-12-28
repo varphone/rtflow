@@ -72,3 +72,29 @@ async fn announce_without_steering_target_is_refused_locally() {
     drop(stream);
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn announce_redirects_when_fenced_by_peer() {
+    let mut config = ServerConfig::new("127.0.0.1:0".parse().unwrap());
+    config.dynamic_publishers = true;
+    let server = RtspServer::bind(config).await.unwrap();
+    // Locally active, but a higher-order peer fence rejects this path:
+    // ANNOUNCE must steer instead of registering locally.
+    server
+        .registry()
+        .set_publish_fence(Arc::new(|path: &str| path == "/live/steer"));
+    server.set_publish_steering(Arc::new(|path: &str| {
+        Some(format!("rtsp://127.0.0.1:8554{path}"))
+    }));
+    let addr = server.local_addr();
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = announce(&mut stream, addr).await;
+    assert!(head.starts_with("RTSP/1.0 302"), "{head}");
+    assert!(
+        head.to_lowercase()
+            .contains("location: rtsp://127.0.0.1:8554/live/steer"),
+        "{head}"
+    );
+    drop(stream);
+    server.shutdown().await.unwrap();
+}

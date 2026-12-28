@@ -80,13 +80,13 @@ pub(super) async fn handle_announce(
             .startup_cache_config(state.config.startup_cache)
             .timeline(state.config.timeline)
             .build();
-        if !state.mounts.publish_active()
+        if (!state.mounts.publish_active() || state.mounts.publish_fenced(&path))
             && let Some(location) = state.publish_steering_target(&path)
         {
             tracing::info!(
                 path = %path,
                 %location,
-                "RTSP ANNOUNCE steered to active peer (publish gated locally)"
+                "RTSP ANNOUNCE steered to active peer (publish gated or fenced locally)"
             );
             let mut response = simple_response(302, "Found", cseq);
             response.headers.insert("location".into(), location);

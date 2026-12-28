@@ -190,6 +190,32 @@ impl ServerApp {
         } else {
             None
         };
+        let ha_identity = if config.ha.enabled {
+            let epoch = rtflow::ha::persisted_boot_epoch(&config.server.state_dir);
+            let node_id = config
+                .ha
+                .node_id
+                .clone()
+                .unwrap_or_else(|| rtflow::ha::persisted_node_id(&config.server.state_dir));
+            Some((epoch, node_id))
+        } else {
+            None
+        };
+        if let (Some((epoch, node_id)), Some(cluster)) = (&ha_identity, &ha_cluster) {
+            let cluster = cluster.clone();
+            let epoch = *epoch;
+            let node_id = node_id.clone();
+            mounts.set_publish_fence(Arc::new(move |path: &str| {
+                cluster
+                    .alive(std::time::Duration::from_secs(30))
+                    .iter()
+                    .any(|peer| {
+                        peer.status.active
+                            && (peer.status.epoch, &peer.node_id) > (epoch, &node_id)
+                            && peer.status.mounts.iter().any(|mount| mount == path)
+                    })
+            }));
+        }
         let proxy_supervisor = rtflow::runtime::TaskSupervisor::new(event_sink.clone());
         let proxy_config = Arc::new(std::sync::RwLock::new(config.proxy.clone()));
         let proxies = rtflow::server::ProxyService::new_with_policy_and_cache(
@@ -290,15 +316,30 @@ impl ServerApp {
                 proxies.clone(),
             )
             .await?;
-            if let Some(cluster) = &ha_cluster {
+            if let (Some((epoch, node_id)), Some(cluster)) = (&ha_identity, &ha_cluster) {
                 let cluster = cluster.clone();
+                let epoch = *epoch;
+                let node_id = node_id.clone();
                 server.set_publish_steering(Arc::new(move |path: &str| {
-                    cluster
-                        .select_active(std::time::Duration::from_secs(30))
-                        .filter(|node| node.status.rtsp_port != 0)
-                        .map(|node| {
-                            format!("rtsp://{}:{}{}", node.host, node.status.rtsp_port, path)
+                    let ttl = std::time::Duration::from_secs(30);
+                    let target = cluster
+                        .alive(ttl)
+                        .into_iter()
+                        .filter(|peer| {
+                            peer.status.active
+                                && peer.status.rtsp_port != 0
+                                && (peer.status.epoch, &peer.node_id) > (epoch, &node_id)
+                                && peer.status.mounts.iter().any(|mount| mount == path)
                         })
+                        .min_by_key(|peer| peer.status.sessions_active)
+                        .or_else(|| {
+                            cluster
+                                .select_active(ttl)
+                                .filter(|node| node.status.rtsp_port != 0)
+                        });
+                    target.map(|node| {
+                        format!("rtsp://{}:{}{}", node.host, node.status.rtsp_port, path)
+                    })
                 }));
             }
             Some(server)
@@ -686,12 +727,12 @@ impl ServerApp {
             .await;
         }
         if config.ha.enabled {
-            let ha_epoch = rtflow::ha::persisted_boot_epoch(&config.server.state_dir);
-            let ha_node_id = config
-                .ha
-                .node_id
-                .clone()
-                .unwrap_or_else(|| rtflow::ha::persisted_node_id(&config.server.state_dir));
+            let (ha_epoch, ha_node_id) = ha_identity.clone().unwrap_or_else(|| {
+                (
+                    rtflow::ha::persisted_boot_epoch(&config.server.state_dir),
+                    rtflow::ha::persisted_node_id(&config.server.state_dir),
+                )
+            });
             let cluster = match &ha_cluster {
                 Some(cluster) => cluster.clone(),
                 None => rtflow::ha::ClusterTable::new(),
