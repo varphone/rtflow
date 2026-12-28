@@ -404,15 +404,36 @@ fn store_ha_state(state_dir: &std::path::Path, state: &HaState) {
     }
 }
 
+/// Serializes every read-modify-write of ha-state.toml within the
+/// process. Writers run on several threads (watchdog term/vote
+/// persistence, vote RPC handlers, startup identity), and each one
+/// loads the whole document, edits its fields and stores it back;
+/// without a lock two writers can interleave load/store and the
+/// later store silently drops the earlier writer's update (for
+/// example a vote persist clobbering a just-bumped term high-water
+/// mark). Readers stay lock-free: stores go through a tmp file +
+/// rename, so a load always sees a complete old or new document.
+static HA_STATE_LOCK: Mutex<()> = Mutex::new(());
+
+fn mutate_ha_state(state_dir: &std::path::Path, mutate: impl FnOnce(&mut HaState)) {
+    let _guard = HA_STATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = load_ha_state(state_dir);
+    mutate(&mut state);
+    store_ha_state(state_dir, &state);
+}
+
 /// Persisted boot epoch: strictly increasing across restarts on
 /// the same node (wall clock max with the stored high-water mark,
 /// then stored incremented). Falls back to the wall clock when the
 /// state dir is not writable.
 pub fn persisted_boot_epoch(state_dir: &std::path::Path) -> u64 {
-    let mut state = load_ha_state(state_dir);
-    let epoch = boot_epoch().max(state.epoch);
-    state.epoch = epoch.saturating_add(1);
-    store_ha_state(state_dir, &state);
+    let mut epoch = 0u64;
+    mutate_ha_state(state_dir, |state| {
+        epoch = boot_epoch().max(state.epoch);
+        state.epoch = epoch.saturating_add(1);
+    });
     epoch
 }
 
@@ -420,17 +441,19 @@ pub fn persisted_boot_epoch(state_dir: &std::path::Path) -> u64 {
 /// (boot second + random suffix), then reused across restarts so
 /// cluster membership and tie-breaking refer to the same node.
 pub fn persisted_node_id(state_dir: &std::path::Path) -> String {
-    let mut state = load_ha_state(state_dir);
-    if let Some(existing) = &state.node_id {
-        return existing.clone();
-    }
-    let suffix: String = random_bytes(6)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let node_id = format!("node-{}-{suffix}", boot_epoch());
-    state.node_id = Some(node_id.clone());
-    store_ha_state(state_dir, &state);
+    let mut node_id = String::new();
+    mutate_ha_state(state_dir, |state| {
+        if let Some(existing) = &state.node_id {
+            node_id = existing.clone();
+            return;
+        }
+        let suffix: String = random_bytes(6)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        node_id = format!("node-{}-{suffix}", boot_epoch());
+        state.node_id = Some(node_id.clone());
+    });
     node_id
 }
 
@@ -443,11 +466,11 @@ pub fn persisted_term(state_dir: &std::path::Path) -> u64 {
 
 /// Persist the cluster term high-water mark (best effort).
 pub fn persist_cluster_term(state_dir: &std::path::Path, term: u64) {
-    let mut state = load_ha_state(state_dir);
-    if term > state.term {
-        state.term = term;
-        store_ha_state(state_dir, &state);
-    }
+    mutate_ha_state(state_dir, |state| {
+        if term > state.term {
+            state.term = term;
+        }
+    });
 }
 
 /// Persisted vote record: the highest term this node has voted
@@ -487,10 +510,10 @@ pub fn persisted_vote(state_dir: &std::path::Path) -> VoteState {
 
 /// Persist the vote record (best effort).
 pub fn persist_vote(state_dir: &std::path::Path, vote: &VoteState) {
-    let mut state = load_ha_state(state_dir);
-    state.voted_term = vote.term;
-    state.voted_for = vote.voted_for.clone();
-    store_ha_state(state_dir, &state);
+    mutate_ha_state(state_dir, |state| {
+        state.voted_term = vote.term;
+        state.voted_for = vote.voted_for.clone();
+    });
 }
 
 /// Per-peer mount-list digest cache: base URL -> (digest, mounts).
@@ -2025,6 +2048,41 @@ mod tests {
             );
         }
         handle.abort();
+    }
+
+    #[test]
+    fn ha_state_concurrent_mutations_do_not_clobber() {
+        let root =
+            std::env::temp_dir().join(format!("rtflow-ha-state-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let node_id = persisted_node_id(&root);
+        let mut handles = Vec::new();
+        for i in 0..8u64 {
+            let dir = root.clone();
+            handles.push(std::thread::spawn(move || {
+                persist_cluster_term(&dir, 10 + i);
+            }));
+            let dir = root.clone();
+            handles.push(std::thread::spawn(move || {
+                persist_vote(
+                    &dir,
+                    &VoteState {
+                        term: 27,
+                        voted_for: Some("node-7".to_string()),
+                    },
+                );
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        persist_cluster_term(&root, 17);
+        assert_eq!(persisted_term(&root), 17);
+        let vote = persisted_vote(&root);
+        assert_eq!(vote.term, 27);
+        assert_eq!(vote.voted_for.as_deref(), Some("node-7"));
+        assert_eq!(persisted_node_id(&root), node_id);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
