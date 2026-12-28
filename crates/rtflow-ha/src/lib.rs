@@ -752,6 +752,21 @@ where
                 )
             });
             if beaten {
+                if let Some(winner) = alive.iter().filter(|status| status.active).find(|status| {
+                    peer_beats(
+                        status,
+                        term.load(std::sync::atomic::Ordering::Relaxed),
+                        own_epoch,
+                        &own_node_id,
+                    )
+                }) {
+                    tracing::warn!(
+                        winner_node = ?winner.node_id,
+                        winner_term = winner.term,
+                        winner_epoch = winner.epoch,
+                        "HA split-brain: peer wins tie-break"
+                    );
+                }
                 demote_self(
                     &mounts,
                     &counters,
@@ -965,11 +980,11 @@ fn extract_string_array(text: &str, field: &str) -> Vec<String> {
 }
 
 fn parse_peer_body(text: &str) -> Option<PeerStatus> {
-    let at = text.find("active")?;
-    let rest = text.get(at..)?;
-    let active = if rest.contains("true") {
+    let at = text.find("\"active\":")?;
+    let rest = text.get(at + "\"active\":".len()..)?;
+    let active = if rest.starts_with("true") {
         true
-    } else if rest.contains("false") {
+    } else if rest.starts_with("false") {
         false
     } else {
         return None;

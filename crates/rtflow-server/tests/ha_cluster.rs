@@ -11,6 +11,7 @@ use rtflow::media::Codec;
 use rtflow_server::{Config, server::ServerApp};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 fn node_config(root: &Path, index: usize, role: &str, node_id: &str, peer_file: &Path) -> Config {
@@ -146,6 +147,9 @@ async fn three_node_cluster_failover_and_minority_lease() {
     let peer_file: PathBuf = root.path().join("peers.txt");
     std::fs::write(&peer_file, "").unwrap();
     rtflow_server::install_crypto_provider();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .try_init();
     let client = reqwest::Client::new();
 
     let mut handles: Vec<Option<rtflow_server::server::ServerHandle>> = Vec::new();
@@ -268,5 +272,161 @@ async fn three_node_cluster_failover_and_minority_lease() {
 
     if let Some(handle) = handles[active_idx].take() {
         handle.shutdown().await;
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn faketime_lib() -> Option<&'static str> {
+    [
+        "/usr/lib/x86_64-linux-gnu/libfaketime.so.1",
+        "/usr/lib/libfaketime.so.1",
+        "/usr/lib/faketime/libfaketime.so.1",
+    ]
+    .iter()
+    .find(|path| Path::new(path).exists())
+    .copied()
+}
+
+fn signal(pid: u32, sig: &str) {
+    let _ = Command::new("kill").args([sig, &pid.to_string()]).status();
+}
+
+struct ExtNode {
+    child: Child,
+    http: SocketAddr,
+}
+
+fn spawn_ext_node(
+    dir: &Path,
+    index: usize,
+    role: &str,
+    node_id: &str,
+    peer_file: &Path,
+    skewed: bool,
+) -> ExtNode {
+    let http_port = free_port();
+    let rtsp_port = free_port();
+    let state_dir = dir.join(format!("ext{index}")).join("state");
+    let cfg_path = dir.join(format!("ext{index}.toml"));
+    let text = format!(
+        "[server]\nname = \"chaos-ext-{index}\"\nstate_dir = \"{}\"\n\n[rtsp]\nenabled = true\nlisten = \"127.0.0.1:{rtsp_port}\"\ndynamic_publishers = true\n\n[rtmp]\nenabled = false\n\n[srt]\nenabled = false\n\n[webrtc]\nenabled = false\n\n[flv]\nenabled = false\n\n[hls]\nenabled = false\n\n[dash]\nenabled = false\n\n[recording]\nenabled = false\n\n[http]\nlisten = \"127.0.0.1:{http_port}\"\nadmin = false\nmetrics = false\nhealth = true\n\n[auth]\nmode = \"none\"\n\n[ha]\nenabled = true\nrole = \"{role}\"\nnode_id = \"{node_id}\"\npeer_file = \"{}\"\nheartbeat_interval = \"200ms\"\nfailover_timeout = \"900ms\"\n",
+        state_dir.display(),
+        peer_file.display()
+    );
+    std::fs::write(&cfg_path, text).unwrap();
+    let log_path = dir.join(format!("ext{index}.log"));
+    let log = std::fs::File::create(&log_path).unwrap();
+    let log_err = log.try_clone().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rtflow-server"));
+    cmd.arg("--config")
+        .arg(&cfg_path)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(log_err);
+    if skewed {
+        let lib = faketime_lib().expect("faketime lib");
+        cmd.env("LD_PRELOAD", lib).env("FAKETIME", "+120s");
+    }
+    let child = cmd.spawn().unwrap();
+    ExtNode {
+        child,
+        http: format!("127.0.0.1:{http_port}").parse().unwrap(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "external-process chaos: run via cargo xtask test ha"]
+async fn external_partition_blocks_minority_then_heals() {
+    let root = tempfile::tempdir().unwrap();
+    let peer_file: PathBuf = root.path().join("peers.txt");
+    std::fs::write(&peer_file, "").unwrap();
+    let skewed = faketime_lib().is_some();
+    if !skewed {
+        eprintln!("libfaketime not found: clock-skew winner assertion skipped");
+    }
+    let mut nodes: Vec<ExtNode> = Vec::new();
+    for (index, (role, node_id)) in [
+        ("primary", "chaos-ext-1"),
+        ("standby", "chaos-ext-2"),
+        ("standby", "chaos-ext-3"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let node = spawn_ext_node(
+            root.path(),
+            index,
+            role,
+            node_id,
+            &peer_file,
+            skewed && index == 2,
+        );
+        let mut text = std::fs::read_to_string(&peer_file).unwrap();
+        text.push_str(&format!("http://{}\n", node.http));
+        std::fs::write(&peer_file, text).unwrap();
+        nodes.push(node);
+    }
+    rtflow_server::install_crypto_provider();
+    let client = reqwest::Client::new();
+    let addrs: Vec<SocketAddr> = nodes.iter().map(|n| n.http).collect();
+
+    assert!(
+        poll_active(&client, addrs[0], true, Duration::from_secs(20)).await,
+        "external primary never became active"
+    );
+
+    // Freeze node3 (SIGSTOP) and kill the primary: node2 alone is a
+    // minority, so quorum must block its promotion.
+    signal(nodes[2].child.id(), "-STOP");
+    signal(nodes[0].child.id(), "-KILL");
+    let _ = nodes[0].child.wait();
+    let mut promoted_while_minority = false;
+    for _ in 0..24 {
+        if heartbeat(&client, addrs[1])
+            .await
+            .and_then(|value| value.get("active").and_then(|a| a.as_bool()))
+            .unwrap_or(false)
+        {
+            promoted_while_minority = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(
+        !promoted_while_minority,
+        "minority node2 promoted while partitioned"
+    );
+
+    // Heal the partition: majority reachable again, exactly one wins.
+    signal(nodes[2].child.id(), "-CONT");
+    assert!(
+        poll_exactly_one_active(&client, &addrs[1..], Duration::from_secs(25)).await,
+        "no single survivor promoted after heal"
+    );
+    if skewed {
+        // Node3 clock is +120s ahead: its persisted epoch outranks
+        // node2, so node3 must be the unique active node.
+        assert!(
+            poll_active(&client, addrs[2], true, Duration::from_secs(10)).await,
+            "clock-skewed node3 did not win the election"
+        );
+        assert!(
+            poll_active(&client, addrs[1], false, Duration::from_secs(10)).await,
+            "node2 should have demoted to the skewed-higher node3"
+        );
+    }
+
+    for node in &mut nodes {
+        signal(node.child.id(), "-KILL");
+    }
+    for node in &mut nodes {
+        let _ = node.child.wait();
     }
 }
