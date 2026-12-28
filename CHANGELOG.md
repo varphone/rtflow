@@ -55,6 +55,16 @@
 
 - RTSP 字幕轨道：SDP 新增 `m=text`/`T140`（RFC 4103，1 kHz 时钟）解析与生成，RTP 打包/解包支持 `Codec::Text`（裸 UTF-8 cue 文本按 MTU 分片、marker 收尾；解包兼容严格 RFC 4103 的主块头与 live555 空闲保活空包，live555 以 marker 标记 cue 起始的流改由时间戳变化冲刷）；MP4 `tx3g` 轨道时钟由容器 timescale 规范为 1000。实测与 live555 双向互通（live555MediaServer 托管 MKV 字幕轨可被接收、openRTSP 可接收我方字幕轨），ffmpeg/ffprobe 亦可识别文本轨并提取字幕。
 
+- WebRTC simulcast 转发：WHIP 摄入不再丢弃多 SSRC 层——每层独立 depacketizer、以独立内部轨道发布并以新增的 `TrackDescription.simulcast_id` 分组（动态挂载按 SIM 组展开层轨道）；WHEP 将一组层协商为单个 m 段的多编码（每层独立 SSRC + RID 扩展头），浏览器自行选层。
+
+- CEA-608 字幕提取与直播字幕 rendition：新增 A/53 SEI 提取与 CEA-608 field-1 解码器（rtflow-media），文件 TS 与 SRT TS 解复用器探针发现内嵌 608 后合成字幕轨并输出文本样本；HLS 直播在有字幕轨时输出 master 播放列表（EXT-X-MEDIA TYPE=SUBTITLES）与滚动 WebVTT 播放列表/分片，DASH 直播同步生成 text/vtt AdaptationSet 与 subs-N.vtt 分片。DASH 清单改按请求取最新挂载描述，SRT 迟注册的字幕轨也能入清单。CEA-708 解码与 DVB 位图字幕仍是已知缺口（708 数据在提取层透传跳过，与 FFmpeg ccaption 解码器口径一致）。
+
+- RTMP 客户端（拉流与推流）：rtflow-rtmp 新增 client 模块（简单握手、connect/createStream（按 _result 事务号解析流 id）/play/publish、FLV 标签与 AccessUnit 互转，拉流侧从序列头与首帧学习描述信息）；服务端新增 [rtmp] pull/push 配置与重连任务（pull 在 StreamNotFound/空闲超时后退避重连，push 从描述或首帧合成序列头）。顺带修复服务端会话：ffmpeg 的空 AC3/EAC3 序列头后从首帧合成 dac3/dec3 刷新挂载描述。
+
+- WebRTC 码率自适应（BWE v1）：PeerConnection 注册默认拦截器链（TWCC 接收反馈由引擎生成、NACK 生成、RTCP 报告），WHEP 发送侧逐包盖 transport-cc 扩展（会话级共享序列号，含 RID 扩展共存）并以基于 RTCP Receiver Report 丢失率的 AIMD 限速器平滑发送；不声明 goog-remb，延迟型 GCC 估计留待后续。
+
+- SCTE-35 支持：rtflow-media 新增 SCTE-35 段解析器（splice_insert/time_signal/segmentation 描述符）与 MediaKind::Metadata/Codec::Scte35；文件与 SRT 的 TS 解复用器识别 stream_type 0x86 并输出元数据样本；HLS/DASH 的 fMP4 分片在 moof 内写入 emsg 盒（urn:scte:scte35:2013:xml，含 EventID/Duration/CueOutStart 等字段），DASH VOD 将元数据轨并入首个视频 segmenter 收集事件。TS pipeline 直播与 LL-HLS 暂不携带 emsg。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
