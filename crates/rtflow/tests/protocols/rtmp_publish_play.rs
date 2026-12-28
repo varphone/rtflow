@@ -359,7 +359,7 @@ async fn rtmp_play_receives_flv_tags() {
     // Register a mount with a video track
     let description = MediaDescription {
         session_name: Arc::from("play-test"),
-        tracks: vec![TrackDescription {
+        tracks: vec![TrackDescription { simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
@@ -512,7 +512,7 @@ async fn rtmp_play_receives_aac_and_g711_audio_tags() {
     fn audio_description(codec: Codec) -> MediaDescription {
         MediaDescription {
             session_name: Arc::from("audio-play-test"),
-            tracks: vec![TrackDescription {
+            tracks: vec![TrackDescription { simulcast_id: None,
                 extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Audio,

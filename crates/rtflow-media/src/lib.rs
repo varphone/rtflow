@@ -247,6 +247,11 @@ pub struct TrackDescription {
     pub bandwidth_as: Option<u32>,
     /// RFC 4588 RTX mapping when the SDP advertised a retransmission stream.
     pub rtx: Option<RtxConfig>,
+    /// Simulcast group identifier shared by the layers of one source
+    /// media section (e.g. WHIP simulcast ingest); `None` for an
+    /// ordinary track. Layers of a group share kind and codec and
+    /// differ in resolution/bitrate; grouping is by equality of this id.
+    pub simulcast_id: Option<Arc<str>>,
     /// SRTP crypto parameters from SDP `a=crypto:` attribute.
     pub crypto: Option<crate::crypto::SdpCrypto>,
     /// Decoder configuration record bytes, normalized once at the source
@@ -283,6 +288,7 @@ impl TrackDescription {
             Some(Arc::from(bitstream::h264_fmtp(sps, pps)))
         };
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Video,
             codec: Codec::H264,
@@ -321,6 +327,7 @@ impl TrackDescription {
             Some(Arc::from(bitstream::h265_fmtp(vps, sps, pps)))
         };
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Video,
             codec: Codec::H265,
@@ -352,6 +359,7 @@ impl TrackDescription {
             .map(|_| bitstream::aac_audio_specific_config_bytes(sample_rate, channels))
             .unwrap_or_default();
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Audio,
             codec: Codec::Aac,
@@ -376,6 +384,7 @@ impl TrackDescription {
     /// Opus audio track (RFC 7587: 48 kHz clock, stereo by default, PT 96).
     pub fn opus_audio(id: TrackId, channels: u8) -> Self {
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Audio,
             codec: Codec::Opus,
@@ -400,6 +409,7 @@ impl TrackDescription {
     /// G.711 A-law audio track (8 kHz, 1 channel; no fmtp needed).
     pub fn pcma_audio(id: TrackId, sample_rate: u32, channels: u8) -> Self {
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Audio,
             codec: Codec::Pcma,
@@ -424,6 +434,7 @@ impl TrackDescription {
     /// MPEG-1/2 Audio (MP3) track: 90 kHz clock, static payload type 14.
     pub fn mp3_audio(id: TrackId) -> Self {
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Audio,
             codec: Codec::Mp3,
@@ -448,6 +459,7 @@ impl TrackDescription {
     /// G.726 audio track (8 kHz, 1 channel); `codec` selects the bit rate.
     fn g726_audio(id: TrackId, codec: Codec) -> Self {
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Audio,
             codec,
@@ -517,6 +529,7 @@ impl TrackDescription {
 
     fn video_track(id: TrackId, codec: Codec, width: u32, height: u32) -> Self {
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Video,
             codec,
@@ -541,6 +554,7 @@ impl TrackDescription {
     /// G.711 μ-law audio track (8 kHz, 1 channel; no fmtp needed).
     pub fn pcmu_audio(id: TrackId, sample_rate: u32, channels: u8) -> Self {
         Self {
+            simulcast_id: None,
             id,
             kind: MediaKind::Audio,
             codec: Codec::Pcmu,

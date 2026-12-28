@@ -180,7 +180,7 @@ impl ShmMount {
                         self.path, t.codec
                     ))
                 })?;
-                Ok(TrackDescription {
+                Ok(TrackDescription { simulcast_id: None,
                     id: i as u8,
                     kind: rtflow_shm::protocol::kind_of_codec(codec),
                     codec,

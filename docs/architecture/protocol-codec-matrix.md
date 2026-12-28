@@ -39,7 +39,7 @@
 
 - RTSP/2.0（505）、MoQ/WebTransport、RTP-over-QUIC：未形成主流生产部署。
 - H.266/VVC、FLAC、AC-3/DTS、MPEG-2 视频：编码器与浏览器支持未成熟。
-- WebRTC simulcast/SVC 转发：WHIP 只摄入首个 SSRC 层（多 SSRC 时告警后丢弃其余层，避免混流损坏 depacketizer）；服务器单层发送。
+- WebRTC SVC（可伸缩视频编码的层内子层）转发：仍只按整层转发，多 SSRC simulcast 已全量支持（见 webrtc-matrix）。
 - DRM、转码梯子：不在支持范围（转码仅 GST JPEG→H.264 单路径）。
 
 ## 4. 证据与测试索引

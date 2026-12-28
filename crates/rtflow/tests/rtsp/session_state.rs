@@ -35,7 +35,7 @@ async fn rejects_invalid_session_and_state_transitions() {
             MountConfig::Local {
                 description: MediaDescription {
                     session_name: Arc::from("state"),
-                    tracks: vec![TrackDescription {
+                    tracks: vec![TrackDescription { simulcast_id: None,
                         extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,

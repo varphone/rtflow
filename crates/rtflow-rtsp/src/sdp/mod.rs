@@ -189,7 +189,7 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                     )));
                 }
             };
-            current = Some(TrackDescription {
+            current = Some(TrackDescription { simulcast_id: None,
                 extradata: Default::default(),
                 id: tracks.len() as u8,
                 kind,

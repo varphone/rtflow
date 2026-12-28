@@ -93,7 +93,7 @@ async fn setup_server(ice_servers: &[&str], turn: Option<(&str, &str)>) -> std::
             rtflow::mount::MountConfig::Publisher {
                 description: rtflow::media::MediaDescription {
                     session_name: Arc::from("webrtc-conformance"),
-                    tracks: vec![rtflow::media::TrackDescription {
+                    tracks: vec![rtflow::media::TrackDescription { simulcast_id: None,
                         extradata: Default::default(),
                         id: 0,
                         kind: rtflow::media::MediaKind::Video,

@@ -211,7 +211,7 @@ where
 fn h264_description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("data-channel"),
-        tracks: vec![TrackDescription {
+        tracks: vec![TrackDescription { simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

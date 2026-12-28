@@ -7,9 +7,11 @@ use rtc::peer_connection::state::RTCIceConnectionState;
 use rtc::rtcp::payload_feedbacks::{
     full_intra_request::FullIntraRequest, picture_loss_indication::PictureLossIndication,
 };
+use rtc::rtp::extension::HeaderExtension;
 use rtc::rtp::header::Header as RtpHeader;
 use rtc::rtp::packet::Packet as RtpPacket;
 use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
+use rtc::shared::marshal::{Marshal, MarshalSize};
 use rtc_rtcp::sender_report::SenderReport;
 use rtc_rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack;
 use tokio::sync::RwLock;
@@ -57,6 +59,28 @@ impl SentPackets {
             .get(Self::index(sequence))?
             .as_ref()
             .filter(|packet| packet.header.sequence_number == sequence)
+    }
+}
+
+/// RID (stream id) header-extension value for one simulcast layer:
+/// the ASCII RID token carried verbatim in the extension payload.
+struct RidExtension(Vec<u8>);
+
+impl MarshalSize for RidExtension {
+    fn marshal_size(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl Marshal for RidExtension {
+    fn marshal_to(&self, buf: &mut [u8]) -> rtc::shared::error::Result<usize> {
+        if buf.len() < self.0.len() {
+            return Err(rtc::shared::error::Error::ErrBufferTooSmall);
+        }
+        if let Some(dst) = buf.get_mut(..self.0.len()) {
+            dst.copy_from_slice(&self.0);
+        }
+        Ok(self.0.len())
     }
 }
 
@@ -123,6 +147,7 @@ pub(super) async fn spawn_play_task(
     track: Arc<TrackLocalStaticRTP>,
     mtu: usize,
     track_id: u8,
+    rid: Option<String>,
     sessions: Arc<SessionRegistry>,
 ) {
     let cancel = session.read().await.cancel.clone();
@@ -206,7 +231,22 @@ pub(super) async fn spawn_play_task(
                                 for pair in &nack.nacks {
                                     for sequence in pair.packet_list() {
                                         if let Some(rtp) = sent_packets.get(sequence) {
-                                            let _ = track.write_rtp(rtp.clone()).await;
+                                            let _ = match &rid {
+                                                Some(rid_value) => {
+                                                    track
+                                                        .write_rtp_with_extensions(
+                                                            rtp.clone(),
+                                                            &[HeaderExtension::Custom {
+                                                                uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id".into(),
+                                                                extension: Box::new(RidExtension(
+                                                                    rid_value.as_bytes().to_vec(),
+                                                                )),
+                                                            }],
+                                                        )
+                                                        .await
+                                                }
+                                                None => track.write_rtp(rtp.clone()).await,
+                                            };
                                         }
                                     }
                                 }
@@ -297,7 +337,23 @@ pub(super) async fn spawn_play_task(
                             // 出口码率统计（SRTP 之后真正写出的字节）。
                             rtflow_security::guard::global()
                                 .note_egress((rtp.payload.len() as u64).saturating_add(12));
-                            if track.write_rtp(rtp).await.is_err() {
+                            let write_result = match &rid {
+                                Some(rid_value) => {
+                                    track
+                                        .write_rtp_with_extensions(
+                                            rtp,
+                                            &[HeaderExtension::Custom {
+                                                uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id".into(),
+                                                extension: Box::new(RidExtension(
+                                                    rid_value.as_bytes().to_vec(),
+                                                )),
+                                            }],
+                                        )
+                                        .await
+                                }
+                                None => track.write_rtp(rtp).await,
+                            };
+                            if write_result.is_err() {
                                 break;
                             }
                         }
@@ -331,6 +387,15 @@ pub(super) async fn spawn_play_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rid_extension_marshals_ascii() {
+        let ext = RidExtension(b"l1".to_vec());
+        assert_eq!(ext.marshal_size(), 2);
+        let mut buf = vec![0u8; 2];
+        assert_eq!(ext.marshal_to(&mut buf).unwrap(), 2);
+        assert_eq!(&buf[..], b"l1");
+    }
 
     fn packet(sequence: u16) -> RtpPacket {
         RtpPacket {

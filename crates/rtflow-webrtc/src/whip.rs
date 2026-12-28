@@ -334,12 +334,24 @@ async fn spawn_ingest_task(
                     tracing::error!("WHIP: publisher unavailable for {mount_path}");
                     return;
                 };
-                let mut depacketizer: Option<Depacketizer> = None;
-                // Media track index maps to the mount's TrackDescription id
-                // (0 = first track, 1 = second, ...), matching the order
-                // receivers were created from the negotiated media sections.
-                let mut track_id: u32 = track_index as u32;
-                let mut track_codec: Option<(Codec, u32, u32)> = negotiated;
+                let mut depacketizers: std::collections::HashMap<u32, Depacketizer> =
+                    std::collections::HashMap::new();
+                let track_codec: Option<(Codec, u32, Vec<u32>)> = negotiated;
+                // Map each layer SSRC to its mount track id through the
+                // description's section groups (consecutive tracks sharing
+                // one simulcast_id form one offer section; receivers are
+                // ordered like sections). Layers without a description
+                // slot (static mounts) miss the lookup and are dropped.
+                let mut ssrc_to_track: std::collections::HashMap<u32, u32> =
+                    std::collections::HashMap::new();
+                if let Some((_, _, layer_ssrcs)) = &track_codec {
+                    let groups = section_track_groups(&mount.description());
+                    if let Some(group) = groups.get(track_index) {
+                        for (ssrc, mount_track_id) in layer_ssrcs.iter().zip(group.iter()) {
+                            ssrc_to_track.insert(*ssrc, *mount_track_id);
+                        }
+                    }
+                }
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => break,
@@ -348,9 +360,9 @@ async fn spawn_ingest_task(
                             match event {
                                 TrackRemoteEvent::OnRtpPacket(packet) => {
                                     ingest_rtp(
-                                        &mut depacketizer,
-                                        &mut track_id,
-                                        &mut track_codec,
+                                        &mut depacketizers,
+                                        &track_codec,
+                                        &ssrc_to_track,
                                         &publisher,
                                         packet,
                                         max_frame_bytes,
@@ -376,29 +388,47 @@ async fn spawn_ingest_task(
     session.write().await.spawn_media_task(task);
 }
 
+/// Reconstruct offer sections from a mount description: consecutive
+/// tracks sharing one `simulcast_id` form one section (simulcast
+/// layers in offer order); every other track is its own section.
+fn section_track_groups(description: &rtflow_media::MediaDescription) -> Vec<Vec<u32>> {
+    let mut groups: Vec<Vec<u32>> = Vec::new();
+    let mut current_sim: Option<std::sync::Arc<str>> = None;
+    for track in &description.tracks {
+        match &track.simulcast_id {
+            Some(sim) if current_sim.as_deref() == Some(sim.as_ref()) => {
+                if let Some(group) = groups.last_mut() {
+                    group.push(u32::from(track.id));
+                }
+            }
+            Some(sim) => {
+                current_sim = Some(sim.clone());
+                groups.push(vec![u32::from(track.id)]);
+            }
+            None => {
+                current_sim = None;
+                groups.push(vec![u32::from(track.id)]);
+            }
+        }
+    }
+    groups
+}
+
 fn ingest_rtp(
-    depacketizer: &mut Option<Depacketizer>,
-    track_id: &mut u32,
-    track_codec: &mut Option<(Codec, u32, u32)>,
+    depacketizers: &mut std::collections::HashMap<u32, Depacketizer>,
+    track_codec: &Option<(Codec, u32, Vec<u32>)>,
+    ssrc_to_track: &std::collections::HashMap<u32, u32>,
     publisher: &rtflow_mount::LocalPublisher,
     packet: RtpPacket,
     max_frame_bytes: usize,
 ) {
-    let Some((codec, clock_rate, primary_ssrc)) = *track_codec else {
+    let Some((codec, clock_rate, _layers)) = track_codec else {
         return;
     };
-    // Simulcast protection: only the primary (first negotiated) SSRC layer
-    // is ingested. Sharing one depacketizer across layers would corrupt
-    // frames, so drop the rest.
-    if packet.header.ssrc != primary_ssrc {
-        return;
-    }
-    // Lazily configure the depacketizer from the negotiated track codec.
-    if depacketizer.is_none() {
-        *depacketizer = Some(Depacketizer::new(codec, *track_id as u8, clock_rate));
-    }
-
-    let Some(dep) = depacketizer.as_mut() else {
+    // Each simulcast layer has its own SSRC and depacketizer; the SSRC
+    // selects the mount track. Unknown SSRCs (layers beyond the mount
+    // description, e.g. on static mounts) are dropped.
+    let Some(&mount_track_id) = ssrc_to_track.get(&packet.header.ssrc) else {
         return;
     };
     // Guard against a malicious publisher growing buffers without bound.
@@ -419,12 +449,14 @@ fn ingest_rtp(
         },
         payload: packet.payload.clone(),
     };
+    let dep = depacketizers
+        .entry(packet.header.ssrc)
+        .or_insert_with(|| Depacketizer::new(*codec, mount_track_id as u8, *clock_rate));
     match dep.push(rtp_packet) {
         Ok(units) => {
             for unit in units {
                 if let Err(e) = publisher.push(unit) {
                     tracing::debug!("WHIP: push to mount failed: {e}");
-                    return;
                 }
             }
         }
@@ -444,6 +476,7 @@ fn description_from_whip_offer(offer: &str) -> Option<rtflow_media::MediaDescrip
         formats: Vec<String>,
         rtpmap: HashMap<String, (String, u32, Option<u8>)>,
         fmtp: HashMap<String, String>,
+        sim_ssrcs: Vec<u32>,
     }
     let mut sections: Vec<Section> = Vec::new();
     for line in offer.lines() {
@@ -478,10 +511,15 @@ fn description_from_whip_offer(offer: &str) -> Option<rtflow_media::MediaDescrip
         } else if let Some(rest) = line.strip_prefix("a=fmtp:") {
             let (pt, params) = rest.split_once(' ').unwrap_or((rest, ""));
             section.fmtp.insert(pt.to_string(), params.to_string());
+        } else if let Some(rest) = line.strip_prefix("a=ssrc-group:SIM") {
+            section.sim_ssrcs = rest
+                .split_whitespace()
+                .filter_map(|token| token.parse().ok())
+                .collect();
         }
     }
     let mut tracks = Vec::new();
-    for section in &sections {
+    for (section_idx, section) in sections.iter().enumerate() {
         let Some(kind) = section.kind else { continue };
         for pt in &section.formats {
             let Some((encoding, clock_rate, channels)) = section.rtpmap.get(pt) else {
@@ -508,26 +546,43 @@ fn description_from_whip_offer(offer: &str) -> Option<rtflow_media::MediaDescrip
             .find(|(needle, _)| name.contains(needle))
             .map(|(_, codec)| codec);
             let Some(codec) = codec else { continue };
-            tracks.push(rtflow_media::TrackDescription {
-                extradata: Default::default(),
-                id: tracks.len() as u8,
-                kind,
-                codec,
-                clock_rate: if *clock_rate > 0 { *clock_rate } else { 90_000 },
-                channels: *channels,
-                payload_type: pt.parse().unwrap_or(96),
-                fmtp: section.fmtp.get(pt).map(|f| Arc::from(f.as_str())),
-                control: Arc::from(format!("trackID={}", tracks.len())),
-                width: None,
-                height: None,
-                frame_rate: None,
-                direction: None,
-                ptime: None,
-                rtcp: None,
-                bandwidth_as: None,
-                rtx: None,
-                crypto: None,
-            });
+            // Simulcast: one mount track per SIM-group layer (single
+            // format sections only); layers share one simulcast_id.
+            let layer_count = if kind == rtflow_media::MediaKind::Video
+                && section.formats.len() == 1
+                && section.sim_ssrcs.len() > 1
+            {
+                section.sim_ssrcs.len()
+            } else {
+                1
+            };
+            for _layer in 0..layer_count {
+                tracks.push(rtflow_media::TrackDescription {
+                    simulcast_id: if layer_count > 1 {
+                        Some(Arc::from(format!("whip-simulcast-{section_idx}")))
+                    } else {
+                        None
+                    },
+                    extradata: Default::default(),
+                    id: tracks.len() as u8,
+                    kind,
+                    codec,
+                    clock_rate: if *clock_rate > 0 { *clock_rate } else { 90_000 },
+                    channels: *channels,
+                    payload_type: pt.parse().unwrap_or(96),
+                    fmtp: section.fmtp.get(pt).map(|f| Arc::from(f.as_str())),
+                    control: Arc::from(format!("trackID={}", tracks.len())),
+                    width: None,
+                    height: None,
+                    frame_rate: None,
+                    direction: None,
+                    ptime: None,
+                    rtcp: None,
+                    bandwidth_as: None,
+                    rtx: None,
+                    crypto: None,
+                });
+            }
             break;
         }
     }
@@ -542,15 +597,16 @@ fn description_from_whip_offer(offer: &str) -> Option<rtflow_media::MediaDescrip
 }
 
 /// Map the negotiated remote-track codec to the shared [`Codec`] enum.
-async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32, u32)> {
-    let mut ssrcs = track.ssrcs().await.into_iter();
-    let ssrc = ssrcs.next()?;
-    if ssrcs.next().is_some() {
-        tracing::warn!(
-            "WHIP: simulcast track advertises multiple SSRCs; only the first layer is ingested"
+async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32, Vec<u32>)> {
+    let ssrcs = track.ssrcs().await;
+    let primary = *ssrcs.first()?;
+    if ssrcs.len() > 1 {
+        tracing::info!(
+            layers = ssrcs.len(),
+            "WHIP: simulcast track advertises multiple SSRC layers; ingesting all"
         );
     }
-    let codec = track.codec(ssrc).await?;
+    let codec = track.codec(primary).await?;
     let name = codec.mime_type.to_ascii_lowercase();
     let mapped = if name.contains("h264") {
         Some(Codec::H264)
@@ -576,7 +632,7 @@ async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32, u
         tracing::warn!(mime = %codec.mime_type, "WHIP: unsupported codec, track skipped");
         None
     };
-    mapped.map(|c| (c, codec.clock_rate.max(1), ssrc))
+    mapped.map(|c| (c, codec.clock_rate.max(1), ssrcs))
 }
 
 /// Handle WHIP PATCH: add trickled ICE candidates to a session.
@@ -771,7 +827,7 @@ async fn respond_plain(
 
 #[cfg(test)]
 mod tests {
-    use super::wait_for_tracks;
+    use super::{description_from_whip_offer, section_track_groups, wait_for_tracks};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]
@@ -795,5 +851,45 @@ mod tests {
         .await;
         assert_eq!(result, Some(vec![42]));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+    #[test]
+    fn whip_offer_simulcast_expands_to_layer_tracks() {
+        let offer = [
+            "v=0",
+            "o=- 0 0 IN IP4 127.0.0.1",
+            "s=-",
+            "c=IN IP4 127.0.0.1",
+            "t=0 0",
+            "m=video 9 UDP/TLS/RTP/SAVPF 96",
+            "a=rtpmap:96 H264/90000",
+            "a=ssrc-group:FID 1111 1112",
+            "a=ssrc-group:SIM 2222 3333",
+            "a=ssrc:2222 cname:abc",
+            "a=ssrc:3333 cname:abc",
+            "a=rid:h send",
+            "a=rid:l send",
+            "a=simulcast:send h;l",
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+            "a=rtpmap:111 opus/48000/2",
+            "a=ssrc:4444 cname:abc",
+        ]
+        .join(
+            "
+",
+        );
+        let description = description_from_whip_offer(&offer).expect("description");
+        assert_eq!(description.tracks.len(), 3);
+        assert_eq!(description.tracks[0].id, 0);
+        assert_eq!(description.tracks[1].id, 1);
+        assert_eq!(description.tracks[2].id, 2);
+        let sim0 = description.tracks[0].simulcast_id.clone();
+        assert!(sim0.is_some());
+        assert_eq!(description.tracks[1].simulcast_id, sim0);
+        assert!(description.tracks[2].simulcast_id.is_none());
+        assert_eq!(description.tracks[2].kind, rtflow_media::MediaKind::Audio);
+        assert_eq!(
+            section_track_groups(&description),
+            vec![vec![0, 1], vec![2]]
+        );
     }
 }

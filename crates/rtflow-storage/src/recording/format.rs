@@ -44,7 +44,7 @@ pub(super) fn read_description(reader: &mut impl Read) -> Result<MediaDescriptio
         reader.read_exact(&mut fixed)?;
         let fmtp = read_string(reader)?;
         let control = read_string(reader)?;
-        descriptions.push(TrackDescription {
+        descriptions.push(TrackDescription { simulcast_id: None,
             extradata: Default::default(),
             id: fixed[0],
             kind: kind_from_id(fixed[1])?,

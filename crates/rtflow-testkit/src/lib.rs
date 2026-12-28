@@ -106,7 +106,7 @@ pub fn track(id: u8, codec: Codec) -> TrackDescription {
         Codec::Mpeg4 => (MediaKind::Video, 90_000, None, 108, None),
         _ => (MediaKind::Audio, 8_000, Some(1), 120, None),
     };
-    TrackDescription {
+    TrackDescription { simulcast_id: None,
         extradata: Default::default(),
         id,
         kind,

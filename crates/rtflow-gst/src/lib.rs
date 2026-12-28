@@ -195,7 +195,7 @@ impl GStreamerSource {
                     track.payload_type = t.payload_type;
                     return track;
                 }
-                TrackDescription {
+                TrackDescription { simulcast_id: None,
                     extradata: Default::default(),
                     id: i as u8,
                     kind: t.kind,

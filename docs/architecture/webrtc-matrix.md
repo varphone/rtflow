@@ -85,7 +85,7 @@
 | 项 | 现状 |
 |---|---|
 | BWE（TWCC/REMB） | 不实现，也不声明 `goog-remb`；无 pacer |
-| simulcast / rid | 不支持 |
+| simulcast / rid | 支持：WHIP 多 SSRC 层全量摄入（每层独立 depacketizer，以独立内部轨道发布、共享 `simulcast_id` 分组）；WHEP 按层生成多编码（SSRC+RID）单 m 段并逐层附带 rid 扩展头，浏览器自适应选层 |
 | ICE-TCP / `ice-lite` | 不支持 |
 | 服务端 trickle | 不支持（answer 内联候选） |
 | WHIP 自动建 mount | 不支持，目标 mount 必须已配置为 Publisher |

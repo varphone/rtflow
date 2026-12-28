@@ -19,7 +19,7 @@ use tokio::net::TcpStream;
 fn h264_description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("dash-test"),
-        tracks: vec![TrackDescription {
+        tracks: vec![TrackDescription { simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

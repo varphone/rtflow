@@ -38,7 +38,7 @@ async fn whep_streams_h264_rtp_over_real_ice_dtls_srtp() {
             MountConfig::Publisher {
                 description: MediaDescription {
                     session_name: Arc::from("e2e"),
-                    tracks: vec![TrackDescription {
+                    tracks: vec![TrackDescription { simulcast_id: None,
                         extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,
@@ -254,7 +254,7 @@ async fn whip_receives_h264_rtp_over_real_ice_dtls_srtp() {
             MountConfig::Publisher {
                 description: MediaDescription {
                     session_name: Arc::from("e2e-whip"),
-                    tracks: vec![TrackDescription {
+                    tracks: vec![TrackDescription { simulcast_id: None,
                         extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,
@@ -478,7 +478,7 @@ async fn whep_streams_pcma_audio_over_real_ice_dtls_srtp() {
             MountConfig::Publisher {
                 description: MediaDescription {
                     session_name: Arc::from("e2e-pcma"),
-                    tracks: vec![TrackDescription {
+                    tracks: vec![TrackDescription { simulcast_id: None,
                         extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Audio,

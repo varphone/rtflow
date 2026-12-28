@@ -14,7 +14,7 @@ async fn local_h264_frame_reaches_interleaved_client() {
         .unwrap();
     let description = MediaDescription {
         session_name: Arc::from("test"),
-        tracks: vec![TrackDescription {
+        tracks: vec![TrackDescription { simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
@@ -95,7 +95,7 @@ async fn live_stream_accepts_gstreamer_style_zero_npt_range() {
         .unwrap();
     let description = MediaDescription {
         session_name: Arc::from("live-range"),
-        tracks: vec![TrackDescription {
+        tracks: vec![TrackDescription { simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

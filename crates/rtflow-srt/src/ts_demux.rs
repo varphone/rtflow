@@ -82,7 +82,7 @@ impl TsStreamDemuxer {
 
         let track_descriptions: Vec<TrackDescription> = tracks
             .iter()
-            .map(|t| TrackDescription {
+            .map(|t| TrackDescription { simulcast_id: None,
                 extradata: Default::default(),
                 id: t.track_id,
                 kind: match t.codec {

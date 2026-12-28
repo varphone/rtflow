@@ -551,7 +551,7 @@ pub(crate) fn track_description(
         | Codec::Mpeg4 => 96u8.saturating_add(id),
         _ => 96u8.saturating_add(id),
     };
-    TrackDescription {
+    TrackDescription { simulcast_id: None,
         extradata,
         id,
         kind: match codec {

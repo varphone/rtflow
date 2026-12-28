@@ -6,7 +6,7 @@ fn test_description() -> MediaDescription {
     MediaDescription {
         session_name: "test".into(),
         tracks: vec![
-            TrackDescription {
+            TrackDescription { simulcast_id: None,
                 extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
@@ -26,7 +26,7 @@ fn test_description() -> MediaDescription {
                 bandwidth_as: None,
                 rtx: None,
             },
-            TrackDescription {
+            TrackDescription { simulcast_id: None,
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,

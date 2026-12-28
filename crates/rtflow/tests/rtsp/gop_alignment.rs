@@ -17,7 +17,7 @@ fn description() -> MediaDescription {
     MediaDescription {
         session_name: "gop-alignment".into(),
         connection: None,
-        tracks: vec![TrackDescription {
+        tracks: vec![TrackDescription { simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 fn h264_description() -> MediaDescription {
     MediaDescription::new(
         "/live/cam",
-        vec![TrackDescription {
+        vec![TrackDescription { simulcast_id: None,
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,
@@ -164,7 +164,7 @@ async fn producer_frames_reach_subscriber_and_reconnect_resumes() {
 fn track_description(codec: Codec, width: u32, height: u32) -> MediaDescription {
     MediaDescription::new(
         "/live/cam",
-        vec![TrackDescription {
+        vec![TrackDescription { simulcast_id: None,
             id: 0,
             kind: rtflow_media::MediaKind::Video,
             codec,

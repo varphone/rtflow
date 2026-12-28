@@ -34,7 +34,7 @@ fn main() {
 fn description() -> MediaDescription {
     MediaDescription::new(
         "/live/bench",
-        vec![TrackDescription {
+        vec![TrackDescription { simulcast_id: None,
             id: 0,
             kind: MediaKind::Video,
             codec: Codec::H264,

@@ -26,6 +26,34 @@ use super::sdp::{
     mime_for, offered_encodings, rewrite_h264_profile_level_id,
 };
 
+/// Tracks forming one simulcast group for `track`: all tracks sharing
+/// its `simulcast_id` when that yields more than one video track with
+/// the same codec; otherwise just the track itself.
+fn simulcast_members<'a>(
+    tracks: &'a [rtflow_media::TrackDescription],
+    track: &'a rtflow_media::TrackDescription,
+) -> Vec<&'a rtflow_media::TrackDescription> {
+    let Some(group_id) = &track.simulcast_id else {
+        return vec![track];
+    };
+    if track.kind != rtflow_media::MediaKind::Video {
+        return vec![track];
+    }
+    let members: Vec<_> = tracks
+        .iter()
+        .filter(|t| t.simulcast_id.as_deref() == Some(group_id.as_ref()))
+        .collect();
+    if members.len() > 1
+        && members
+            .iter()
+            .all(|t| t.kind == track.kind && t.codec == track.codec)
+    {
+        members
+    } else {
+        vec![track]
+    }
+}
+
 /// Handle a WHEP POST: browser offer → server answer (201 + SDP).
 pub async fn handle_whep_post(
     req: &rtflow_http::HttpRequest,
@@ -222,7 +250,10 @@ pub async fn handle_whep_post(
     // 否则 answer 的 m-line 顺序会变成 audio 在 video 前，与浏览器 offer 对不上，
     // 实测后果是「WHEP 协商成功但没有收到视频轨」。
     let mut senders = Vec::new();
-    for track in &mount.description().tracks {
+    let description = mount.description();
+    let mut done_simulcast: std::collections::HashSet<std::sync::Arc<str>> =
+        std::collections::HashSet::new();
+    for track in &description.tracks {
         if senders.len() >= config.max_tracks {
             break;
         }
@@ -292,25 +323,40 @@ pub async fn handle_whep_post(
             tracing::debug!(?codec, "WHEP: browser did not offer codec, skipping");
             continue;
         }
-        let track_id = format!("rtflow-{}-{}", kind_str(kind), track.id);
-        // Explicit SSRC so the answer carries it (a=ssrc) and the browser
-        // can match inbound packets to this track. Reliable assignment is
-        // preferable to reading it back from the sender mid-negotiation.
-        let track_ssrc = rand_ssrc();
-        let media_track = Arc::new(TrackLocalStaticRTP::new(MediaStreamTrack::new(
-            MediaStreamId::from("rtflow-whep".to_string()),
-            MediaStreamTrackId::from(track_id.clone()),
-            track_id.clone(),
-            kind,
-            vec![RTCRtpEncodingParameters {
+        // Simulcast layers go out as one transceiver with one encoding
+        // (SSRC + RID) per layer; the browser picks a layer itself. The
+        // group is created when its first layer is reached and every
+        // layer gets its own play task feeding the shared sender.
+        let members = simulcast_members(&description.tracks, track);
+        if members.len() > 1
+            && let Some(group_id) = &track.simulcast_id
+            && !done_simulcast.insert(group_id.clone())
+        {
+            continue;
+        }
+        let track_id = format!("rtflow-{}-{}", kind_str(kind), members[0].id);
+        let mut layer_meta: Vec<(u32, Option<String>)> = Vec::with_capacity(members.len());
+        let mut encodings = Vec::with_capacity(members.len());
+        for (index, member) in members.iter().enumerate() {
+            let layer_ssrc = rand_ssrc();
+            let layer_rid = if members.len() > 1 {
+                Some(format!("l{index}"))
+            } else {
+                None
+            };
+            // Explicit SSRC so the answer carries it (a=ssrc) and the browser
+            // can match inbound packets to this layer. Reliable assignment
+            // is preferable to reading it back from the sender mid-negotiation.
+            encodings.push(RTCRtpEncodingParameters {
                 rtp_coding_parameters: RTCRtpCodingParameters {
-                    ssrc: Some(track_ssrc),
+                    ssrc: Some(layer_ssrc),
+                    rid: layer_rid.clone().unwrap_or_default(),
                     ..Default::default()
                 },
                 active: true,
                 codec: RTCRtpCodec {
                     mime_type: mime_for(codec).to_string(),
-                    clock_rate: track.clock_rate.max(1),
+                    clock_rate: member.clock_rate.max(1),
                     channels: if kind == RtpCodecKind::Audio {
                         if codec == Codec::Pcma || codec == Codec::Pcmu {
                             1
@@ -320,7 +366,7 @@ pub async fn handle_whep_post(
                     } else {
                         0
                     },
-                    sdp_fmtp_line: codec_fmtp(codec, track.fmtp.as_deref()),
+                    sdp_fmtp_line: codec_fmtp(codec, member.fmtp.as_deref()),
                     rtcp_feedback: vec![
                         RTCPFeedback {
                             typ: "nack".into(),
@@ -334,16 +380,34 @@ pub async fn handle_whep_post(
                             typ: "ccm".into(),
                             parameter: "fir".into(),
                         },
-                        // 不再声明 goog-remb：声明了就表示我们处理接收侧码率估计，
-                        // 但实现里 RR/REMB/twcc 全部丢弃、也没有 pacer —— 说谎只会让
-                        // 浏览器的码率自适应以为有人在管。真要做自适应再连同 pacer 一起加。
                     ],
                 },
                 ..Default::default()
-            }],
+            });
+            layer_meta.push((layer_ssrc, layer_rid));
+        }
+        let media_track = Arc::new(TrackLocalStaticRTP::new(MediaStreamTrack::new(
+            MediaStreamId::from("rtflow-whep".to_string()),
+            MediaStreamTrackId::from(track_id.clone()),
+            track_id.clone(),
+            kind,
+            encodings,
         )));
+
         match pc.add_track(media_track.clone()).await {
-            Ok(sender) => senders.push((media_track, sender, kind, codec, track_ssrc, track.id)),
+            Ok(sender) => {
+                for (member, (layer_ssrc, layer_rid)) in members.iter().zip(layer_meta.iter()) {
+                    senders.push((
+                        media_track.clone(),
+                        sender.clone(),
+                        kind,
+                        codec,
+                        *layer_ssrc,
+                        member.id,
+                        layer_rid.clone(),
+                    ));
+                }
+            }
             Err(e) => {
                 tracing::warn!("WHEP: add_track failed: {e}");
             }
@@ -419,7 +483,7 @@ pub async fn handle_whep_post(
     // 引擎的扩展表。见 docs/lessons.md。
 
     // Start the play pipeline: mount → packetizer → RTP sender.
-    for (track, sender, kind, codec, ssrc, track_id) in &senders {
+    for (track, sender, kind, codec, ssrc, track_id, rid) in &senders {
         let Some(pt) = sender_payload_type(sender, mime_for(*codec)).await else {
             tracing::warn!("WHEP: sender has no negotiated payload type");
             continue;
@@ -438,6 +502,7 @@ pub async fn handle_whep_post(
             track.clone(),
             config.mtu,
             *track_id,
+            rid.clone(),
             sessions.clone(),
         )
         .await;
@@ -477,4 +542,52 @@ pub async fn handle_whep_post(
     writer.write_raw(answer_sdp.as_bytes()).await?;
     writer.flush().await?;
     Ok(writer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::simulcast_members;
+    use rtflow_media::{Codec, MediaKind, TrackDescription};
+    use std::sync::Arc;
+
+    fn td(id: u8, kind: MediaKind, codec: Codec, sim: Option<&str>) -> TrackDescription {
+        TrackDescription {
+            simulcast_id: sim.map(Arc::from),
+            extradata: Default::default(),
+            id,
+            kind,
+            codec,
+            clock_rate: 90_000,
+            channels: None,
+            payload_type: 96,
+            fmtp: None,
+            control: Arc::from(format!("trackID={id}")),
+            width: None,
+            height: None,
+            frame_rate: None,
+            direction: None,
+            ptime: None,
+            rtcp: None,
+            bandwidth_as: None,
+            rtx: None,
+            crypto: None,
+        }
+    }
+
+    #[test]
+    fn simulcast_members_group_layers_only() {
+        let tracks = vec![
+            td(0, MediaKind::Video, Codec::H264, Some("g1")),
+            td(1, MediaKind::Video, Codec::H264, Some("g1")),
+            td(2, MediaKind::Audio, Codec::Opus, None),
+            td(3, MediaKind::Video, Codec::Vp9, Some("g2")),
+            td(4, MediaKind::Video, Codec::H264, Some("g2")),
+        ];
+        let first = simulcast_members(&tracks, &tracks[0]);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[1].id, 1);
+        // Audio, ungrouped and mixed-codec groups stay singletons.
+        assert_eq!(simulcast_members(&tracks, &tracks[2]).len(), 1);
+        assert_eq!(simulcast_members(&tracks, &tracks[3]).len(), 1);
+    }
 }
