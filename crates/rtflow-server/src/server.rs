@@ -682,10 +682,19 @@ impl ServerApp {
             let ha_state = Arc::new(rtflow::ha::HeartbeatState {
                 mounts: mounts.clone(),
                 metrics: metrics.clone(),
-                config_digest: rtflow::ha::config_digest_of(&config),
+                // Drift digest covers only the shared surface (path
+                // rules, keys policy, recording): node-local fields
+                // (listen addrs, state_dir, peers, node_id, storage)
+                // differ by design and must not trip drift detection.
+                config_digest: rtflow::ha::config_digest_of(&(
+                    &config.paths,
+                    &config.recording,
+                    &config.keys,
+                )),
                 epoch: ha_epoch,
                 node_id: ha_node_id.clone(),
                 rtsp_port: config.rtsp.listen.port(),
+                heartbeat_token: config.ha.heartbeat_token.clone(),
             });
             http.add_route(
                 Method::Get,
@@ -697,6 +706,7 @@ impl ServerApp {
                 mounts: mounts.clone(),
                 peers: config.ha.peers(),
                 own_node_id: ha_node_id.clone(),
+                heartbeat_token: config.ha.heartbeat_token.clone(),
                 interval: config
                     .ha
                     .heartbeat_interval

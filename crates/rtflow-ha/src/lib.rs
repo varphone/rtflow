@@ -17,6 +17,15 @@ pub struct HeartbeatState {
     pub epoch: u64,
     pub node_id: String,
     pub rtsp_port: u16,
+    pub heartbeat_token: Option<String>,
+}
+
+fn token_eq(provided: &str, expected: &str) -> bool {
+    let mut diff = provided.len() ^ expected.len();
+    for (a, b) in provided.bytes().zip(expected.bytes()) {
+        diff |= usize::from(a ^ b);
+    }
+    diff == 0
 }
 
 fn json_escape(value: &str, out: &mut String) {
@@ -33,9 +42,22 @@ fn json_escape(value: &str, out: &mut String) {
 /// GET /ha/heartbeat: active flag, mount inventory, config digest,
 /// epoch, node identity and load counters.
 pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
-    Arc::new(move |_req, mut writer: ResponseWriter<_>| {
+    Arc::new(move |req, mut writer: ResponseWriter<_>| {
         let state = state.clone();
         Box::pin(async move {
+            let authorized = match state.heartbeat_token.as_deref() {
+                None => true,
+                Some("") => true,
+                Some(expected) => req
+                    .header("x-rtflow-heartbeat-token")
+                    .is_some_and(|provided| token_eq(provided, expected)),
+            };
+            if !authorized {
+                writer
+                    .write_body(401, "application/json", br#"{"error":"unauthorized"}"#)
+                    .await?;
+                return Ok(writer);
+            }
             let mut paths = state.mounts.paths();
             paths.sort();
             let list = paths
@@ -197,6 +219,7 @@ pub struct WatchdogConfig {
     pub counters: Arc<MetricsRegistry>,
     pub own_digest: String,
     pub own_epoch: u64,
+    pub heartbeat_token: Option<String>,
     pub cluster: Arc<ClusterTable>,
 }
 
@@ -221,6 +244,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         own_digest,
         own_epoch,
         own_node_id,
+        heartbeat_token,
         cluster,
     } = config;
     let prune_cluster = cluster.clone();
@@ -240,10 +264,16 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
             move || {
                 let bases = bases.clone();
                 let cluster = cluster.clone();
+                let heartbeat_token = heartbeat_token.clone();
                 async move {
                     let mut results = Vec::with_capacity(bases.len());
                     for base in &bases {
-                        let status = probe_peer(base, interval.min(Duration::from_secs(2))).await;
+                        let status = probe_peer(
+                            base,
+                            interval.min(Duration::from_secs(2)),
+                            heartbeat_token.as_deref(),
+                        )
+                        .await;
                         if let Some(status) = &status {
                             cluster.observe(base, status.clone());
                         }
@@ -401,7 +431,7 @@ fn random_bytes(len: usize) -> Vec<u8> {
     buf
 }
 
-async fn probe_peer(base_url: &str, timeout: Duration) -> Option<PeerStatus> {
+async fn probe_peer(base_url: &str, timeout: Duration, token: Option<&str>) -> Option<PeerStatus> {
     let rest = base_url.strip_prefix("http://")?;
     let (authority, base_path) = match rest.find('/') {
         Some(index) => rest.split_at(index),
@@ -415,7 +445,11 @@ async fn probe_peer(base_url: &str, timeout: Duration) -> Option<PeerStatus> {
         .ok()?
         .ok()?;
     let path = format!("{base_path}/ha/heartbeat");
-    let request = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    let auth_line = token.map_or_else(String::new, |token| {
+        format!("X-Rtflow-Heartbeat-Token: {token}\r\n")
+    });
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\n{auth_line}Connection: close\r\n\r\n");
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     stream.write_all(request.as_bytes()).await.ok()?;
     let mut raw: Vec<u8> = Vec::with_capacity(1024);
@@ -786,11 +820,18 @@ mod probe_http_tests {
     async fn probe_peer_parses_real_http_response() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(String::new()));
+        let captured_in_task = captured.clone();
         let server = tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
                 use tokio::io::{AsyncReadExt, AsyncWriteExt};
                 let mut buf = [0u8; 512];
                 let _ = stream.read(&mut buf).await;
+                if let Ok(text) = std::str::from_utf8(&buf) {
+                    *captured_in_task
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = text.to_string();
+                }
                 let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7,\"node_id\":\"node-9\",\"rtsp_port\":8554,\"sessions_active\":4}";
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -799,9 +840,19 @@ mod probe_http_tests {
                 let _ = stream.write_all(resp.as_bytes()).await;
             }
         });
-        let status = probe_peer(&format!("http://{addr}"), Duration::from_secs(2))
-            .await
-            .expect("probe parses response");
+        let status = probe_peer(
+            &format!("http://{addr}"),
+            Duration::from_secs(2),
+            Some("secret-token"),
+        )
+        .await
+        .expect("probe parses response");
+        assert!(
+            captured
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains("X-Rtflow-Heartbeat-Token: secret-token")
+        );
         assert!(status.active);
         assert_eq!(status.mounts, vec!["/live/a".to_string()]);
         assert_eq!(status.digest.as_deref(), Some("deadbeef"));
@@ -810,7 +861,7 @@ mod probe_http_tests {
         assert_eq!(status.rtsp_port, 8554);
         assert_eq!(status.sessions_active, 4);
         server.abort();
-        let gone = probe_peer(&format!("http://{addr}"), Duration::from_millis(300)).await;
+        let gone = probe_peer(&format!("http://{addr}"), Duration::from_millis(300), None).await;
         assert!(gone.is_none());
     }
 }

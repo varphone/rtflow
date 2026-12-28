@@ -265,6 +265,11 @@ pub struct HaSection {
     /// Stable node identity advertised in heartbeats
     /// (default: node-<boot epoch>).
     pub node_id: Option<String>,
+    /// Shared token required on heartbeat requests (header
+    /// X-Rtflow-Heartbeat-Token). Unset/empty disables the check;
+    /// set it whenever heartbeats cross an untrusted network.
+    #[serde(default)]
+    pub heartbeat_token: Option<String>,
     #[serde(default, with = "humantime_serde")]
     pub heartbeat_interval: Option<Duration>,
     #[serde(default, with = "humantime_serde")]
@@ -691,6 +696,9 @@ impl Config {
         }
         if copy.discovery.token.is_some() {
             copy.discovery.token = Some("<redacted>".into());
+        }
+        if copy.ha.heartbeat_token.is_some() {
+            copy.ha.heartbeat_token = Some("<redacted>".into());
         }
         copy.proxy.redact();
         copy
