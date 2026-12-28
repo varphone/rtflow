@@ -80,6 +80,23 @@ pub(super) async fn handle_announce(
             .startup_cache_config(state.config.startup_cache)
             .timeline(state.config.timeline)
             .build();
+        if !state.mounts.publish_active()
+            && let Some(location) = state.publish_steering_target(&path)
+        {
+            tracing::info!(
+                path = %path,
+                %location,
+                "RTSP ANNOUNCE steered to active peer (publish gated locally)"
+            );
+            let mut response = simple_response(302, "Found", cseq);
+            response.headers.insert("location".into(), location);
+            writer
+                .lock()
+                .await
+                .write_all(&rtsp::encode_response(&response))
+                .await?;
+            return Ok(());
+        }
         match state.mounts.register_with(
             path.clone().into(),
             MountConfig::Publisher {

@@ -290,6 +290,17 @@ impl ServerApp {
                 proxies.clone(),
             )
             .await?;
+            if let Some(cluster) = &ha_cluster {
+                let cluster = cluster.clone();
+                server.set_publish_steering(Arc::new(move |path: &str| {
+                    cluster
+                        .select_active(std::time::Duration::from_secs(30))
+                        .filter(|node| node.status.rtsp_port != 0)
+                        .map(|node| {
+                            format!("rtsp://{}:{}{}", node.host, node.status.rtsp_port, path)
+                        })
+                }));
+            }
             Some(server)
         } else {
             None
