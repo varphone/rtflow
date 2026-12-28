@@ -35,6 +35,9 @@ pub struct TsStreamDemuxer {
     caption_decoders: HashMap<u16, rtflow_media::caption::Caption608Decoder>,
     caption708_decoders: HashMap<u16, rtflow_media::caption708::Caption708Decoder>,
     caption708_seen: std::collections::HashSet<u16>,
+    teletext_decoders: HashMap<u16, rtflow_media::teletext::TeletextDecoder>,
+    teletext_pending: HashMap<u16, (u8, Duration, String)>,
+    teletext_last: HashMap<u16, String>,
     output: Vec<AccessUnit>,
     caption_track_id: Option<u8>,
     caption_last_text: Option<String>,
@@ -65,6 +68,9 @@ impl TsStreamDemuxer {
             caption_decoders: HashMap::new(),
             caption708_decoders: HashMap::new(),
             caption708_seen: std::collections::HashSet::new(),
+            teletext_decoders: HashMap::new(),
+            teletext_pending: HashMap::new(),
+            teletext_last: HashMap::new(),
             caption_track_id: None,
             caption_last_text: None,
         }
@@ -271,6 +277,25 @@ impl TsStreamDemuxer {
                 0x24 => Some(Codec::H265),
                 0x86 => Some(Codec::Scte35),
                 0x0F | 0x11 => Some(Codec::Aac),
+                0x06 => {
+                    // Private stream: teletext descriptor (0x56) means
+                    // EN 300 472 teletext subtitles.
+                    let desc_start = pos.saturating_add(5);
+                    let desc_end = desc_start.saturating_add(es_info_length).min(data.len());
+                    let mut found: Option<Codec> = None;
+                    let mut dpos = desc_start;
+                    while dpos.saturating_add(2) <= desc_end {
+                        let tag = data.get(dpos).copied().unwrap_or(0);
+                        let dlen =
+                            usize::from(data.get(dpos.saturating_add(1)).copied().unwrap_or(0));
+                        if tag == 0x56 {
+                            found = Some(Codec::Text);
+                            break;
+                        }
+                        dpos = dpos.saturating_add(2).saturating_add(dlen);
+                    }
+                    found
+                }
                 _ => None,
             };
 
@@ -282,6 +307,7 @@ impl TsStreamDemuxer {
 
                 let (clock_rate, channels) = match codec {
                     Codec::H264 | Codec::H265 | Codec::Scte35 => (90000, None),
+                    Codec::Text => (1000, None),
                     Codec::Aac => (44100, Some(2)),
                     _ => (90000, None),
                 };
@@ -396,6 +422,41 @@ impl TsStreamDemuxer {
         }
     }
 
+    /// Run the teletext decoder for one PES and append completed
+    /// subtitle-page cues to the output (held until the next cue).
+    fn extract_teletext(&mut self, pid: u16, track_id: u8, pts: Duration, data: &[u8]) {
+        let captures = self
+            .teletext_decoders
+            .entry(pid)
+            .or_default()
+            .push_pes(data);
+        for text in captures {
+            if self
+                .teletext_pending
+                .get(&pid)
+                .is_some_and(|(_, _, pending_text)| *pending_text == text)
+            {
+                continue;
+            }
+            if let Some((prev_track, prev_pts, prev_text)) = self.teletext_pending.remove(&pid) {
+                self.teletext_last.insert(pid, prev_text.clone());
+                self.output.push(AccessUnit {
+                    nal_offsets: None,
+                    track_id: prev_track,
+                    codec: Codec::Text,
+                    pts: prev_pts,
+                    dts: Some(prev_pts),
+                    rtp_timestamp: rtflow_media::clock::duration_to_ticks(prev_pts, 1_000) as u32,
+                    is_keyframe: true,
+                    data: bytes::Bytes::from(prev_text.into_bytes()),
+                });
+            }
+            if self.teletext_last.get(&pid) == Some(&text) {
+                continue;
+            }
+            self.teletext_pending.insert(pid, (track_id, pts, text));
+        }
+    }
     fn process_pes_packet(&mut self, pid: u16, mut data: BytesMut) {
         if data.len() < 9 {
             return;
@@ -491,6 +552,11 @@ impl TsStreamDemuxer {
             return;
         }
 
+        if track.codec == Codec::Text {
+            let text_track_id = track.track_id;
+            self.extract_teletext(pid, text_track_id, pts_duration, payload);
+            return;
+        }
         track.configured = true;
         track.last_pts = Some(normalized_pts);
         track.last_dts = Some(normalized_dts);

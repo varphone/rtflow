@@ -5,6 +5,7 @@
 use super::*;
 use rtflow_media::caption::{Caption608Decoder, has_608_captions};
 use rtflow_media::caption708::{Caption708Decoder, has_708_captions};
+use rtflow_media::teletext::TeletextDecoder;
 use std::collections::HashSet;
 
 /// Scan TS packets for A/53 CEA-608/708 data on the given video tracks;
@@ -155,4 +156,99 @@ impl CaptionState {
             duration,
         });
     }
+}
+
+/// Per-PID teletext state: each PMT teletext track feeds its own
+/// decoder; completed subtitle pages become timed cues on that
+/// track (held until the next distinct cue, like CaptionState).
+pub(crate) struct TeletextState {
+    decoders: HashMap<u16, TeletextDecoder>,
+    pending: HashMap<u16, (u8, Duration, String)>,
+    last_emitted: HashMap<u16, String>,
+}
+
+impl TeletextState {
+    pub(super) fn new() -> Self {
+        Self {
+            decoders: HashMap::new(),
+            pending: HashMap::new(),
+            last_emitted: HashMap::new(),
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.decoders.clear();
+        self.pending.clear();
+        self.last_emitted.clear();
+    }
+
+    pub(super) fn push_pes(
+        &mut self,
+        pid: u16,
+        track_id: u8,
+        pts: Duration,
+        data: &[u8],
+        pending: &mut VecDeque<DemuxedSample>,
+    ) {
+        let captures = self.decoders.entry(pid).or_default().push_pes(data);
+        for text in captures {
+            self.on_capture(pid, track_id, pts, text, pending);
+        }
+    }
+
+    pub(super) fn flush(&mut self, pending: &mut VecDeque<DemuxedSample>) {
+        let items: Vec<(u16, (u8, Duration, String))> = self.pending.drain().collect();
+        for (pid, (track_id, pts, text)) in items {
+            self.last_emitted.insert(pid, text.clone());
+            emit_teletext_sample(track_id, pts, text, None, pending);
+        }
+    }
+
+    fn on_capture(
+        &mut self,
+        pid: u16,
+        track_id: u8,
+        pts: Duration,
+        text: String,
+        pending: &mut VecDeque<DemuxedSample>,
+    ) {
+        if self
+            .pending
+            .get(&pid)
+            .is_some_and(|(_, _, pending_text)| *pending_text == text)
+        {
+            return;
+        }
+        if let Some((prev_track, prev_pts, prev_text)) = self.pending.remove(&pid) {
+            let duration = pts.saturating_sub(prev_pts);
+            self.last_emitted.insert(pid, prev_text.clone());
+            emit_teletext_sample(prev_track, prev_pts, prev_text, Some(duration), pending);
+        }
+        if self.last_emitted.get(&pid) == Some(&text) {
+            return;
+        }
+        self.pending.insert(pid, (track_id, pts, text));
+    }
+}
+
+fn emit_teletext_sample(
+    track_id: u8,
+    pts: Duration,
+    text: String,
+    duration: Option<Duration>,
+    pending: &mut VecDeque<DemuxedSample>,
+) {
+    pending.push_back(DemuxedSample {
+        unit: AccessUnit {
+            nal_offsets: None,
+            track_id,
+            codec: Codec::Text,
+            pts,
+            dts: Some(pts),
+            rtp_timestamp: rtp_timestamp(pts, 1_000),
+            is_keyframe: true,
+            data: Bytes::from(text.into_bytes()),
+        },
+        duration,
+    });
 }

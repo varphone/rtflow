@@ -32,6 +32,7 @@ pub(crate) struct MpegTsDemuxer {
     pub(super) max_sample_size: usize,
     pub(super) eof_flushed: bool,
     pub(super) caption_state: Option<caption::CaptionState>,
+    pub(super) teletext_state: caption::TeletextState,
 }
 
 pub(super) struct TrackState {
@@ -92,6 +93,7 @@ impl MpegTsDemuxer {
                     (config.sample_rate, Some(config.channels), None)
                 }
                 Codec::Pcma | Codec::Pcmu => (8_000, Some(1), None),
+                Codec::Text => (1_000, None, None),
                 Codec::Opus => (48_000, Some(2), None),
                 Codec::Vp8 | Codec::Vp9 => (90_000, None, None),
                 Codec::G726_16
@@ -189,6 +191,7 @@ impl MpegTsDemuxer {
             max_sample_size,
             eof_flushed: false,
             caption_state,
+            teletext_state: caption::TeletextState::new(),
         })
     }
 
@@ -224,6 +227,7 @@ impl MpegTsDemuxer {
                 if let Some(state) = self.caption_state.as_mut() {
                     state.flush(&mut self.pending);
                 }
+                self.teletext_state.flush(&mut self.pending);
                 continue;
             };
             if !packet.has_payload {
@@ -418,6 +422,24 @@ impl MpegTsDemuxer {
             Codec::Opus | Codec::Vp8 | Codec::Vp9 => {
                 Err(Error::Media("MPEG-TS does not support Opus/VP8/VP9".into()))
             }
+            Codec::Text => {
+                // Teletext (EN 300 472): PES payloads decode into
+                // subtitle cues on this track via the teletext state.
+                if parsed.payload.len() > self.max_sample_size {
+                    return Err(Error::Limit("MPEG-TS teletext PES size"));
+                }
+                let pts = duration_from_ticks(pts_90k, 90_000);
+                let frame_pid = track.pid;
+                let text_track_id = track.track_id;
+                self.teletext_state.push_pes(
+                    frame_pid,
+                    text_track_id,
+                    pts,
+                    parsed.payload,
+                    &mut self.pending,
+                );
+                Ok(())
+            }
             _ => Err(Error::Media("MPEG-TS does not support this codec".into())),
         }
     }
@@ -433,6 +455,7 @@ impl MpegTsDemuxer {
         if let Some(state) = self.caption_state.as_mut() {
             state.reset();
         }
+        self.teletext_state.reset();
         for track in &mut self.tracks {
             track.last_pts = None;
             track.last_dts = None;

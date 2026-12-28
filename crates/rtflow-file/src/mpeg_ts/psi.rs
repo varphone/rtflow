@@ -198,6 +198,10 @@ pub(super) fn private_stream_codec(descriptors: &[u8]) -> Option<Codec> {
         if end > descriptors.len() {
             break;
         }
+        if tag == 0x56 {
+            // Teletext descriptor: EN 300 472 teletext stream.
+            return Some(Codec::Text);
+        }
         if tag == 5 && length >= 4 {
             let tag_bytes: [u8; 4] = descriptors
                 .get(position.saturating_add(2)..position.saturating_add(6))

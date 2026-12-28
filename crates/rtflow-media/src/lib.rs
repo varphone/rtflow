@@ -16,6 +16,7 @@ pub mod demux;
 pub mod flv;
 pub mod mux;
 pub mod scte35;
+pub mod teletext;
 pub mod vod;
 
 pub use connection::SdpConnection;
