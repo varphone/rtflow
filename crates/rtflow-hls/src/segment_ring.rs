@@ -228,6 +228,7 @@ mod retention_tests {
             discontinuity_sequence: None,
             timestamp: Duration::from_secs(sequence),
             format: crate::segmenter::SegmentFormat::Fmp4,
+            subtitles: Vec::new(),
         }
     }
 

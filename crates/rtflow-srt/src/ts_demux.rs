@@ -31,8 +31,11 @@ pub struct TsStreamDemuxer {
     origin_pts: Option<u64>,
     /// Whether we've detected the program map.
     pmt_pid: Option<u16>,
-    /// Completed access units ready for output.
+    /// CEA-608 caption extraction state (A/53 SEI in video PES).
+    caption_decoders: HashMap<u16, rtflow_media::caption::Caption608Decoder>,
     output: Vec<AccessUnit>,
+    caption_track_id: Option<u8>,
+    caption_last_text: Option<String>,
 }
 
 struct TrackInfo {
@@ -57,6 +60,9 @@ impl TsStreamDemuxer {
             origin_pts: None,
             pmt_pid: None,
             output: Vec::new(),
+            caption_decoders: HashMap::new(),
+            caption_track_id: None,
+            caption_last_text: None,
         }
     }
 
@@ -82,11 +88,13 @@ impl TsStreamDemuxer {
 
         let track_descriptions: Vec<TrackDescription> = tracks
             .iter()
-            .map(|t| TrackDescription { simulcast_id: None,
+            .map(|t| TrackDescription {
+                simulcast_id: None,
                 extradata: Default::default(),
                 id: t.track_id,
                 kind: match t.codec {
                     Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 => MediaKind::Video,
+                    Codec::Text => MediaKind::Subtitle,
                     _ => MediaKind::Audio,
                 },
                 codec: t.codec,
@@ -312,6 +320,65 @@ impl TsStreamDemuxer {
         }
     }
 
+    /// Run the CEA-608 decoder for one video frame and append caption
+    /// cues to the output. The first emitted cue registers a synthetic
+    /// subtitle track (all video PIDs share it in this v1: decoders stay
+    /// per-PID, cues merge into one track in emission order).
+    fn extract_captions(&mut self, pid: u16, hevc: bool, pts: Duration, data: &[u8]) {
+        let decoder = self
+            .caption_decoders
+            .entry(pid)
+            .or_insert_with(rtflow_media::caption::Caption608Decoder::new);
+        let captures = decoder.push_frame(data, hevc);
+        for text in captures {
+            if self.caption_last_text.as_deref() == Some(text.as_str()) {
+                continue;
+            }
+            if text.is_empty() && self.caption_last_text.is_none() {
+                continue;
+            }
+            // First cue worth emitting: register the subtitle track.
+            // (A mount claimed before this point keeps the old
+            // description and will drop these units; that is the
+            // streaming-discovery limitation of this demuxer.)
+            let track_id = match self.caption_track_id {
+                Some(id) => id,
+                None => {
+                    if self.next_track_id > 31 {
+                        return;
+                    }
+                    let id = self.next_track_id;
+                    self.next_track_id = self.next_track_id.saturating_add(1);
+                    self.tracks.insert(
+                        pid | 0x8000,
+                        TrackInfo {
+                            track_id: id,
+                            codec: Codec::Text,
+                            clock_rate: 1_000,
+                            channels: None,
+                            last_pts: None,
+                            last_dts: None,
+                            configured: true,
+                        },
+                    );
+                    self.caption_track_id = Some(id);
+                    id
+                }
+            };
+            self.caption_last_text = Some(text.clone());
+            self.output.push(AccessUnit {
+                nal_offsets: None,
+                track_id,
+                codec: Codec::Text,
+                pts,
+                dts: Some(pts),
+                rtp_timestamp: rtflow_media::clock::duration_to_ticks(pts, 1_000) as u32,
+                is_keyframe: true,
+                data: bytes::Bytes::from(text.into_bytes()),
+            });
+        }
+    }
+
     fn process_pes_packet(&mut self, pid: u16, mut data: BytesMut) {
         if data.len() < 9 {
             return;
@@ -443,7 +510,15 @@ impl TsStreamDemuxer {
             data: data.split_off(payload_start).freeze(),
         };
 
+        let caption_payload = if matches!(track.codec, Codec::H264 | Codec::H265) {
+            Some((pid, track.codec == Codec::H265, unit.data.clone()))
+        } else {
+            None
+        };
         self.output.push(unit);
+        if let Some((pid, hevc, data)) = caption_payload {
+            self.extract_captions(pid, hevc, pts_duration, &data);
+        }
     }
 }
 

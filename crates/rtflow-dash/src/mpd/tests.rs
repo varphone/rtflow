@@ -6,7 +6,8 @@ fn test_description() -> MediaDescription {
     MediaDescription {
         session_name: "test".into(),
         tracks: vec![
-            TrackDescription { simulcast_id: None,
+            TrackDescription {
+                simulcast_id: None,
                 extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
@@ -26,7 +27,8 @@ fn test_description() -> MediaDescription {
                 bandwidth_as: None,
                 rtx: None,
             },
-            TrackDescription { simulcast_id: None,
+            TrackDescription {
+                simulcast_id: None,
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
@@ -62,6 +64,7 @@ fn segment(sequence: u64, timestamp_secs: u64) -> Segment {
         discontinuity_sequence: None,
         timestamp: Duration::from_secs(timestamp_secs),
         format: rtflow_hls::segmenter::SegmentFormat::Fmp4,
+        subtitles: Vec::new(),
     }
 }
 

@@ -1,0 +1,136 @@
+//! CEA-608 caption extraction for MPEG-TS: probe video PIDs for A/53
+//! caption data and turn decoder screen captures into timed-text samples
+//! on a synthetic subtitle track.
+
+use super::*;
+use rtflow_media::caption::{Caption608Decoder, has_608_captions};
+use std::collections::HashSet;
+
+/// Scan TS packets for A/53 CEA-608 data on the given video tracks;
+/// returns the set of PIDs that carry captions.
+pub(super) fn probe_captions(
+    reader: &mut TsReader,
+    tracks: &[super::psi::ProgramTrack],
+) -> Result<HashSet<u16>> {
+    let video_pids: Vec<(u16, bool)> = tracks
+        .iter()
+        .filter(|track| matches!(track.codec, Codec::H264 | Codec::H265))
+        .map(|track| (track.pid, track.codec == Codec::H265))
+        .collect();
+    let mut found: HashSet<u16> = HashSet::new();
+    if video_pids.is_empty() {
+        return Ok(found);
+    }
+    reader.rewind()?;
+    for _ in 0..32_768 {
+        let Some(packet) = reader.next_packet()? else {
+            break;
+        };
+        let Some(&(_, hevc)) = video_pids.iter().find(|(pid, _)| *pid == packet.pid) else {
+            continue;
+        };
+        if has_608_captions(&packet.payload, hevc) {
+            found.insert(packet.pid);
+            if found.len() == video_pids.len() {
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Per-demuxer caption extraction state: one decoder per video PID
+/// feeding a single synthetic subtitle track. A captured cue is held
+/// until the next distinct cue arrives (its end time), then emitted
+/// with that duration; consecutive duplicates are suppressed.
+pub(super) struct CaptionState {
+    track_id: u8,
+    decoders: HashMap<u16, Caption608Decoder>,
+    pending_cue: Option<(Duration, String)>,
+    last_emitted: Option<String>,
+}
+
+impl CaptionState {
+    pub(super) fn new(track_id: u8) -> Self {
+        Self {
+            track_id,
+            decoders: HashMap::new(),
+            pending_cue: None,
+            last_emitted: None,
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.decoders.clear();
+        self.pending_cue = None;
+        self.last_emitted = None;
+    }
+
+    pub(super) fn push_frame(
+        &mut self,
+        pid: u16,
+        hevc: bool,
+        pts: Duration,
+        data: &[u8],
+        pending: &mut VecDeque<DemuxedSample>,
+    ) {
+        let decoder = self
+            .decoders
+            .entry(pid)
+            .or_insert_with(Caption608Decoder::new);
+        for text in decoder.push_frame(data, hevc) {
+            self.on_capture(pts, text, pending);
+        }
+    }
+
+    pub(super) fn flush(&mut self, pending: &mut VecDeque<DemuxedSample>) {
+        if let Some((pts, text)) = self.pending_cue.take() {
+            self.last_emitted = Some(text.clone());
+            self.emit(pts, text, None, pending);
+        }
+    }
+
+    fn on_capture(&mut self, pts: Duration, text: String, pending: &mut VecDeque<DemuxedSample>) {
+        if self
+            .pending_cue
+            .as_ref()
+            .is_some_and(|(_, pending_text)| *pending_text == text)
+        {
+            return;
+        }
+        if let Some((prev_pts, prev_text)) = self.pending_cue.take() {
+            let duration = pts.saturating_sub(prev_pts);
+            self.last_emitted = Some(prev_text.clone());
+            self.emit(prev_pts, prev_text, Some(duration), pending);
+        }
+        if self.last_emitted.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        if text.is_empty() && self.last_emitted.is_none() {
+            return;
+        }
+        self.pending_cue = Some((pts, text));
+    }
+
+    fn emit(
+        &self,
+        pts: Duration,
+        text: String,
+        duration: Option<Duration>,
+        pending: &mut VecDeque<DemuxedSample>,
+    ) {
+        pending.push_back(DemuxedSample {
+            unit: AccessUnit {
+                nal_offsets: None,
+                track_id: self.track_id,
+                codec: Codec::Text,
+                pts,
+                dts: Some(pts),
+                rtp_timestamp: rtp_timestamp(pts, 1_000),
+                is_keyframe: true,
+                data: Bytes::from(text.into_bytes()),
+            },
+            duration,
+        });
+    }
+}

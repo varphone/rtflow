@@ -1,4 +1,4 @@
-use super::segmenter::Segment;
+use super::segmenter::{Segment, SubtitleCue};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn asset_uri(asset_prefix: &str, asset: &str, query: &str) -> String {
@@ -115,6 +115,89 @@ pub fn write_live_playlist_at_q_pdt(
         ));
     }
 
+    playlist
+}
+
+fn vtt_timestamp(value: Duration) -> String {
+    let total_ms = value.as_millis();
+    let hours = total_ms / 3_600_000;
+    let mins = (total_ms / 60_000) % 60;
+    let secs = (total_ms / 1_000) % 60;
+    let ms = total_ms % 1_000;
+    format!("{hours:02}:{mins:02}:{secs:02}.{ms:03}")
+}
+
+/// One live WebVTT segment for `cues`, timestamp-mapped onto the media
+/// timeline at `segment_start` (90 kHz MPEGTS ticks).
+pub fn write_webvtt_segment(cues: &[SubtitleCue], segment_start: Duration) -> String {
+    let mut out = String::from(
+        "WEBVTT
+",
+    );
+    let mpegts = segment_start.as_millis().saturating_mul(90);
+    out.push_str(&format!(
+        "X-TIMESTAMP-MAP=LOCAL:00:00.000,MPEGTS:{mpegts}
+
+"
+    ));
+    for cue in cues {
+        let start = cue.start.saturating_sub(segment_start);
+        let end = cue.end.saturating_sub(segment_start).max(start);
+        if end <= start {
+            continue;
+        }
+        out.push_str(&format!(
+            "{} --> {}
+",
+            vtt_timestamp(start),
+            vtt_timestamp(end)
+        ));
+        out.push_str(&cue.text.replace("-->", "- ->"));
+        out.push_str(
+            "
+
+",
+        );
+    }
+    out
+}
+
+/// Rolling live subtitle playlist over the retained media segments.
+pub fn write_live_subtitle_playlist(segments: &[Segment], query: &str) -> String {
+    let mut playlist = String::from(
+        "#EXTM3U
+#EXT-X-VERSION:3
+",
+    );
+    let target_secs = segments
+        .iter()
+        .map(|segment| segment.duration.as_secs_f64().ceil() as u64)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    playlist.push_str(&format!(
+        "#EXT-X-TARGETDURATION:{target_secs}
+"
+    ));
+    if let Some(first) = segments.first() {
+        playlist.push_str(&format!(
+            "#EXT-X-MEDIA-SEQUENCE:{}
+",
+            first.sequence
+        ));
+    }
+    for segment in segments {
+        playlist.push_str(&format!(
+            "#EXTINF:{:.3},
+",
+            segment.duration.as_secs_f64()
+        ));
+        playlist.push_str(&format!(
+            "{}
+",
+            asset_uri("", &format!("subs-{}.vtt", segment.sequence), query)
+        ));
+    }
     playlist
 }
 
@@ -253,6 +336,7 @@ mod tests {
             discontinuity_sequence: None,
             timestamp: Duration::from_millis(sequence.saturating_mul(2000)),
             format: crate::segmenter::SegmentFormat::Fmp4,
+            subtitles: Vec::new(),
         }
     }
 

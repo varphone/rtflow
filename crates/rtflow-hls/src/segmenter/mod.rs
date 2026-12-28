@@ -129,6 +129,15 @@ pub(crate) fn hls_playable(codec: Codec) -> bool {
     )
 }
 
+/// One subtitle cue attached to a media segment (plain text, media
+/// timeline). Empty text is a cue clear.
+#[derive(Clone, Debug)]
+pub struct SubtitleCue {
+    pub start: Duration,
+    pub end: Duration,
+    pub text: String,
+}
+
 /// A completed HLS segment.
 #[derive(Clone, Debug)]
 pub struct Segment {
@@ -151,6 +160,9 @@ pub struct Segment {
     pub timestamp: Duration,
     /// Container format of `data`.
     pub format: SegmentFormat,
+    /// Subtitle cues whose PTS falls in this segment (empty when the
+    /// source has no subtitle track or no cues in this window).
+    pub subtitles: Vec<SubtitleCue>,
 }
 
 struct TrackState {
@@ -190,7 +202,32 @@ pub struct Segmenter {
     /// Monotonic counter of discontinuities ever generated.
     discontinuity_counter: u32,
     ts_pipeline: Option<TsPipeline>,
+    pending_subtitles: std::collections::VecDeque<(Duration, String)>,
     mpeg_ts: bool,
+}
+
+/// Drain queued subtitle cues with PTS before `segment_end`, stamping
+/// each cue's end from the next cue or the segment end.
+pub fn take_subtitles(
+    pending: &mut std::collections::VecDeque<(Duration, String)>,
+    segment_end: Duration,
+) -> Vec<SubtitleCue> {
+    let mut out = Vec::new();
+    while pending.front().is_some_and(|(pts, _)| *pts < segment_end) {
+        let Some((pts, text)) = pending.pop_front() else {
+            break;
+        };
+        let end = pending
+            .front()
+            .map_or(segment_end, |(next_pts, _)| (*next_pts).min(segment_end))
+            .max(pts);
+        out.push(SubtitleCue {
+            start: pts,
+            end,
+            text,
+        });
+    }
+    out
 }
 
 impl Segmenter {
@@ -228,6 +265,7 @@ impl Segmenter {
             next_discontinuity: false,
             discontinuity_counter: 0,
             ts_pipeline: None,
+            pending_subtitles: std::collections::VecDeque::new(),
             mpeg_ts: false,
         }
     }
@@ -287,10 +325,31 @@ impl Segmenter {
     }
 
     pub fn push(&mut self, unit: AccessUnit) {
-        if self.mpeg_ts
-            && let Some(pipeline) = &mut self.ts_pipeline
+        // Subtitle cues are collected separately and attached to the
+        // media segment whose window contains their PTS; they never
+        // enter the fMP4/TS media payloads.
+        if self
+            .track_indices
+            .get(&unit.track_id)
+            .and_then(|&index| self.tracks.get(index))
+            .is_some_and(|track| track.kind == MediaKind::Subtitle)
         {
-            for segment in pipeline.push(unit) {
+            if unit.codec == Codec::Text {
+                let text = String::from_utf8_lossy(&unit.data).into_owned();
+                self.pending_subtitles.push_back((unit.pts, text));
+            }
+            return;
+        }
+        if self.mpeg_ts && self.ts_pipeline.is_some() {
+            let mut completed = Vec::new();
+            if let Some(pipeline) = &mut self.ts_pipeline {
+                completed = pipeline.push(unit);
+            }
+            for mut segment in completed {
+                // TS-pipeline segment timestamps are cumulative media
+                // time from the same origin as cue PTS, so the window
+                // [timestamp-duration, timestamp) aligns the cues.
+                segment.subtitles = take_subtitles(&mut self.pending_subtitles, segment.timestamp);
                 let _ = self.tx.send(segment);
             }
             return;
@@ -298,13 +357,6 @@ impl Segmenter {
         let Some(&track_index) = self.track_indices.get(&unit.track_id) else {
             return;
         };
-        if self
-            .tracks
-            .get(track_index)
-            .is_some_and(|track| track.kind == MediaKind::Subtitle)
-        {
-            return;
-        }
         let pts = unit.pts;
         let has_video = self
             .tracks
@@ -459,6 +511,7 @@ impl Segmenter {
         } else {
             None
         };
+        let subtitles = take_subtitles(&mut self.pending_subtitles, end_pts);
         let segment = Segment {
             sequence: self.sequence,
             duration: segment_duration,
@@ -469,6 +522,7 @@ impl Segmenter {
             discontinuity_sequence: segment_discontinuity_sequence,
             timestamp: segment_pts,
             format: SegmentFormat::Fmp4,
+            subtitles,
         };
 
         tracing::debug!(sequence = segment.sequence, ?segment.duration, "HLS segment finalized");
@@ -515,6 +569,7 @@ impl Segmenter {
             track.dimensions = None;
         }
         self.current_segment_pts = None;
+        self.pending_subtitles.clear();
         self.init_segment = None;
         self.next_discontinuity = true;
     }
@@ -555,6 +610,7 @@ impl Segmenter {
         } else {
             None
         };
+        let subtitles = take_subtitles(&mut self.pending_subtitles, end_pts);
         let segment = Segment {
             sequence: self.sequence,
             duration: end_pts.saturating_sub(segment_pts),
@@ -571,6 +627,7 @@ impl Segmenter {
             discontinuity_sequence: segment_discontinuity_sequence,
             timestamp: segment_pts,
             format: SegmentFormat::Fmp4,
+            subtitles,
         };
 
         let _ = self.tx.send(segment);

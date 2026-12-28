@@ -1,6 +1,9 @@
 use super::{
     bitstream::{aac_audio_specific_config, aac_sample_rate, is_keyframe},
-    source::{DemuxedSample, Demuxer, duration_from_ticks, file_description, track_description},
+    source::{
+        DemuxedSample, Demuxer, duration_from_ticks, file_description, rtp_timestamp,
+        track_description,
+    },
 };
 use bytes::Bytes;
 use rtflow_core::error::{Error, Result};
@@ -28,6 +31,7 @@ pub(crate) struct MpegTsDemuxer {
     pub(super) origin_pts: Option<u64>,
     pub(super) max_sample_size: usize,
     pub(super) eof_flushed: bool,
+    pub(super) caption_state: Option<caption::CaptionState>,
 }
 
 pub(super) struct TrackState {
@@ -49,6 +53,7 @@ impl MpegTsDemuxer {
         let aac_configs = probe_aac(&mut reader, &program_tracks)?;
         let mp3_configs = probe_mp3(&mut reader, &program_tracks)?;
         let ac3_configs = probe_ac3(&mut reader, &program_tracks)?;
+        let caption_pids = probe_captions(&mut reader, &program_tracks)?;
         let mut tracks = Vec::new();
         let mut descriptions = Vec::new();
         for program in program_tracks {
@@ -144,6 +149,27 @@ impl MpegTsDemuxer {
                 "MPEG-TS PMT has no supported elementary streams".into(),
             ));
         }
+        // CEA-608 captions ride inside the video elementary stream
+        // (A/53 SEI): when probed present, expose them as a synthetic
+        // subtitle track fed by the caption extractor.
+        let caption_state = if caption_pids.is_empty() {
+            None
+        } else {
+            u8::try_from(tracks.len())
+                .ok()
+                .filter(|id| *id <= 31)
+                .map(|caption_id| {
+                    descriptions.push(track_description(
+                        caption_id,
+                        Codec::Text,
+                        1_000,
+                        None,
+                        None,
+                        bytes::Bytes::new(),
+                    ));
+                    caption::CaptionState::new(caption_id)
+                })
+        };
         reader.rewind()?;
         Ok(Self {
             path: path.to_owned(),
@@ -162,6 +188,7 @@ impl MpegTsDemuxer {
             origin_pts: None,
             max_sample_size,
             eof_flushed: false,
+            caption_state,
         })
     }
 
@@ -193,6 +220,9 @@ impl MpegTsDemuxer {
                     if let Some(raw) = self.pes.remove(&pid) {
                         self.finalize_pes(pid, raw)?;
                     }
+                }
+                if let Some(state) = self.caption_state.as_mut() {
+                    state.flush(&mut self.pending);
                 }
                 continue;
             };
@@ -328,6 +358,11 @@ impl MpegTsDemuxer {
                     },
                     duration: None,
                 });
+                if let Some(state) = self.caption_state.as_mut() {
+                    let hevc = track.codec == Codec::H265;
+                    let frame_pid = track.pid;
+                    state.push_frame(frame_pid, hevc, pts, parsed.payload, &mut self.pending);
+                }
                 Ok(())
             }
             Codec::Pcma | Codec::Pcmu => {
@@ -375,6 +410,9 @@ impl MpegTsDemuxer {
         self.pending_output = None;
         self.origin_pts = None;
         self.eof_flushed = false;
+        if let Some(state) = self.caption_state.as_mut() {
+            state.reset();
+        }
         for track in &mut self.tracks {
             track.last_pts = None;
             track.last_dts = None;
@@ -412,6 +450,7 @@ impl Demuxer for MpegTsDemuxer {
 
 mod ac3;
 mod adts;
+mod caption;
 mod mp3;
 mod pes;
 mod psi;
@@ -421,6 +460,7 @@ mod tests;
 
 use self::ac3::{probe_ac3, split_ac3_frames};
 use self::adts::{probe_aac, split_adts};
+use self::caption::probe_captions;
 use self::mp3::{probe_mp3, split_mp3_frames};
 use self::pes::{parse_pes, pes_total_size, unwrap_timestamp};
 use self::psi::probe_program;

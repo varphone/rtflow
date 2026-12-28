@@ -304,6 +304,8 @@ pub fn create_dash_handlers(
         let mut base_pts: Option<Duration> = None;
         let mut last_pts: HashMap<u8, Duration> = HashMap::new();
         let mut initialized = false;
+        let mut pending_subtitles: std::collections::VecDeque<(Duration, String)> =
+            std::collections::VecDeque::new();
         let mut video_fmtp: Option<String> = None;
         let mut seen_video = false;
         tracing::info!(
@@ -467,7 +469,12 @@ pub fn create_dash_handlers(
                     seen_video = true;
                 }
             }
-            if startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp) {
+            // Subtitle cues ride the startup snapshot too; exempting
+            // them from dedup keeps the first cue (the broadcast replay
+            // is suppressed by the pending-cue dedup below instead).
+            if unit.codec != rtflow_media::Codec::Text
+                && startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp)
+            {
                 continue;
             }
             if unit.is_keyframe {
@@ -534,6 +541,16 @@ pub fn create_dash_handlers(
             if let Some(dts) = unit.dts {
                 unit.dts = Some(dts.saturating_sub(base));
             }
+            if unit.codec == rtflow_media::Codec::Text {
+                let text = String::from_utf8_lossy(&unit.data).into_owned();
+                let duplicate = pending_subtitles
+                    .back()
+                    .is_some_and(|(pts, prev)| *pts == unit.pts && *prev == text);
+                if !duplicate {
+                    pending_subtitles.push_back((unit.pts, text));
+                }
+                continue;
+            }
             if let Some(index) = video_index.get(&unit.track_id).copied() {
                 if let Some(segmenter) = video_segmenters.get_mut(index) {
                     segmenter.push(unit);
@@ -553,6 +570,10 @@ pub fn create_dash_handlers(
                         state_task.set_timeline_offset(Duration::ZERO);
                         initialized = true;
                     }
+                    segment.subtitles = rtflow_hls::segmenter::take_subtitles(
+                        &mut pending_subtitles,
+                        segment.timestamp.saturating_add(segment.duration),
+                    );
                     apply_offset(&state_task, &mut segment);
                     tracing::debug!(
                         segment_count,
@@ -607,6 +628,10 @@ pub fn create_dash_handlers(
         }
         for (index, receiver) in video_receivers.iter_mut().enumerate() {
             while let Ok(mut segment) = receiver.try_recv() {
+                segment.subtitles = rtflow_hls::segmenter::take_subtitles(
+                    &mut pending_subtitles,
+                    segment.timestamp.saturating_add(segment.duration),
+                );
                 apply_offset(&state_task, &mut segment);
                 if let Some(ring) = video_rings_task.get_mut(index) {
                     ring.push(segment);
@@ -624,13 +649,16 @@ pub fn create_dash_handlers(
     });
 
     let rings_mpd = rings.clone();
-    let desc_mpd = description.clone();
+    let mount_mpd = mount.clone();
     let mpd_config = config.mpd.clone();
     let state_mpd = dash_state.clone();
     tracing::debug!("DASH handlers created");
     let mpd_handler: Handler = Arc::new(move |req, writer| {
         let rings = rings_mpd.clone();
-        let description = desc_mpd.clone();
+        // Fetch the description per request: tracks discovered after
+        // handler creation (e.g. SRT-extracted CEA-608 subtitle) must
+        // appear in the MPD without recreating the handlers.
+        let description = (*mount_mpd.description()).clone();
         let config = mpd_config.clone();
         let state = state_mpd.clone();
         Box::pin(async move {
@@ -665,6 +693,11 @@ pub fn create_dash_handlers(
 }
 
 fn parse_segment_name(file: &str) -> (handler::DashTrackSelector, u64) {
+    if let Some(rest) = file.strip_prefix("subs-")
+        && let Ok(sequence) = rest.strip_suffix(".vtt").unwrap_or(rest).parse::<u64>()
+    {
+        return (handler::DashTrackSelector::Subtitle, sequence);
+    }
     if let Some(rest) = file.strip_prefix("audio-") {
         let body = rest.strip_suffix(".m4s").unwrap_or(rest);
         if let Some((id, sequence)) = body.split_once('-')
@@ -703,6 +736,10 @@ fn apply_offset(state: &DashState, segment: &mut Segment) {
     let offset = state.timeline_offset();
     if !offset.is_zero() {
         segment.timestamp = segment.timestamp.saturating_add(offset);
+        for cue in &mut segment.subtitles {
+            cue.start = cue.start.saturating_add(offset);
+            cue.end = cue.end.saturating_add(offset);
+        }
     }
 }
 

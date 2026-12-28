@@ -340,6 +340,7 @@ impl TsPipeline {
                 discontinuity_sequence,
                 timestamp: self.timestamp,
                 format: SegmentFormat::MpegTs,
+                subtitles: Vec::new(),
             });
         }
         out

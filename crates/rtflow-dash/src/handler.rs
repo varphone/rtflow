@@ -187,6 +187,9 @@ pub enum DashTrackSelector {
     Audio(Option<u8>),
     /// `None` means the first video track (legacy `video-N.m4s` names).
     Video(Option<u8>),
+    /// WebVTT subtitle segment (`subs-N.vtt`) rendered from the cue
+    /// list attached to video segment N.
+    Subtitle,
 }
 
 /// Serve the DASH MPD manifest.
@@ -400,6 +403,20 @@ pub async fn serve_segment<W: AsyncWrite + Unpin>(
     sequence: u64,
     selector: DashTrackSelector,
 ) -> Result<ResponseWriter<W>> {
+    if matches!(selector, DashTrackSelector::Subtitle) {
+        let Some(segment) = rings
+            .video
+            .first()
+            .and_then(|track| track.ring.get(sequence))
+        else {
+            writer.write_body(404, "text/plain", b"not found").await?;
+            return Ok(writer);
+        };
+        let segment_start = segment.timestamp.saturating_sub(segment.duration);
+        let body = rtflow_hls::playlist::write_webvtt_segment(&segment.subtitles, segment_start);
+        writer.write_body(200, "text/vtt", body.as_bytes()).await?;
+        return Ok(writer);
+    }
     let is_audio = matches!(selector, DashTrackSelector::Audio(_));
     let ring = match selector {
         DashTrackSelector::Audio(Some(id)) => rings
@@ -414,6 +431,7 @@ pub async fn serve_segment<W: AsyncWrite + Unpin>(
             .find(|track| track.id == id)
             .map(|track| &track.ring),
         DashTrackSelector::Video(None) => rings.video.first().map(|track| &track.ring),
+        DashTrackSelector::Subtitle => None,
     };
     let Some(ring) = ring else {
         writer.write_body(404, "text/plain", b"not found").await?;

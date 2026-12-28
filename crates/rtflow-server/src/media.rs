@@ -368,7 +368,7 @@ fn dash_route(path: &str) -> Option<(&str, DashKind)> {
     if file.ends_with("-init.mp4") || file == "init.mp4" || file == "init.m4s" {
         return Some((mount, DashKind::Init));
     }
-    if file.ends_with(".m4s") {
+    if file.ends_with(".m4s") || file.ends_with(".vtt") {
         return Some((mount, DashKind::Segment));
     }
     None

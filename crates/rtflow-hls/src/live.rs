@@ -260,6 +260,12 @@ impl HlsLiveManager {
 
 fn mount_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/hls/")?;
+    if let Some(mount) = rest.strip_suffix("/subs.m3u8") {
+        return Some((mount, "subsplaylist"));
+    }
+    if let Some(mount) = rest.strip_suffix("/media.m3u8") {
+        return Some((mount, "mediaplaylist"));
+    }
     if let Some(mount) = rest.strip_suffix("/index.m3u8") {
         return Some((mount, "playlist"));
     }
@@ -267,7 +273,7 @@ fn mount_path(path: &str) -> Option<(&str, &str)> {
         return Some((mount, "init"));
     }
     let (mount, file) = rest.rsplit_once('/')?;
-    if file.ends_with(".m4s") || file.ends_with(".ts") {
+    if file.ends_with(".m4s") || file.ends_with(".ts") || file.ends_with(".vtt") {
         return Some((mount, "segment"));
     }
     None
@@ -293,7 +299,7 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
             let channel = manager.channel(&mount);
             manager.ensure_started(&mount, &channel);
             match kind {
-                "playlist" => {
+                "playlist" | "mediaplaylist" => {
                     if mount.description().tracks.is_empty() {
                         writer
                             .write_headers(
@@ -347,6 +353,7 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
                             .await?;
                         return Ok(writer);
                     }
+                    let wants_master = kind == "playlist";
                     let mut req = req;
                     // LL-HLS blocking playlist reload: hold the request until
                     // the requested media sequence exists (bounded).
@@ -396,6 +403,29 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .clone();
+                    // With a subtitle track, index.m3u8 is the master
+                    // playlist; the media playlist lives at media.m3u8.
+                    if wants_master
+                        && mount
+                            .description()
+                            .tracks
+                            .iter()
+                            .any(|t| t.kind == rtflow_media::MediaKind::Subtitle)
+                    {
+                        let body = format!(
+                            "#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitles 1\",DEFAULT=YES,AUTOSELECT=YES,URI=\"subs.m3u8?v={generation}\"
+#EXT-X-STREAM-INF:BANDWIDTH=0,SUBTITLES=\"subs\"
+media.m3u8?v={generation}
+"
+                        );
+                        writer
+                            .write_body(200, "application/vnd.apple.mpegurl", body.as_bytes())
+                            .await?;
+                        return Ok(writer);
+                    }
                     req.query.insert("v".to_owned(), generation);
                     let started_at = *channel
                         .started_at
@@ -412,8 +442,48 @@ pub fn create_hls_live_handler(manager: Arc<HlsLiveManager>) -> Handler {
                     )
                     .await
                 }
+                "subsplaylist" => {
+                    let generation = channel
+                        .generation
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    let body = super::playlist::write_live_subtitle_playlist(
+                        &channel.ring.snapshot(),
+                        &format!("v={generation}"),
+                    );
+                    writer
+                        .write_body(200, "application/vnd.apple.mpegurl", body.as_bytes())
+                        .await?;
+                    Ok(writer)
+                }
                 "init" => handler::serve_init_segment(req, writer, &channel.ring).await,
                 "segment" => {
+                    let file = req.path.rsplit('/').next().unwrap_or("");
+                    if let Some(seq_text) = file
+                        .strip_suffix(".vtt")
+                        .and_then(|name| name.strip_prefix("subs-"))
+                    {
+                        match seq_text
+                            .parse::<u64>()
+                            .ok()
+                            .and_then(|sequence| channel.ring.get(sequence))
+                        {
+                            Some(segment) => {
+                                let segment_start =
+                                    segment.timestamp.saturating_sub(segment.duration);
+                                let body = super::playlist::write_webvtt_segment(
+                                    &segment.subtitles,
+                                    segment_start,
+                                );
+                                writer.write_body(200, "text/vtt", body.as_bytes()).await?;
+                            }
+                            None => {
+                                writer.write_body(404, "text/plain", b"Not Found").await?;
+                            }
+                        }
+                        return Ok(writer);
+                    }
                     let sequence = req
                         .path
                         .rsplit('/')

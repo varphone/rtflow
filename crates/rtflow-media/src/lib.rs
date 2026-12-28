@@ -7,6 +7,7 @@
 
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod bitstream;
+pub mod caption;
 pub mod clock;
 pub mod connection;
 pub mod crypto;

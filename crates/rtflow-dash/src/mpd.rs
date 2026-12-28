@@ -98,7 +98,7 @@ pub struct MpdAudioTrack<'a> {
 pub fn generate_mpd(
     video: &[MpdVideoTrack<'_>],
     audio: &[MpdAudioTrack<'_>],
-    _description: &MediaDescription,
+    description: &MediaDescription,
     config: &MpdConfig,
     availability_start: SystemTime,
     base_timestamp: Duration,
@@ -106,7 +106,7 @@ pub fn generate_mpd(
     generate_mpd_q(
         video,
         audio,
-        _description,
+        description,
         config,
         availability_start,
         base_timestamp,
@@ -119,7 +119,7 @@ pub fn generate_mpd(
 pub fn generate_mpd_q(
     video: &[MpdVideoTrack<'_>],
     audio: &[MpdAudioTrack<'_>],
-    _description: &MediaDescription,
+    description: &MediaDescription,
     config: &MpdConfig,
     availability_start: SystemTime,
     base_timestamp: Duration,
@@ -185,6 +185,14 @@ pub fn generate_mpd_q(
     }
     if !audio.is_empty() {
         push_audio_adaptation_sets(&mut xml, audio, config, base_timestamp, &suffix);
+    }
+    if !video.is_empty()
+        && description
+            .tracks
+            .iter()
+            .any(|track| track.kind == rtflow_media::MediaKind::Subtitle)
+    {
+        push_subtitle_adaptation_set(&mut xml, video, config, base_timestamp, &suffix);
     }
 
     xml.push_str("  </Period>\n");
@@ -365,6 +373,60 @@ fn push_audio_adaptation_sets(
         xml.push_str("      </Representation>\n");
         xml.push_str("    </AdaptationSet>\n");
     }
+}
+
+/// Live WebVTT subtitle AdaptationSet mirroring the (first) video
+/// rendition's SegmentTimeline; $Number$ aligns with video segment
+/// sequence numbers because cues attach to those segments.
+fn push_subtitle_adaptation_set(
+    xml: &mut String,
+    video: &[MpdVideoTrack<'_>],
+    config: &MpdConfig,
+    base_timestamp: Duration,
+    suffix: &str,
+) {
+    let Some(rendition) = video.first() else {
+        return;
+    };
+    let segments = rendition.segments;
+    if segments.is_empty() {
+        return;
+    }
+    let track = rendition.track;
+    let timescale = if track.clock_rate > 0 {
+        track.clock_rate
+    } else {
+        config.timescale
+    };
+    let start_number = segments
+        .first()
+        .map(|segment| segment.sequence)
+        .unwrap_or(0);
+    xml.push_str(
+        "    <AdaptationSet mimeType=\"text/vtt\" lang=\"und\" segmentAlignment=\"true\">
+",
+    );
+    xml.push_str(
+        "      <Representation id=\"subs\" bandwidth=\"0\">
+",
+    );
+    xml.push_str(&format!(
+        "        <SegmentTemplate timescale=\"{timescale}\" startNumber=\"{start_number}\" media=\"subs-$Number$.vtt{suffix}\">
+"
+    ));
+    push_timeline(xml, segments, base_timestamp, timescale);
+    xml.push_str(
+        "        </SegmentTemplate>
+",
+    );
+    xml.push_str(
+        "      </Representation>
+",
+    );
+    xml.push_str(
+        "    </AdaptationSet>
+",
+    );
 }
 
 fn push_timeline(xml: &mut String, segments: &[Segment], base_timestamp: Duration, timescale: u32) {
