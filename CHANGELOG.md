@@ -82,6 +82,8 @@
 - 双实例 HA（主备最小形态）：MountRegistry 发布门禁 + [ha] 心跳看门狗（备机超时自动提升、旧主恢复后自动降级防双主），rtflow_ha_active 指标暴露当前角色。
 - 转码监督器 v1：[[transcode]] 配置以外部 ffmpeg 把源挂载转码为 /transcoded/<name>/<height>p rendition 挂载（RTSP 环回拉流再发布），worker 退出退避自动拉起；定位声明为独立 rendition，未做 HLS 自适应聚合。
 
+- Codec 枚举消除：Codec 改为 FourCC 新type（pub struct Codec(u32)，内置编码为全大写关联常量 AAC/PCMA/VP8/AV1/TEXT 等），任意 FourCC 都是合法编码标识且往返保留，未知码经 kind() 通配臂归类；from_fourcc 不再失败，name() 提供探针/管理面短名。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
