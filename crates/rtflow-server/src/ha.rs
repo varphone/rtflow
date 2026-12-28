@@ -428,3 +428,38 @@ mod tests {
         assert_eq!(parsed.digest, None);
     }
 }
+
+#[cfg(test)]
+mod probe_http_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn probe_peer_parses_real_http_response() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7}";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+        let status = probe_peer(&format!("http://{addr}"), Duration::from_secs(2))
+            .await
+            .expect("probe parses response");
+        assert!(status.active);
+        assert_eq!(status.mounts, vec!["/live/a".to_string()]);
+        assert_eq!(status.digest.as_deref(), Some("deadbeef"));
+        assert_eq!(status.epoch, 7);
+        server.abort();
+        let gone = probe_peer(&format!("http://{addr}"), Duration::from_millis(300)).await;
+        assert!(gone.is_none());
+    }
+}
+

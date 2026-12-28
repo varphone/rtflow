@@ -55,3 +55,14 @@ rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它
     height = 360
     video_bitrate_kbps = 800
     audio_bitrate_kbps = 96
+
+### 故障转移与会话恢复契约
+
+故障转移（备机提升）时，在途会话不迁移，按协议逐项保证：
+
+- 发布端：内建 RTMP/SRT pull/push 监督器与 RTSP 拉流端带退避自动重连；外部发布端（OBS、相机）取决于其自身重连策略。旧主降级时有 10 秒排空窗口，之后发布者挂载被回收、发布端在新主重连。
+- HLS/DASH 播放：客户端持续轮询播放列表，自动跟随到新主，无需重建会话（窗口内的旧分片在备机上不可见，表现为短暂卡顿后恢复）。
+- RTSP 播放：session 不迁移，客户端重新 DESCRIBE/PLAY 即可。
+- WebRTC：DTLS/SRTP 会话密钥不可跨机迁移（协议限制，不做密钥导出），WHEP 播放器断开后重新 POST 建连；WHIP 发布端同理重新发布。管理端播放页断线可手动重试，SDK 客户端应实现自动重建。
+
+同机双实例联调时注意：两实例必须错开全部监听端口（http/rtsp/rtmp/srt/ws-flv），并使用独立 state/media/recordings 目录（SQLite 与录制文件不可双开）。

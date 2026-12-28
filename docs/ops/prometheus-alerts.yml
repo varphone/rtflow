@@ -69,3 +69,29 @@ groups:
           severity: warning
         annotations:
           summary: "代理路径发生故障转移"
+  - name: rtflow-ha
+    rules:
+      - alert: RtflowHaFailoverOccurred
+        expr: increase(rtflow_ha_promotions_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HA 故障转移发生（本实例被提升）"
+          description: "检查旧主是否故障；发布端应已在新主重连。"
+      - alert: RtflowHaSplitBrainDemotions
+        expr: increase(rtflow_ha_demotions_total[10m]) > 2
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HA 反复双主冲突降级"
+          description: "两实例多次同时 active，检查网络分区与心跳配置。"
+      - alert: RtflowHaConfigDrift
+        expr: rtflow_ha_config_drift == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "双实例配置 digest 不一致"
+          description: "两实例配置已漂移（路径、凭据、端口等），提升时可能行为不一致。"
