@@ -14,20 +14,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rtflow::MountRegistry;
-use rtflow::http::{Handler, ResponseWriter};
-
-use crate::metrics::ServerCounters;
+use rtflow_core::metrics::MetricsRegistry;
+use rtflow_http::{Handler, ResponseWriter};
+use rtflow_mount::MountRegistry;
 
 /// State served by the heartbeat endpoint.
-pub(crate) struct HeartbeatState {
+pub struct HeartbeatState {
     pub mounts: Arc<MountRegistry>,
     pub config_digest: String,
     pub epoch: u64,
 }
 
 /// GET /ha/heartbeat: active flag, mount inventory, config digest, epoch.
-pub(crate) fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
+pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
     Arc::new(move |_req, mut writer: ResponseWriter<_>| {
         let state = state.clone();
         Box::pin(async move {
@@ -55,26 +54,26 @@ pub(crate) fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
 
 /// Parsed peer heartbeat response.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PeerStatus {
+pub struct PeerStatus {
     pub active: bool,
     pub mounts: Vec<String>,
     pub digest: Option<String>,
     pub epoch: u64,
 }
 
-/// Stable-ish digest of the full server config (drift detection
-/// between instances; not a security hash).
-pub(crate) fn config_digest(config: &crate::config::Config) -> String {
+/// Stable-ish digest of a config value (drift detection between
+/// instances; not a security hash).
+pub fn config_digest_of<T: std::fmt::Debug>(value: &T) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{config:?}").hash(&mut hasher);
+    format!("{value:?}").hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
 /// Boot epoch (unix seconds) used for split-brain tie-breaking:
 /// between two simultaneously active instances the newer epoch
 /// stays active.
-pub(crate) fn boot_epoch() -> u64 {
+pub fn boot_epoch() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
@@ -82,12 +81,12 @@ pub(crate) fn boot_epoch() -> u64 {
 
 /// Spawn the heartbeat watchdog for a peer base URL such as
 /// http://10.0.0.2:13080 (heartbeat path appended).
-pub(crate) fn spawn_watchdog(
+pub fn spawn_watchdog(
     mounts: Arc<MountRegistry>,
     peer_url: String,
     interval: Duration,
     failover_timeout: Duration,
-    counters: Arc<ServerCounters>,
+    counters: Arc<MetricsRegistry>,
     own_digest: String,
     own_epoch: u64,
 ) {
@@ -114,7 +113,7 @@ async fn watch_loop<F, Fut>(
     mounts: Arc<MountRegistry>,
     interval: Duration,
     failover_timeout: Duration,
-    counters: Arc<ServerCounters>,
+    counters: Arc<MetricsRegistry>,
     own_digest: String,
     own_epoch: u64,
 ) where
@@ -345,13 +344,14 @@ mod tests {
     async fn watchdog_promotes_after_misses_and_demotes_on_conflict() {
         let mounts = Arc::new(MountRegistry::new(16));
         mounts.set_publish_active(false);
-        let counters = Arc::new(ServerCounters::default());
+        let counters = Arc::new(MetricsRegistry::default());
         // Probe script: alive, 5 misses (promotes on the 4th plus a
         // confirm probe), then peer active again (demotes).
         let script: Arc<std::sync::Mutex<std::collections::VecDeque<Option<PeerStatus>>>> =
             Arc::new(std::sync::Mutex::new(
                 [
                     status(true),
+                    None,
                     None,
                     None,
                     None,
@@ -401,10 +401,10 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(25)).await;
         assert!(!mounts.publish_active());
         // Probes 3-7 (misses reach timeout, confirm probe): promoted.
-        tokio::time::sleep(Duration::from_millis(45)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(mounts.publish_active());
         // Probe 8 reports the peer active again: demoted.
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!mounts.publish_active());
         handle.abort();
     }

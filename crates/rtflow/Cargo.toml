@@ -26,6 +26,7 @@ full = [
     "metrics", "http", "http-flv", "hls", "ws-flv", "logging",
 ]
 embedded-gateway = ["client", "server", "tls", "metrics", "http", "http-flv", "hls", "ws-flv"]
+ha = ["dep:rtflow-ha"]
 experimental-protocols = ["dash", "rtmp", "srt", "webrtc"]
 # Local camera (V4L2) and microphone (ALSA) capture; Linux only.
 capture = ["dep:rtflow-capture", "rtflow-capture/camera", "rtflow-capture/microphone"]
@@ -205,6 +206,7 @@ rtflow-dash = { workspace = true, optional = true }
 rtflow-file = { workspace = true, optional = true }
 rtflow-framing = { workspace = true, optional = true }
 rtflow-gateway.workspace = true
+rtflow-ha = { workspace = true, optional = true }
 rtflow-gst = { workspace = true, optional = true }
 rtflow-hls = { workspace = true, optional = true }
 rtflow-http = { workspace = true, optional = true }

@@ -30,6 +30,7 @@ rtflow = { workspace = true, features = [
     "full",
     "admin",
     "experimental-protocols",
+    "ha",
     "srtp",
     "multicast",
     "logging",

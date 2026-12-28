@@ -653,18 +653,18 @@ impl ServerApp {
                 .await;
         }
         if config.ha.enabled {
-            let ha_state = Arc::new(crate::ha::HeartbeatState {
+            let ha_state = Arc::new(rtflow::ha::HeartbeatState {
                 mounts: mounts.clone(),
-                config_digest: crate::ha::config_digest(&config),
-                epoch: crate::ha::boot_epoch(),
+                config_digest: rtflow::ha::config_digest_of(&config),
+                epoch: rtflow::ha::boot_epoch(),
             });
             http.add_route(
                 Method::Get,
                 "/ha/heartbeat",
-                crate::ha::heartbeat_handler(ha_state.clone()),
+                rtflow::ha::heartbeat_handler(ha_state.clone()),
             )
             .await;
-            crate::ha::spawn_watchdog(
+            rtflow::ha::spawn_watchdog(
                 mounts.clone(),
                 config.ha.peer_url.clone(),
                 config
@@ -675,7 +675,7 @@ impl ServerApp {
                     .ha
                     .failover_timeout
                     .unwrap_or(std::time::Duration::from_secs(10)),
-                counters.clone(),
+                metrics.clone(),
                 ha_state.config_digest.clone(),
                 ha_state.epoch,
             );

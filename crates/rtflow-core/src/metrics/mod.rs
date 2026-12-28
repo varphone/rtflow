@@ -125,6 +125,12 @@ pub struct MetricsRegistry {
     pub hls_segments_served: CachePadded<AtomicU64>,
     pub dash_segments_served: CachePadded<AtomicU64>,
     pub flv_streams_active: CachePadded<AtomicI64>,
+
+    // HA (primary/standby watchdog, rtflow-ha)
+    pub ha_promotions_total: CachePadded<AtomicU64>,
+    pub ha_demotions_total: CachePadded<AtomicU64>,
+    pub ha_last_failover_unix: CachePadded<AtomicU64>,
+    pub ha_config_drift: CachePadded<std::sync::atomic::AtomicBool>,
 }
 
 impl MetricsRegistry {
@@ -180,7 +186,31 @@ impl MetricsRegistry {
             hls_segments_served: CachePadded::new(AtomicU64::new(0)),
             dash_segments_served: CachePadded::new(AtomicU64::new(0)),
             flv_streams_active: CachePadded::new(AtomicI64::new(0)),
+            ha_promotions_total: CachePadded::new(AtomicU64::new(0)),
+            ha_demotions_total: CachePadded::new(AtomicU64::new(0)),
+            ha_last_failover_unix: CachePadded::new(AtomicU64::new(0)),
+            ha_config_drift: CachePadded::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    pub fn record_ha_promotion(&self) {
+        self.ha_promotions_total.fetch_add(1, Ordering::Relaxed);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        self.ha_last_failover_unix.store(now, Ordering::Relaxed);
+    }
+
+    pub fn record_ha_demotion(&self) {
+        self.ha_demotions_total.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn ha_config_drift(&self) -> bool {
+        self.ha_config_drift.load(Ordering::Relaxed)
+    }
+
+    pub fn set_ha_config_drift(&self, drifted: bool) {
+        self.ha_config_drift.store(drifted, Ordering::Relaxed);
     }
 
     /// Record an error code into the errors_by_code counter.

@@ -6,7 +6,6 @@ pub mod auth;
 pub mod config;
 pub mod control;
 pub mod discovery;
-pub mod ha;
 pub mod hooks;
 pub mod keys;
 pub mod media;

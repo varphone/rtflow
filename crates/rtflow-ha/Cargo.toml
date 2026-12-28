@@ -1,0 +1,21 @@
+[package]
+name = "rtflow-ha"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Primary/standby HA watchdog and heartbeat for rtflow mounts"
+readme = false
+publish = true
+
+[features]
+default = []
+
+[dependencies]
+rtflow-core.workspace = true
+rtflow-http.workspace = true
+rtflow-mount.workspace = true
+
+tokio.workspace = true
+tracing.workspace = true

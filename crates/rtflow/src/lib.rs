@@ -42,6 +42,8 @@ pub use rtflow_file as file;
 #[cfg(feature = "framing")]
 pub use rtflow_framing as framing;
 pub use rtflow_gateway as gateway;
+#[cfg(feature = "ha")]
+pub use rtflow_ha as ha;
 #[cfg(feature = "logging")]
 pub mod logging;
 #[cfg(feature = "http")]

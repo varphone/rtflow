@@ -368,6 +368,32 @@ fn metrics_response(registry: &MetricsRegistry) -> String {
         let value = counter.load(Ordering::Relaxed);
         if value > 0 {
             out.push_str(&format!("rtflow_errors_total{{code=\"{name}\"}} {value}\n"));
+
+            write_counter(
+                &mut out,
+                "rtflow_ha_promotions_total",
+                "HA self-promotions (standby to primary)",
+                registry.ha_promotions_total.load(Ordering::Relaxed),
+            );
+            write_counter(
+                &mut out,
+                "rtflow_ha_demotions_total",
+                "HA split-brain demotions",
+                registry.ha_demotions_total.load(Ordering::Relaxed),
+            );
+            write_gauge(
+                &mut out,
+                "rtflow_ha_config_drift",
+                "1 when the peer config digest differs",
+                i64::from(registry.ha_config_drift()),
+            );
+            write_gauge(
+                &mut out,
+                "rtflow_ha_last_failover_timestamp_seconds",
+                "Unix time of the last HA promotion",
+                i64::try_from(registry.ha_last_failover_unix.load(Ordering::Relaxed))
+                    .unwrap_or(i64::MAX),
+            );
         }
     }
 
