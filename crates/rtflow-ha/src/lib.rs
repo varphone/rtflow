@@ -498,7 +498,7 @@ type MountDigests = Arc<Mutex<HashMap<String, (String, Vec<String>)>>>;
 
 /// Vote RPC transport: (term, candidate node id) -> one
 /// (voter node id, granted) entry per probed peer.
-pub type VoteTransport = Arc<dyn Fn(u64, &str) -> Vec<(String, bool)> + Send + Sync>;
+pub type VoteTransport = Arc<dyn Fn(u64, &str) -> Vec<(String, bool, u64)> + Send + Sync>;
 
 /// Parameters for spawn_watchdog.
 pub struct WatchdogConfig {
@@ -1056,7 +1056,11 @@ where
                         if self_granted {
                             voters.insert(own_node_id.clone());
                         }
-                        for (voter, granted) in &ballots {
+                        let mut ballot_term_max = 0u64;
+                        for (voter, granted, voter_term) in &ballots {
+                            if !voter.is_empty() {
+                                ballot_term_max = ballot_term_max.max(*voter_term);
+                            }
                             if *granted && !voter.is_empty() && voter != &own_node_id {
                                 voters.insert(voter.clone());
                             }
@@ -1071,10 +1075,27 @@ where
                             );
                             Some(candidate_term)
                         } else {
+                            // Adopt a higher term seen in ballot
+                            // responses so the next attempt does not
+                            // retry with a stale candidate term the
+                            // peers already voted past. Adoption
+                            // clears the (lower-term) self vote: we
+                            // have not voted in the adopted term.
+                            if ballot_term_max > candidate_term {
+                                let mut record = vote
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if ballot_term_max > record.term {
+                                    record.term = ballot_term_max;
+                                    record.voted_for = None;
+                                    persist_vote(&state_dir, &record);
+                                }
+                            }
                             tracing::warn!(
                                 granted = granted_count,
                                 total,
                                 candidate_term,
+                                ballot_term_max,
                                 "HA quorum vote: majority not reached; staying standby"
                             );
                             None
@@ -1115,8 +1136,8 @@ fn probe_vote(
     candidate: &str,
     token: Option<&str>,
     timeout: Duration,
-) -> (String, bool) {
-    let reject = (String::new(), false);
+) -> (String, bool, u64) {
+    let reject = (String::new(), false, 0);
     let Some(rest) = base_url.strip_prefix("http://") else {
         return reject;
     };
@@ -1163,7 +1184,8 @@ fn probe_vote(
     let text = String::from_utf8_lossy(&raw).into_owned();
     let granted = text.contains("\"granted\":true");
     let voter = extract_string_field(&text, "voter").unwrap_or_default();
-    (voter, granted)
+    let voter_term = u64::try_from(extract_i64_field(&text, "term", 0)).unwrap_or(0);
+    (voter, granted, voter_term)
 }
 
 async fn probe_peer(
@@ -1773,7 +1795,10 @@ mod tests {
                         voted_for: None,
                     })),
                     vote_transport: Arc::new(|_, _| {
-                        vec![("node-b".to_string(), true), ("node-c".to_string(), true)]
+                        vec![
+                            ("node-b".to_string(), true, 1),
+                            ("node-c".to_string(), true, 1),
+                        ]
                     }),
                     members: Arc::new(Mutex::new(Vec::new())),
                     sharded: false,
@@ -1930,7 +1955,7 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
                     vote: probe_record,
-                    vote_transport: Arc::new(|_, _| vec![("node-b".to_string(), false)]),
+                    vote_transport: Arc::new(|_, _| vec![("node-b".to_string(), false, 1)]),
                     members: Arc::new(Mutex::new(Vec::new())),
                     sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1947,6 +1972,57 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert!(record.term >= 1);
             assert_eq!(record.voted_for.as_deref(), Some("node-100"));
+        }
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn watchdog_quorum_vote_adopts_higher_seen_term() {
+        let mounts = Arc::new(MountRegistry::new(16));
+        mounts.set_publish_active(false);
+        let counters = Arc::new(MetricsRegistry::default());
+        let record = Arc::new(Mutex::new(VoteState {
+            term: 0,
+            voted_for: None,
+        }));
+        let probe_mounts = mounts.clone();
+        let probe_record = record.clone();
+        let handle = tokio::spawn(async move {
+            watch_loop(
+                move || async move { vec![None, status(false)] },
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                    quorum: Some(true),
+                    vote: probe_record,
+                    vote_transport: Arc::new(|_, _| vec![("node-b".to_string(), false, 41)]),
+                    members: Arc::new(Mutex::new(Vec::new())),
+                    sharded: false,
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
+                },
+            )
+            .await;
+        });
+        // The peer always rejects at term 41. Without adoption the
+        // local vote term would creep 1, 2, 3...; with adoption the
+        // next attempt jumps past 41 (and still never promotes).
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!mounts.publish_active());
+        {
+            let record = record
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(
+                record.term >= 41,
+                "seen ballot term not adopted: {:?}",
+                record.term
+            );
         }
         handle.abort();
     }
@@ -2048,7 +2124,7 @@ mod probe_http_tests {
                 let _ = stream.write_all(resp.as_bytes());
             }
         });
-        let (voter, granted) = probe_vote(
+        let (voter, granted, voter_term) = probe_vote(
             &format!("http://{addr}"),
             7,
             "node-100",
@@ -2057,6 +2133,7 @@ mod probe_http_tests {
         );
         assert!(granted);
         assert_eq!(voter, "node-9");
+        assert_eq!(voter_term, 7);
         let _ = server.join();
     }
 }
