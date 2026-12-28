@@ -1,0 +1,6 @@
+apiVersion: v2
+name: rtflow-ha
+description: rtflow-server 三节点高可用集群（StatefulSet + peer_file 成员名单 + quorum 多数派）
+type: application
+version: 0.1.0
+appVersion: "0.13.0"

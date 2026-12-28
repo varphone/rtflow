@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  serviceName: {{ .Release.Name }}
+  replicas: {{ .Values.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: rtflow-ha
+  template:
+    metadata:
+      labels:
+        app: rtflow-ha
+    spec:
+      containers:
+        - name: rtflow-server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -ec
+            - |
+              ordinal=$(printf %s "$POD_NAME" | rev | cut -d- -f1 | rev)
+              if [ "$ordinal" = "0" ]; then role=primary; else role=standby; fi
+              sed -e "s/__ROLE__/$role/" -e "s/__NODE_ID__/$POD_NAME/" /tpl/rtflow.toml > /work/rtflow.toml
+              exec rtflow-server --config /work/rtflow.toml
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: http
+              containerPort: 13080
+            - name: rtsp
+              containerPort: 8554
+            - name: rtmp
+              containerPort: 1935
+            - name: srt
+              containerPort: 9000
+              protocol: UDP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config-template
+              mountPath: /tpl
+              readOnly: true
+            - name: state
+              mountPath: /work
+      volumes:
+        - name: config-template
+          configMap:
+            name: {{ .Release.Name }}-config
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}
+        {{- if .Values.storage.storageClass }}
+        storageClassName: {{ .Values.storage.storageClass }}
+        {{- end }}

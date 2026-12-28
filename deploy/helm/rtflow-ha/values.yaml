@@ -1,0 +1,26 @@
+image:
+  repository: ghcr.io/varphone/rtflow-server
+  tag: "0.13.0"
+  pullPolicy: IfNotPresent
+
+# 节点数：3 为 quorum 多数派最小规模（奇数最佳：3 或 5）
+replicas: 3
+
+# 必填：管理面口令（HA 手动切换 API 走 Basic 鉴权）。请用未入仓的
+# values 文件或 --set 注入，不要提交真实口令到仓库。
+adminPassword: ""
+
+# 推荐设置：心跳共享 token（所有节点必须一致）。留空则不校验。
+heartbeatToken: ""
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+storage:
+  size: 2Gi
+  storageClass: ""
