@@ -16,7 +16,7 @@ mod c_parity;
 mod codec_matrix;
 mod conformance;
 mod fragmentation_integration;
-#[cfg(feature = "gateway")]
+#[cfg(feature = "protocol-gateway")]
 mod gateway;
 mod gop_alignment;
 mod graceful_close;
