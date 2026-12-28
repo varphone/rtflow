@@ -7,6 +7,8 @@
 
 ### Added
 
+- 多节点 mesh 成员探测：[ha] 新增 peer_urls（非空时优先于旧 peer_url 单点配置），看门狗每轮探测全部对端并喂入 ClusterTable；提升要求全部对端均无 active 报告（截止前全量复探），降级改用 (epoch, node_id) 全序破平局（同秒启动由 node_id 字典序定胜负）。三节点活体冒烟验证杀主后收敛为单一 active。自动发现/gossip 与 quorum/lease 未做，对端仍须显式列全配置，分区双主靠愈合后全序收敛。
+- RTSP 发布重定向 steering：发布门禁关闭的 standby 节点收到 RTSP 动态发布 ANNOUNCE 时，按成员表选负载最低的 active 节点回 302 Found + Location，跟随重定向的客户端一次落点（故障转移后自动指向新主）。仅覆盖 RTSP ANNOUNCE：RTMP/SRT/WHIP 向 standby 发布仍本地拒绝；发布端须实测是否跟随 RTSP 重定向，不跟随者仍应配置双地址重连。
 - 集群成员表与回程同步（HA v3）：心跳新增 node_id（[ha] node_id 或 node-<epoch>）、rtsp_port 与负载计数（sessions_active/mounts_active）；rtflow-ha 新增 ClusterTable（observe/alive/prune 及 select_for_mount/select_active 按挂载归属与负载选节点，该 API 仅内部与单测使用，无对外选路端点）。服务端 cluster_sync 每 2s 把对端广告且本机缺失的挂载注册为按需 RTSP 代理（一次 DESCRIBE、媒体拉流惰性、失败 10s 退避、owner 消失自动注销），播放请求落到无此挂载的节点亦可播。RTSP 发布重定向 steering 与多节点 lease/仲裁未做（epoch 破平局维持成对部署收敛），watchdog 仍单 peer_url 探测。
 - 备灾打包 --backup-dir：基于既有 VACUUM INTO 快照打包 state.sqlite、配置文件拷贝（0600）与 MANIFEST.txt（打包时间、版本、HA 启用状态与角色、文件清单与字节数），在线可执行；运维手册新增集群章节（拓扑、回程行为、选路 API 现状、steering 未做）与备灾章节（恢复四步、RPO/RTO、SQLite 不可双开、录制本体不入包须另行备份）及双实例联调调参说明。
 - WebRTC AV1 发布/播放补齐：WHIP `negotiated_codec` 与 WHEP 播放门控放行 AV1（fmtp 恒 `profile-id=0`，与上游默认注册一致）；新增 `Codec::G722`（SDP 静态 PT 9 / `rtpmap`、RTP 直通打包/解包、WHIP/WHEP/客户端映射；`Codec` 为 `#[non_exhaustive]` 的加法变更，RTP 时钟 8000 ≠ 采样率 16000）。
