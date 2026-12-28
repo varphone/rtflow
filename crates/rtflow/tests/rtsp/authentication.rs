@@ -30,7 +30,8 @@ impl Authenticator for BasicAuthenticator {
 fn description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("secured"),
-        tracks: vec![TrackDescription { simulcast_id: None,
+        tracks: vec![TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

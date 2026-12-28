@@ -25,7 +25,8 @@ use super::webrtc_browser::{BrowserHandler, http_post};
 fn av1_description(fmtp: Option<&str>) -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("av1-e2e"),
-        tracks: vec![TrackDescription { simulcast_id: None,
+        tracks: vec![TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

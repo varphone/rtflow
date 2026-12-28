@@ -625,7 +625,8 @@ fn description_from_tracks(
     let built = tracks
         .iter()
         .enumerate()
-        .map(|(i, t)| rtflow_media::TrackDescription { simulcast_id: None,
+        .map(|(i, t)| rtflow_media::TrackDescription {
+            simulcast_id: None,
             id: t.track_id,
             kind: crate::protocol::kind_of_codec(t.codec),
             codec: t.codec,

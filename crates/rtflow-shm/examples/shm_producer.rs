@@ -95,7 +95,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 let desc = MediaDescription::new(
                     args[2].as_str(),
-                    vec![TrackDescription { simulcast_id: None,
+                    vec![TrackDescription {
+                        simulcast_id: None,
                         id: 0,
                         kind: MediaKind::Video,
                         codec,

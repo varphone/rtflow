@@ -17,7 +17,8 @@ use tokio::{
 fn description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("udp-publish"),
-        tracks: vec![TrackDescription { simulcast_id: None,
+        tracks: vec![TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

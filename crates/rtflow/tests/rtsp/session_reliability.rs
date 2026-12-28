@@ -10,7 +10,8 @@ use std::{sync::Arc, time::Duration};
 fn description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("reliable"),
-        tracks: vec![TrackDescription { simulcast_id: None,
+        tracks: vec![TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

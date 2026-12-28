@@ -22,7 +22,8 @@ fn description() -> MediaDescription {
         session_name: Arc::from("ssrc"),
         connection: None,
         tracks: vec![
-            TrackDescription { simulcast_id: None,
+            TrackDescription {
+                simulcast_id: None,
                 extradata: Default::default(),
                 id: 0,
                 kind: MediaKind::Video,
@@ -42,7 +43,8 @@ fn description() -> MediaDescription {
                 bandwidth_as: None,
                 rtx: None,
             },
-            TrackDescription { simulcast_id: None,
+            TrackDescription {
+                simulcast_id: None,
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,

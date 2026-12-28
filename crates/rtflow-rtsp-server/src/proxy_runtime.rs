@@ -620,7 +620,8 @@ mod sync_tests {
     }
 
     fn track(id: u8, codec: Codec, rate: u32) -> TrackDescription {
-        TrackDescription { simulcast_id: None,
+        TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id,
             kind: if codec == Codec::H264 {

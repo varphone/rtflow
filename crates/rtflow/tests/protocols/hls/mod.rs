@@ -14,7 +14,8 @@ use std::{sync::Arc, time::Duration};
 fn h264_description() -> MediaDescription {
     MediaDescription {
         session_name: Arc::from("test"),
-        tracks: vec![TrackDescription { simulcast_id: None,
+        tracks: vec![TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
@@ -178,8 +179,8 @@ fn segment_ring_push_and_get() {
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
         format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
-            subtitles: Vec::new(),
-    events: Vec::new(),
+        subtitles: Vec::new(),
+        events: Vec::new(),
     });
     ring.push(Segment {
         sequence: 1,
@@ -191,8 +192,8 @@ fn segment_ring_push_and_get() {
         discontinuity_sequence: None,
         timestamp: Duration::from_secs(2),
         format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
-            subtitles: Vec::new(),
-    events: Vec::new(),
+        subtitles: Vec::new(),
+        events: Vec::new(),
     });
 
     assert_eq!(ring.len(), 2);
@@ -217,7 +218,7 @@ fn segment_ring_eviction() {
             timestamp: Duration::from_secs(i * 2),
             format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
             subtitles: Vec::new(),
-        events: Vec::new(),
+            events: Vec::new(),
         });
     }
 
@@ -243,7 +244,7 @@ fn live_playlist_format() {
             timestamp: Duration::ZERO,
             format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
             subtitles: Vec::new(),
-        events: Vec::new(),
+            events: Vec::new(),
         },
         Segment {
             sequence: 1,
@@ -256,7 +257,7 @@ fn live_playlist_format() {
             timestamp: Duration::from_millis(2000),
             format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
             subtitles: Vec::new(),
-        events: Vec::new(),
+            events: Vec::new(),
         },
     ];
     let playlist = playlist::write_live_playlist(&segments, Duration::from_secs(3));
@@ -285,8 +286,8 @@ fn vod_playlist_format() {
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
         format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
-            subtitles: Vec::new(),
-    events: Vec::new(),
+        subtitles: Vec::new(),
+        events: Vec::new(),
     }];
     let playlist = playlist::write_vod_playlist(&segments);
 
@@ -376,7 +377,8 @@ fn segmenter_keyframe_alignment() {
 fn segmenter_rotates_audio_only_stream_by_time() {
     let desc = MediaDescription {
         session_name: Arc::from("audio"),
-        tracks: vec![TrackDescription { simulcast_id: None,
+        tracks: vec![TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Audio,
@@ -708,8 +710,8 @@ fn live_playlist_uses_mpeg_ts_for_ts_segments() {
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
         format: rtflow::protocols::hls::segmenter::SegmentFormat::MpegTs,
-            subtitles: Vec::new(),
-    events: Vec::new(),
+        subtitles: Vec::new(),
+        events: Vec::new(),
     }];
     let playlist = playlist::write_live_playlist(&segments, Duration::from_secs(2));
 
@@ -732,8 +734,8 @@ fn live_playlist_writes_program_date_time_for_ts() {
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
         format: rtflow::protocols::hls::segmenter::SegmentFormat::MpegTs,
-            subtitles: Vec::new(),
-    events: Vec::new(),
+        subtitles: Vec::new(),
+        events: Vec::new(),
     }];
     let playlist = playlist::write_live_playlist_at_q_pdt(
         &segments,

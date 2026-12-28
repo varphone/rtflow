@@ -22,7 +22,8 @@ async fn mixed_transport_fanout_stays_bounded_under_burst() {
             MountConfig::Local {
                 description: MediaDescription {
                     session_name: Arc::from("stress"),
-                    tracks: vec![TrackDescription { simulcast_id: None,
+                    tracks: vec![TrackDescription {
+                        simulcast_id: None,
                         extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,

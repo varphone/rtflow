@@ -23,7 +23,8 @@ async fn gstreamer_rtspsrc_receives_interleaved_h264() {
             MountConfig::Local {
                 description: MediaDescription {
                     session_name: Arc::from("gstreamer-interop"),
-                    tracks: vec![TrackDescription { simulcast_id: None,
+                    tracks: vec![TrackDescription {
+                        simulcast_id: None,
                         extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Video,

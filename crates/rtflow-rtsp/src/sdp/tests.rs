@@ -141,7 +141,8 @@ fn mp3_and_g726_names_round_trip() {
         (Codec::G726_32, "G726-32"),
         (Codec::G726_40, "G726-40"),
     ] {
-        let track = TrackDescription { simulcast_id: None,
+        let track = TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Audio,
@@ -181,7 +182,8 @@ fn legacy_and_av1_video_names_round_trip() {
         (Codec::H263, "H263"),
         (Codec::Mpeg4, "MP4V-ES"),
     ] {
-        let track = TrackDescription { simulcast_id: None,
+        let track = TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
@@ -237,7 +239,8 @@ fn parse_ffmpeg_av1_announce() {
 #[cfg(feature = "srtp")]
 #[test]
 fn crypto_track_is_advertised_as_savp() {
-    let track = TrackDescription { simulcast_id: None,
+    let track = TrackDescription {
+        simulcast_id: None,
         extradata: Default::default(),
         id: 0,
         kind: MediaKind::Video,
@@ -413,7 +416,8 @@ fn ssrc_attributes_are_encoded_per_track_and_round_trip() {
         "ssrc",
         vec![
             TrackDescription::h264_video(0, &[], &[], 640, 360, 30),
-            TrackDescription { simulcast_id: None,
+            TrackDescription {
+                simulcast_id: None,
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
@@ -476,7 +480,8 @@ fn ssrc_attributes_are_encoded_per_track_and_round_trip() {
 
 #[test]
 fn subtitle_text_track_round_trip() {
-    let track = TrackDescription { simulcast_id: None,
+    let track = TrackDescription {
+        simulcast_id: None,
         extradata: Default::default(),
         id: 2,
         kind: MediaKind::Subtitle,
