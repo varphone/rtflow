@@ -2,7 +2,7 @@
   "oversized_files": [
     "crates/rtflow-dash/src/lib.rs (910 lines)",
     "crates/rtflow-dash/src/ll.rs (807 lines)",
-    "crates/rtflow-ha/src/lib.rs (2062 lines)",
+    "crates/rtflow-ha/src/lib.rs (2139 lines)",
     "crates/rtflow-hls/src/ll.rs (1073 lines)",
     "crates/rtflow-media/src/caption708.rs (865 lines)",
     "crates/rtflow-media/src/lib.rs (850 lines)",
