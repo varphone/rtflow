@@ -84,6 +84,8 @@
 
 - Codec 枚举消除：Codec 改为 FourCC 新type（pub struct Codec(u32)，内置编码为全大写关联常量 AAC/PCMA/VP8/AV1/TEXT 等），任意 FourCC 都是合法编码标识且往返保留，未知码经 kind() 通配臂归类；from_fourcc 不再失败，name() 提供探针/管理面短名。
 
+- HA 深度补强：心跳 v2 携带挂载清单、config digest 与 boot epoch（提升时告警对端缺失挂载、漂移置位 rtflow_ha_config_drift、双 active 按 epoch 确定性破平局）；提升前复探+抖动防误提升；降级排空（10 秒宽限后取消发布者挂载）；新增 rtflow_ha_promotions_total/demotions_total/last_failover_timestamp_seconds 指标与三条 HA 告警规则；docs/ops 补会话恢复契约。双实例活体验证：杀主后备机自动提升并接受新发布。
+
 ### Fixed
 - mp4 格式录制不进 VOD 目录与重载不跟随 VOD 配置：录制目录识别同时匹配 `.rtspseg`/`.mp4` 段；`[vod]` 目录与录制根改为热更新并在 SIGHUP 重载时同步（重载报告含 `vod` 项，根缺失启动告警）；文件扫描排除录制根子树防重复上架；HLS/DASH VOD id 校验放行子目录斜杠并拒绝空/`.`/`..` 段（此前含斜杠 id 会被整片拒绝）。
 
