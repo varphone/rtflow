@@ -41,6 +41,16 @@ HTTP/RTSP/RTMPS 的 TLS 证书文件支持热重载：certbot 或 acme.sh 原地
 
 rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它确认故障转移是否发生。
 
+## 集群：成员表与回程同步（backhaul）
+
+在主备之上，心跳 v3 额外广告 node_id、rtsp_port 与负载计数（sessions_active、mounts_active），watchdog 把每次探针结果喂入 ClusterTable 成员表（observe/alive/prune）。当前仍是成对部署：每实例只探一个 peer_url，多节点 mesh/gossip 成员发现未做，成员表实际只含该 peer；自身状态由心跳端点直接读本机注册表，不查成员表。
+
+ClusterTable 提供 select_for_mount（在心跳 TTL 内广告了该挂载的存活节点中取 sessions_active 最低者）与 select_active（存活且 active 的节点中取负载最低者）两个选节点 API。现状如实说明：这两个 API 目前只在服务端内部与单元测试中使用，没有对外选路端点；RTSP 发布重定向（DESCRIBE 重定向到目标节点）未实现，发布端落点仍由客户端连哪个 VIP 或地址决定。把选节点结果接进发布/播放入口是后续工作，不在当前版本的能力范围内。
+
+回程同步（cluster_sync）解决播放侧跨节点可达：节点 A 的心跳广告了挂载 /live/cam1 而节点 B 本机无此挂载时，B 每 2 秒同步一轮，把它注册为指向 A 的按需 RTSP 代理挂载（上游为 rtsp://A地址:A的rtsp_port/live/cam1，TCP interleaved）。注册时只做一次上游 DESCRIBE 确认描述，媒体拉流仍惰性（仅当 B 上出现订阅者时才从 A 拉流，订阅消失后按代理空闲回收策略停拉）。注册失败按路径 10 秒退避重试；A 消失（心跳 TTL 过期）或不再广告该路径时，B 自动注销该代理挂载。注意回程媒体流要走节点间网络，跨机房部署需评估带宽与时延；rtsp_port 为 0 的旧对端（不支持 v3 心跳）会被跳过。
+
+边界：HA 仍是主备门禁形态（standby 拒绝 Publisher 注册），回程同步只让已收到成员表的节点能播放对端挂载，不构成双活；会话不跨机迁移，故障转移与会话恢复契约见下文。
+
 ## 转码（外部 ffmpeg 监督器，v1）
 
 定位：v1 不做内置转码器，用外部 ffmpeg 子进程做阶梯转码——每路源挂载被拉到本机 RTSP 环回口转码后以新挂载发布。创建 [[transcode]] 配置后，/transcoded/<name>/<height>p 即为可播放的 rendition 挂载（HLS/RTSP/WHEP 照常）。前置条件：系统 ffmpeg 含 libx264、RTSP 动态发布开启。局限：各 rendition 是独立挂载，HLS 主播放列表的自适应切换未聚合；转码 worker 退出后按 1-30s 退避自动拉起，ffmpeg 不存在则只告警一次并停工。
@@ -66,6 +76,10 @@ rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它
 - WebRTC：DTLS/SRTP 会话密钥不可跨机迁移（协议限制，不做密钥导出），WHEP 播放器断开后重新 POST 建连；WHIP 发布端同理重新发布。管理端播放页断线可手动重试，SDK 客户端应实现自动重建。
 
 同机双实例联调时注意：两实例必须错开全部监听端口（http/rtsp/rtmp/srt/ws-flv），并使用独立 state/media/recordings 目录（SQLite 与录制文件不可双开）。
+
+集群联调参数：两实例的 heartbeat_interval 与 failover_timeout 建议成对调整——联调可用 1s/3s 快速收敛，生产按机房时延与抖动放大（如默认 2s/10s），failover_timeout 过小会把短暂网络抖动误判为对端失联并触发提升。同机联调时 peer_url 用 127.0.0.1 回环地址，两实例的 state_dir、media、recordings 全部独立（各用一份 SQLite，靠心跳同步挂载清单而非共享库文件）。
+
+节点身份与 epoch：[ha] node_id 未配置时默认 node-<启动时刻秒>，两实例在同一秒内启动会得到相同默认 node_id，联调时建议显式配置 node_id 区分。epoch 同为启动时刻秒，同秒启动或同秒重启时破平局无法区分先后，双方可能同时降级并在超时后重新提升，表现为短暂不可用；规避办法是显式配置不同 node_id 并错开启动时刻。
 
 ## 备灾：打包备份与恢复
 
