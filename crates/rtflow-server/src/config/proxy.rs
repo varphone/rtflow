@@ -19,7 +19,10 @@ pub struct ProxySection {
     pub redirect_policy: RedirectPolicy,
     #[serde(with = "humantime_serde")]
     pub description_refresh: Duration,
-    /// Persist runtime API changes to `state_dir/proxies.toml` (0600).
+    /// Deprecated no-op kept for configuration compatibility:
+    /// proxy mounts persist in the business database now; a legacy
+    /// `state_dir/proxies.toml` overlay is imported once when the
+    /// database is empty and then archived.
     pub persist_runtime: bool,
     pub mounts: Vec<ProxyMount>,
 }

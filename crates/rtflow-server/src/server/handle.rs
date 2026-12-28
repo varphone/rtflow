@@ -53,8 +53,6 @@ impl ServerHandle {
             .proxy_config
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = config.proxy.clone();
-        crate::proxy_control::save_overlay(&self.config.server.state_dir, &config.proxy);
-
         let old = &self.config;
         self.vod.set_recording_root(config.recording.root.clone());
         self.vod.set_directories(if config.vod.enabled {

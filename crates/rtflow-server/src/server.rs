@@ -110,7 +110,7 @@ impl ServerApp {
         config_path: Option<PathBuf>,
     ) -> Result<ServerHandle, Box<dyn std::error::Error + Send + Sync>> {
         crate::install_crypto_provider();
-        let mut config = crate::proxy_control::load_overlay(config);
+        let mut config = config;
         config.validate()?;
         let store = Arc::new(
             crate::store::Store::open(&config.storage, &config.server.state_dir)
@@ -119,10 +119,17 @@ impl ServerApp {
         let stored_proxies = crate::store::proxies::load_all(&store)
             .map_err(|error| format!("cannot load proxy mounts: {error}"))?;
         if stored_proxies.is_empty() {
-            for mount in &config.proxy.mounts {
+            // One-time legacy import: a pre-database proxies.toml
+            // overlay seeds the business database exactly once (the
+            // file is archived below); afterwards the database is
+            // the only proxy-mount store.
+            let seed = crate::proxy_control::legacy_overlay_mounts(&config.server.state_dir)
+                .unwrap_or_else(|| config.proxy.mounts.clone());
+            for mount in &seed {
                 crate::store::proxies::insert(&store, mount)
                     .map_err(|error| format!("cannot seed proxy mounts: {error}"))?;
             }
+            config.proxy.mounts = seed;
         } else {
             config.proxy.mounts = stored_proxies;
         }
