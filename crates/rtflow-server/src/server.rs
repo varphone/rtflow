@@ -821,7 +821,10 @@ impl ServerApp {
                 )),
                 epoch: ha_epoch,
                 node_id: ha_node_id.clone(),
-                rtsp_port: config.rtsp.listen.port(),
+                rtsp_port: rtsp.as_ref().map_or_else(
+                    || config.rtsp.listen.port(),
+                    |server| server.local_addr().port(),
+                ),
                 heartbeat_token: config.ha.heartbeat_token.clone(),
                 members: ha_members.clone(),
                 term: ha_term
