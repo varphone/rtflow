@@ -7,6 +7,9 @@
 
 ### Added
 
+- mounts_active 计数配对修复：挂载生命周期事件（Registered/Unregistered）从 RTSP 层三处分散发射收敛到 MountRegistry 的 insert/remove/cancel_all 统一发出，全部协议路径（RTSP/RTMP/SRT/代理/网关）的挂载都恰好计数一次——此前动态发布挂载只减不加（冒烟实测可漂移为负数），且非 RTSP-API 路径注册的挂载从不计数。
+- HA 可观测性补洞：新增 rtflow_ha_lease_lost_total 计数器区分租约过期降级与全序降级并配 RtflowHaLeaseLost 告警；心跳 version 与对端majority不一致时在状态翻转时告警一次（混部可见）；/ha/keys 路由与心跳统一使用常量时间 token 比较（rtflow::ha::token_eq 公开复用）。
+- 容器镜像发布链：新增多阶段 Dockerfile（rust:1-bookworm 构建 rtflow-server + debian-slim 非 root 运行，/work/state 状态卷）与 release 工作流 docker job，tag 发布时推送 ghcr.io/varphone/rtflow-server 的版本号（去 v 前缀）与 latest 标签，与 deploy/helm/rtflow-ha 默认镜像对齐。
 - gossip 成员发现与多数派租约：心跳 payload 新增 members 数组，各节点从对端心跳学习成员基址并纳入探测集合（种子连通即可传递发现全员，上限 64、仅 http(s)、自探针按 node_id 过滤）；quorum 改三态（未配置时成员数达 3 自动启用），提升要求多数派可达之外，active 节点的租约每轮续验、持续失去多数派即自动降级（与全序降级共用 10 秒排空路径），少数派分区既不能提升也不能保住旧主。
 - stream keys 跨节点同步与 publish 就绪端点：[ha] 启用时各节点每 10 秒从存活对端拉取 token 门禁保护的 /ha/keys 快照（含 Argon2 哈希无明文），按 kid 以 revision last-write-wins 合并入本机存储——任意节点新建/吊销的 key 一个周期后全员可见，故障提升后新主立即可验签（路径规则仍由配置文件统一管理、录制索引与代理登记仍为本地存储）；新增 GET /readyz/publish（可发布时 200、门禁时 503）供标准 LB/K8s readiness 门禁发布流量，/readyz 保持恒 200 保障 standby 播放面语义不变。
 - HA 审计修复（身份与鉴权面）：心跳端点新增可选 [ha] heartbeat_token（请求头校验，未配保持开放兼容）；config digest 改为只哈希共享面（paths 路规则、recording 设置（root 清零）、keys 策略），消除节点本地字段造成的漂移恒假阳性；节点身份与任期持久化（state_dir/node-id 跨重启不变、ha-epoch 高水位保证 epoch 严格递增）；心跳 payload 新增 version（当前 1，缺失按 0 兼容旧对端）；/readyz 返回 ha_role 与 publish_active 实时值，/healthz 不变。
