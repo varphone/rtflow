@@ -66,3 +66,33 @@ rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它
 - WebRTC：DTLS/SRTP 会话密钥不可跨机迁移（协议限制，不做密钥导出），WHEP 播放器断开后重新 POST 建连；WHIP 发布端同理重新发布。管理端播放页断线可手动重试，SDK 客户端应实现自动重建。
 
 同机双实例联调时注意：两实例必须错开全部监听端口（http/rtsp/rtmp/srt/ws-flv），并使用独立 state/media/recordings 目录（SQLite 与录制文件不可双开）。
+
+## 备灾：打包备份与恢复
+
+单文件快照用既有 --db-backup；整机备灾使用 --backup-dir 打包（可在服务运行中执行，在线一致性快照，与 --db-backup 同为 VACUUM INTO）：
+
+    rtflow-server --config /etc/rtflow/rtflow.toml --backup-dir /var/backups/rtflow/2026-06-12
+
+包内文件：
+
+- state.sqlite：SQLite 一致性快照（权限 0600）。库内含 stream keys、代理挂载登记、录制索引等控制面状态。
+- 配置文件拷贝（若配置文件存在，权限 0600）：含管理口令与 token secret 等敏感项，须按密级保管、限制分发。
+- MANIFEST.txt：打包时间（Unix 秒）、版本号、HA 是否启用与角色（primary/standby/disabled）、包内文件清单与字节数（0600）。
+
+恢复（单机）：
+
+1. 停掉目标实例，确认无进程占用其 state_dir。
+2. 把包内 state.sqlite 复制到该实例 state_dir 下的数据库路径（默认 rtflow.db；若配置了 storage.database 则以其为准），覆盖前先备份现文件。
+3. 把包内配置文件放回 --config 指向的位置，核对 [ha] 段的 peer_url 指向存活对端。
+4. 启动实例并以 /readyz 与 --db-info 核对 schema 版本与库大小，再抽查 stream keys / 录制索引是否在位。
+
+RPO 与 RTO：
+
+- RPO 取决于备份间隔：两次打包之间新建的 stream key、代理登记变更与录制索引增量会丢失（恢复后以包内快照为准）。媒体面文件（recordings 目录本体、VOD 媒体文件）不在包内，需按 recordings 目录另行制定备份策略（例如定时快照到独立存储），未托管进包。
+- RTO（单机恢复）为拷贝文件加重启，通常分钟级；双实例 HA 时对端自动提升通常在 failover_timeout 内完成（见上节），备灾包用于整机丢失后的重建，不替代 HA。
+
+约束：
+
+- 同一 SQLite 数据库文件不可被两个实例同时打开（文件锁/单写）；不要把同一 state_dir 挂到两台机器上共享运行。备灾恢复始终是文件级拷贝。
+- 恢复到新机后如该实例仍与旧节点互为 ha peer，必须先确认旧节点已下线或网络隔离，再启动恢复实例，避免双主（epoch 破平局只兜底收敛，不替代停旧流程）。
+- 建议用定时任务周期执行 --backup-dir 并落到独立于数据盘的备份存储；MANIFEST.txt 中的 version 与 ha_role 可用于恢复前核对来源节点与版本是否匹配目标二进制。

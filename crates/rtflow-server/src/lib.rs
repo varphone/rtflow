@@ -59,3 +59,90 @@ pub fn storage_backup(config: &Config, path: &std::path::Path) -> Result<(), Str
         .map_err(|error| error.to_string())?;
     store.backup(path).map_err(|error| error.to_string())
 }
+/// Disaster-recovery bundle: a consistent SQLite copy, the
+/// configuration file (when one exists) and a MANIFEST.txt
+/// describing the bundle. The directory is created as needed;
+/// state.sqlite keeps the 0600 permissions from the store backup.
+pub fn backup_bundle(
+    config: &Config,
+    config_path: Option<&std::path::Path>,
+    dir: &std::path::Path,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let db_path = dir.join("state.sqlite");
+    storage_backup(config, &db_path)?;
+    let mut files = vec![db_path];
+    if let Some(source) = config_path.filter(|path| path.exists()) {
+        let name = source.file_name().map_or_else(
+            || std::ffi::OsString::from("rtflow.toml"),
+            std::ffi::OsStr::to_owned,
+        );
+        let dest = dir.join(name);
+        std::fs::copy(source, &dest).map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+        }
+        files.push(dest);
+    }
+    let created_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let ha_role = if config.ha.enabled {
+        config.ha.role.as_str()
+    } else {
+        "disabled"
+    };
+    let mut manifest = format!(
+        "rtflow backup bundle\ncreated_unix: {created_unix}\nversion: {}\nha_enabled: {}\nha_role: {ha_role}\nfiles:\n",
+        env!("CARGO_PKG_VERSION"),
+        config.ha.enabled
+    );
+    for file in &files {
+        let bytes = std::fs::metadata(file).map_or(0, |meta| meta.len());
+        manifest.push_str(&format!("- {} ({} bytes)\n", file.display(), bytes));
+    }
+    let manifest_path = dir.join("MANIFEST.txt");
+    std::fs::write(&manifest_path, manifest).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&manifest_path, std::fs::Permissions::from_mode(0o600));
+    }
+    files.push(manifest_path);
+    Ok(files)
+}
+
+#[cfg(test)]
+mod backup_bundle_tests {
+    use super::*;
+
+    #[test]
+    fn backup_bundle_writes_db_config_and_manifest() {
+        let root =
+            std::env::temp_dir().join(format!("rtflow-backup-bundle-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create temp root");
+        let mut config = Config::default();
+        config.server.state_dir = root.join("state");
+        config.ha.enabled = true;
+        config.ha.role = "standby".to_string();
+        let config_file = root.join("rtflow.toml");
+        std::fs::write(&config_file, "[server]\nname = \"bundle-test\"\n").expect("write config");
+        let bundle = root.join("bundle");
+        let files = backup_bundle(&config, Some(&config_file), &bundle).expect("bundle");
+        assert_eq!(files.len(), 3);
+        let db = bundle.join("state.sqlite");
+        assert!(std::fs::metadata(&db).expect("db meta").len() > 0);
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("rtflow.toml")).expect("read bundled config"),
+            "[server]\nname = \"bundle-test\"\n"
+        );
+        let manifest = std::fs::read_to_string(bundle.join("MANIFEST.txt")).expect("read manifest");
+        assert!(manifest.contains("ha_role: standby"), "{manifest}");
+        assert!(manifest.contains(env!("CARGO_PKG_VERSION")), "{manifest}");
+        assert!(manifest.contains("state.sqlite"), "{manifest}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

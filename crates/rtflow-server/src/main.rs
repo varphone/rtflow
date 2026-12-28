@@ -35,6 +35,10 @@ struct Args {
     /// Write a consistent SQLite backup and exit.
     #[arg(long, value_name = "FILE")]
     db_backup: Option<PathBuf>,
+    /// Write a disaster-recovery bundle (SQLite backup, config copy
+    /// and MANIFEST.txt) into the given directory and exit.
+    #[arg(long, value_name = "DIR")]
+    backup_dir: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -85,6 +89,21 @@ fn main() -> ExitCode {
             }
             Err(error) => {
                 eprintln!("database error: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+    if let Some(dir) = &args.backup_dir {
+        let config_file = config_path.exists().then_some(config_path.as_path());
+        match rtflow_server::backup_bundle(&config, config_file, dir) {
+            Ok(files) => {
+                for file in &files {
+                    println!("backup written to {}", file.display());
+                }
+            }
+            Err(error) => {
+                eprintln!("backup failed: {error}");
                 return ExitCode::FAILURE;
             }
         }
