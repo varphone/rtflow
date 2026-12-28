@@ -7,6 +7,8 @@
 
 ### Added
 
+- 多数派投票提升：quorum 开启时提升由多数派可达升级为真正的投票——候选任期取本地 term、确认轮见证 term 与自身投票记录 term 的最大值加一，自投并落盘（ha-state.toml 新增 voted_term/voted_for，一任期一票）后经 POST /ha/vote 向各对端收票（按 voter 去重、过滤自身防双计），得票严格过半才提升，未过半留守；未开 quorum 保持确认探针直接提升。新增 grant_vote 与持久化往返、真实 socket 收票解析、无多数票阻断提升等测试。
+- 中继链式拉流（源站保护）：心跳新增 origins（本地已连接 Publisher 与 Local/Vod 挂载为源，Proxy 永不为源）与 pulling（path@depth 中继深度广告）；集群中继选上游改为优先浅层已拉节点链式拉取（深度上限 3、严格递增防环）、否则自负载最低源站直拉（depth=1），全集群无该路径活源站时不注册、纯中继环随源站死亡自动解散，热门路径对源站的扇入压力由浅层节点分摊。
 - 配置体系收敛：HA 本地状态由 node-id/ha-epoch/ha-term 三个散文件收敛为单个托管 ha-state.toml（旧文件首次读取自动导入、写入后清理）；proxy 挂载消除 proxies.toml overlay 双写（业务数据库为唯一真源，旧 overlay 仅在空库时一次性导入并归档，persist_runtime 保留兼容标注弃用）；新增 architecture/configuration.md 作为格式矩阵与优先级、state_dir 文件地图、新状态落位规则的单一口径（运维只写 TOML、状态归 SQLite、JSON 只作线协议/审计/可删缓存、YAML 只限生态强制场景）。
 - publish steering 统一到注册表并覆盖 WHIP：steering 钩子从 RtspServer 私有状态下沉为 MountRegistry 的 PublishSteering（与 fence 同居），RTSP ANNOUNCE 与 WHIP 注册冲突共用同一目标计算（sharded owner 优先，其次高序在播、再 select_active）；WHIP 在门禁/围栏时回 302 + Location 并清理会话，补齐三协议里最后一个无引导的发布入口（RTMP/SRT 仍靠 LB 门禁+重试）。新增 WHIP 门禁重定向集成测试。
 - 心跳挂载列表增量同步：心跳响应恒带 mounts_digest，探针回带 X-Ha-Mount-Digest，digest 一致时只回摘要（mount_list 置空 + mounts_unchanged），探针侧用本地缓存回填后继续喂成员表/中继，任意挂载增删使 digest 变化即自动回全量。附带修复 active 字段被朴素子串匹配误判的 bug：增量响应里的 mounts_unchanged=true 曾让所有对端被误判 active（chaos 演练抓出：主节点启动误降级、幸存者永不提升），现改为按 active 键精确匹配布尔值。
