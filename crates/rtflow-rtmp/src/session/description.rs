@@ -108,7 +108,8 @@ pub(super) fn sync_description(
     let audio_id = if has_video { 1 } else { 0 };
     let mut tracks = Vec::new();
     if has_video {
-        tracks.push(rtflow_media::TrackDescription { simulcast_id: None,
+        tracks.push(rtflow_media::TrackDescription {
+            simulcast_id: None,
             extradata: match video_codec {
                 Some(Codec::H264 | Codec::H265) => video_config
                     .map(bytes::Bytes::copy_from_slice)
@@ -135,7 +136,8 @@ pub(super) fn sync_description(
         });
     }
     if has_audio {
-        tracks.push(rtflow_media::TrackDescription { simulcast_id: None,
+        tracks.push(rtflow_media::TrackDescription {
+            simulcast_id: None,
             extradata: match audio_codec {
                 Some(Codec::Ac3 | Codec::Eac3) => mount_handle
                     .mount()

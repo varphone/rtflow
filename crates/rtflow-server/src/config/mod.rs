@@ -144,6 +144,30 @@ pub struct RtmpSection {
     pub max_connections: usize,
     /// When set, serve RTMPS (TLS) instead of plaintext RTMP.
     pub tls: Option<TlsFiles>,
+    /// RTMP pull sources (act as player, publish into mounts).
+    pub pull: Vec<RtmpPull>,
+    /// RTMP push destinations (act as publisher, forward mounts).
+    pub push: Vec<RtmpPush>,
+}
+
+/// One RTMP pull source.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RtmpPull {
+    /// Remote RTMP URL, e.g. rtmp://host:1935/live/cam.
+    pub url: String,
+    /// Mount path override; defaults to / + stream key from the URL.
+    pub mount: Option<String>,
+}
+
+/// One RTMP push destination.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RtmpPush {
+    /// Source mount, e.g. /live/cam.
+    pub mount: String,
+    /// Remote RTMP URL to publish to.
+    pub url: String,
 }
 
 impl Default for RtmpSection {
@@ -153,6 +177,8 @@ impl Default for RtmpSection {
             listen: std::net::SocketAddr::from(([0, 0, 0, 0], 1935)),
             max_connections: 1024,
             tls: None,
+            pull: Vec::new(),
+            push: Vec::new(),
         }
     }
 }
@@ -662,6 +688,37 @@ impl Config {
         }
         self.storage.validate()?;
         self.shm.validate()?;
+        for pull in &self.rtmp.pull {
+            if rtflow::rtmp::client::parse_rtmp_url(&pull.url).is_err() {
+                return Err(ConfigError::Invalid(format!(
+                    "rtmp.pull url {:?} is not a valid rtmp:// URL with app and stream key",
+                    pull.url
+                )));
+            }
+            if pull
+                .mount
+                .as_deref()
+                .is_some_and(|mount| !mount.starts_with('/'))
+            {
+                return Err(ConfigError::Invalid(
+                    "rtmp.pull mount must start with '/'".into(),
+                ));
+            }
+        }
+        for push in &self.rtmp.push {
+            if !push.mount.starts_with('/') {
+                return Err(ConfigError::Invalid(
+                    "rtmp.push mount must start with '/'".into(),
+                ));
+            }
+            if rtflow::rtmp::client::parse_rtmp_url(&push.url).is_err() {
+                return Err(ConfigError::Invalid(format!(
+                    "rtmp.push url {:?} is not a valid rtmp:// URL with app and stream key",
+                    push.url
+                )));
+            }
+        }
+
         if self.rtsp.enabled && self.rtsp.max_sessions == 0 {
             return Err(ConfigError::Invalid("rtsp.max_sessions is zero".into()));
         }

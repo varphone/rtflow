@@ -738,6 +738,28 @@ where
                                         *audio_channels = Some(info.channels);
                                         changed = true;
                                     }
+                                    // ffmpeg's sequence start carries no dac3/dec3;
+                                    // synthesize it from this frame so descriptions
+                                    // (and RTMP re-publishers) carry a real config.
+                                    if audio_seq_header.as_deref().is_none_or(|seq| seq.is_empty())
+                                    {
+                                        let synthesized = if codec == Codec::Eac3 {
+                                            rtflow_media::bitstream::eac3_dec3_from_frame(&data)
+                                        } else {
+                                            rtflow_media::bitstream::ac3_dac3_from_frame(&data)
+                                        };
+                                        if let Some(seq) = synthesized {
+                                            let seq_bytes = bytes::Bytes::copy_from_slice(&seq);
+                                            *audio_seq_header = Some(seq_bytes.clone());
+                                            let audio_track_id: u8 = if *has_video { 1 } else { 0 };
+                                            if let Ok(mut headers) =
+                                                mount_handle.mount().rtmp_seq_headers.lock()
+                                            {
+                                                headers.insert(audio_track_id, seq_bytes);
+                                            }
+                                            changed = true;
+                                        }
+                                    }
                                     if changed && *has_audio {
                                         let _ = commands::sync_description(
                                             mount_handle,

@@ -15,6 +15,8 @@ pub mod proxy_control;
 mod pull_policy;
 mod pull_schedule;
 pub mod recording;
+pub mod rtmp_pull;
+pub mod rtmp_push;
 pub mod server;
 pub mod srt_pull;
 pub mod srt_push;

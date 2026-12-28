@@ -747,7 +747,8 @@ pub fn tracks_from_rtmp(
 
     if has_video {
         let codec = video_codec.unwrap_or(Codec::H264);
-        tracks.push(TrackDescription { simulcast_id: None,
+        tracks.push(TrackDescription {
+            simulcast_id: None,
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,

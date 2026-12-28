@@ -29,6 +29,7 @@
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 pub mod amf;
 pub mod chunk;
+pub mod client;
 pub mod command;
 pub mod flv;
 pub mod handshake;
