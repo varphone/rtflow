@@ -333,10 +333,9 @@ impl PathStore {
 
     /// Merge a peer snapshot: per-name last-write-wins by revision
     /// for API-sourced records; config-sourced locals always win.
-    /// `deleted` names (present in the peer's previous snapshot but
-    /// gone now) are removed when locally API-sourced. Returns the
-    /// number of locally changed records.
-    pub fn apply_remote(&self, remote: Vec<PathRecord>, deleted: &[String]) -> usize {
+    /// Deletions arrive as disabled tombstone records with bumped
+    /// revisions. Returns the number of locally changed records.
+    pub fn apply_remote(&self, remote: Vec<PathRecord>) -> usize {
         let mut changed: usize = 0;
         let mut records = self
             .records
@@ -357,18 +356,6 @@ impl PathStore {
                 changed = changed.saturating_add(1);
             }
         }
-        for name in deleted {
-            let removable = records
-                .get(name)
-                .is_some_and(|local| local.source == PathSource::Api);
-            if removable
-                && let Some(local) = records.get(name)
-                && store::paths::delete(&self.store, name, Some(local.revision)).is_ok()
-            {
-                records.remove(name);
-                changed = changed.saturating_add(1);
-            }
-        }
         changed
     }
 
@@ -378,7 +365,18 @@ impl PathStore {
             .records
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if records.contains_key(name) {
+        if let Some(existing) = records.get(name).cloned() {
+            // A tombstoned API record (deleted) can be recreated;
+            // it revives with a bumped revision so sync propagates
+            // the resurrection instead of the stale tombstone.
+            if existing.source == PathSource::Api && !existing.enabled {
+                let mut record = spec.into_record(name, PathSource::Api);
+                record.created_at = existing.created_at;
+                record.revision = existing.revision.saturating_add(1);
+                store::paths::upsert(&self.store, &record).map_err(path_store_error)?;
+                records.insert(name.to_owned(), record.clone());
+                return Ok(record);
+            }
             return Err(PathError::Conflict(name.into()));
         }
         let record = spec.into_record(name, PathSource::Api);
@@ -501,6 +499,20 @@ impl PathStore {
         };
         if existing.source == PathSource::Config {
             return Err(PathError::ReadOnly(name.into()));
+        }
+        if existing.source == PathSource::Api {
+            // Tombstone instead of hard delete: the disabled record
+            // with a bumped revision is what cluster path sync
+            // propagates, so a stale peer snapshot cannot resurrect
+            // the path (revision last-write-wins).
+            let mut record = existing.clone();
+            record.enabled = false;
+            record.updated_at = unix_now();
+            record.revision = existing.revision.saturating_add(1);
+            store::paths::update(&self.store, &record, Some(existing.revision))
+                .map_err(path_store_error)?;
+            records.insert(name.to_owned(), record.clone());
+            return Ok(record);
         }
         let fallback = existing.clone();
         store::paths::delete(&self.store, name, Some(existing.revision))
@@ -737,23 +749,25 @@ mod tests {
         // Stale revision is ignored.
         let mut stale = created.clone();
         stale.read = false;
-        assert_eq!(store.apply_remote(vec![stale], &[]), 0);
+        assert_eq!(store.apply_remote(vec![stale]), 0);
         assert!(store.resolve("live/remote").read);
         // Newer revision wins.
         let mut newer = created.clone();
         newer.read = false;
         newer.revision = created.revision.saturating_add(1);
-        assert_eq!(store.apply_remote(vec![newer], &[]), 1);
+        assert_eq!(store.apply_remote(vec![newer]), 1);
         assert!(!store.resolve("live/remote").read);
         // Config-sourced snapshot entries are never imported.
         let mut config_side = created.clone();
         config_side.source = PathSource::Config;
         config_side.revision = created.revision.saturating_add(9);
-        assert_eq!(store.apply_remote(vec![config_side], &[]), 0);
-        // Deletion propagation removes the API record; resolve falls
-        // back to the config rule.
-        assert_eq!(store.apply_remote(vec![], &["live/remote".to_string()]), 1);
-        assert_eq!(store.resolve("live/remote").source, PathSource::Config);
+        assert_eq!(store.apply_remote(vec![config_side]), 0);
+        // Delete leaves a tombstone (disabled, bumped revision);
+        // a stale snapshot cannot resurrect the path.
+        let tombstone = store.remove("live/remote").unwrap();
+        assert!(!tombstone.enabled);
+        assert_eq!(store.apply_remote(vec![created.clone()]), 0);
+        assert!(!store.resolve("live/remote").enabled);
         let _ = fs::remove_dir_all(dir);
     }
 }

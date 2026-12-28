@@ -2,16 +2,13 @@
 //! rules replicate across peers. Every round pulls full snapshots
 //! from each alive peer's /ha/keys and /ha/paths endpoints
 //! (token-protected like heartbeats) and merges by id/name with
-//! revision last-write-wins. Key revocations propagate as
-//! enabled=false with a bumped revision; path deletions propagate
-//! via per-peer snapshot diffing. Config-sourced path rules stay
+//! revision last-write-wins. Key revocations and path deletions
+//! both propagate as disabled records with bumped revisions
+//! (tombstones), so stale snapshots cannot resurrect them.
+//! Config-sourced path rules stay
 //! authoritative from each node's configuration file.
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use rtflow::ha::ClusterTable;
 use tokio_util::sync::CancellationToken;
@@ -41,7 +38,6 @@ pub(crate) fn spawn_control_sync(
                 return;
             }
         };
-        let mut previous_paths: HashMap<String, BTreeSet<String>> = HashMap::new();
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
@@ -71,12 +67,7 @@ pub(crate) fn spawn_control_sync(
                 )
                 .await
                 {
-                    let current: BTreeSet<String> =
-                        records.iter().map(|record| record.name.clone()).collect();
-                    let previous = previous_paths.entry(node.node_id.clone()).or_default();
-                    let deleted: Vec<String> = previous.difference(&current).cloned().collect();
-                    let changed = paths.apply_remote(records, &deleted);
-                    *previous = current;
+                    let changed = paths.apply_remote(records);
                     if changed > 0 {
                         tracing::info!(changed, node = %node.node_id, "control sync: merged remote paths");
                     }
