@@ -51,7 +51,7 @@ fn ffmpeg_bin() -> PathBuf {
 
 fn encoder_args(codec: Codec) -> Vec<&'static str> {
     match codec {
-        Codec::Av1 => vec![
+        Codec::AV1 => vec![
             "-c:v",
             "libsvtav1",
             "-preset",
@@ -63,7 +63,7 @@ fn encoder_args(codec: Codec) -> Vec<&'static str> {
             "-pix_fmt",
             "yuv420p",
         ],
-        Codec::Jpeg => vec![
+        Codec::JPEG => vec![
             "-c:v",
             "mjpeg",
             "-huffman",
@@ -80,7 +80,7 @@ fn encoder_args(codec: Codec) -> Vec<&'static str> {
         Codec::H263 => vec![
             "-c:v", "h263", "-s", "176x144", "-r", "10", "-g", "10", "-pix_fmt", "yuv420p",
         ],
-        Codec::Mpeg4 => vec![
+        Codec::MPEG4 => vec![
             "-c:v", "mpeg4", "-q:v", "5", "-g", "10", "-pix_fmt", "yuv420p",
         ],
         _ => unreachable!(),
@@ -97,7 +97,7 @@ async fn run_codec(codec: Codec) {
     let mut media = description("ffmpeg-new-codec", &[codec]);
     for track in &mut media.tracks {
         track.control = Arc::from(format!("streamid={}", track.id));
-        if codec == Codec::Jpeg {
+        if codec == Codec::JPEG {
             track.payload_type = 96;
             track.width = Some(176);
             track.height = Some(144);
@@ -133,7 +133,7 @@ async fn run_codec(codec: Codec) {
             "12",
         ])
         .args(encoder_args(codec))
-        .args(if codec == Codec::Av1 {
+        .args(if codec == Codec::AV1 {
             vec!["-strict", "-2"]
         } else {
             Vec::new()
@@ -161,7 +161,7 @@ async fn run_codec(codec: Codec) {
         .args([
             "-hide_banner",
             "-loglevel",
-            if codec == Codec::Av1 {
+            if codec == Codec::AV1 {
                 "debug"
             } else {
                 "warning"
@@ -197,7 +197,7 @@ async fn run_codec(codec: Codec) {
         "{codec:?} ffmpeg playback failed (accepted={accepted}):\n{stderr}"
     );
     assert!(accepted > 0, "{codec:?}: no frames accepted from ffmpeg");
-    if codec == Codec::Av1 {
+    if codec == Codec::AV1 {
         assert!(
             stderr.contains("Frame "),
             "Av1 ffmpeg decoded no frames:\n{stderr}"
@@ -213,7 +213,7 @@ async fn run_codec(codec: Codec) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires FFmpeg encoders (libsvtav1, mpeg4, h263, mjpeg); run in the media interoperability job"]
 async fn ffmpeg_round_trips_legacy_codecs() {
-    for codec in [Codec::Mpeg4, Codec::H263, Codec::Jpeg] {
+    for codec in [Codec::MPEG4, Codec::H263, Codec::JPEG] {
         run_codec(codec).await;
     }
 }
@@ -225,5 +225,5 @@ async fn ffmpeg_round_trips_av1() {
         eprintln!("skipping AV1: FFmpeg has no AV1 RTP support (use a master/8.x build)");
         return;
     }
-    run_codec(Codec::Av1).await;
+    run_codec(Codec::AV1).await;
 }

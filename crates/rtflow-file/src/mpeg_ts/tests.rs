@@ -16,7 +16,7 @@ fn aac_frame_can_cross_pes_boundaries() {
     let mut track = TrackState {
         pid: 256,
         track_id: 0,
-        codec: Codec::Aac,
+        codec: Codec::AAC,
         clock_rate: 48_000,
         channels: Some(2),
         last_pts: None,

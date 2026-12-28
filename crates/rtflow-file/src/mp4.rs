@@ -111,7 +111,7 @@ impl Mp4Demuxer {
                         let asc = read_aac_config(&mut reader, trak)?;
                         let (sample_rate, channels, fmtp) = aac_audio_specific_config(&asc)?;
                         (
-                            Codec::Aac,
+                            Codec::AAC,
                             sample_rate,
                             Some(channels),
                             Some(fmtp),
@@ -122,7 +122,7 @@ impl Mp4Demuxer {
                     "ac-3" => {
                         let extradata = read_box_bytes(&mut reader, trak, "dac3");
                         (
-                            Codec::Ac3,
+                            Codec::AC3,
                             samples.timescale,
                             Some(entry.channel_count.unwrap_or(2) as u8),
                             None,
@@ -133,7 +133,7 @@ impl Mp4Demuxer {
                     "ec-3" => {
                         let extradata = read_box_bytes(&mut reader, trak, "dec3");
                         (
-                            Codec::Eac3,
+                            Codec::EAC3,
                             samples.timescale,
                             Some(entry.channel_count.unwrap_or(2) as u8),
                             None,
@@ -142,7 +142,7 @@ impl Mp4Demuxer {
                         )
                     }
                     "tx3g" => (
-                        Codec::Text,
+                        Codec::TEXT,
                         // T.140 text RTP runs on a fixed 1 kHz clock;
                         // sample pts/duration still use the track timescale.
                         1_000,
@@ -152,7 +152,7 @@ impl Mp4Demuxer {
                         Default::default(),
                     ),
                     "alaw" => (
-                        Codec::Pcma,
+                        Codec::PCMA,
                         samples.timescale,
                         Some(entry.channel_count.unwrap_or(1) as u8),
                         None,
@@ -160,18 +160,18 @@ impl Mp4Demuxer {
                         Default::default(),
                     ),
                     "ulaw" => (
-                        Codec::Pcmu,
+                        Codec::PCMU,
                         samples.timescale,
                         Some(entry.channel_count.unwrap_or(1) as u8),
                         None,
                         None,
                         Default::default(),
                     ),
-                    "vp09" => (Codec::Vp9, 90_000, None, None, None, Default::default()),
-                    "av01" => (Codec::Av1, 90_000, None, None, None, Default::default()),
-                    "vp08" => (Codec::Vp8, 90_000, None, None, None, Default::default()),
+                    "vp09" => (Codec::VP9, 90_000, None, None, None, Default::default()),
+                    "av01" => (Codec::AV1, 90_000, None, None, None, Default::default()),
+                    "vp08" => (Codec::VP8, 90_000, None, None, None, Default::default()),
                     "Opus" => (
-                        Codec::Opus,
+                        Codec::OPUS,
                         samples.timescale,
                         Some(entry.channel_count.unwrap_or(2) as u8),
                         None,
@@ -179,7 +179,7 @@ impl Mp4Demuxer {
                         Default::default(),
                     ),
                     ".mp3" => (
-                        Codec::Mp3,
+                        Codec::MP3,
                         samples.timescale,
                         Some(entry.channel_count.unwrap_or(2) as u8),
                         None,
@@ -310,7 +310,7 @@ impl Mp4Demuxer {
             )?,
             None => data,
         };
-        let data = if track.codec == Codec::Text {
+        let data = if track.codec == Codec::TEXT {
             tx3g_to_text(&data)
         } else {
             data

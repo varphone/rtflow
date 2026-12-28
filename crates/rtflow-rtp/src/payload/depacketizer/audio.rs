@@ -7,7 +7,7 @@ impl Depacketizer {
     pub(super) fn audio(&mut self, p: RtpPacket, out: &mut Vec<AccessUnit>) -> Result<()> {
         let timestamp = p.header.timestamp;
         match self.codec {
-            Codec::Aac => {
+            Codec::AAC => {
                 if p.payload.len() < 4 {
                     return Err(Error::Media("short AAC AU header".into()));
                 }
@@ -84,7 +84,7 @@ impl Depacketizer {
                 });
                 Ok(())
             }
-            Codec::Mp3 => {
+            Codec::MP3 => {
                 // RFC 2250: 16 bits MBZ followed by a 16-bit fragment offset.
                 // Reassemble fragments until the RTP marker completes the
                 // frame; offset 0 starts a new frame. Some senders (live555's
@@ -142,7 +142,7 @@ impl Depacketizer {
                 self.current_timestamp = None;
                 Ok(())
             }
-            Codec::Ac3 | Codec::Eac3 => {
+            Codec::AC3 | Codec::EAC3 => {
                 // RFC 4184 / RFC 4598: 2-byte payload header. FT/F=0 carries
                 // NF complete frames (split via syncframe lengths);
                 // fragments reassemble until the RTP marker.
@@ -154,7 +154,7 @@ impl Depacketizer {
                     p.payload.get(1).copied().unwrap_or(0),
                 ]);
                 let nf = usize::from(word & 0xff);
-                let complete = if self.codec == Codec::Eac3 {
+                let complete = if self.codec == Codec::EAC3 {
                     (word >> 8) & 1 == 0
                 } else {
                     (word >> 8) & 3 == 0
@@ -168,7 +168,7 @@ impl Depacketizer {
                         let slice = data.get(offset..).unwrap_or(&[]);
                         let info = rtflow_media::bitstream::ac3_frame_info(
                             slice,
-                            self.codec == Codec::Eac3,
+                            self.codec == Codec::EAC3,
                         )
                         .ok_or_else(|| Error::Media("invalid AC-3 frame header".into()))?;
                         if slice.len() < info.frame_length {
@@ -223,7 +223,7 @@ impl Depacketizer {
                 self.current_timestamp = None;
                 Ok(())
             }
-            Codec::Text => {
+            Codec::TEXT => {
                 // T.140 text (RFC 4103): live555 sends the raw cue bytes
                 // with no redundancy header; strict senders prepend one
                 // primary-block header octet (0x01), stripped below on
@@ -281,7 +281,7 @@ impl Depacketizer {
                 self.current_timestamp = None;
                 Ok(())
             }
-            Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::G722 => {
+            Codec::OPUS | Codec::PCMA | Codec::PCMU | Codec::G722 => {
                 let pts = self.pts_from_timestamp(timestamp);
                 out.push(AccessUnit {
                     nal_offsets: None,

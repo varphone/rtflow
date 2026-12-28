@@ -413,7 +413,7 @@ pub(super) fn spawn_subtitle_cue_task(
                         Err(rtflow_mount::FrameRecvError::Lagged(_)) => continue,
                         Err(_) => break,
                     };
-                    if unit.codec != Codec::Text {
+                    if unit.codec != Codec::TEXT {
                         continue;
                     }
                     let text = String::from_utf8_lossy(&unit.data).into_owned();
@@ -487,9 +487,9 @@ pub(super) async fn spawn_play_task(
                 codec,
                 rtflow_media::Codec::H264
                     | rtflow_media::Codec::H265
-                    | rtflow_media::Codec::Vp8
-                    | rtflow_media::Codec::Vp9
-                    | rtflow_media::Codec::Av1
+                    | rtflow_media::Codec::VP8
+                    | rtflow_media::Codec::VP9
+                    | rtflow_media::Codec::AV1
             ) {
                 // 起播**默认不回放缓存的旧帧**（对齐 C 版）：
                 // 之前回放最近 150 ms 的 startup 帧，客户端会把这 150 ms 当积压播出去，
@@ -514,9 +514,9 @@ pub(super) async fn spawn_play_task(
             let mut octet_count = 0u32;
             let mut awaiting_key = codec == rtflow_media::Codec::H264
                 || codec == rtflow_media::Codec::H265
-                || codec == rtflow_media::Codec::Vp8
-                || codec == rtflow_media::Codec::Vp9
-                || codec == rtflow_media::Codec::Av1;
+                || codec == rtflow_media::Codec::VP8
+                || codec == rtflow_media::Codec::VP9
+                || codec == rtflow_media::Codec::AV1;
             loop {
                 tokio::select! {
                     _ = cancel.cancelled() => break,

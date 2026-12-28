@@ -18,7 +18,7 @@ async fn proxy_aligns_late_audio_using_sender_reports() {
         .register_mount(
             Arc::from("/av"),
             MountConfig::Local {
-                description: rtflow_testkit::description("av", &[Codec::H264, Codec::Pcma]),
+                description: rtflow_testkit::description("av", &[Codec::H264, Codec::PCMA]),
             },
         )
         .await
@@ -43,7 +43,7 @@ async fn proxy_aligns_late_audio_using_sender_reports() {
             if elapsed >= Duration::from_secs(2)
                 && elapsed >= Duration::from_secs(2) + Duration::from_millis(u64::from(audio) * 20)
             {
-                let mut unit = rtflow_testkit::unit(1, Codec::Pcma, audio);
+                let mut unit = rtflow_testkit::unit(1, Codec::PCMA, audio);
                 unit.pts = Duration::from_secs(2) + Duration::from_millis(u64::from(audio) * 20);
                 unit.dts = Some(unit.pts);
                 unit.rtp_timestamp = 8_000u32.wrapping_add(audio.wrapping_mul(160));

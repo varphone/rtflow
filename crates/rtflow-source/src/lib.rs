@@ -55,7 +55,7 @@ struct Emitter {
 impl Emitter {
     fn new(track: TrackDescription, config: SyntheticSourceConfig) -> Result<Self> {
         let samples = assets::load(track.codec)?;
-        if samples.is_none() && !matches!(track.codec, Codec::Pcma | Codec::Pcmu) {
+        if samples.is_none() && !matches!(track.codec, Codec::PCMA | Codec::PCMU) {
             return Err(Error::Media(format!(
                 "no built-in samples for {:?}",
                 track.codec
@@ -151,15 +151,15 @@ impl Emitter {
 /// and returns `(1, clock_rate)`; audio returns the real packet duration.
 fn packet_duration(track: &TrackDescription) -> Result<(u64, u64)> {
     let pair = match track.codec {
-        Codec::Pcma
-        | Codec::Pcmu
+        Codec::PCMA
+        | Codec::PCMU
         | Codec::G726_16
         | Codec::G726_24
         | Codec::G726_32
         | Codec::G726_40 => (160, 8_000),
-        Codec::Aac => (1024, 48_000),
-        Codec::Opus => (960, 48_000),
-        Codec::Mp3 => (1152, 44_100),
+        Codec::AAC => (1024, 48_000),
+        Codec::OPUS => (960, 48_000),
+        Codec::MP3 => (1152, 44_100),
         _ if track.kind == MediaKind::Audio => (1024, u64::from(track.clock_rate)),
         _ => (1, u64::from(track.clock_rate)),
     };

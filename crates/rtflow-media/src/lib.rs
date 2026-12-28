@@ -44,18 +44,18 @@ pub struct Codec(pub u32);
 impl Codec {
     pub const H264: Self = Self(u32::from_be_bytes(*b"avc1"));
     pub const H265: Self = Self(u32::from_be_bytes(*b"hvc1"));
-    pub const Aac: Self = Self(u32::from_be_bytes(*b"mp4a"));
-    pub const Pcma: Self = Self(u32::from_be_bytes(*b"alaw"));
-    pub const Pcmu: Self = Self(u32::from_be_bytes(*b"ulaw"));
-    pub const Opus: Self = Self(u32::from_be_bytes(*b"Opus"));
-    pub const Vp8: Self = Self(u32::from_be_bytes(*b"vp08"));
-    pub const Vp9: Self = Self(u32::from_be_bytes(*b"vp09"));
+    pub const AAC: Self = Self(u32::from_be_bytes(*b"mp4a"));
+    pub const PCMA: Self = Self(u32::from_be_bytes(*b"alaw"));
+    pub const PCMU: Self = Self(u32::from_be_bytes(*b"ulaw"));
+    pub const OPUS: Self = Self(u32::from_be_bytes(*b"Opus"));
+    pub const VP8: Self = Self(u32::from_be_bytes(*b"vp08"));
+    pub const VP9: Self = Self(u32::from_be_bytes(*b"vp09"));
     /// MPEG-1/2 Audio (MP3), RFC 2250/5219.
-    pub const Mp3: Self = Self(u32::from_be_bytes(*b".mp3"));
+    pub const MP3: Self = Self(u32::from_be_bytes(*b".mp3"));
     /// AC-3 audio, RFC 4184.
-    pub const Ac3: Self = Self(u32::from_be_bytes(*b"ac-3"));
+    pub const AC3: Self = Self(u32::from_be_bytes(*b"ac-3"));
     /// Enhanced AC-3 audio, RFC 4598.
-    pub const Eac3: Self = Self(u32::from_be_bytes(*b"ec-3"));
+    pub const EAC3: Self = Self(u32::from_be_bytes(*b"ec-3"));
     /// G.726 at 16 kbit/s (RFC 3551). Private tag: no standard
     /// BMFF FourCC exists for G.726 rates.
     pub const G726_16: Self = Self(u32::from_be_bytes(*b"g716"));
@@ -68,44 +68,44 @@ impl Codec {
     /// G.722 wideband audio (RFC 3551; RTP clock 8000 Hz).
     pub const G722: Self = Self(u32::from_be_bytes(*b"g722"));
     /// AV1 video (draft-ietf-payload-av1).
-    pub const Av1: Self = Self(u32::from_be_bytes(*b"av01"));
+    pub const AV1: Self = Self(u32::from_be_bytes(*b"av01"));
     /// Motion JPEG (RFC 2435).
-    pub const Jpeg: Self = Self(u32::from_be_bytes(*b"jpeg"));
+    pub const JPEG: Self = Self(u32::from_be_bytes(*b"jpeg"));
     /// H.263 (RFC 4629, H263-1998).
     pub const H263: Self = Self(u32::from_be_bytes(*b"h263"));
     /// MPEG-4 Part 2 Visual (RFC 3016, MP4V-ES).
-    pub const Mpeg4: Self = Self(u32::from_be_bytes(*b"mp4v"));
+    pub const MPEG4: Self = Self(u32::from_be_bytes(*b"mp4v"));
     /// SCTE-35 splice information (stream_type 0x86 sections).
     /// Private tag.
-    pub const Scte35: Self = Self(u32::from_be_bytes(*b"scte"));
+    pub const SCTE35: Self = Self(u32::from_be_bytes(*b"scte"));
     /// Timed-text subtitle samples (plain cue text). Private tag;
     /// deliberately distinct from the tx3g sample-entry format.
-    pub const Text: Self = Self(u32::from_be_bytes(*b"text"));
+    pub const TEXT: Self = Self(u32::from_be_bytes(*b"text"));
 
     /// Every codec with a built-in constant.
     pub const KNOWN: [Self; 22] = [
         Self::H264,
         Self::H265,
-        Self::Aac,
-        Self::Pcma,
-        Self::Pcmu,
-        Self::Opus,
-        Self::Vp8,
-        Self::Vp9,
-        Self::Mp3,
-        Self::Ac3,
-        Self::Eac3,
+        Self::AAC,
+        Self::PCMA,
+        Self::PCMU,
+        Self::OPUS,
+        Self::VP8,
+        Self::VP9,
+        Self::MP3,
+        Self::AC3,
+        Self::EAC3,
         Self::G726_16,
         Self::G726_24,
         Self::G726_32,
         Self::G726_40,
         Self::G722,
-        Self::Av1,
-        Self::Jpeg,
+        Self::AV1,
+        Self::JPEG,
         Self::H263,
-        Self::Mpeg4,
-        Self::Scte35,
-        Self::Text,
+        Self::MPEG4,
+        Self::SCTE35,
+        Self::TEXT,
     ];
 
     /// Canonical FourCC bytes of this codec (big-endian order as
@@ -133,26 +133,26 @@ impl Codec {
         match self {
             Self::H264 => "h264".to_string(),
             Self::H265 => "h265".to_string(),
-            Self::Aac => "aac".to_string(),
-            Self::Pcma => "pcma".to_string(),
-            Self::Pcmu => "pcmu".to_string(),
-            Self::Opus => "opus".to_string(),
-            Self::Vp8 => "vp8".to_string(),
-            Self::Vp9 => "vp9".to_string(),
-            Self::Mp3 => "mp3".to_string(),
-            Self::Ac3 => "ac-3".to_string(),
-            Self::Eac3 => "e-ac-3".to_string(),
+            Self::AAC => "aac".to_string(),
+            Self::PCMA => "pcma".to_string(),
+            Self::PCMU => "pcmu".to_string(),
+            Self::OPUS => "opus".to_string(),
+            Self::VP8 => "vp8".to_string(),
+            Self::VP9 => "vp9".to_string(),
+            Self::MP3 => "mp3".to_string(),
+            Self::AC3 => "ac-3".to_string(),
+            Self::EAC3 => "e-ac-3".to_string(),
             Self::G726_16 => "g726-16".to_string(),
             Self::G726_24 => "g726-24".to_string(),
             Self::G726_32 => "g726-32".to_string(),
             Self::G726_40 => "g726-40".to_string(),
             Self::G722 => "g722".to_string(),
-            Self::Av1 => "av1".to_string(),
-            Self::Jpeg => "jpeg".to_string(),
+            Self::AV1 => "av1".to_string(),
+            Self::JPEG => "jpeg".to_string(),
             Self::H263 => "h263".to_string(),
-            Self::Mpeg4 => "mpeg4".to_string(),
-            Self::Scte35 => "scte35".to_string(),
-            Self::Text => "text".to_string(),
+            Self::MPEG4 => "mpeg4".to_string(),
+            Self::SCTE35 => "scte35".to_string(),
+            Self::TEXT => "text".to_string(),
             _ => String::from_utf8_lossy(&self.fourcc()).into_owned(),
         }
     }
@@ -233,26 +233,26 @@ impl AccessUnit {
         match self.codec {
             Codec::H264
             | Codec::H265
-            | Codec::Vp8
-            | Codec::Vp9
-            | Codec::Av1
-            | Codec::Jpeg
+            | Codec::VP8
+            | Codec::VP9
+            | Codec::AV1
+            | Codec::JPEG
             | Codec::H263
-            | Codec::Mpeg4 => MediaKind::Video,
-            Codec::Aac
-            | Codec::Pcma
-            | Codec::Pcmu
-            | Codec::Opus
-            | Codec::Mp3
+            | Codec::MPEG4 => MediaKind::Video,
+            Codec::AAC
+            | Codec::PCMA
+            | Codec::PCMU
+            | Codec::OPUS
+            | Codec::MP3
             | Codec::G726_16
             | Codec::G726_24
             | Codec::G726_32
             | Codec::G726_40
-            | Codec::Ac3
-            | Codec::Eac3
+            | Codec::AC3
+            | Codec::EAC3
             | Codec::G722 => MediaKind::Audio,
-            Codec::Text => MediaKind::Subtitle,
-            Codec::Scte35 => MediaKind::Metadata,
+            Codec::TEXT => MediaKind::Subtitle,
+            Codec::SCTE35 => MediaKind::Metadata,
             _ => MediaKind::Audio,
         }
     }
@@ -467,7 +467,7 @@ impl TrackDescription {
             simulcast_id: None,
             id,
             kind: MediaKind::Audio,
-            codec: Codec::Aac,
+            codec: Codec::AAC,
             clock_rate: sample_rate,
             channels: Some(channels),
             payload_type: 97,
@@ -492,7 +492,7 @@ impl TrackDescription {
             simulcast_id: None,
             id,
             kind: MediaKind::Audio,
-            codec: Codec::Opus,
+            codec: Codec::OPUS,
             clock_rate: 48_000,
             channels: Some(channels.max(1)),
             payload_type: 96,
@@ -517,7 +517,7 @@ impl TrackDescription {
             simulcast_id: None,
             id,
             kind: MediaKind::Audio,
-            codec: Codec::Pcma,
+            codec: Codec::PCMA,
             clock_rate: sample_rate,
             channels: Some(channels),
             payload_type: 8,
@@ -542,7 +542,7 @@ impl TrackDescription {
             simulcast_id: None,
             id,
             kind: MediaKind::Audio,
-            codec: Codec::Mp3,
+            codec: Codec::MP3,
             clock_rate: 90_000,
             channels: Some(2),
             payload_type: 14,
@@ -604,22 +604,22 @@ impl TrackDescription {
 
     /// AV1 video track (90 kHz clock, dynamic payload type).
     pub fn av1_video(id: TrackId, width: u32, height: u32) -> Self {
-        Self::video_track(id, Codec::Av1, width, height)
+        Self::video_track(id, Codec::AV1, width, height)
     }
 
     /// VP8 video track (90 kHz clock, dynamic payload type).
     pub fn vp8_video(id: TrackId, width: u32, height: u32) -> Self {
-        Self::video_track(id, Codec::Vp8, width, height)
+        Self::video_track(id, Codec::VP8, width, height)
     }
 
     /// VP9 video track (90 kHz clock, dynamic payload type).
     pub fn vp9_video(id: TrackId, width: u32, height: u32) -> Self {
-        Self::video_track(id, Codec::Vp9, width, height)
+        Self::video_track(id, Codec::VP9, width, height)
     }
 
     /// Motion JPEG video track (90 kHz clock, dynamic payload type).
     pub fn jpeg_video(id: TrackId, width: u32, height: u32) -> Self {
-        Self::video_track(id, Codec::Jpeg, width, height)
+        Self::video_track(id, Codec::JPEG, width, height)
     }
 
     /// H.263 video track (`H263-1998`, 90 kHz clock).
@@ -629,7 +629,7 @@ impl TrackDescription {
 
     /// MPEG-4 Part 2 Visual track (`MP4V-ES`, 90 kHz clock).
     pub fn mpeg4_video(id: TrackId, width: u32, height: u32) -> Self {
-        Self::video_track(id, Codec::Mpeg4, width, height)
+        Self::video_track(id, Codec::MPEG4, width, height)
     }
 
     fn video_track(id: TrackId, codec: Codec, width: u32, height: u32) -> Self {
@@ -662,7 +662,7 @@ impl TrackDescription {
             simulcast_id: None,
             id,
             kind: MediaKind::Audio,
-            codec: Codec::Pcmu,
+            codec: Codec::PCMU,
             clock_rate: sample_rate,
             channels: Some(channels),
             payload_type: 0,
@@ -819,28 +819,28 @@ mod fourcc_tests {
         for codec in [
             Codec::H264,
             Codec::H265,
-            Codec::Aac,
-            Codec::Opus,
-            Codec::Vp8,
-            Codec::Vp9,
-            Codec::Av1,
-            Codec::Ac3,
-            Codec::Eac3,
-            Codec::Mp3,
-            Codec::Pcma,
-            Codec::Pcmu,
+            Codec::AAC,
+            Codec::OPUS,
+            Codec::VP8,
+            Codec::VP9,
+            Codec::AV1,
+            Codec::AC3,
+            Codec::EAC3,
+            Codec::MP3,
+            Codec::PCMA,
+            Codec::PCMU,
             Codec::G722,
-            Codec::Jpeg,
+            Codec::JPEG,
             Codec::H263,
-            Codec::Mpeg4,
-            Codec::Text,
-            Codec::Scte35,
+            Codec::MPEG4,
+            Codec::TEXT,
+            Codec::SCTE35,
         ] {
             assert_eq!(Codec::from_fourcc(codec.fourcc()), codec);
         }
         assert_eq!(Codec::H264.fourcc(), *b"avc1");
         assert_eq!(Codec::H265.fourcc(), *b"hvc1");
-        assert_eq!(Codec::Aac.fourcc(), *b"mp4a");
+        assert_eq!(Codec::AAC.fourcc(), *b"mp4a");
         assert_eq!(
             Codec::from_fourcc(*b"avc2"),
             Codec(u32::from_be_bytes(*b"avc2"))

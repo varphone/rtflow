@@ -325,8 +325,8 @@ pub fn on_metadata_for(description: &rtflow_media::MediaDescription, duration: f
         let codec_id = match track.codec {
             Codec::H264 => AmfValue::Number(7.0),
             Codec::H265 => AmfValue::Number(12.0),
-            Codec::Vp9 => AmfValue::Str("vp09".to_string()),
-            Codec::Av1 => AmfValue::Str("av01".to_string()),
+            Codec::VP9 => AmfValue::Str("vp09".to_string()),
+            Codec::AV1 => AmfValue::Str("av01".to_string()),
             other => AmfValue::Str(format!("{other:?}").to_ascii_lowercase()),
         };
         props.push(("videocodecid".to_string(), codec_id));
@@ -347,11 +347,11 @@ pub fn on_metadata_for(description: &rtflow_media::MediaDescription, duration: f
     }
     if let Some(track) = audio {
         let codec_id = match track.codec {
-            Codec::Aac => AmfValue::Number(10.0),
-            Codec::Pcma => AmfValue::Number(7.0),
-            Codec::Pcmu => AmfValue::Number(8.0),
-            Codec::Mp3 => AmfValue::Number(2.0),
-            Codec::Opus => AmfValue::Str("Opus".to_string()),
+            Codec::AAC => AmfValue::Number(10.0),
+            Codec::PCMA => AmfValue::Number(7.0),
+            Codec::PCMU => AmfValue::Number(8.0),
+            Codec::MP3 => AmfValue::Number(2.0),
+            Codec::OPUS => AmfValue::Str("Opus".to_string()),
             other => AmfValue::Str(format!("{other:?}").to_ascii_lowercase()),
         };
         props.push(("audiocodecid".to_string(), codec_id));

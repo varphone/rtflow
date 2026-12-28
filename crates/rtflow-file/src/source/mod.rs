@@ -532,23 +532,23 @@ pub(crate) fn track_description(
     extradata: bytes::Bytes,
 ) -> TrackDescription {
     let payload_type = match codec {
-        Codec::Pcmu => 0,
-        Codec::Pcma => 8,
-        Codec::Mp3 => 14,
-        Codec::Opus => 111,
+        Codec::PCMU => 0,
+        Codec::PCMA => 8,
+        Codec::MP3 => 14,
+        Codec::OPUS => 111,
         Codec::H264
         | Codec::H265
-        | Codec::Aac
-        | Codec::Vp8
-        | Codec::Vp9
+        | Codec::AAC
+        | Codec::VP8
+        | Codec::VP9
         | Codec::G726_16
         | Codec::G726_24
         | Codec::G726_32
         | Codec::G726_40
-        | Codec::Av1
-        | Codec::Jpeg
+        | Codec::AV1
+        | Codec::JPEG
         | Codec::H263
-        | Codec::Mpeg4 => 96u8.saturating_add(id),
+        | Codec::MPEG4 => 96u8.saturating_add(id),
         _ => 96u8.saturating_add(id),
     };
     TrackDescription {
@@ -558,14 +558,14 @@ pub(crate) fn track_description(
         kind: match codec {
             Codec::H264
             | Codec::H265
-            | Codec::Vp8
-            | Codec::Vp9
-            | Codec::Av1
-            | Codec::Jpeg
+            | Codec::VP8
+            | Codec::VP9
+            | Codec::AV1
+            | Codec::JPEG
             | Codec::H263
-            | Codec::Mpeg4 => MediaKind::Video,
-            Codec::Text => MediaKind::Subtitle,
-            Codec::Scte35 => MediaKind::Metadata,
+            | Codec::MPEG4 => MediaKind::Video,
+            Codec::TEXT => MediaKind::Subtitle,
+            Codec::SCTE35 => MediaKind::Metadata,
             _ => MediaKind::Audio,
         },
         codec,

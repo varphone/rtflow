@@ -321,7 +321,7 @@ impl Mount {
         };
         if !matches!(
             codec,
-            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::Opus
+            rtflow_media::Codec::H264 | rtflow_media::Codec::H265 | rtflow_media::Codec::OPUS
         ) {
             return;
         }
@@ -357,7 +357,7 @@ impl Mount {
                 }
             }
             // RFC 7587: same parameters the WebRTC path announces.
-            rtflow_media::Codec::Opus => Some("minptime=10;useinbandfec=1".to_string()),
+            rtflow_media::Codec::OPUS => Some("minptime=10;useinbandfec=1".to_string()),
             _ => None,
         };
         if let Some(fmtp) = fmtp {

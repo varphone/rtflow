@@ -124,7 +124,7 @@ pub(super) async fn handle_incoming_interleaved(
             && !(packet.header.payload_type >= 96 && track.payload_type >= 96)
             && !matches!(
                 track.codec,
-                rtflow_media::Codec::H263 | rtflow_media::Codec::Jpeg
+                rtflow_media::Codec::H263 | rtflow_media::Codec::JPEG
             )
         {
             tracing::debug!(

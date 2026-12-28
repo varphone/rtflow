@@ -71,7 +71,7 @@ fn video_access_units_preserve_multiple_nals() {
             0,
             if matches!(codec, Codec::H264 | Codec::H265) {
                 90000
-            } else if codec == Codec::Aac {
+            } else if codec == Codec::AAC {
                 48000
             } else {
                 8000
@@ -137,7 +137,7 @@ fn h264_stap_a_and_h265_ap() {
 }
 #[test]
 fn audio_roundtrips() {
-    for codec in [Codec::Aac, Codec::Pcma, Codec::Pcmu] {
+    for codec in [Codec::AAC, Codec::PCMA, Codec::PCMU] {
         let f = frame(codec, &[1, 2, 3, 4]);
         let mut packetizer = Packetizer::new(codec, 96, 1, 1200).unwrap();
         let mut depacketizer = Depacketizer::new(
@@ -145,14 +145,14 @@ fn audio_roundtrips() {
             0,
             if matches!(codec, Codec::H264 | Codec::H265) {
                 90000
-            } else if codec == Codec::Aac {
+            } else if codec == Codec::AAC {
                 48000
             } else {
                 8000
             },
         );
         let packet = packetizer.packetize(&f).unwrap().remove(0);
-        if codec == Codec::Aac {
+        if codec == Codec::AAC {
             assert_eq!(&packet.payload[..4], &[0, 16, 0, 32]);
         }
         assert_eq!(
@@ -285,18 +285,18 @@ fn av1_rtp_aggregates_obus_and_fragments_large_frames() {
     let unit = AccessUnit {
         nal_offsets: None,
         track_id: 0,
-        codec: Codec::Av1,
+        codec: Codec::AV1,
         pts: std::time::Duration::ZERO,
         dts: None,
         rtp_timestamp: 90_000,
         is_keyframe: true,
         data: Bytes::from(data.clone()),
     };
-    let mut packetizer = Packetizer::new(Codec::Av1, 96, 1, 1200).unwrap();
+    let mut packetizer = Packetizer::new(Codec::AV1, 96, 1, 1200).unwrap();
     let packets = packetizer.packetize(&unit).unwrap();
     assert!(packets.len() > 2);
     assert!(packets.first().unwrap().payload[0] & 0x08 != 0);
-    let mut depacketizer = Depacketizer::new(Codec::Av1, 0, 90_000);
+    let mut depacketizer = Depacketizer::new(Codec::AV1, 0, 90_000);
     let mut output = Vec::new();
     for packet in packets {
         output.extend(depacketizer.push(packet).unwrap());
@@ -322,7 +322,7 @@ fn av1_depacketizer_marks_keyframe_from_frame_type_without_sequence_header() {
             },
             payload: Bytes::from(std::mem::take(&mut payload)),
         };
-        let mut depacketizer = Depacketizer::new(Codec::Av1, 0, 90_000);
+        let mut depacketizer = Depacketizer::new(Codec::AV1, 0, 90_000);
         let out = depacketizer.push(packet).unwrap();
         assert_eq!(out.len(), 1);
         out.into_iter().next().unwrap()
@@ -340,7 +340,7 @@ fn av1_depacketizer_continuation_packet_with_following_element() {
     // OBU (leb-prefixed) followed by a complete new OBU element.
     // The tail must complete the stored fragment, not absorb the
     // following element into it.
-    let mut depacketizer = Depacketizer::new(Codec::Av1, 0, 90_000);
+    let mut depacketizer = Depacketizer::new(Codec::AV1, 0, 90_000);
     let p1 = RtpPacket {
         header: RtpHeader {
             marker: false,
@@ -384,7 +384,7 @@ fn av1_depacketizer_continuation_packet_with_following_element() {
 fn av1_depacketizer_rejects_unbounded_assembly() {
     // A peer that never sends the marker bit must not grow the reassembly
     // buffer without bound (the 16 MiB cap the other codecs enforce).
-    let mut depacketizer = Depacketizer::new(Codec::Av1, 0, 90_000);
+    let mut depacketizer = Depacketizer::new(Codec::AV1, 0, 90_000);
     let mut sequence = 0u16;
     let mut rejected = false;
     for index in 0..300 {
@@ -432,7 +432,7 @@ fn unknown_nal_types_are_rejected() {
 
 #[test]
 fn oversized_audio_access_units_are_rejected() {
-    for codec in [Codec::Opus, Codec::Pcma, Codec::Pcmu] {
+    for codec in [Codec::OPUS, Codec::PCMA, Codec::PCMU] {
         let mut packetizer = Packetizer::new(codec, 97, 1, 1200).unwrap();
         assert!(
             packetizer.packetize(&frame(codec, &[0u8; 2000])).is_err(),
@@ -463,7 +463,7 @@ fn raw_packet(payload: &[u8], sequence: u16, marker: bool, timestamp: u32) -> Rt
 
 #[test]
 fn vp8_x_extension_does_not_leak_into_the_frame() {
-    let mut d = Depacketizer::new(Codec::Vp8, 0, 90_000);
+    let mut d = Depacketizer::new(Codec::VP8, 0, 90_000);
     // X=1, S=1; extension I=1; 15-bit PictureID; then the keyframe payload.
     let payload = [0x90, 0x80, 0x81, 0x00, 0x00, 0xaa, 0xbb];
     let units = d.push(raw_packet(&payload, 1, true, 1000)).unwrap();
@@ -474,7 +474,7 @@ fn vp8_x_extension_does_not_leak_into_the_frame() {
 
 #[test]
 fn vp9_layer_indices_are_skipped_and_ss_is_rejected() {
-    let mut d = Depacketizer::new(Codec::Vp9, 0, 90_000);
+    let mut d = Depacketizer::new(Codec::VP9, 0, 90_000);
     // I=1 (2-byte PID), L=1, B=1, E=1, non-flexible F=0 (two layer octets).
     let payload = [0xAC, 0x80, 0x05, 0x00, 0x00, 0x00, 0xaa];
     let units = d.push(raw_packet(&payload, 1, true, 1000)).unwrap();
@@ -482,7 +482,7 @@ fn vp9_layer_indices_are_skipped_and_ss_is_rejected() {
     assert_eq!(units[0].data, Bytes::from_static(&[0x00, 0xaa]));
     assert!(units[0].is_keyframe);
 
-    let mut d = Depacketizer::new(Codec::Vp9, 0, 90_000);
+    let mut d = Depacketizer::new(Codec::VP9, 0, 90_000);
     // V=1 (scalability structure) is rejected instead of corrupting the frame.
     assert!(d.push(raw_packet(&[0x02, 0x00], 1, true, 1000)).is_err());
 }
@@ -524,8 +524,8 @@ fn h263_rfc4629_input_still_decodes() {
 #[test]
 fn mp3_fragments_reassemble_and_use_rfc2250_offsets() {
     let data: Vec<u8> = (0..40u8).chain(40..80u8).collect();
-    let f = frame(Codec::Mp3, &data);
-    let mut packetizer = Packetizer::new(Codec::Mp3, 14, 1, 20).unwrap();
+    let f = frame(Codec::MP3, &data);
+    let mut packetizer = Packetizer::new(Codec::MP3, 14, 1, 20).unwrap();
     let packets = packetizer.packetize(&f).unwrap();
     assert!(packets.len() > 1);
     assert_eq!(&packets[0].payload[..2], &[0, 0], "MBZ must be first");
@@ -534,7 +534,7 @@ fn mp3_fragments_reassemble_and_use_rfc2250_offsets() {
         &[0, 4],
         "Frag_offset follows MBZ"
     );
-    let mut depacketizer = Depacketizer::new(Codec::Mp3, 0, 90_000);
+    let mut depacketizer = Depacketizer::new(Codec::MP3, 0, 90_000);
     let mut output = Vec::new();
     for packet in packets {
         output.extend(depacketizer.push(packet).unwrap());
@@ -561,7 +561,7 @@ fn mp3_frames_without_marker_flush_on_next_frame_start() {
             payload: Bytes::from(payload),
         }
     }
-    let mut depacketizer = Depacketizer::new(Codec::Mp3, 0, 90_000);
+    let mut depacketizer = Depacketizer::new(Codec::MP3, 0, 90_000);
     assert!(
         depacketizer
             .push(pkt(1, 0, &[0xff, 0xfb, 1], false))
@@ -605,7 +605,7 @@ fn aac_multi_au_packet_expands_timestamps_per_frame() {
         },
         payload: Bytes::from(payload),
     };
-    let mut depacketizer = Depacketizer::new(Codec::Aac, 1, 48_000);
+    let mut depacketizer = Depacketizer::new(Codec::AAC, 1, 48_000);
     let out = depacketizer.push(packet).unwrap();
     assert_eq!(out.len(), 2);
     assert_eq!(out[0].rtp_timestamp, 48000);
@@ -655,14 +655,14 @@ fn text_cues_round_trip_fragmented() {
     let f = AccessUnit {
         nal_offsets: None,
         track_id: 2,
-        codec: Codec::Text,
+        codec: Codec::TEXT,
         pts: Duration::from_millis(1500),
         dts: None,
         rtp_timestamp: 1500,
         is_keyframe: true,
         data: Bytes::copy_from_slice(&cue),
     };
-    let mut p = Packetizer::new(Codec::Text, 97, 1, 64).unwrap();
+    let mut p = Packetizer::new(Codec::TEXT, 97, 1, 64).unwrap();
     let packets = p.packetize(&f).unwrap();
     assert!(packets.len() > 1, "cue must fragment at the small MTU");
     assert!(
@@ -671,7 +671,7 @@ fn text_cues_round_trip_fragmented() {
             .all(|x| !x.header.marker)
     );
     assert!(packets.last().expect("last").header.marker);
-    let mut d = Depacketizer::new(Codec::Text, 2, 1000);
+    let mut d = Depacketizer::new(Codec::TEXT, 2, 1000);
     let mut out = Vec::new();
     for x in packets {
         out.extend(d.push(x).unwrap());
@@ -679,7 +679,7 @@ fn text_cues_round_trip_fragmented() {
     assert_eq!(out.len(), 1);
     assert_eq!(&out[0].data[..], &cue[..]);
     assert_eq!(out[0].rtp_timestamp, 1500);
-    assert_eq!(out[0].codec, Codec::Text);
+    assert_eq!(out[0].codec, Codec::TEXT);
 }
 #[test]
 fn text_depacketizer_strips_rfc4103_header_and_skips_idle() {
@@ -693,7 +693,7 @@ fn text_depacketizer_strips_rfc4103_header_and_skips_idle() {
         },
         payload: Bytes::from_static(payload),
     };
-    let mut d = Depacketizer::new(Codec::Text, 0, 1000);
+    let mut d = Depacketizer::new(Codec::TEXT, 0, 1000);
     // RFC 4103 primary-block header octet 0x01 precedes the cue text.
     let out = d.push(packet(0, 2000, true, &[0x01, b'H', b'i'])).unwrap();
     assert_eq!(out.len(), 1);

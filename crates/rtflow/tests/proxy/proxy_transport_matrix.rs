@@ -18,7 +18,7 @@ async fn proxy_forwards_every_upstream_downstream_transport_pair() {
                 .register_mount(
                     Arc::from("/source"),
                     MountConfig::Local {
-                        description: description("proxy-source", &[Codec::H264, Codec::Pcma]),
+                        description: description("proxy-source", &[Codec::H264, Codec::PCMA]),
                     },
                 )
                 .await
@@ -57,7 +57,7 @@ async fn proxy_forwards_every_upstream_downstream_transport_pair() {
                     && proxy_mount.snapshot().subscriber_count > 0
             })
             .await;
-            for (track, codec) in [(0, Codec::H264), (1, Codec::Pcma)] {
+            for (track, codec) in [(0, Codec::H264), (1, Codec::PCMA)] {
                 publisher.try_push(unit(track, codec, 1)).unwrap();
             }
             let mut codecs = Vec::new();
@@ -72,7 +72,7 @@ async fn proxy_forwards_every_upstream_downstream_transport_pair() {
             }
             codecs.sort_by_key(|codec| format!("{codec:?}"));
             assert!(codecs.contains(&Codec::H264));
-            assert!(codecs.contains(&Codec::Pcma));
+            assert!(codecs.contains(&Codec::PCMA));
             drop(client);
             wait_until(Duration::from_secs(10), || {
                 matches!(

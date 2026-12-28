@@ -37,7 +37,7 @@ impl Depacketizer {
             end_bit,
             data,
             keyframe: keyframe_fn,
-        } = if self.codec == Codec::Vp8 {
+        } = if self.codec == Codec::VP8 {
             let first = payload.first().copied().unwrap_or(0);
             let start_bit = first & 0x10 != 0;
             let mut offset = 1usize;
@@ -162,7 +162,7 @@ impl Depacketizer {
             // until the next start fragment.
             return Ok(());
         }
-        let frame_complete = if self.codec == Codec::Vp8 {
+        let frame_complete = if self.codec == Codec::VP8 {
             p.header.marker
         } else {
             // VP9: E bit or RTP marker ends the frame.

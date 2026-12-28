@@ -59,7 +59,7 @@ pub struct TranscoderConfig {
 impl Default for TranscoderConfig {
     fn default() -> Self {
         Self {
-            input: Codec::Jpeg,
+            input: Codec::JPEG,
             output: Codec::H264,
             width: 640,
             height: 480,
@@ -74,7 +74,7 @@ impl Default for TranscoderConfig {
 impl TranscoderConfig {
     /// Validate the configuration before building a pipeline.
     pub fn validate(&self) -> Result<()> {
-        if self.input != Codec::Jpeg {
+        if self.input != Codec::JPEG {
             return Err(Error::Unsupported(format!(
                 "transcoder input {:?} is not supported yet (JPEG only)",
                 self.input
@@ -564,7 +564,7 @@ mod tests {
     #[test]
     fn defaults_are_jpeg_to_h264() {
         let config = TranscoderConfig::default();
-        assert_eq!(config.input, Codec::Jpeg);
+        assert_eq!(config.input, Codec::JPEG);
         assert_eq!(config.output, Codec::H264);
         config.validate().expect("default is valid");
         let description = config.description();
@@ -584,7 +584,7 @@ mod tests {
         );
         assert!(
             TranscoderConfig {
-                output: Codec::Vp8,
+                output: Codec::VP8,
                 ..TranscoderConfig::default()
             }
             .validate()

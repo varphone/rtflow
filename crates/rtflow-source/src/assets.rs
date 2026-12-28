@@ -19,15 +19,15 @@ fn asset(codec: Codec) -> Option<&'static [u8]> {
     Some(match codec {
         Codec::H264 => include_bytes!("assets/h264.bin"),
         Codec::H265 => include_bytes!("assets/h265.bin"),
-        Codec::Vp8 => include_bytes!("assets/vp8.bin"),
-        Codec::Vp9 => include_bytes!("assets/vp9.bin"),
-        Codec::Av1 => include_bytes!("assets/av1.bin"),
-        Codec::Mpeg4 => include_bytes!("assets/mpeg4.bin"),
+        Codec::VP8 => include_bytes!("assets/vp8.bin"),
+        Codec::VP9 => include_bytes!("assets/vp9.bin"),
+        Codec::AV1 => include_bytes!("assets/av1.bin"),
+        Codec::MPEG4 => include_bytes!("assets/mpeg4.bin"),
         Codec::H263 => include_bytes!("assets/h263.bin"),
-        Codec::Jpeg => include_bytes!("assets/jpeg.bin"),
-        Codec::Aac => include_bytes!("assets/aac.bin"),
-        Codec::Opus => include_bytes!("assets/opus.bin"),
-        Codec::Mp3 => include_bytes!("assets/mp3.bin"),
+        Codec::JPEG => include_bytes!("assets/jpeg.bin"),
+        Codec::AAC => include_bytes!("assets/aac.bin"),
+        Codec::OPUS => include_bytes!("assets/opus.bin"),
+        Codec::MP3 => include_bytes!("assets/mp3.bin"),
         Codec::G726_16 => include_bytes!("assets/g726_16.bin"),
         Codec::G726_24 => include_bytes!("assets/g726_24.bin"),
         Codec::G726_32 => include_bytes!("assets/g726_32.bin"),
@@ -92,7 +92,7 @@ pub(crate) fn g711_tone(codec: Codec, frame: u64) -> Bytes {
         let phase = (frame.saturating_mul(160).saturating_add(index)) as f64 * 440.0 / 8_000.0
             * std::f64::consts::TAU;
         let sample = (phase.sin() * 12_000.0) as i16;
-        out.push(if codec == Codec::Pcma {
+        out.push(if codec == Codec::PCMA {
             alaw(sample)
         } else {
             ulaw(sample)

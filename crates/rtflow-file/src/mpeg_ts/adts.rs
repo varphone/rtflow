@@ -65,7 +65,7 @@ pub(super) fn split_adts(
             unit: AccessUnit {
                 nal_offsets: None,
                 track_id: track.track_id,
-                codec: Codec::Aac,
+                codec: Codec::AAC,
                 pts,
                 dts: Some(pts),
                 rtp_timestamp: audio_ticks as u32,
@@ -104,7 +104,7 @@ pub(super) fn probe_aac(
 ) -> Result<HashMap<u16, AdtsProbe>> {
     let aac_pids = tracks
         .iter()
-        .filter(|track| track.codec == Codec::Aac)
+        .filter(|track| track.codec == Codec::AAC)
         .map(|track| track.pid)
         .collect::<Vec<_>>();
     let mut found = HashMap::new();

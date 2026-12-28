@@ -317,7 +317,7 @@ fn inspect(path: &Path, format: ContainerFormat, expected: &[Codec]) {
         };
         assert!(!sample.unit.data.is_empty());
         assert!(sample.unit.track_id < expected.len() as u8);
-        if sample.unit.codec == Codec::Aac {
+        if sample.unit.codec == Codec::AAC {
             assert!(
                 !(sample.unit.data.len() > 1
                     && sample.unit.data[0] == 0xff
@@ -344,32 +344,32 @@ async fn mainstream_files_demux_and_stream_over_rtsp() {
     inspect(
         &fixture.path("sample.mp4"),
         ContainerFormat::Auto,
-        &[Codec::H264, Codec::Aac],
+        &[Codec::H264, Codec::AAC],
     );
     inspect(
         &fixture.path("sample.mov"),
         ContainerFormat::Auto,
-        &[Codec::H264, Codec::Aac],
+        &[Codec::H264, Codec::AAC],
     );
     inspect(
         &fixture.path("sample-frag.mp4"),
         ContainerFormat::Auto,
-        &[Codec::H264, Codec::Aac],
+        &[Codec::H264, Codec::AAC],
     );
     inspect(
         &fixture.path("sample.mkv"),
         ContainerFormat::Auto,
-        &[Codec::H264, Codec::Aac],
+        &[Codec::H264, Codec::AAC],
     );
     inspect(
         &fixture.path("sample.ts"),
         ContainerFormat::Auto,
-        &[Codec::H264, Codec::Aac],
+        &[Codec::H264, Codec::AAC],
     );
     inspect(
         &fixture.path("sample.m2ts"),
         ContainerFormat::Auto,
-        &[Codec::H264, Codec::Aac],
+        &[Codec::H264, Codec::AAC],
     );
     inspect(
         &fixture.path("sample.h264"),
@@ -379,37 +379,37 @@ async fn mainstream_files_demux_and_stream_over_rtsp() {
     inspect(
         &fixture.path("sample.aac"),
         ContainerFormat::Auto,
-        &[Codec::Aac],
+        &[Codec::AAC],
     );
     inspect(
         &fixture.path("sample.wav"),
         ContainerFormat::Auto,
-        &[Codec::Pcma],
+        &[Codec::PCMA],
     );
     inspect(
         &fixture.path("sample-alaw.mov"),
         ContainerFormat::Auto,
-        &[Codec::Pcma],
+        &[Codec::PCMA],
     );
     inspect(
         &fixture.path("sample-alaw.mkv"),
         ContainerFormat::Auto,
-        &[Codec::Pcma],
+        &[Codec::PCMA],
     );
     inspect(
         &fixture.path("sample.pcma"),
         ContainerFormat::Auto,
-        &[Codec::Pcma],
+        &[Codec::PCMA],
     );
     inspect(
         &fixture.path("sample.pcmu"),
         ContainerFormat::Auto,
-        &[Codec::Pcmu],
+        &[Codec::PCMU],
     );
     inspect(
         &fixture.path("sample-ulaw.wav"),
         ContainerFormat::Auto,
-        &[Codec::Pcmu],
+        &[Codec::PCMU],
     );
     if fixture.path("sample-h265.mkv").exists() {
         inspect(
@@ -470,7 +470,7 @@ async fn mainstream_files_demux_and_stream_over_rtsp() {
     .await
     .unwrap();
     assert!(received.contains(&Codec::H264));
-    assert!(received.contains(&Codec::Aac));
+    assert!(received.contains(&Codec::AAC));
     let stats = tokio::time::timeout(Duration::from_secs(3), playback.wait())
         .await
         .unwrap()

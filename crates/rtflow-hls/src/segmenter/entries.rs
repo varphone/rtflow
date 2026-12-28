@@ -22,9 +22,9 @@ pub(super) fn write_video_entry(
     buf.put_u32(0);
     match track.codec {
         Codec::H265 => buf.put_slice(b"hvc1"),
-        Codec::Vp9 => buf.put_slice(b"vp09"),
-        Codec::Vp8 => buf.put_slice(b"vp08"),
-        Codec::Av1 => buf.put_slice(b"av01"),
+        Codec::VP9 => buf.put_slice(b"vp09"),
+        Codec::VP8 => buf.put_slice(b"vp08"),
+        Codec::AV1 => buf.put_slice(b"av01"),
         _ => buf.put_slice(b"avc1"),
     }
     buf.put_u32(0);
@@ -38,7 +38,7 @@ pub(super) fn write_video_entry(
     let dimensions = learned_dimensions.or_else(|| match track.codec {
         Codec::H265 => codec_config.and_then(|config| h265_dimensions_from_hvcc(config)),
         Codec::H264 => codec_config.and_then(|config| h264_dimensions_from_avcc(config)),
-        Codec::Vp9 | Codec::Av1 | Codec::Vp8 => track
+        Codec::VP9 | Codec::AV1 | Codec::VP8 => track
             .width
             .zip(track.height)
             .map(|(width, height)| (width as u16, height as u16)),
@@ -60,17 +60,17 @@ pub(super) fn write_video_entry(
     buf.put_i16(-1);
 
     // VP8 sample entries carry no codec configuration record.
-    if track.codec != Codec::Vp8 {
+    if track.codec != Codec::VP8 {
         let config_start = buf.len();
         buf.put_u32(0);
         match track.codec {
             Codec::H265 => buf.put_slice(b"hvcC"),
-            Codec::Vp9 => buf.put_slice(b"vpcC"),
-            Codec::Av1 => buf.put_slice(b"av1C"),
+            Codec::VP9 => buf.put_slice(b"vpcC"),
+            Codec::AV1 => buf.put_slice(b"av1C"),
             _ => buf.put_slice(b"avcC"),
         }
         if let Some(config) = codec_config {
-            if track.codec == Codec::Vp9 {
+            if track.codec == Codec::VP9 {
                 // Patch the level byte (index 5): hls.js derives the MSE
                 // codec string from it and rejects level 0.
                 let mut patched = BytesMut::from(config.as_ref());
@@ -88,7 +88,7 @@ pub(super) fn write_video_entry(
             } else {
                 buf.put_slice(config);
             }
-        } else if track.codec == Codec::Vp9 {
+        } else if track.codec == Codec::VP9 {
             // No learned config yet: ffmpeg-style record, profile 0, with
             // a real level so MSE codec-string derivation succeeds.
             let fps = track.frame_rate.map_or(30, |(n, d)| {
@@ -97,7 +97,7 @@ pub(super) fn write_video_entry(
             let (w, h) = dimensions.unwrap_or((0, 0));
             let level = super::util::vp9_level(u32::from(w), u32::from(h), fps);
             buf.put_slice(&[1, 0, 0, 0, 0, level, 0x82, 0x02, 0x02, 0x02, 0x00, 0x00]);
-        } else if track.codec == Codec::Av1 {
+        } else if track.codec == Codec::AV1 {
             // Minimal AV1CodecConfigurationRecord: marker/version 1, profile 0,
             // level 0, 8-bit 4:2:0.
             buf.put_slice(&[0x81, 0x00, 0x00, 0x00]);
@@ -154,14 +154,14 @@ pub(super) fn write_audio_entry(
     let entry_start = buf.len();
     buf.put_u32(0); // placeholder
     match track.codec {
-        Codec::Aac => buf.put_slice(b"mp4a"),
-        Codec::Pcma => buf.put_slice(b"alaw"),
-        Codec::Pcmu => buf.put_slice(b"ulaw"),
+        Codec::AAC => buf.put_slice(b"mp4a"),
+        Codec::PCMA => buf.put_slice(b"alaw"),
+        Codec::PCMU => buf.put_slice(b"ulaw"),
         // RFC 7845: the Opus sample entry is box type "Opus" followed by
         // a dOps box.
-        Codec::Opus => buf.put_slice(b"Opus"),
-        Codec::Ac3 => buf.put_slice(b"ac-3"),
-        Codec::Eac3 => buf.put_slice(b"ec-3"),
+        Codec::OPUS => buf.put_slice(b"Opus"),
+        Codec::AC3 => buf.put_slice(b"ac-3"),
+        Codec::EAC3 => buf.put_slice(b"ec-3"),
         _ => buf.put_slice(b"mp4a"),
     }
     buf.put_u32(0); // reserved
@@ -182,7 +182,7 @@ pub(super) fn write_audio_entry(
     }); // samplerate (fixed point)
 
     // esds box for AAC
-    if track.codec == Codec::Aac {
+    if track.codec == Codec::AAC {
         let config = aac_config_from_fmtp(track)
             .unwrap_or_else(|| default_aac_config(track.clock_rate, track.channels.unwrap_or(1)));
         write_esds(buf, &config);
@@ -190,7 +190,7 @@ pub(super) fn write_audio_entry(
 
     // dOps box for Opus (RFC 7845 §5.2): pre_skip of 312 is the RFC
     // recommended default for 48 kHz streams.
-    if track.codec == Codec::Opus {
+    if track.codec == Codec::OPUS {
         let dops_start = buf.len();
         buf.put_u32(0); // size placeholder
         buf.put_slice(b"dOps");
@@ -208,11 +208,11 @@ pub(super) fn write_audio_entry(
         }
     }
 
-    if matches!(track.codec, Codec::Ac3 | Codec::Eac3) {
+    if matches!(track.codec, Codec::AC3 | Codec::EAC3) {
         let config = codec_config
             .filter(|config| !config.is_empty())
             .or_else(|| (!track.extradata.is_empty()).then_some(&track.extradata));
-        write_ac3_config_box(buf, track.codec == Codec::Eac3, config);
+        write_ac3_config_box(buf, track.codec == Codec::EAC3, config);
     }
     let entry_size = (buf.len().saturating_sub(entry_start)) as u32;
     if let Some(dst) = buf.get_mut(entry_start..entry_start.saturating_add(4))

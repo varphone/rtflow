@@ -37,9 +37,9 @@ pub(crate) fn open_raw(
         RawFormat::Pcma | RawFormat::Pcmu => Ok(Box::new(G711Demuxer::open(
             path,
             if format == RawFormat::Pcma {
-                Codec::Pcma
+                Codec::PCMA
             } else {
-                Codec::Pcmu
+                Codec::PCMU
             },
             options.raw_g711_sample_rate,
             options.raw_g711_channels,

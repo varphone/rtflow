@@ -2,7 +2,7 @@
 //!
 //! Frames are pulled from the driver with memory-mapped streaming I/O and
 //! pushed into a mount as normal `AccessUnit`s. MJPEG buffers are complete
-//! JPEG images, so they go out as `Codec::Jpeg` with one copy into `Bytes`
+//! JPEG images, so they go out as `Codec::JPEG` with one copy into `Bytes`
 //! (the driver buffer is reused by the kernel). NV12/YUYV are raw and need an
 //! application-supplied [`VideoEncoder`].
 
@@ -389,7 +389,7 @@ fn run_capture(
             push(
                 &publisher,
                 &stats,
-                Codec::Jpeg,
+                Codec::JPEG,
                 Bytes::copy_from_slice(frame.data),
                 true,
                 pts,

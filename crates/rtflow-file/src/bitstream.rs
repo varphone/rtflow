@@ -218,21 +218,21 @@ pub(crate) fn is_keyframe(codec: Codec, data: &[u8]) -> bool {
     let matches = |nal: &[u8]| match codec {
         Codec::H264 => is_h264_idr(nal),
         Codec::H265 => is_h265_random_access(nal),
-        Codec::Aac
-        | Codec::Pcma
-        | Codec::Pcmu
-        | Codec::Opus
-        | Codec::Vp8
-        | Codec::Vp9
-        | Codec::Mp3
+        Codec::AAC
+        | Codec::PCMA
+        | Codec::PCMU
+        | Codec::OPUS
+        | Codec::VP8
+        | Codec::VP9
+        | Codec::MP3
         | Codec::G726_16
         | Codec::G726_24
         | Codec::G726_32
         | Codec::G726_40
-        | Codec::Av1
-        | Codec::Jpeg
+        | Codec::AV1
+        | Codec::JPEG
         | Codec::H263
-        | Codec::Mpeg4 => true,
+        | Codec::MPEG4 => true,
         _ => true,
     };
     let mut nals = annex_b_nals(data).peekable();

@@ -32,7 +32,7 @@ impl AdtsDemuxer {
                     .unwrap_or("AAC file"),
                 vec![track_description(
                     0,
-                    Codec::Aac,
+                    Codec::AAC,
                     header.sample_rate,
                     Some(sdp_channels),
                     Some(fmtp),
@@ -79,7 +79,7 @@ impl AdtsDemuxer {
             unit: AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Aac,
+                codec: Codec::AAC,
                 pts,
                 dts: Some(pts),
                 rtp_timestamp: rtp_timestamp(pts, self.sample_rate),

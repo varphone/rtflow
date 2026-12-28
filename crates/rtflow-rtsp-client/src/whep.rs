@@ -717,21 +717,21 @@ fn map_codec(mime: &str) -> Option<Codec> {
     } else if name.contains("h265") || name.contains("hevc") {
         Some(Codec::H265)
     } else if name.contains("vp8") {
-        Some(Codec::Vp8)
+        Some(Codec::VP8)
     } else if name.contains("vp9") {
-        Some(Codec::Vp9)
+        Some(Codec::VP9)
     } else if name.contains("av1") {
-        Some(Codec::Av1)
+        Some(Codec::AV1)
     } else if name.contains("g722") {
         Some(Codec::G722)
     } else if name.contains("opus") {
-        Some(Codec::Opus)
+        Some(Codec::OPUS)
     } else if name.contains("pcma") || name.contains("alaw") {
-        Some(Codec::Pcma)
+        Some(Codec::PCMA)
     } else if name.contains("pcmu") || name.contains("ulaw") {
-        Some(Codec::Pcmu)
+        Some(Codec::PCMU)
     } else if name.contains("mp4a") {
-        Some(Codec::Aac)
+        Some(Codec::AAC)
     } else {
         None
     }

@@ -48,7 +48,7 @@ fn description() -> MediaDescription {
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
-                codec: Codec::Pcma,
+                codec: Codec::PCMA,
                 clock_rate: 8_000,
                 channels: Some(1),
                 payload_type: 8,
@@ -85,7 +85,7 @@ fn video_frame(index: u64) -> AccessUnit {
 fn audio_frame(index: u64) -> AccessUnit {
     AccessUnit::audio(
         1,
-        Codec::Pcma,
+        Codec::PCMA,
         Duration::from_millis(index * 40),
         (index as u32) * 160,
         Bytes::from(vec![0xd5u8; 160]),

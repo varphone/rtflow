@@ -15,33 +15,33 @@ async fn synthetic_source_feeds_every_codec_over_rtsp() {
     for codec in [
         Codec::H264,
         Codec::H265,
-        Codec::Aac,
-        Codec::Pcma,
-        Codec::Pcmu,
-        Codec::Opus,
-        Codec::Vp8,
-        Codec::Vp9,
-        Codec::Mp3,
+        Codec::AAC,
+        Codec::PCMA,
+        Codec::PCMU,
+        Codec::OPUS,
+        Codec::VP8,
+        Codec::VP9,
+        Codec::MP3,
         Codec::G726_16,
         Codec::G726_24,
         Codec::G726_32,
         Codec::G726_40,
-        Codec::Av1,
-        Codec::Jpeg,
+        Codec::AV1,
+        Codec::JPEG,
         Codec::H263,
-        Codec::Mpeg4,
+        Codec::MPEG4,
     ] {
         let mut media = description("source", &[codec]);
         if matches!(
             codec,
             Codec::H264
                 | Codec::H265
-                | Codec::Vp8
-                | Codec::Vp9
-                | Codec::Av1
-                | Codec::Jpeg
+                | Codec::VP8
+                | Codec::VP9
+                | Codec::AV1
+                | Codec::JPEG
                 | Codec::H263
-                | Codec::Mpeg4
+                | Codec::MPEG4
         ) {
             for track in &mut media.tracks {
                 track.width = Some(176);

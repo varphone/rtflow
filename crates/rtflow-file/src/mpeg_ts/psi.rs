@@ -160,15 +160,15 @@ pub(super) fn parse_pmt(section: &[u8]) -> Result<Vec<ProgramTrack>> {
             return Err(Error::Media("truncated MPEG-TS PMT entry".into()));
         }
         let codec = match stream_type {
-            0x03 | 0x04 => Some(Codec::Mp3),
+            0x03 | 0x04 => Some(Codec::MP3),
             0x1b => Some(Codec::H264),
             0x24 => Some(Codec::H265),
-            0x0f => Some(Codec::Aac),
-            0x90 => Some(Codec::Pcma),
-            0x91 => Some(Codec::Pcmu),
-            0x81 => Some(Codec::Ac3),
-            0x87 => Some(Codec::Eac3),
-            0x86 => Some(Codec::Scte35),
+            0x0f => Some(Codec::AAC),
+            0x90 => Some(Codec::PCMA),
+            0x91 => Some(Codec::PCMU),
+            0x81 => Some(Codec::AC3),
+            0x87 => Some(Codec::EAC3),
+            0x86 => Some(Codec::SCTE35),
             0x06 => private_stream_codec(
                 section
                     .get(position.saturating_add(5)..info_end)
@@ -200,7 +200,7 @@ pub(super) fn private_stream_codec(descriptors: &[u8]) -> Option<Codec> {
         }
         if tag == 0x56 {
             // Teletext descriptor: EN 300 472 teletext stream.
-            return Some(Codec::Text);
+            return Some(Codec::TEXT);
         }
         if tag == 5 && length >= 4 {
             let tag_bytes: [u8; 4] = descriptors
@@ -208,8 +208,8 @@ pub(super) fn private_stream_codec(descriptors: &[u8]) -> Option<Codec> {
                 .and_then(|slice| slice.try_into().ok())
                 .unwrap_or_default();
             return match &tag_bytes {
-                b"PCMA" | b"ALAW" => Some(Codec::Pcma),
-                b"PCMU" | b"ULAW" => Some(Codec::Pcmu),
+                b"PCMA" | b"ALAW" => Some(Codec::PCMA),
+                b"PCMU" | b"ULAW" => Some(Codec::PCMU),
                 _ => None,
             };
         }

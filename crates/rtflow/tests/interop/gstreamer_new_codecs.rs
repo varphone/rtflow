@@ -7,13 +7,13 @@ use tokio::process::Command;
 
 fn ffmpeg_encoder(codec: Codec) -> Vec<&'static str> {
     match codec {
-        Codec::Jpeg => vec![
+        Codec::JPEG => vec![
             "-c:v", "mjpeg", "-huffman", "default", "-q:v", "8", "-pix_fmt", "yuvj420p", "-g", "10",
         ],
         Codec::H263 => vec![
             "-c:v", "h263", "-s", "176x144", "-r", "10", "-g", "10", "-pix_fmt", "yuv420p",
         ],
-        Codec::Mpeg4 => vec![
+        Codec::MPEG4 => vec![
             "-c:v", "mpeg4", "-q:v", "5", "-g", "10", "-pix_fmt", "yuv420p",
         ],
         _ => unreachable!(),
@@ -22,9 +22,9 @@ fn ffmpeg_encoder(codec: Codec) -> Vec<&'static str> {
 
 fn gst_depay(codec: Codec) -> &'static str {
     match codec {
-        Codec::Jpeg => "rtpjpegdepay ! jpegdec",
+        Codec::JPEG => "rtpjpegdepay ! jpegdec",
         Codec::H263 => "rtph263depay ! avdec_h263",
-        Codec::Mpeg4 => "rtpmp4vdepay ! avdec_mpeg4",
+        Codec::MPEG4 => "rtpmp4vdepay ! avdec_mpeg4",
         _ => unreachable!(),
     }
 }
@@ -57,7 +57,7 @@ async fn run(codec: Codec) {
     for track in &mut media.tracks {
         track.control = Arc::from(format!("streamid={}", track.id));
         match codec {
-            Codec::Jpeg => {
+            Codec::JPEG => {
                 track.payload_type = 26;
                 track.width = Some(176);
                 track.height = Some(144);
@@ -138,7 +138,7 @@ async fn run(codec: Codec) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires GStreamer tools and RTP/decoder plugins; run in the media interoperability job"]
 async fn gstreamer_plays_legacy_codecs() {
-    for codec in [Codec::Mpeg4, Codec::Jpeg, Codec::H263] {
+    for codec in [Codec::MPEG4, Codec::JPEG, Codec::H263] {
         eprintln!("=== {codec:?} ===");
         run(codec).await;
     }

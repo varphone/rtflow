@@ -324,7 +324,7 @@ async fn single_udp_port_without_rtcp_mux_is_rejected() {
 
 #[tokio::test]
 async fn interleaved_channel_conflict_is_461() {
-    let server = server_with(&[Codec::H264, Codec::Aac]).await;
+    let server = server_with(&[Codec::H264, Codec::AAC]).await;
     let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
     let (_, tracks) = describe(&mut stream, &server).await;
     assert!(tracks.len() >= 2, "need two tracks");

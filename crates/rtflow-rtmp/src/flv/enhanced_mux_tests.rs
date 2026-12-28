@@ -17,8 +17,8 @@ fn unit(codec: Codec, data: &[u8], pts_ms: u64, dts_ms: u64, key: bool) -> Acces
 fn enhanced_video_tags_round_trip_for_hevc_vp9_av1() {
     for (codec, fourcc) in [
         (Codec::H265, b"hvc1".as_slice()),
-        (Codec::Vp9, b"vp09".as_slice()),
-        (Codec::Av1, b"av01".as_slice()),
+        (Codec::VP9, b"vp09".as_slice()),
+        (Codec::AV1, b"av01".as_slice()),
     ] {
         let header = unit(codec, &[1, 2, 3], 0, 0, true);
         let tag = build_video_tag(&header, true);
@@ -32,11 +32,11 @@ fn enhanced_video_tags_round_trip_for_hevc_vp9_av1() {
             ) || matches!(
                 parse_video_tag(&tag),
                 Some(VideoData::Vp9SequenceHeader(_))
-                    if codec == Codec::Vp9
+                    if codec == Codec::VP9
             ) || matches!(
                 parse_video_tag(&tag),
                 Some(VideoData::Av1SequenceHeader(_))
-                    if codec == Codec::Av1
+                    if codec == Codec::AV1
             )
         );
 
@@ -60,7 +60,7 @@ fn enhanced_video_tags_round_trip_for_hevc_vp9_av1() {
                 data,
                 ..
             }) => {
-                assert_eq!(codec, Codec::Vp9);
+                assert_eq!(codec, Codec::VP9);
                 assert_eq!(composition_time, 10);
                 assert_eq!(&data[..], &[0xaa, 0xbb]);
             }
@@ -69,7 +69,7 @@ fn enhanced_video_tags_round_trip_for_hevc_vp9_av1() {
                 data,
                 ..
             }) => {
-                assert_eq!(codec, Codec::Av1);
+                assert_eq!(codec, Codec::AV1);
                 assert_eq!(composition_time, 10);
                 assert_eq!(&data[..], &[0xaa, 0xbb]);
             }
@@ -85,7 +85,7 @@ fn opus_enhanced_audio_tags_round_trip() {
     let unit = AccessUnit {
         nal_offsets: None,
         track_id: 1,
-        codec: Codec::Opus,
+        codec: Codec::OPUS,
         pts: Duration::ZERO,
         dts: None,
         rtp_timestamp: 0,
@@ -131,8 +131,8 @@ fn g711_audio_tags_parse_without_a_second_header() {
 #[test]
 fn ac3_enhanced_audio_tags_round_trip() {
     for (codec, fourcc) in [
-        (Codec::Ac3, b"ac-3".as_slice()),
-        (Codec::Eac3, b"ec-3".as_slice()),
+        (Codec::AC3, b"ac-3".as_slice()),
+        (Codec::EAC3, b"ec-3".as_slice()),
     ] {
         let header = unit(codec, &[0x10, 0x08, 0xc0], 0, 0, true);
         let tag = build_audio_tag(&header, true);
@@ -151,7 +151,7 @@ fn ac3_enhanced_audio_tags_round_trip() {
                 data,
                 composition_time,
             }) => {
-                assert_eq!(codec, Codec::Ac3);
+                assert_eq!(codec, Codec::AC3);
                 assert_eq!(composition_time, 0);
                 assert_eq!(&data[..], &frame_data[..]);
             }
@@ -159,7 +159,7 @@ fn ac3_enhanced_audio_tags_round_trip() {
                 data,
                 composition_time,
             }) => {
-                assert_eq!(codec, Codec::Eac3);
+                assert_eq!(codec, Codec::EAC3);
                 assert_eq!(composition_time, 0);
                 assert_eq!(&data[..], &frame_data[..]);
             }

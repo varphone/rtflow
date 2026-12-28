@@ -116,11 +116,11 @@ fn live_description(mount: &rtflow_mount::MountHandle) -> MediaDescription {
             track.codec,
             rtflow_media::Codec::H264
                 | rtflow_media::Codec::H265
-                | rtflow_media::Codec::Vp8
-                | rtflow_media::Codec::Vp9
-                | rtflow_media::Codec::Av1
-                | rtflow_media::Codec::Aac
-                | rtflow_media::Codec::Opus
+                | rtflow_media::Codec::VP8
+                | rtflow_media::Codec::VP9
+                | rtflow_media::Codec::AV1
+                | rtflow_media::Codec::AAC
+                | rtflow_media::Codec::OPUS
         )
     });
     description
@@ -151,11 +151,11 @@ pub fn create_dash_handlers(
             track.codec,
             rtflow_media::Codec::H264
                 | rtflow_media::Codec::H265
-                | rtflow_media::Codec::Vp8
-                | rtflow_media::Codec::Vp9
-                | rtflow_media::Codec::Av1
-                | rtflow_media::Codec::Aac
-                | rtflow_media::Codec::Opus
+                | rtflow_media::Codec::VP8
+                | rtflow_media::Codec::VP9
+                | rtflow_media::Codec::AV1
+                | rtflow_media::Codec::AAC
+                | rtflow_media::Codec::OPUS
         )
     });
     if description.tracks.len() != before {
@@ -476,8 +476,8 @@ pub fn create_dash_handlers(
             // Subtitle cues ride the startup snapshot too; exempting
             // them from dedup keeps the first cue (the broadcast replay
             // is suppressed by the pending-cue dedup below instead).
-            if unit.codec != rtflow_media::Codec::Text
-                && unit.codec != rtflow_media::Codec::Scte35
+            if unit.codec != rtflow_media::Codec::TEXT
+                && unit.codec != rtflow_media::Codec::SCTE35
                 && startup_dedup.is_duplicate(unit.track_id, unit.rtp_timestamp)
             {
                 continue;
@@ -546,7 +546,7 @@ pub fn create_dash_handlers(
             if let Some(dts) = unit.dts {
                 unit.dts = Some(dts.saturating_sub(base));
             }
-            if unit.codec == rtflow_media::Codec::Scte35 {
+            if unit.codec == rtflow_media::Codec::SCTE35 {
                 if let Some(rtflow_media::scte35::Scte35Command::SpliceInsert(event)) =
                     rtflow_media::scte35::parse_scte35_section(&unit.data)
                 {
@@ -554,7 +554,7 @@ pub fn create_dash_handlers(
                 }
                 continue;
             }
-            if unit.codec == rtflow_media::Codec::Text {
+            if unit.codec == rtflow_media::Codec::TEXT {
                 let text = String::from_utf8_lossy(&unit.data).into_owned();
                 let duplicate = pending_subtitles
                     .back()

@@ -530,17 +530,17 @@ fn description_from_whip_offer(offer: &str) -> Option<rtflow_media::MediaDescrip
                 ("h264", Codec::H264),
                 ("h265", Codec::H265),
                 ("hevc", Codec::H265),
-                ("vp8", Codec::Vp8),
-                ("vp9", Codec::Vp9),
-                ("av1", Codec::Av1),
+                ("vp8", Codec::VP8),
+                ("vp9", Codec::VP9),
+                ("av1", Codec::AV1),
                 ("g722", Codec::G722),
-                ("opus", Codec::Opus),
-                ("pcma", Codec::Pcma),
-                ("alaw", Codec::Pcma),
-                ("pcmu", Codec::Pcmu),
-                ("ulaw", Codec::Pcmu),
-                ("mp4a", Codec::Aac),
-                ("aac", Codec::Aac),
+                ("opus", Codec::OPUS),
+                ("pcma", Codec::PCMA),
+                ("alaw", Codec::PCMA),
+                ("pcmu", Codec::PCMU),
+                ("ulaw", Codec::PCMU),
+                ("mp4a", Codec::AAC),
+                ("aac", Codec::AAC),
             ]
             .into_iter()
             .find(|(needle, _)| name.contains(needle))
@@ -613,21 +613,21 @@ async fn negotiated_codec(track: &Arc<dyn TrackRemote>) -> Option<(Codec, u32, V
     } else if name.contains("h265") || name.contains("hevc") {
         Some(Codec::H265)
     } else if name.contains("vp8") {
-        Some(Codec::Vp8)
+        Some(Codec::VP8)
     } else if name.contains("vp9") {
-        Some(Codec::Vp9)
+        Some(Codec::VP9)
     } else if name.contains("av1") {
-        Some(Codec::Av1)
+        Some(Codec::AV1)
     } else if name.contains("g722") {
         Some(Codec::G722)
     } else if name.contains("opus") {
-        Some(Codec::Opus)
+        Some(Codec::OPUS)
     } else if name.contains("pcma") || name.ends_with("pcm-a") || name.contains("alaw") {
-        Some(Codec::Pcma)
+        Some(Codec::PCMA)
     } else if name.contains("pcmu") || name.ends_with("pcm-u") || name.contains("ulaw") {
-        Some(Codec::Pcmu)
+        Some(Codec::PCMU)
     } else if name.contains("mp4a") || name.contains("aac") {
-        Some(Codec::Aac)
+        Some(Codec::AAC)
     } else {
         tracing::warn!(mime = %codec.mime_type, "WHIP: unsupported codec, track skipped");
         None

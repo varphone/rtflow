@@ -32,13 +32,13 @@ pub(super) fn codec_encoding(codec: Codec) -> String {
     match codec {
         Codec::H264 => "H264".into(),
         Codec::H265 => "H265".into(),
-        Codec::Vp8 => "VP8".into(),
-        Codec::Vp9 => "VP9".into(),
-        Codec::Opus => "OPUS".into(),
-        Codec::Pcma => "PCMA".into(),
-        Codec::Pcmu => "PCMU".into(),
-        Codec::Aac => "MP4A.40.2".into(),
-        Codec::Av1 => "AV1".into(),
+        Codec::VP8 => "VP8".into(),
+        Codec::VP9 => "VP9".into(),
+        Codec::OPUS => "OPUS".into(),
+        Codec::PCMA => "PCMA".into(),
+        Codec::PCMU => "PCMU".into(),
+        Codec::AAC => "MP4A.40.2".into(),
+        Codec::AV1 => "AV1".into(),
         Codec::G722 => "G722".into(),
         _ => String::new(),
     }
@@ -47,11 +47,11 @@ pub(super) fn codec_encoding(codec: Codec) -> String {
 pub(super) fn codec_fmtp(codec: Codec, source_fmtp: Option<&str>) -> String {
     match codec {
         Codec::H264 => h264_negotiation_fmtp(source_fmtp),
-        Codec::Opus => "minptime=10;useinbandfec=1".to_string(),
+        Codec::OPUS => "minptime=10;useinbandfec=1".to_string(),
         // The media engine registers exactly one AV1 profile (profile-id=0);
         // a source track with another profile cannot be added and is skipped
         // by the caller with a warning.
-        Codec::Av1 => match source_fmtp.and_then(|fmtp| fmtp_param(fmtp, "profile-id")) {
+        Codec::AV1 => match source_fmtp.and_then(|fmtp| fmtp_param(fmtp, "profile-id")) {
             Some("0") => "profile-id=0".to_string(),
             _ => "profile-id=0".to_string(),
         },
@@ -238,20 +238,20 @@ pub(super) fn mime_for(codec: Codec) -> &'static str {
     match codec {
         Codec::H264 => "video/H264",
         Codec::H265 => "video/H265",
-        Codec::Vp8 => "video/VP8",
-        Codec::Vp9 => "video/VP9",
-        Codec::Opus => "audio/opus",
-        Codec::Pcma => "audio/PCMA",
+        Codec::VP8 => "video/VP8",
+        Codec::VP9 => "video/VP9",
+        Codec::OPUS => "audio/opus",
+        Codec::PCMA => "audio/PCMA",
         Codec::G722 => "audio/G722",
-        Codec::Pcmu => "audio/PCMU",
-        Codec::Aac => "audio/mp4a.40.2",
-        Codec::Mp3 | Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {
+        Codec::PCMU => "audio/PCMU",
+        Codec::AAC => "audio/mp4a.40.2",
+        Codec::MP3 | Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {
             "application/octet-stream"
         }
-        Codec::Av1 => "video/AV1",
-        Codec::Jpeg => "image/JPEG",
+        Codec::AV1 => "video/AV1",
+        Codec::JPEG => "image/JPEG",
         Codec::H263 => "video/H263",
-        Codec::Mpeg4 => "video/MP4V-ES",
+        Codec::MPEG4 => "video/MP4V-ES",
         _ => "application/octet-stream",
     }
 }

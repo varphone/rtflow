@@ -119,13 +119,13 @@ pub(crate) fn hls_playable(codec: Codec) -> bool {
         codec,
         Codec::H264
             | Codec::H265
-            | Codec::Vp8
-            | Codec::Vp9
-            | Codec::Av1
-            | Codec::Aac
-            | Codec::Opus
-            | Codec::Ac3
-            | Codec::Eac3
+            | Codec::VP8
+            | Codec::VP9
+            | Codec::AV1
+            | Codec::AAC
+            | Codec::OPUS
+            | Codec::AC3
+            | Codec::EAC3
     )
 }
 
@@ -356,10 +356,10 @@ impl Segmenter {
                 track.kind == MediaKind::Subtitle || track.kind == MediaKind::Metadata
             })
         {
-            if unit.codec == Codec::Text {
+            if unit.codec == Codec::TEXT {
                 let text = String::from_utf8_lossy(&unit.data).into_owned();
                 self.pending_subtitles.push_back((unit.pts, text));
-            } else if unit.codec == Codec::Scte35
+            } else if unit.codec == Codec::SCTE35
                 && let Some(rtflow_media::scte35::Scte35Command::SpliceInsert(event)) =
                     rtflow_media::scte35::parse_scte35_section(&unit.data)
             {
@@ -448,14 +448,14 @@ impl Segmenter {
                 unit.is_keyframe
                     && matches!(
                         unit.codec,
-                        Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 | Codec::Av1
+                        Codec::H264 | Codec::H265 | Codec::VP8 | Codec::VP9 | Codec::AV1
                     )
             })
         };
         if unit.is_keyframe
             && matches!(
                 unit.codec,
-                Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 | Codec::Av1
+                Codec::H264 | Codec::H265 | Codec::VP8 | Codec::VP9 | Codec::AV1
             )
         {
             tracing::debug!(?pts, ?self.current_segment_pts, "HLS video random-access point");

@@ -99,10 +99,10 @@ pub(super) fn codec_config_from_annex_b(codec: Codec, data: &Bytes) -> Option<By
             };
             build_hvcc(find(32)?, find(33)?, find(34)?)
         }
-        Codec::Av1 => build_av1_config(data),
-        Codec::Ac3 => rtflow_media::bitstream::ac3_dac3_from_frame(data).map(Bytes::from),
-        Codec::Eac3 => rtflow_media::bitstream::eac3_dec3_from_frame(data).map(Bytes::from),
-        Codec::Vp9 => build_vp9_config(data),
+        Codec::AV1 => build_av1_config(data),
+        Codec::AC3 => rtflow_media::bitstream::ac3_dac3_from_frame(data).map(Bytes::from),
+        Codec::EAC3 => rtflow_media::bitstream::eac3_dec3_from_frame(data).map(Bytes::from),
+        Codec::VP9 => build_vp9_config(data),
         _ => None,
     }
 }
@@ -473,7 +473,7 @@ fn vp8_dimensions(data: &[u8]) -> Option<(u16, u16)> {
 /// leaves tkhd/stsd at 0x0 and MSE players reject the init segment).
 pub(super) fn dimensions_from_keyframe(codec: Codec, data: &[u8]) -> Option<(u16, u16)> {
     match codec {
-        Codec::Av1 => {
+        Codec::AV1 => {
             let payload = av1_obu_payload(data, 1)?;
             let info = parse_av1_sequence_header(payload)?;
             Some((
@@ -481,8 +481,8 @@ pub(super) fn dimensions_from_keyframe(codec: Codec, data: &[u8]) -> Option<(u16
                 u16::try_from(info.max_frame_height).ok()?,
             ))
         }
-        Codec::Vp9 => vp9_dimensions(data),
-        Codec::Vp8 => vp8_dimensions(data),
+        Codec::VP9 => vp9_dimensions(data),
+        Codec::VP8 => vp8_dimensions(data),
         _ => None,
     }
 }
@@ -584,7 +584,7 @@ pub(super) fn codec_config_from_fmtp(track: &rtflow_media::TrackDescription) -> 
                 &value("sprop-pps")?,
             )
         }
-        Codec::Vp9 | Codec::Av1 => {
+        Codec::VP9 | Codec::AV1 => {
             let value = fmtp
                 .split(';')
                 .find(|part| part.trim().starts_with("config="))?
@@ -658,7 +658,7 @@ mod tests {
     fn vp9_config_from_keyframe_header() {
         let data: &[u8] = &[0x82, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
         let config =
-            codec_config_from_annex_b(Codec::Vp9, &Bytes::copy_from_slice(data)).expect("vpcC");
+            codec_config_from_annex_b(Codec::VP9, &Bytes::copy_from_slice(data)).expect("vpcC");
         assert_eq!(&config[..], &[1, 0, 0, 0, 0, 0, 0x82, 2, 2, 2, 0, 0]);
         assert_eq!(vp9_level(640, 360, 25), 20);
         assert_eq!(vp9_level(320, 240, 30), 11);
@@ -672,7 +672,7 @@ mod tests {
             0x0a, 0x0c, 0x02, 0x00, 0x00, 0x0d, 0x26, 0x27, 0xfb, 0x38, 0x95, 0xf2, 0x00, 0x80,
         ]);
         assert_eq!(
-            dimensions_from_keyframe(Codec::Av1, &data),
+            dimensions_from_keyframe(Codec::AV1, &data),
             Some((640, 360))
         );
     }
@@ -682,25 +682,25 @@ mod tests {
         // libvpx VP9 keyframe header (640x360): marker/profile/show_existing/
         // frame_type=KEY, then frame_size at the fixed keyframe offset.
         let data: &[u8] = &[0x82, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
-        assert_eq!(dimensions_from_keyframe(Codec::Vp9, data), Some((640, 360)));
+        assert_eq!(dimensions_from_keyframe(Codec::VP9, data), Some((640, 360)));
         // Profile 1 (yuv444p) and profile 2 (10-bit) keyframe headers:
         // frame_size sits at a profile-dependent offset.
         let p1: &[u8] = &[0xa2, 0x49, 0x83, 0x42, 0x00, 0x04, 0xfe, 0x02, 0xce];
-        assert_eq!(dimensions_from_keyframe(Codec::Vp9, p1), Some((640, 360)));
+        assert_eq!(dimensions_from_keyframe(Codec::VP9, p1), Some((640, 360)));
         let p2: &[u8] = &[0x92, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf8, 0x16, 0x7b];
-        assert_eq!(dimensions_from_keyframe(Codec::Vp9, p2), Some((1280, 720)));
+        assert_eq!(dimensions_from_keyframe(Codec::VP9, p2), Some((1280, 720)));
         // Interframe header yields no dimensions.
         let inter: &[u8] = &[0x86, 0x49, 0x83, 0x42, 0x00, 0x27, 0xf0, 0x16, 0x76];
-        assert_eq!(dimensions_from_keyframe(Codec::Vp9, inter), None);
+        assert_eq!(dimensions_from_keyframe(Codec::VP9, inter), None);
     }
 
     #[test]
     fn dimensions_from_vp8_keyframe() {
         // Frame tag (keyframe), start code, 14-bit LE width/height.
         let data: &[u8] = &[0x10, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0x68, 0x01];
-        assert_eq!(dimensions_from_keyframe(Codec::Vp8, data), Some((640, 360)));
+        assert_eq!(dimensions_from_keyframe(Codec::VP8, data), Some((640, 360)));
         let inter: &[u8] = &[0x11, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0x68, 0x01];
-        assert_eq!(dimensions_from_keyframe(Codec::Vp8, inter), None);
+        assert_eq!(dimensions_from_keyframe(Codec::VP8, inter), None);
     }
     #[test]
     fn av1_config_carries_sequence_header_obu() {
@@ -713,7 +713,7 @@ mod tests {
         data.extend_from_slice(&[0x12, 0x00]); // temporal delimiter OBU
         data.extend_from_slice(seq_obu);
         data.extend_from_slice(&[0x32, 0x02, 0x10, 0x50]); // frame OBU
-        let config = codec_config_from_annex_b(Codec::Av1, &Bytes::from(data)).expect("av1C");
+        let config = codec_config_from_annex_b(Codec::AV1, &Bytes::from(data)).expect("av1C");
         assert_eq!(&config[0..4], &[0x81, 0x01, 0x0c, 0x00]);
         assert_eq!(&config[4..], seq_obu);
     }
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn av1_config_missing_without_sequence_header() {
         let data = Bytes::from_static(&[0x32, 0x02, 0x10, 0x50]);
-        assert!(codec_config_from_annex_b(Codec::Av1, &data).is_none());
+        assert!(codec_config_from_annex_b(Codec::AV1, &data).is_none());
     }
     #[test]
     fn keeps_single_nal_avcc_unchanged() {

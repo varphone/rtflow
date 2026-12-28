@@ -107,7 +107,7 @@ pub(super) fn probe_mp3(
 ) -> Result<HashMap<u16, Mp3Probe>> {
     let mp3_pids = tracks
         .iter()
-        .filter(|track| track.codec == Codec::Mp3)
+        .filter(|track| track.codec == Codec::MP3)
         .map(|track| track.pid)
         .collect::<Vec<_>>();
     let mut found = HashMap::new();
@@ -210,7 +210,7 @@ pub(super) fn split_mp3_frames(
             unit: AccessUnit {
                 nal_offsets: None,
                 track_id: track.track_id,
-                codec: Codec::Mp3,
+                codec: Codec::MP3,
                 pts,
                 dts: Some(pts),
                 rtp_timestamp: audio_ticks as u32,
@@ -260,7 +260,7 @@ mod tests {
         let mut track = TrackState {
             pid: 0x101,
             track_id: 0,
-            codec: Codec::Mp3,
+            codec: Codec::MP3,
             clock_rate: 44_100,
             channels: Some(2),
             last_pts: None,

@@ -23,7 +23,7 @@ pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
         .find(|t| t.kind == rtflow_media::MediaKind::Video)
         .map(|t| t.codec);
     let mut video_seq_pending = video_codec.is_some();
-    let mut audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::Aac);
+    let mut audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::AAC);
 
     // fmtp only changes on ANNOUNCE; take one snapshot and refresh it only
     // while sequence headers are still pending (instead of locking and
@@ -104,7 +104,7 @@ pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
                     tracing::debug!("http-flv lagged {n}; waiting for a keyframe");
                     muxer.reset_after_discontinuity();
                     video_seq_pending = video_codec.is_some();
-                    audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::Aac);
+                    audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::AAC);
                     awaiting_video_keyframe = video_codec.is_some();
                     dropping_h265_cra_leading_pictures = false;
                     continue;
@@ -167,7 +167,7 @@ pub async fn serve_flv_stream<W: AsyncWrite + Unpin>(
                 video_seq_pending = false;
             }
         }
-        if audio_seq_pending && unit.codec == Codec::Aac {
+        if audio_seq_pending && unit.codec == Codec::AAC {
             audio_seq_pending = false;
         }
 
@@ -211,7 +211,7 @@ pub(crate) fn configure_sequence_headers(
                     *video_seq_pending = false;
                     continue;
                 }
-                Codec::Aac if *audio_seq_pending => {
+                Codec::AAC if *audio_seq_pending => {
                     muxer.set_aac_sequence_header(track.extradata.clone());
                     *audio_seq_pending = false;
                     continue;
@@ -245,13 +245,13 @@ pub(crate) fn configure_sequence_headers(
                     *video_seq_pending = false;
                 }
             }
-            Codec::Aac if *audio_seq_pending => {
+            Codec::AAC if *audio_seq_pending => {
                 if let Some(seq) = FlvMuxer::parse_aac_config_from_fmtp(fmtp) {
                     muxer.set_aac_sequence_header(seq);
                     *audio_seq_pending = false;
                 }
             }
-            Codec::Aac if *audio_seq_pending => {
+            Codec::AAC if *audio_seq_pending => {
                 // Fallback: RTMP publishers store the raw AudioSpecificConfig
                 // on the mount even without an ANNOUNCE fmtp.
                 if let Ok(headers) = mount.mount().rtmp_seq_headers.lock()

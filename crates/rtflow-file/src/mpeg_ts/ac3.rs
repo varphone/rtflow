@@ -31,7 +31,7 @@ pub(super) fn probe_ac3(
 ) -> Result<HashMap<u16, Ac3Probe>> {
     let ac3_pids = tracks
         .iter()
-        .filter(|track| matches!(track.codec, Codec::Ac3 | Codec::Eac3))
+        .filter(|track| matches!(track.codec, Codec::AC3 | Codec::EAC3))
         .map(|track| track.pid)
         .collect::<Vec<_>>();
     let mut found = HashMap::new();
@@ -53,7 +53,7 @@ pub(super) fn probe_ac3(
         let is_eac3 = tracks
             .iter()
             .find(|track| track.pid == packet.pid)
-            .is_some_and(|track| track.codec == Codec::Eac3);
+            .is_some_and(|track| track.codec == Codec::EAC3);
         let (sample_rate, channels, extradata) = match ac3_frame_info(frame, is_eac3) {
             Some(info) => {
                 let extradata = if info.eac3 {
@@ -113,7 +113,7 @@ pub(super) fn split_ac3_frames(
             continue;
         }
         let (frame_length, samples_per_frame) =
-            match ac3_frame_info(&track.aac_buffer, matches!(track.codec, Codec::Eac3)) {
+            match ac3_frame_info(&track.aac_buffer, matches!(track.codec, Codec::EAC3)) {
                 Some(info) if info.frame_length >= 6 => {
                     if !info.eac3
                         && (info.sample_rate != track.clock_rate
@@ -192,7 +192,7 @@ mod tests {
         let mut track = TrackState {
             pid: 0x102,
             track_id: 0,
-            codec: Codec::Ac3,
+            codec: Codec::AC3,
             clock_rate: 48_000,
             channels: Some(1),
             last_pts: None,

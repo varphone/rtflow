@@ -214,7 +214,7 @@ impl FlvMuxer {
         // must use the same base or a cached video keyframe can move DTS backward.
         let base = *self.first_pts.get_or_insert(unit.pts);
         let normalized_pts = unit.pts.saturating_sub(base);
-        if unit.codec == Codec::Aac && tracing::enabled!(tracing::Level::DEBUG) {
+        if unit.codec == Codec::AAC && tracing::enabled!(tracing::Level::DEBUG) {
             tracing::debug!(
                 "mux: aac pts={:?} rtp_ts={} base={:?} norm={:?}",
                 unit.pts,
@@ -272,7 +272,7 @@ impl FlvMuxer {
                     ),
                 }
             }
-            Codec::Aac => {
+            Codec::AAC => {
                 if !self.audio_sequence_header_sent
                     && let Some(ref seq) = self.aac_sequence_header
                 {
@@ -281,23 +281,23 @@ impl FlvMuxer {
                 }
                 write_audio_tag(&mut self.tag_buffer, &normalized, &normalized.data, false);
             }
-            Codec::Pcma | Codec::Pcmu => {
+            Codec::PCMA | Codec::PCMU => {
                 write_g711_audio_tag(&mut self.tag_buffer, &normalized);
             }
-            Codec::Mp3 => {
+            Codec::MP3 => {
                 write_mp3_audio_tag(&mut self.tag_buffer, &normalized);
             }
-            Codec::Opus
-            | Codec::Vp8
-            | Codec::Vp9
+            Codec::OPUS
+            | Codec::VP8
+            | Codec::VP9
             | Codec::G726_16
             | Codec::G726_24
             | Codec::G726_32
             | Codec::G726_40
-            | Codec::Av1
-            | Codec::Jpeg
+            | Codec::AV1
+            | Codec::JPEG
             | Codec::H263
-            | Codec::Mpeg4 => {
+            | Codec::MPEG4 => {
                 // FLV has no mapping for these codecs.
                 self.skip_unsupported(unit.codec);
             }

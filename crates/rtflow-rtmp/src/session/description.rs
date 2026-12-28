@@ -29,7 +29,7 @@ fn video_fmtp(codec: Codec, config: Option<&[u8]>) -> Option<String> {
             let (vps, sps, pps) = h265_parameter_sets_from_hvcc(config)?;
             Some(rtflow_media::bitstream::h265_fmtp(&vps, &sps, &pps))
         }
-        Codec::Vp9 | Codec::Av1 => {
+        Codec::VP9 | Codec::AV1 => {
             let hex: String = config.iter().map(|byte| format!("{byte:02x}")).collect();
             Some(format!("config={hex}"))
         }
@@ -139,7 +139,7 @@ pub(super) fn sync_description(
         tracks.push(rtflow_media::TrackDescription {
             simulcast_id: None,
             extradata: match audio_codec {
-                Some(Codec::Ac3 | Codec::Eac3) => mount_handle
+                Some(Codec::AC3 | Codec::EAC3) => mount_handle
                     .mount()
                     .rtmp_seq_headers
                     .lock()
@@ -150,7 +150,7 @@ pub(super) fn sync_description(
             },
             id: audio_id,
             kind: rtflow_media::MediaKind::Audio,
-            codec: audio_codec.unwrap_or(Codec::Aac),
+            codec: audio_codec.unwrap_or(Codec::AAC),
             clock_rate: audio_sample_rate.unwrap_or(48_000),
             channels: Some(audio_channels.unwrap_or(2).max(1)),
             payload_type: 97,

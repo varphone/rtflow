@@ -170,9 +170,9 @@ impl HlsLiveManager {
                         unit.codec,
                         rtflow_media::Codec::H264
                             | rtflow_media::Codec::H265
-                            | rtflow_media::Codec::Vp8
-                            | rtflow_media::Codec::Vp9
-                            | rtflow_media::Codec::Av1
+                            | rtflow_media::Codec::VP8
+                            | rtflow_media::Codec::VP9
+                            | rtflow_media::Codec::AV1
                     );
                     if video {
                         if !unit.is_keyframe {
@@ -191,9 +191,9 @@ impl HlsLiveManager {
                     unit.codec,
                     rtflow_media::Codec::H264
                         | rtflow_media::Codec::H265
-                        | rtflow_media::Codec::Vp8
-                        | rtflow_media::Codec::Vp9
-                        | rtflow_media::Codec::Av1
+                        | rtflow_media::Codec::VP8
+                        | rtflow_media::Codec::VP9
+                        | rtflow_media::Codec::AV1
                 ) && unit.is_keyframe
                 {
                     let desc_now = task_mount.description();

@@ -23,8 +23,8 @@ impl G711Codec {
     /// rtflow codec for this law.
     pub const fn codec(self) -> Codec {
         match self {
-            Self::Alaw => Codec::Pcma,
-            Self::Ulaw => Codec::Pcmu,
+            Self::Alaw => Codec::PCMA,
+            Self::Ulaw => Codec::PCMU,
         }
     }
 
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn maps_to_rtp_codecs() {
-        assert_eq!(G711Codec::Alaw.codec(), Codec::Pcma);
-        assert_eq!(G711Codec::Ulaw.codec(), Codec::Pcmu);
+        assert_eq!(G711Codec::Alaw.codec(), Codec::PCMA);
+        assert_eq!(G711Codec::Ulaw.codec(), Codec::PCMU);
     }
 }

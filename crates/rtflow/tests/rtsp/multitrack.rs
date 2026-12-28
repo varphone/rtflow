@@ -36,7 +36,7 @@ fn description() -> MediaDescription {
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
-                codec: Codec::Pcma,
+                codec: Codec::PCMA,
                 clock_rate: 8_000,
                 channels: Some(1),
                 payload_type: 8,
@@ -83,7 +83,7 @@ async fn run(transport: UpstreamTransport) {
     tokio::time::sleep(Duration::from_millis(30)).await;
     for (frame_id, codec, data, key) in [
         (0, Codec::H264, Bytes::from_static(&[0x65, 1]), true),
-        (1, Codec::Pcma, Bytes::from_static(&[2, 3]), true),
+        (1, Codec::PCMA, Bytes::from_static(&[2, 3]), true),
     ] {
         publisher
             .try_push(AccessUnit {

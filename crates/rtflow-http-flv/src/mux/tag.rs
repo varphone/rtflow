@@ -76,7 +76,7 @@ pub(super) fn write_g711_audio_tag(buf: &mut BytesMut, unit: &AccessUnit) {
     );
 
     let sound_format = match unit.codec {
-        Codec::Pcmu => rtflow_media::flv::SOUND_FORMAT_ULAW,
+        Codec::PCMU => rtflow_media::flv::SOUND_FORMAT_ULAW,
         // Caller guarantees G.711; degrade to A-law instead of panicking.
         _ => rtflow_media::flv::SOUND_FORMAT_ALAW,
     };

@@ -67,8 +67,8 @@ impl Packetizer {
         match self.codec {
             Codec::H264 => self.h264(frame),
             Codec::H265 => self.h265(frame),
-            Codec::Aac => self.aac(frame),
-            Codec::Pcma | Codec::Pcmu | Codec::Opus | Codec::G722 => {
+            Codec::AAC => self.aac(frame),
+            Codec::PCMA | Codec::PCMU | Codec::OPUS | Codec::G722 => {
                 self.ensure_single_packet_fits(frame)?;
                 Ok(vec![self.packet(
                     frame.data.clone(),
@@ -76,10 +76,10 @@ impl Packetizer {
                     true,
                 )])
             }
-            Codec::Mp3 => self.mpa(frame),
-            Codec::Ac3 => self.ac3(frame, false),
-            Codec::Eac3 => self.ac3(frame, true),
-            Codec::Text => self.text(frame),
+            Codec::MP3 => self.mpa(frame),
+            Codec::AC3 => self.ac3(frame, false),
+            Codec::EAC3 => self.ac3(frame, true),
+            Codec::TEXT => self.text(frame),
             Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {
                 let frame_bytes = match self.codec {
                     Codec::G726_16 => 40,
@@ -98,12 +98,12 @@ impl Packetizer {
                     true,
                 )])
             }
-            Codec::Vp8 => self.vp8(frame),
-            Codec::Vp9 => self.vp9(frame),
-            Codec::Av1 => self.av1(frame),
-            Codec::Jpeg => self.jpeg(frame),
+            Codec::VP8 => self.vp8(frame),
+            Codec::VP9 => self.vp9(frame),
+            Codec::AV1 => self.av1(frame),
+            Codec::JPEG => self.jpeg(frame),
             Codec::H263 => self.h263(frame),
-            Codec::Mpeg4 => self.mpeg4(frame),
+            Codec::MPEG4 => self.mpeg4(frame),
             // `Codec` is `#[non_exhaustive]`; a codec this build has no
             // packetizer for is a caller error, not a panic.
             _ => Err(Error::Unsupported(

@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn description_uses_the_alaw_track() {
         let description = MicrophoneConfig::default().description();
-        assert_eq!(description.tracks[0].codec, rtflow_media::Codec::Pcma);
+        assert_eq!(description.tracks[0].codec, rtflow_media::Codec::PCMA);
         assert_eq!(description.tracks[0].clock_rate, 8_000);
     }
 }

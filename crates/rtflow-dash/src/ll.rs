@@ -177,7 +177,7 @@ pub fn create_ll_dash_handlers(
             if awaiting_keyframe {
                 if !matches!(
                     unit.codec,
-                    Codec::H264 | Codec::H265 | Codec::Vp9 | Codec::Av1
+                    Codec::H264 | Codec::H265 | Codec::VP9 | Codec::AV1
                 ) || !unit.is_keyframe
                 {
                     continue;
@@ -403,7 +403,7 @@ fn to_sample(unit: &AccessUnit, track: &TrackDescription) -> Option<Sample> {
     } else {
         1024
     };
-    let sample = if matches!(unit.codec, Codec::Aac | Codec::Pcma | Codec::Pcmu) {
+    let sample = if matches!(unit.codec, Codec::AAC | Codec::PCMA | Codec::PCMU) {
         Sample::from_raw(unit.data.to_vec(), Some(dts), Some(pts), Some(duration))
     } else {
         Sample::from_annexb(
@@ -686,7 +686,7 @@ fn generate_ll_mpd(state: &LlState, config: &LlDashConfig) -> String {
         let codec = match desc.codec {
             Codec::H264 => "avc1.42E01E",
             Codec::H265 => "hvc1.1.6.L93.B0",
-            Codec::Aac => "mp4a.40.2",
+            Codec::AAC => "mp4a.40.2",
             _ => "avc1.42E01E",
         };
         let timescale = desc.clock_rate.max(1);

@@ -664,13 +664,13 @@ fn video_codec_string(track: &rtflow_media::TrackDescription) -> String {
         // string must match: hev1 would make Chrome/Safari reject the
         // stream as mislabeled.
         rtflow_media::Codec::H265 => "hvc1.1.6.L93.B0".to_string(),
-        rtflow_media::Codec::Vp8 => "vp08.00.00.00".to_string(),
-        rtflow_media::Codec::Vp9 => {
+        rtflow_media::Codec::VP8 => "vp08.00.00.00".to_string(),
+        rtflow_media::Codec::VP9 => {
             let profile = fmtp_param(track, "profile-id").unwrap_or("0");
             let level = fmtp_param(track, "level-idx").unwrap_or("10");
             format!("vp09.{profile}.00.{level}.08")
         }
-        rtflow_media::Codec::Av1 => {
+        rtflow_media::Codec::AV1 => {
             let profile = fmtp_param(track, "profile").unwrap_or("0");
             let tier = fmtp_param(track, "tier").unwrap_or("0");
             let level = fmtp_param(track, "level-idx").unwrap_or("00");
@@ -682,13 +682,13 @@ fn video_codec_string(track: &rtflow_media::TrackDescription) -> String {
 
 fn audio_codec_string(codec: rtflow_media::Codec) -> &'static str {
     match codec {
-        rtflow_media::Codec::Aac => "mp4a.40.2",
-        rtflow_media::Codec::Opus => "opus",
+        rtflow_media::Codec::AAC => "mp4a.40.2",
+        rtflow_media::Codec::OPUS => "opus",
         // RFC 6381 audio object types for G.711.
-        rtflow_media::Codec::Pcma => "alaw",
-        rtflow_media::Codec::Pcmu => "ulaw",
-        rtflow_media::Codec::Ac3 => "ac-3",
-        rtflow_media::Codec::Eac3 => "ec-3",
+        rtflow_media::Codec::PCMA => "alaw",
+        rtflow_media::Codec::PCMU => "ulaw",
+        rtflow_media::Codec::AC3 => "ac-3",
+        rtflow_media::Codec::EAC3 => "ec-3",
         _ => "mp4a.40.2",
     }
 }

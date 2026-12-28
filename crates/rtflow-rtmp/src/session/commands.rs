@@ -401,10 +401,10 @@ pub(super) async fn handle_command(
                     };
                     for (track_id, header, codec) in cached {
                         let kind = match codec {
-                            rtflow_media::Codec::Aac
-                            | rtflow_media::Codec::Pcma
-                            | rtflow_media::Codec::Pcmu
-                            | rtflow_media::Codec::Opus => rtflow_media::MediaKind::Audio,
+                            rtflow_media::Codec::AAC
+                            | rtflow_media::Codec::PCMA
+                            | rtflow_media::Codec::PCMU
+                            | rtflow_media::Codec::OPUS => rtflow_media::MediaKind::Audio,
                             _ => rtflow_media::MediaKind::Video,
                         };
                         let unit = AccessUnit {

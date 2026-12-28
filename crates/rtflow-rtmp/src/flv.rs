@@ -26,8 +26,8 @@ const ENHANCED_PACKET_CODED_FRAMES_X: u8 = 3; // no composition time
 
 /// Enhanced RTMP FourCC codes.
 const FOURCC_HEVC: [u8; 4] = rtflow_media::Codec::H265.fourcc();
-const FOURCC_AV1: [u8; 4] = rtflow_media::Codec::Av1.fourcc();
-const FOURCC_VP9: [u8; 4] = rtflow_media::Codec::Vp9.fourcc();
+const FOURCC_AV1: [u8; 4] = rtflow_media::Codec::AV1.fourcc();
+const FOURCC_VP9: [u8; 4] = rtflow_media::Codec::VP9.fourcc();
 const FOURCC_AVC: [u8; 4] = rtflow_media::Codec::H264.fourcc();
 
 /// FLV audio codec IDs
@@ -37,9 +37,9 @@ const FLV_AUDIO_MP3: u8 = 2;
 const FLV_AUDIO_ALAW: u8 = 7;
 const FLV_AUDIO_ULAW: u8 = 8;
 const FLV_AUDIO_EX_HEADER: u8 = 9;
-const FOURCC_OPUS: [u8; 4] = rtflow_media::Codec::Opus.fourcc();
-const FOURCC_AC3: [u8; 4] = rtflow_media::Codec::Ac3.fourcc();
-const FOURCC_EAC3: [u8; 4] = rtflow_media::Codec::Eac3.fourcc();
+const FOURCC_OPUS: [u8; 4] = rtflow_media::Codec::OPUS.fourcc();
+const FOURCC_AC3: [u8; 4] = rtflow_media::Codec::AC3.fourcc();
+const FOURCC_EAC3: [u8; 4] = rtflow_media::Codec::EAC3.fourcc();
 
 /// AVC packet types
 const AVC_SEQUENCE_HEADER: u8 = 0;
@@ -607,11 +607,11 @@ fn build_video_tag_with_payload(
         // Enhanced RTMP video tags (bit 7 set + FourCC) for HEVC/VP9/AV1.
         // Legacy codec id 12 only carries old HEVC players and cannot express
         // VP9/AV1 at all; modern FFmpeg/GStreamer/OBS accept this form.
-        Codec::H265 | Codec::Vp9 | Codec::Av1 => {
+        Codec::H265 | Codec::VP9 | Codec::AV1 => {
             let fourcc = match unit.codec {
                 Codec::H265 => FOURCC_HEVC,
-                Codec::Vp9 => FOURCC_VP9,
-                Codec::Av1 => FOURCC_AV1,
+                Codec::VP9 => FOURCC_VP9,
+                Codec::AV1 => FOURCC_AV1,
                 _ => FOURCC_HEVC,
             };
             let packet_type = if is_sequence_header {
@@ -642,7 +642,7 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
     let mut buf = BytesMut::with_capacity(unit.data.len().saturating_add(8));
 
     match unit.codec {
-        Codec::Aac => {
+        Codec::AAC => {
             // Sound format AAC (10), rate 44kHz (3), 16-bit (1), stereo (1)
             buf.put_u8((FLV_AUDIO_AAC << 4) | 0x0F);
             if is_sequence_header {
@@ -655,23 +655,23 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
         // FLV sound formats 7 (A-law) and 8 (μ-law), one byte of payload
         // header: rate bits 0x0F keep ffmpeg's demuxer happy (it rejects a
         // zero rate, same convention as the HTTP-FLV muxer).
-        Codec::Mp3 => buf.put_u8((FLV_AUDIO_MP3 << 4) | 0x0F),
-        Codec::Pcma => buf.put_u8((FLV_AUDIO_ALAW << 4) | 0x0F),
-        Codec::Pcmu => buf.put_u8((FLV_AUDIO_ULAW << 4) | 0x0F),
-        Codec::Ac3 | Codec::Eac3 => {
+        Codec::MP3 => buf.put_u8((FLV_AUDIO_MP3 << 4) | 0x0F),
+        Codec::PCMA => buf.put_u8((FLV_AUDIO_ALAW << 4) | 0x0F),
+        Codec::PCMU => buf.put_u8((FLV_AUDIO_ULAW << 4) | 0x0F),
+        Codec::AC3 | Codec::EAC3 => {
             // Enhanced RTMP audio: sequence start carries the dac3/dec3
             // config record in `unit.data`; coded frames are the bare
             // syncframe (audio has no composition offset in this layout).
             let packet_type = if is_sequence_header { 0u8 } else { 1u8 };
             buf.put_u8((FLV_AUDIO_EX_HEADER << 4) | packet_type);
-            buf.put_slice(&if unit.codec == Codec::Ac3 {
+            buf.put_slice(&if unit.codec == Codec::AC3 {
                 FOURCC_AC3
             } else {
                 FOURCC_EAC3
             });
             buf.put_slice(&unit.data);
         }
-        Codec::Opus => {
+        Codec::OPUS => {
             // Enhanced RTMP audio: packet type in the low nibble, FourCC
             // then the OpusHead (sequence start) or raw Opus packet.
             let packet_type = if is_sequence_header { 0u8 } else { 1u8 };
@@ -679,18 +679,18 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
             buf.put_slice(&FOURCC_OPUS);
             buf.put_slice(&unit.data);
         }
-        Codec::Vp8
-        | Codec::Vp9
+        Codec::VP8
+        | Codec::VP9
         | Codec::H264
         | Codec::H265
         | Codec::G726_16
         | Codec::G726_24
         | Codec::G726_32
         | Codec::G726_40
-        | Codec::Av1
-        | Codec::Jpeg
+        | Codec::AV1
+        | Codec::JPEG
         | Codec::H263
-        | Codec::Mpeg4 => {
+        | Codec::MPEG4 => {
             // FLV does not carry these in the RTMP play path today.
             return Bytes::new();
         }
@@ -701,7 +701,7 @@ pub fn build_audio_tag(unit: &AccessUnit, is_sequence_header: bool) -> Bytes {
     // one-byte audio header directly (AAC already appended its payload).
     if !matches!(
         unit.codec,
-        Codec::Aac | Codec::Opus | Codec::Ac3 | Codec::Eac3
+        Codec::AAC | Codec::OPUS | Codec::AC3 | Codec::EAC3
     ) {
         buf.put_slice(&unit.data);
     }
@@ -776,7 +776,7 @@ pub fn tracks_from_rtmp(
             extradata: Default::default(),
             id: if has_video { 1 } else { 0 },
             kind: MediaKind::Audio,
-            codec: Codec::Aac,
+            codec: Codec::AAC,
             clock_rate: sample_rate,
             channels: Some(channels),
             payload_type: 97,

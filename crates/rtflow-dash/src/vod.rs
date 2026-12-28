@@ -346,13 +346,13 @@ fn generate(
             track.codec,
             rtflow_media::Codec::H264
                 | rtflow_media::Codec::H265
-                | rtflow_media::Codec::Vp8
-                | rtflow_media::Codec::Vp9
-                | rtflow_media::Codec::Av1
-                | rtflow_media::Codec::Aac
-                | rtflow_media::Codec::Opus
-                | rtflow_media::Codec::Ac3
-                | rtflow_media::Codec::Eac3
+                | rtflow_media::Codec::VP8
+                | rtflow_media::Codec::VP9
+                | rtflow_media::Codec::AV1
+                | rtflow_media::Codec::AAC
+                | rtflow_media::Codec::OPUS
+                | rtflow_media::Codec::AC3
+                | rtflow_media::Codec::EAC3
         ) || track.kind == rtflow_media::MediaKind::Metadata
     });
     if description.tracks.len() != before {
@@ -456,7 +456,7 @@ fn generate(
     let mut audio_segments: Vec<Vec<Segment>> = vec![Vec::new(); audio_segmenters.len()];
     let mut demuxer = source.open()?;
     while let Some(sample) = demuxer.next_sample()? {
-        if sample.unit.codec == rtflow_media::Codec::Scte35 {
+        if sample.unit.codec == rtflow_media::Codec::SCTE35 {
             if let Some(segmenter) = video_segmenters.first_mut() {
                 segmenter.push(sample.unit);
             }

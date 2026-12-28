@@ -222,12 +222,12 @@ pub fn kind_of_codec(codec: rtflow_media::Codec) -> rtflow_media::MediaKind {
     match codec {
         rtflow_media::Codec::H264
         | rtflow_media::Codec::H265
-        | rtflow_media::Codec::Vp8
-        | rtflow_media::Codec::Vp9
-        | rtflow_media::Codec::Av1
-        | rtflow_media::Codec::Jpeg
+        | rtflow_media::Codec::VP8
+        | rtflow_media::Codec::VP9
+        | rtflow_media::Codec::AV1
+        | rtflow_media::Codec::JPEG
         | rtflow_media::Codec::H263
-        | rtflow_media::Codec::Mpeg4 => rtflow_media::MediaKind::Video,
+        | rtflow_media::Codec::MPEG4 => rtflow_media::MediaKind::Video,
         _ => rtflow_media::MediaKind::Audio,
     }
 }
@@ -242,25 +242,25 @@ pub fn codec_to_wire(codec: Codec) -> u8 {
     match codec {
         Codec::H264 => 1,
         Codec::H265 => 2,
-        Codec::Aac => 3,
-        Codec::Pcma => 4,
-        Codec::Pcmu => 5,
-        Codec::Opus => 6,
-        Codec::Vp8 => 7,
-        Codec::Vp9 => 8,
-        Codec::Mp3 => 9,
+        Codec::AAC => 3,
+        Codec::PCMA => 4,
+        Codec::PCMU => 5,
+        Codec::OPUS => 6,
+        Codec::VP8 => 7,
+        Codec::VP9 => 8,
+        Codec::MP3 => 9,
         Codec::G726_16 => 10,
         Codec::G726_24 => 11,
         Codec::G726_32 => 12,
         Codec::G726_40 => 13,
         Codec::G722 => 14,
-        Codec::Av1 => 15,
-        Codec::Jpeg => 16,
+        Codec::AV1 => 15,
+        Codec::JPEG => 16,
         Codec::H263 => 17,
-        Codec::Mpeg4 => 18,
-        Codec::Ac3 => 19,
-        Codec::Eac3 => 20,
-        Codec::Text => 21,
+        Codec::MPEG4 => 18,
+        Codec::AC3 => 19,
+        Codec::EAC3 => 20,
+        Codec::TEXT => 21,
         _ => 0,
     }
 }
@@ -270,25 +270,25 @@ pub fn wire_to_codec(wire: u8) -> Option<Codec> {
     Some(match wire {
         1 => Codec::H264,
         2 => Codec::H265,
-        3 => Codec::Aac,
-        4 => Codec::Pcma,
-        5 => Codec::Pcmu,
-        6 => Codec::Opus,
-        7 => Codec::Vp8,
-        8 => Codec::Vp9,
-        9 => Codec::Mp3,
+        3 => Codec::AAC,
+        4 => Codec::PCMA,
+        5 => Codec::PCMU,
+        6 => Codec::OPUS,
+        7 => Codec::VP8,
+        8 => Codec::VP9,
+        9 => Codec::MP3,
         10 => Codec::G726_16,
         11 => Codec::G726_24,
         12 => Codec::G726_32,
         13 => Codec::G726_40,
         14 => Codec::G722,
-        15 => Codec::Av1,
-        16 => Codec::Jpeg,
+        15 => Codec::AV1,
+        16 => Codec::JPEG,
         17 => Codec::H263,
-        18 => Codec::Mpeg4,
-        19 => Codec::Ac3,
-        20 => Codec::Eac3,
-        21 => Codec::Text,
+        18 => Codec::MPEG4,
+        19 => Codec::AC3,
+        20 => Codec::EAC3,
+        21 => Codec::TEXT,
         _ => return None,
     })
 }
@@ -298,25 +298,25 @@ pub fn codec_name(codec: Codec) -> Option<&'static str> {
     Some(match codec {
         Codec::H264 => "h264",
         Codec::H265 => "h265",
-        Codec::Aac => "aac",
-        Codec::Pcma => "pcma",
-        Codec::Pcmu => "pcmu",
-        Codec::Opus => "opus",
-        Codec::Vp8 => "vp8",
-        Codec::Vp9 => "vp9",
-        Codec::Mp3 => "mp3",
+        Codec::AAC => "aac",
+        Codec::PCMA => "pcma",
+        Codec::PCMU => "pcmu",
+        Codec::OPUS => "opus",
+        Codec::VP8 => "vp8",
+        Codec::VP9 => "vp9",
+        Codec::MP3 => "mp3",
         Codec::G726_16 => "g726-16",
         Codec::G726_24 => "g726-24",
         Codec::G726_32 => "g726-32",
         Codec::G726_40 => "g726-40",
         Codec::G722 => "g722",
-        Codec::Av1 => "av1",
-        Codec::Jpeg => "jpeg",
+        Codec::AV1 => "av1",
+        Codec::JPEG => "jpeg",
         Codec::H263 => "h263",
-        Codec::Mpeg4 => "mpeg4",
-        Codec::Ac3 => "ac3",
-        Codec::Eac3 => "eac3",
-        Codec::Text => "text",
+        Codec::MPEG4 => "mpeg4",
+        Codec::AC3 => "ac3",
+        Codec::EAC3 => "eac3",
+        Codec::TEXT => "text",
         _ => return None,
     })
 }
@@ -326,25 +326,25 @@ pub fn codec_from_name(name: &str) -> Option<Codec> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
         "h264" => Codec::H264,
         "h265" | "hevc" => Codec::H265,
-        "aac" => Codec::Aac,
-        "pcma" | "alaw" => Codec::Pcma,
-        "pcmu" | "ulaw" => Codec::Pcmu,
-        "opus" => Codec::Opus,
-        "vp8" => Codec::Vp8,
-        "vp9" => Codec::Vp9,
-        "mp3" => Codec::Mp3,
+        "aac" => Codec::AAC,
+        "pcma" | "alaw" => Codec::PCMA,
+        "pcmu" | "ulaw" => Codec::PCMU,
+        "opus" => Codec::OPUS,
+        "vp8" => Codec::VP8,
+        "vp9" => Codec::VP9,
+        "mp3" => Codec::MP3,
         "g726-16" | "g726_16" => Codec::G726_16,
         "g726-24" | "g726_24" => Codec::G726_24,
         "g726-32" | "g726_32" => Codec::G726_32,
         "g726-40" | "g726_40" => Codec::G726_40,
         "g722" => Codec::G722,
-        "av1" => Codec::Av1,
-        "jpeg" | "mjpeg" => Codec::Jpeg,
+        "av1" => Codec::AV1,
+        "jpeg" | "mjpeg" => Codec::JPEG,
         "h263" => Codec::H263,
-        "mpeg4" | "mp4v" => Codec::Mpeg4,
-        "ac3" => Codec::Ac3,
-        "eac3" => Codec::Eac3,
-        "text" => Codec::Text,
+        "mpeg4" | "mp4v" => Codec::MPEG4,
+        "ac3" => Codec::AC3,
+        "eac3" => Codec::EAC3,
+        "text" => Codec::TEXT,
         _ => return None,
     })
 }
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn codec_wire_roundtrip() {
-        for codec in [Codec::H264, Codec::Av1, Codec::G726_40, Codec::Mpeg4] {
+        for codec in [Codec::H264, Codec::AV1, Codec::G726_40, Codec::MPEG4] {
             assert_eq!(wire_to_codec(codec_to_wire(codec)), Some(codec));
             let name = codec_name(codec).unwrap();
             assert_eq!(codec_from_name(name), Some(codec));
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn track_desc_new_roundtrips_and_duplicates_rejected() {
-        let t = TrackDesc::new(1, Codec::Aac, 48000).with_channels(2);
+        let t = TrackDesc::new(1, Codec::AAC, 48000).with_channels(2);
         let blob = encode_describe_blob(&[t]);
         assert_eq!(decode_describe_blob(&blob), Some(vec![t]));
         let dup = encode_describe_blob(&[t, t]);

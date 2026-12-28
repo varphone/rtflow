@@ -185,7 +185,7 @@ async fn publisher_pause_and_record_resume() {
 
 #[tokio::test]
 async fn publishes_multiple_tracks_in_one_session() {
-    let media = description("publish-av", &[Codec::H264, Codec::Aac]);
+    let media = description("publish-av", &[Codec::H264, Codec::AAC]);
     let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();
@@ -216,7 +216,7 @@ async fn publishes_multiple_tracks_in_one_session() {
         .await
         .unwrap();
     publisher
-        .push(rtflow_testkit::unit(1, Codec::Aac, 0))
+        .push(rtflow_testkit::unit(1, Codec::AAC, 0))
         .await
         .unwrap();
     wait_until(Duration::from_secs(3), || {
@@ -232,7 +232,7 @@ async fn publishes_multiple_tracks_in_one_session() {
         codecs.insert(frame.codec);
     }
     assert!(codecs.contains(&Codec::H264));
-    assert!(codecs.contains(&Codec::Aac));
+    assert!(codecs.contains(&Codec::AAC));
     publisher.teardown().await.unwrap();
     server.shutdown().await.unwrap();
 }

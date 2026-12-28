@@ -174,15 +174,15 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
             }
             payload_candidates = payloads.into_iter().collect();
             let (codec, clock_rate, channels) = match (kind, payload_type) {
-                (MediaKind::Audio, 0) => (Codec::Pcmu, 8_000, Some(1)),
-                (MediaKind::Audio, 8) => (Codec::Pcma, 8_000, Some(1)),
-                (MediaKind::Audio, 14) => (Codec::Mp3, 90_000, None),
+                (MediaKind::Audio, 0) => (Codec::PCMU, 8_000, Some(1)),
+                (MediaKind::Audio, 8) => (Codec::PCMA, 8_000, Some(1)),
+                (MediaKind::Audio, 14) => (Codec::MP3, 90_000, None),
                 (MediaKind::Audio, 9) => (Codec::G722, 8_000, Some(1)),
                 (MediaKind::Video, 34) => (Codec::H263, 90_000, None),
-                (MediaKind::Video, 26) => (Codec::Jpeg, 90_000, None),
+                (MediaKind::Video, 26) => (Codec::JPEG, 90_000, None),
                 (MediaKind::Video, value) if value >= 96 => (Codec::H264, 90_000, None),
-                (MediaKind::Audio, value) if value >= 96 => (Codec::Aac, 48_000, Some(2)),
-                (MediaKind::Subtitle, _) => (Codec::Text, 1_000, None),
+                (MediaKind::Audio, value) if value >= 96 => (Codec::AAC, 48_000, Some(2)),
+                (MediaKind::Subtitle, _) => (Codec::TEXT, 1_000, None),
                 _ => {
                     return Err(Error::Rtsp(format!(
                         "unsupported static RTP payload type {payload_type} for {kind:?}"
@@ -230,25 +230,25 @@ pub fn parse_with_extras(data: &[u8], limits: SdpLimits) -> Result<(MediaDescrip
                 track.codec = match encoding_name.to_ascii_uppercase().as_str() {
                     "H264" => Codec::H264,
                     "H265" | "HEVC" => Codec::H265,
-                    "MPEG4-GENERIC" => Codec::Aac,
-                    "PCMA" => Codec::Pcma,
-                    "PCMU" => Codec::Pcmu,
-                    "OPUS" => Codec::Opus,
-                    "VP8" => Codec::Vp8,
-                    "VP9" => Codec::Vp9,
-                    "MPA" | "MP3" | "MPEG-AUDIO" => Codec::Mp3,
-                    "AC3" => Codec::Ac3,
-                    "EAC3" => Codec::Eac3,
+                    "MPEG4-GENERIC" => Codec::AAC,
+                    "PCMA" => Codec::PCMA,
+                    "PCMU" => Codec::PCMU,
+                    "OPUS" => Codec::OPUS,
+                    "VP8" => Codec::VP8,
+                    "VP9" => Codec::VP9,
+                    "MPA" | "MP3" | "MPEG-AUDIO" => Codec::MP3,
+                    "AC3" => Codec::AC3,
+                    "EAC3" => Codec::EAC3,
                     "G726-16" => Codec::G726_16,
                     "G726-24" => Codec::G726_24,
                     "G726-32" => Codec::G726_32,
                     "G726-40" => Codec::G726_40,
                     "G722" => Codec::G722,
-                    "AV1" => Codec::Av1,
-                    "JPEG" => Codec::Jpeg,
+                    "AV1" => Codec::AV1,
+                    "JPEG" => Codec::JPEG,
                     "H263-1998" | "H263" | "H263-2000" => Codec::H263,
-                    "MP4V-ES" => Codec::Mpeg4,
-                    "T140" | "TEXT" => Codec::Text,
+                    "MP4V-ES" => Codec::MPEG4,
+                    "T140" | "TEXT" => Codec::TEXT,
                     _ => return Err(Error::Rtsp("unsupported SDP codec".into())),
                 };
                 track.clock_rate = parts
@@ -633,25 +633,25 @@ fn encode_with_options(
         let codec = match track.codec {
             Codec::H264 => "H264",
             Codec::H265 => "H265",
-            Codec::Aac => "MPEG4-GENERIC",
-            Codec::Pcma => "PCMA",
-            Codec::Pcmu => "PCMU",
-            Codec::Opus => "opus",
-            Codec::Vp8 => "VP8",
-            Codec::Vp9 => "VP9",
-            Codec::Mp3 => "MPA",
-            Codec::Ac3 => "AC3",
-            Codec::Eac3 => "EAC3",
+            Codec::AAC => "MPEG4-GENERIC",
+            Codec::PCMA => "PCMA",
+            Codec::PCMU => "PCMU",
+            Codec::OPUS => "opus",
+            Codec::VP8 => "VP8",
+            Codec::VP9 => "VP9",
+            Codec::MP3 => "MPA",
+            Codec::AC3 => "AC3",
+            Codec::EAC3 => "EAC3",
             Codec::G726_16 => "G726-16",
             Codec::G726_24 => "G726-24",
             Codec::G726_32 => "G726-32",
             Codec::G726_40 => "G726-40",
             Codec::G722 => "G722",
-            Codec::Av1 => "AV1",
-            Codec::Jpeg => "JPEG",
+            Codec::AV1 => "AV1",
+            Codec::JPEG => "JPEG",
             Codec::H263 => "H263",
-            Codec::Mpeg4 => "MP4V-ES",
-            Codec::Text => "T140",
+            Codec::MPEG4 => "MP4V-ES",
+            Codec::TEXT => "T140",
             // `Codec` is `#[non_exhaustive]`: unknown codecs fall back to a
             // dynamic payload name so the SDP stays parseable.
             _ => "unknown",
@@ -680,7 +680,7 @@ fn encode_with_options(
         }
         // PT 14 is the static MPEG audio payload; adding an rtpmap makes
         // FFmpeg treat the stream as dynamic MPA (MP2) instead of MP3.
-        if !(track.codec == Codec::Mp3 && track.payload_type == 14) {
+        if !(track.codec == Codec::MP3 && track.payload_type == 14) {
             output.push_str(&format!(
                 "a=rtpmap:{} {codec}/{}{}\r\n",
                 track.payload_type,
@@ -699,7 +699,7 @@ fn encode_with_options(
             output.push_str(&format!("b=AS:{bandwidth}\r\n"));
         }
         if let (Some(width), Some(height)) = (track.width, track.height)
-            && matches!(track.codec, Codec::Jpeg | Codec::H263)
+            && matches!(track.codec, Codec::JPEG | Codec::H263)
         {
             output.push_str(&format!(
                 "a=framesize:{} {width}-{height}\r\n",
@@ -728,7 +728,7 @@ fn encode_with_options(
         }
         if let Some(fmtp) = &track.fmtp {
             output.push_str(&format!("a=fmtp:{} {}\r\n", track.payload_type, fmtp))
-        } else if track.codec == Codec::Aac {
+        } else if track.codec == Codec::AAC {
             // Ts/SRT-derived mounts carry no fmtp of their own; synthesize
             // the AudioSpecificConfig so strict demuxers (ffprobe aborts
             // with "Error parsing AU headers" otherwise) can init AAC.

@@ -146,7 +146,7 @@ impl CaptionState {
             unit: AccessUnit {
                 nal_offsets: None,
                 track_id: self.track_id,
-                codec: Codec::Text,
+                codec: Codec::TEXT,
                 pts,
                 dts: Some(pts),
                 rtp_timestamp: rtp_timestamp(pts, 1_000),
@@ -242,7 +242,7 @@ fn emit_teletext_sample(
         unit: AccessUnit {
             nal_offsets: None,
             track_id,
-            codec: Codec::Text,
+            codec: Codec::TEXT,
             pts,
             dts: Some(pts),
             rtp_timestamp: rtp_timestamp(pts, 1_000),

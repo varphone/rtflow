@@ -43,7 +43,7 @@ pub(super) fn extradata_from_fmtp(track: &TrackDescription) -> bytes::Bytes {
             };
             rtflow_media::bitstream::build_hevc_config_record(&vps, &sps, &pps).unwrap_or_default()
         }
-        Codec::Aac => {
+        Codec::AAC => {
             let Some(hex) = param("config") else {
                 return bytes::Bytes::new();
             };

@@ -88,7 +88,7 @@ impl EncoderConfig {
     }
     pub fn aac() -> Self {
         Self {
-            codec: Codec::Aac,
+            codec: Codec::AAC,
             bitrate: None,
             hardware: false,
         }
@@ -96,7 +96,7 @@ impl EncoderConfig {
     /// Opus audio (RFC 7587: 48 kHz RTP clock, 20 ms frames).
     pub fn opus() -> Self {
         Self {
-            codec: Codec::Opus,
+            codec: Codec::OPUS,
             bitrate: None,
             hardware: false,
         }
@@ -298,7 +298,7 @@ pub(super) fn build_audio_chain(
     let resample = gst::ElementFactory::make("audioresample").build()?;
 
     let encoder = match enc.codec {
-        Codec::Aac => try_element("avenc_aac")
+        Codec::AAC => try_element("avenc_aac")
             .or_else(|| try_element("faac"))
             .ok_or_else(|| {
                 gstreamer::glib::Error::new(
@@ -306,14 +306,14 @@ pub(super) fn build_audio_chain(
                     "no AAC encoder available",
                 )
             })?,
-        Codec::Opus => try_element("opusenc").ok_or_else(|| {
+        Codec::OPUS => try_element("opusenc").ok_or_else(|| {
             gstreamer::glib::Error::new(
                 gst::CoreError::MissingPlugin,
                 "no Opus encoder available (need gst-plugins-good opusenc)",
             )
         })?,
-        Codec::Pcma => gst::ElementFactory::make("alawenc").build()?,
-        Codec::Pcmu => gst::ElementFactory::make("mulawenc").build()?,
+        Codec::PCMA => gst::ElementFactory::make("alawenc").build()?,
+        Codec::PCMU => gst::ElementFactory::make("mulawenc").build()?,
         _ => {
             return Err(gstreamer::glib::Error::new(
                 gst::CoreError::Negotiation,
@@ -325,7 +325,7 @@ pub(super) fn build_audio_chain(
 
     // Optional bitrate (kbit/s) for encoders that take one; Opus defaults to
     // opusenc's own 64 kbit/s when unset.
-    if enc.codec == Codec::Opus
+    if enc.codec == Codec::OPUS
         && let Some(kbps) = enc.bitrate
         && encoder.find_property("bitrate").is_some()
     {
@@ -349,7 +349,7 @@ pub(super) fn build_audio_chain(
     // always 48 kHz: resample to a supported rate when the configured one is
     // not in that set.
     let encoder_rate = match enc.codec {
-        Codec::Opus => match config.sample_rate {
+        Codec::OPUS => match config.sample_rate {
             8_000 | 12_000 | 16_000 | 24_000 | 48_000 => config.sample_rate,
             _ => 48_000,
         },

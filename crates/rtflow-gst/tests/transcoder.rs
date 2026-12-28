@@ -68,7 +68,7 @@ fn transcodes_jpeg_frames_to_annex_b_h264() {
         let unit = AccessUnit {
             nal_offsets: None,
             track_id: 0,
-            codec: Codec::Jpeg,
+            codec: Codec::JPEG,
             pts: Duration::from_millis(u64::from(index) * 33),
             dts: None,
             rtp_timestamp: index * 3_000,

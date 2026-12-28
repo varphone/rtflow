@@ -26,12 +26,12 @@ mod vp9_tests {
     #[test]
     fn vp9_single_packet_round_trip() {
         let frame_data = vp9_keyframe();
-        let mut pack = Packetizer::new(Codec::Vp9, 98, 7, 1400).unwrap();
+        let mut pack = Packetizer::new(Codec::VP9, 98, 7, 1400).unwrap();
         let packets = pack
             .packetize(&AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Vp9,
+                codec: Codec::VP9,
                 pts: Duration::from_millis(33000),
                 dts: None,
                 rtp_timestamp: 33_000,
@@ -54,7 +54,7 @@ mod vp9_tests {
         assert_eq!(&packets[0].payload[3..], &frame_data[..]);
         assert!(packets[0].header.marker);
 
-        let mut dep = Depacketizer::new(Codec::Vp9, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP9, 0, 90_000);
         let units = dep.push(packets[0].clone()).unwrap();
         assert_eq!(units.len(), 1);
         assert!(units[0].is_keyframe, "VP9 frame_type bit 0 = keyframe");
@@ -69,12 +69,12 @@ mod vp9_tests {
             v.extend(std::iter::repeat_n(0x5a, 3000));
             v
         };
-        let mut pack = Packetizer::new(Codec::Vp9, 98, 7, 1200).unwrap();
+        let mut pack = Packetizer::new(Codec::VP9, 98, 7, 1200).unwrap();
         let f1 = pack
             .packetize(&AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Vp9,
+                codec: Codec::VP9,
                 pts: Duration::ZERO,
                 dts: None,
                 rtp_timestamp: 0,
@@ -98,7 +98,7 @@ mod vp9_tests {
             .packetize(&AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Vp9,
+                codec: Codec::VP9,
                 pts: Duration::from_millis(3000),
                 dts: None,
                 rtp_timestamp: 3000,
@@ -111,7 +111,7 @@ mod vp9_tests {
         assert_eq!(pid1, pid0.wrapping_add(1));
 
         // Reassemble: feed every fragment of both frames.
-        let mut dep = Depacketizer::new(Codec::Vp9, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP9, 0, 90_000);
         let mut out = Vec::new();
         let mut seq = 0u16;
         for p in f1.iter().chain(f2.iter()) {
@@ -133,7 +133,7 @@ mod vp9_tests {
         // ffmpeg/libwebrtc may send I=1 with M=0: a 7-bit picture ID in
         // octet 1, so the descriptor is 2 bytes total. The depacketizer
         // must find the payload at offset 2, not 3.
-        let mut dep = Depacketizer::new(Codec::Vp9, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP9, 0, 90_000);
         let units = dep
             .push(packet(7, 900, true, &[0x8c, 0x2a, 0xde, 0xad, 0xbe]))
             .unwrap();
@@ -143,7 +143,7 @@ mod vp9_tests {
 
     #[test]
     fn vp9_sequence_gap_discards_inflight_frame() {
-        let mut dep = Depacketizer::new(Codec::Vp9, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP9, 0, 90_000);
         // Fragment 1 of a frame (I=1, M=1, B=1, E=0).
         let _ = dep
             .push(packet(1, 100, false, &[0x88, 0x80, 0x01, 0xaa, 0xbb]))
@@ -162,7 +162,7 @@ mod vp9_tests {
 
     #[test]
     fn vp9_end_bit_without_marker_completes_frame() {
-        let mut dep = Depacketizer::new(Codec::Vp9, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP9, 0, 90_000);
         let units = dep
             .push(packet(1, 500, false, &[0x8c, 0x80, 0x05, 0xde, 0xad]))
             .unwrap();

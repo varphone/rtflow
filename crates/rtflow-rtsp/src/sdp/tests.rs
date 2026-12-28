@@ -2,7 +2,7 @@ use super::*;
 #[test]
 fn static_g711_and_control_resolution() {
     let parsed = parse(b"v=0\r\ns=g711\r\nm=audio 0 RTP/AVP 8\r\na=control:audio\r\n").unwrap();
-    assert_eq!(parsed.tracks[0].codec, Codec::Pcma);
+    assert_eq!(parsed.tracks[0].codec, Codec::PCMA);
     assert_eq!(parsed.tracks[0].clock_rate, 8_000);
     assert_eq!(
         control_uri("rtsp://camera/live", "audio").unwrap(),
@@ -59,10 +59,10 @@ fn sdp_fills_extradata_from_fmtp() {
 fn vp8_vp9_rtpmap_parse() {
     let sdp =
         b"v=0\r\ns=vp\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 VP8/90000\r\na=control:trackID=0\r\n";
-    assert_eq!(parse(sdp).unwrap().tracks[0].codec, Codec::Vp8);
+    assert_eq!(parse(sdp).unwrap().tracks[0].codec, Codec::VP8);
     let sdp =
         b"v=0\r\ns=vp\r\nm=video 0 RTP/AVP 97\r\na=rtpmap:97 VP9/90000\r\na=control:trackID=0\r\n";
-    assert_eq!(parse(sdp).unwrap().tracks[0].codec, Codec::Vp9);
+    assert_eq!(parse(sdp).unwrap().tracks[0].codec, Codec::VP9);
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn direction_ptime_rtcp_and_bandwidth_round_trip() {
 #[test]
 fn mp3_and_g726_names_round_trip() {
     for (codec, name) in [
-        (Codec::Mp3, "MPA"),
+        (Codec::MP3, "MPA"),
         (Codec::G726_16, "G726-16"),
         (Codec::G726_24, "G726-24"),
         (Codec::G726_32, "G726-32"),
@@ -147,7 +147,7 @@ fn mp3_and_g726_names_round_trip() {
             id: 0,
             kind: MediaKind::Audio,
             codec,
-            clock_rate: if codec == Codec::Mp3 { 90_000 } else { 8_000 },
+            clock_rate: if codec == Codec::MP3 { 90_000 } else { 8_000 },
             channels: Some(1),
             payload_type: 96,
             fmtp: None,
@@ -177,10 +177,10 @@ fn mp3_and_g726_names_round_trip() {
 #[test]
 fn legacy_and_av1_video_names_round_trip() {
     for (codec, name) in [
-        (Codec::Av1, "AV1"),
-        (Codec::Jpeg, "JPEG"),
+        (Codec::AV1, "AV1"),
+        (Codec::JPEG, "JPEG"),
         (Codec::H263, "H263"),
-        (Codec::Mpeg4, "MP4V-ES"),
+        (Codec::MPEG4, "MP4V-ES"),
     ] {
         let track = TrackDescription {
             simulcast_id: None,
@@ -227,7 +227,7 @@ fn parse_ffmpeg_av1_announce() {
     let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\na=tool:libavformat 63.20.101\r\nm=video 0 RTP/AVP 96\r\na=framerate:10\r\na=rtpmap:96 AV1/90000\r\na=fmtp:96 profile=0;level-idx=0;tier=0\r\na=control:streamid=0\r\n";
     let description = parse(text.as_bytes()).expect("parse AV1 ANNOUNCE");
     assert_eq!(description.tracks.len(), 1);
-    assert_eq!(description.tracks[0].codec, Codec::Av1);
+    assert_eq!(description.tracks[0].codec, Codec::AV1);
     assert_eq!(description.tracks[0].clock_rate, 90_000);
     assert_eq!(description.tracks[0].payload_type, 96);
     assert_eq!(
@@ -389,7 +389,7 @@ a=control:trackID=0\r\n";
     // JPEG keeps `a=framesize` (the RFC 2326 spelling for it) and now also
     // carries x-dimensions, so both audiences are served.
     let mut jpeg = parsed.tracks[0].clone();
-    jpeg.codec = Codec::Jpeg;
+    jpeg.codec = Codec::JPEG;
     jpeg.payload_type = 26;
     let description = MediaDescription {
         session_name: Arc::from("jpeg"),
@@ -421,7 +421,7 @@ fn ssrc_attributes_are_encoded_per_track_and_round_trip() {
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
-                codec: Codec::Pcma,
+                codec: Codec::PCMA,
                 clock_rate: 8_000,
                 channels: Some(1),
                 payload_type: 8,
@@ -485,7 +485,7 @@ fn subtitle_text_track_round_trip() {
         extradata: Default::default(),
         id: 2,
         kind: MediaKind::Subtitle,
-        codec: Codec::Text,
+        codec: Codec::TEXT,
         clock_rate: 1_000,
         channels: None,
         payload_type: 97,
@@ -512,6 +512,6 @@ fn subtitle_text_track_round_trip() {
     let parsed = parse(encoded.as_bytes()).unwrap();
     assert_eq!(parsed.tracks.len(), 1);
     assert_eq!(parsed.tracks[0].kind, MediaKind::Subtitle);
-    assert_eq!(parsed.tracks[0].codec, Codec::Text);
+    assert_eq!(parsed.tracks[0].codec, Codec::TEXT);
     assert_eq!(parsed.tracks[0].clock_rate, 1_000);
 }

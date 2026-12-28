@@ -16,10 +16,10 @@ fn plugin_available(name: &str) -> bool {
 
 fn encoded_sample(codec: Codec) -> AccessUnit {
     let name = match codec {
-        Codec::H264 | Codec::Aac => "h264-aac.mp4",
+        Codec::H264 | Codec::AAC => "h264-aac.mp4",
         Codec::H265 => "h265.mp4",
-        Codec::Pcma => "pcma.wav",
-        Codec::Pcmu => "pcmu.wav",
+        Codec::PCMA => "pcma.wav",
+        Codec::PCMU => "pcmu.wav",
         _ => "h264-aac.mp4",
     };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -121,9 +121,9 @@ async fn every_phase_one_codec_depays_over_udp_and_tcp() {
         for (codec, depayloader) in [
             (Codec::H264, "rtph264depay"),
             (Codec::H265, "rtph265depay"),
-            (Codec::Aac, "rtpmp4gdepay"),
-            (Codec::Pcma, "rtppcmadepay"),
-            (Codec::Pcmu, "rtppcmudepay"),
+            (Codec::AAC, "rtpmp4gdepay"),
+            (Codec::PCMA, "rtppcmadepay"),
+            (Codec::PCMU, "rtppcmudepay"),
         ] {
             run(codec, protocol, depayloader).await;
         }

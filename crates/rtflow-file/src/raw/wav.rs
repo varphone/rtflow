@@ -56,8 +56,8 @@ impl WavDemuxer {
         let (tag, channels, sample_rate, bits) =
             format.ok_or_else(|| Error::Media("WAVE file has no fmt chunk".into()))?;
         let codec = match tag {
-            6 => Codec::Pcma,
-            7 => Codec::Pcmu,
+            6 => Codec::PCMA,
+            7 => Codec::PCMU,
             _ => {
                 return Err(Error::Media(format!(
                     "unsupported WAVE format tag {tag}; expected A-law (6) or mu-law (7)"

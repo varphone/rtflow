@@ -168,7 +168,7 @@ pub fn track_spec(track: &rtflow_media::TrackDescription) -> Option<TrackSpec> {
                 },
             ))
         }
-        Codec::Aac => Some(TrackSpec::new(
+        Codec::AAC => Some(TrackSpec::new(
             TrackId::new(u32::from(track.id) + 1),
             Timescale::try_new(track.clock_rate).ok()?,
             CodecConfig::Aac {
@@ -264,7 +264,7 @@ impl TsPipeline {
             )) as i64
         };
         let duration = self.durations.get(&unit.track_id).copied().unwrap_or(3_000);
-        let sample = if unit.codec == Codec::Aac {
+        let sample = if unit.codec == Codec::AAC {
             Sample::from_raw(
                 unit.data,
                 Some(ticks(unit.dts.unwrap_or(unit.pts))),

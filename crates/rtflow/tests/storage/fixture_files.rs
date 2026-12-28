@@ -50,15 +50,15 @@ fn committed_fixtures_cover_every_supported_container_and_codec() {
         "h264-aac.ts",
         "h264-aac.m2ts",
     ] {
-        inspect(name, &[Codec::H264, Codec::Aac]);
+        inspect(name, &[Codec::H264, Codec::AAC]);
     }
     for name in ["h265.mp4", "h265.mkv", "h265.ts", "video.h265"] {
         inspect(name, &[Codec::H265]);
     }
     inspect("video.h264", &[Codec::H264]);
-    inspect("audio.aac", &[Codec::Aac]);
-    inspect("pcma.wav", &[Codec::Pcma]);
-    inspect("pcmu.wav", &[Codec::Pcmu]);
-    inspect("audio.pcma", &[Codec::Pcma]);
-    inspect("audio.pcmu", &[Codec::Pcmu]);
+    inspect("audio.aac", &[Codec::AAC]);
+    inspect("pcma.wav", &[Codec::PCMA]);
+    inspect("pcmu.wav", &[Codec::PCMU]);
+    inspect("audio.pcma", &[Codec::PCMA]);
+    inspect("audio.pcmu", &[Codec::PCMU]);
 }

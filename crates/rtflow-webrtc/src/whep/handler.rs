@@ -102,7 +102,7 @@ pub async fn handle_whep_post(
         rtflow_media::MediaKind::Audio => {
             matches!(
                 t.codec,
-                Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::Aac
+                Codec::OPUS | Codec::PCMA | Codec::PCMU | Codec::AAC
             )
         }
         _ => false,
@@ -310,7 +310,7 @@ pub async fn handle_whep_post(
         // Opus/PCMA/PCMU; adding an AAC track here makes Chrome either reject
         // the answer or leave the preview without a usable video/audio pair.
         // C's whep_pick_audio() has the same guard; keep both sides aligned.
-        if track.kind == rtflow_media::MediaKind::Audio && track.codec == Codec::Aac {
+        if track.kind == rtflow_media::MediaKind::Audio && track.codec == Codec::AAC {
             tracing::debug!("WHEP: AAC 音频轨浏览器不支持，跳过（仅视频）");
             continue;
         }
@@ -319,7 +319,7 @@ pub async fn handle_whep_post(
             rtflow_media::MediaKind::Audio
                 if matches!(
                     track.codec,
-                    Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::Aac | Codec::G722
+                    Codec::OPUS | Codec::PCMA | Codec::PCMU | Codec::AAC | Codec::G722
                 ) =>
             {
                 (RtpCodecKind::Audio, track.codec)
@@ -330,14 +330,14 @@ pub async fn handle_whep_post(
             codec,
             Codec::H264
                 | Codec::H265
-                | Codec::Vp8
-                | Codec::Vp9
-                | Codec::Av1
-                | Codec::Opus
-                | Codec::Pcma
-                | Codec::Pcmu
+                | Codec::VP8
+                | Codec::VP9
+                | Codec::AV1
+                | Codec::OPUS
+                | Codec::PCMA
+                | Codec::PCMU
                 | Codec::G722
-                | Codec::Aac
+                | Codec::AAC
         ) {
             tracing::warn!(
                 ?codec,
@@ -384,7 +384,7 @@ pub async fn handle_whep_post(
                     mime_type: mime_for(codec).to_string(),
                     clock_rate: member.clock_rate.max(1),
                     channels: if kind == RtpCodecKind::Audio {
-                        if codec == Codec::Pcma || codec == Codec::Pcmu {
+                        if codec == Codec::PCMA || codec == Codec::PCMU {
                             1
                         } else {
                             2
@@ -603,8 +603,8 @@ mod tests {
         let tracks = vec![
             td(0, MediaKind::Video, Codec::H264, Some("g1")),
             td(1, MediaKind::Video, Codec::H264, Some("g1")),
-            td(2, MediaKind::Audio, Codec::Opus, None),
-            td(3, MediaKind::Video, Codec::Vp9, Some("g2")),
+            td(2, MediaKind::Audio, Codec::OPUS, None),
+            td(3, MediaKind::Video, Codec::VP9, Some("g2")),
             td(4, MediaKind::Video, Codec::H264, Some("g2")),
         ];
         let first = simulcast_members(&tracks, &tracks[0]);

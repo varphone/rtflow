@@ -89,11 +89,11 @@ impl MatroskaDemuxer {
                         record,
                     ))
                 }
-                "V_VP8" => Some((Codec::Vp8, 90_000, None, None, None, Default::default())),
-                "V_VP9" => Some((Codec::Vp9, 90_000, None, None, None, Default::default())),
-                "V_AV1" => Some((Codec::Av1, 90_000, None, None, None, Default::default())),
+                "V_VP8" => Some((Codec::VP8, 90_000, None, None, None, Default::default())),
+                "V_VP9" => Some((Codec::VP9, 90_000, None, None, None, Default::default())),
+                "V_AV1" => Some((Codec::AV1, 90_000, None, None, None, Default::default())),
                 "A_AC3" => Some((
-                    Codec::Ac3,
+                    Codec::AC3,
                     source
                         .audio()
                         .map(|audio| audio.sampling_frequency() as u32)
@@ -110,7 +110,7 @@ impl MatroskaDemuxer {
                     Default::default(),
                 )),
                 "A_EAC3" => Some((
-                    Codec::Eac3,
+                    Codec::EAC3,
                     source
                         .audio()
                         .map(|audio| audio.sampling_frequency() as u32)
@@ -126,12 +126,12 @@ impl MatroskaDemuxer {
                     None,
                     Default::default(),
                 )),
-                "S_TEXT/UTF8" => Some((Codec::Text, 1000, None, None, None, Default::default())),
+                "S_TEXT/UTF8" => Some((Codec::TEXT, 1000, None, None, None, Default::default())),
                 "S_TEXT/ASS" | "S_TEXT/SSA" => {
-                    Some((Codec::Text, 1000, None, None, None, Default::default()))
+                    Some((Codec::TEXT, 1000, None, None, None, Default::default()))
                 }
                 "A_OPUS" => Some((
-                    Codec::Opus,
+                    Codec::OPUS,
                     48_000,
                     Some(
                         source
@@ -144,7 +144,7 @@ impl MatroskaDemuxer {
                     Default::default(),
                 )),
                 "A_MPEG/LAYER" => Some((
-                    Codec::Mp3,
+                    Codec::MP3,
                     source
                         .audio()
                         .map(|audio| audio.sampling_frequency() as u32)
@@ -166,7 +166,7 @@ impl MatroskaDemuxer {
                     })?;
                     let (sample_rate, channels, fmtp) = aac_audio_specific_config(private)?;
                     Some((
-                        Codec::Aac,
+                        Codec::AAC,
                         sample_rate,
                         Some(channels),
                         Some(fmtp),
@@ -282,7 +282,7 @@ impl MatroskaDemuxer {
                 }
                 _ => data,
             };
-            let data = if track.codec == Codec::Text && track.text_is_ass {
+            let data = if track.codec == Codec::TEXT && track.text_is_ass {
                 ass_to_text(&data)
             } else {
                 data
@@ -411,8 +411,8 @@ fn parse_wave_format(private: Option<&[u8]>) -> Result<ParsedTrack> {
         return Ok(None);
     }
     let codec = match tag {
-        6 => Codec::Pcma,
-        7 => Codec::Pcmu,
+        6 => Codec::PCMA,
+        7 => Codec::PCMU,
         _ => return Ok(None),
     };
     Ok(Some((

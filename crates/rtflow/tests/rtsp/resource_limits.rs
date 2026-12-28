@@ -59,7 +59,7 @@ async fn invalid_capacities_and_mount_operations_fail_explicitly() {
         Err(Error::Conflict(_))
     ));
     let publisher = mount.publisher().unwrap();
-    let wrong_codec = unit(0, Codec::Pcma, 1);
+    let wrong_codec = unit(0, Codec::PCMA, 1);
     assert!(matches!(
         publisher.try_push(wrong_codec),
         Err(Error::Media(_))

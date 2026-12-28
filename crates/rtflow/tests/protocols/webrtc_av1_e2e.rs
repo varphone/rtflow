@@ -30,7 +30,7 @@ fn av1_description(fmtp: Option<&str>) -> MediaDescription {
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Video,
-            codec: Codec::Av1,
+            codec: Codec::AV1,
             clock_rate: 90_000,
             channels: None,
             payload_type: 96,
@@ -189,7 +189,7 @@ async fn whep_streams_av1_rtp_over_real_ice_dtls_srtp() {
             .push(AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Av1,
+                codec: Codec::AV1,
                 pts: Duration::from_millis(u64::from(i) * 33),
                 dts: None,
                 rtp_timestamp: i * 3000,
@@ -308,13 +308,13 @@ async fn whip_receives_av1_rtp_over_real_ice_dtls_srtp() {
         .unwrap_or(96);
     let frame = av1_frame();
     let mut packetizer =
-        rtflow::rtp::Packetizer::new(Codec::Av1, send_pt, send_ssrc, 1200).unwrap();
+        rtflow::rtp::Packetizer::new(Codec::AV1, send_pt, send_ssrc, 1200).unwrap();
     for i in 0..20u32 {
         let units = packetizer
             .packetize(&AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Av1,
+                codec: Codec::AV1,
                 pts: Duration::from_millis(u64::from(i) * 33),
                 dts: None,
                 rtp_timestamp: i * 3000,
@@ -349,7 +349,7 @@ async fn whip_receives_av1_rtp_over_real_ice_dtls_srtp() {
         loop {
             match frames_rx.recv().await {
                 Ok(unit) => {
-                    if unit.codec == Codec::Av1 {
+                    if unit.codec == Codec::AV1 {
                         received += 1;
                         if unit.data[..] == frame[..] {
                             saw_exact_frame = true;

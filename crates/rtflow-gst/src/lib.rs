@@ -71,14 +71,14 @@ impl GstPipelineBuilder {
 
     pub fn encoder(mut self, config: EncoderConfig) -> Self {
         match config.codec {
-            Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 => {
+            Codec::H264 | Codec::H265 | Codec::VP8 | Codec::VP9 => {
                 self.video_encoder = Some(config)
             }
-            Codec::Aac | Codec::Pcma | Codec::Pcmu | Codec::Opus => {
+            Codec::AAC | Codec::PCMA | Codec::PCMU | Codec::OPUS => {
                 self.audio_encoder = Some(config)
             }
-            Codec::Mp3 | Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {}
-            Codec::Av1 | Codec::Jpeg | Codec::H263 | Codec::Mpeg4 => {}
+            Codec::MP3 | Codec::G726_16 | Codec::G726_24 | Codec::G726_32 | Codec::G726_40 => {}
+            Codec::AV1 | Codec::JPEG | Codec::H263 | Codec::MPEG4 => {}
             // `Codec` is `#[non_exhaustive]`: no GStreamer element for it.
             _ => {}
         }
@@ -121,11 +121,11 @@ impl GstPipelineBuilder {
             let chain = pipeline::build_audio_chain(&pipeline, audio, enc)?;
             let (clock_rate, channels) = match enc.codec {
                 // AAC keeps the configured rate (--mic-rate) and channel count.
-                Codec::Aac => (audio.sample_rate, Some(audio.channels as u8)),
+                Codec::AAC => (audio.sample_rate, Some(audio.channels as u8)),
                 // G.711 is fixed at 8 kHz mono.
-                Codec::Pcma | Codec::Pcmu => (8_000, Some(1)),
+                Codec::PCMA | Codec::PCMU => (8_000, Some(1)),
                 // Opus always runs on a 48 kHz RTP clock (RFC 7587 §7.1).
-                Codec::Opus => (48_000, Some(audio.channels as u8)),
+                Codec::OPUS => (48_000, Some(audio.channels as u8)),
                 _ => (audio.sample_rate, None),
             };
             tracks.push(TrackInfo {
@@ -180,14 +180,14 @@ impl GStreamerSource {
                 // AAC: build the standard RFC 3640 fmtp (ASC from rate/channels)
                 // instead of relying on `codec_data` in the caps, which the
                 // libav encoder path does not always advertise.
-                if t.codec == Codec::Aac {
+                if t.codec == Codec::AAC {
                     return TrackDescription::aac_audio(
                         i as u8,
                         t.clock_rate,
                         t.channels.unwrap_or(2),
                     );
                 }
-                if t.codec == Codec::Opus {
+                if t.codec == Codec::OPUS {
                     let mut track = TrackDescription::opus_audio(i as u8, t.channels.unwrap_or(2));
                     // The media helper defaults to PT 96, which the video track
                     // already uses in this session; keep the assigned PT so the

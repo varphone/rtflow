@@ -132,7 +132,7 @@ async fn wire_session_ids_are_random_hex_and_unique() {
 
 #[tokio::test]
 async fn vp8_description_round_trips_through_rtsp() {
-    let server = server_with(Codec::Vp8).await;
+    let server = server_with(Codec::VP8).await;
     let base = format!("rtsp://{}/edge", server.local_addr());
     let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
     let response = request(
@@ -142,7 +142,7 @@ async fn vp8_description_round_trips_through_rtsp() {
     .await;
     assert_eq!(response.status, 200);
     let description = sdp::parse(&response.body).unwrap();
-    assert_eq!(description.tracks[0].codec, Codec::Vp8);
+    assert_eq!(description.tracks[0].codec, Codec::VP8);
     tokio::time::sleep(Duration::from_millis(10)).await;
 }
 

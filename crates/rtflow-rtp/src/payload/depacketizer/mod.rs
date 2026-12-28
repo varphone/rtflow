@@ -199,12 +199,12 @@ impl Depacketizer {
                 self.codec,
                 Codec::H264
                     | Codec::H265
-                    | Codec::Vp8
-                    | Codec::Vp9
-                    | Codec::Av1
-                    | Codec::Jpeg
+                    | Codec::VP8
+                    | Codec::VP9
+                    | Codec::AV1
+                    | Codec::JPEG
                     | Codec::H263
-                    | Codec::Mpeg4
+                    | Codec::MPEG4
             )
         {
             let d = self.current_timestamp == Some(timestamp);
@@ -221,13 +221,13 @@ impl Depacketizer {
         if self.damaged_timestamp.is_some_and(|d| d != timestamp) {
             self.damaged_timestamp = None;
         }
-        if matches!(self.codec, Codec::Vp8 | Codec::Vp9) {
+        if matches!(self.codec, Codec::VP8 | Codec::VP9) {
             return self.vp9_depacketize(&p, out);
         }
-        if self.codec == Codec::Av1 {
+        if self.codec == Codec::AV1 {
             return self.av1_depacketize(p, out);
         }
-        if matches!(self.codec, Codec::Jpeg | Codec::H263 | Codec::Mpeg4) {
+        if matches!(self.codec, Codec::JPEG | Codec::H263 | Codec::MPEG4) {
             return self.opaque_video(p, out);
         }
         if matches!(self.codec, Codec::H264 | Codec::H265) {
@@ -279,7 +279,7 @@ impl Depacketizer {
         out.push(AccessUnit {
             nal_offsets: None,
             track_id: self.track_id,
-            codec: Codec::Av1,
+            codec: Codec::AV1,
             pts: self.pts_from_timestamp(timestamp),
             dts: None,
             rtp_timestamp: timestamp,
@@ -300,7 +300,7 @@ impl Depacketizer {
         self.current_timestamp = Some(timestamp);
         let payload = packet.payload;
         match self.codec {
-            Codec::Av1 => {
+            Codec::AV1 => {
                 if payload.is_empty() {
                     return Err(Error::Media("short AV1 payload".into()));
                 }
@@ -308,7 +308,7 @@ impl Depacketizer {
                 self.au.extend_from_slice(payload.get(1..).unwrap_or(&[]));
                 self.assembled_is_keyframe |= payload.first().is_some_and(|byte| byte & 0x40 != 0);
             }
-            Codec::Jpeg => {
+            Codec::JPEG => {
                 // RFC 2435: the 8-byte RTP payload header is stripped and
                 // the entropy-coded scan is returned. JPEG tables/frame
                 // headers are intentionally NOT reconstructed here; callers
@@ -380,7 +380,7 @@ impl Depacketizer {
                 }
                 self.assembled_is_keyframe = true;
             }
-            Codec::Mpeg4 => {
+            Codec::MPEG4 => {
                 let keyframe = payload.len() >= 5
                     && payload.get(..4) == Some([0, 0, 1, 0xb6].as_slice())
                     && payload.get(4).is_some_and(|byte| byte >> 6 == 0);
@@ -393,7 +393,7 @@ impl Depacketizer {
         if !packet.header.marker {
             return Ok(());
         }
-        let is_keyframe = if self.codec == Codec::Mpeg4 {
+        let is_keyframe = if self.codec == Codec::MPEG4 {
             mpeg4_is_keyframe(&self.au)
         } else {
             self.assembled_is_keyframe

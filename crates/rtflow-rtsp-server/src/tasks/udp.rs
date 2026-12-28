@@ -92,7 +92,7 @@ pub(crate) fn spawn_udp_sender_from(
             track.codec,
             track.payload_type,
             ssrc,
-            if track.codec == rtflow_media::Codec::Jpeg {
+            if track.codec == rtflow_media::Codec::JPEG {
                 60_000
             } else {
                 1200
@@ -521,7 +521,7 @@ impl PublisherUdpReceiver {
             && !(packet.header.payload_type >= 96 && self.track.payload_type >= 96)
             && !matches!(
                 self.track.codec,
-                rtflow_media::Codec::H263 | rtflow_media::Codec::Jpeg
+                rtflow_media::Codec::H263 | rtflow_media::Codec::JPEG
             )
         {
             self.mount.stats.add_dropped(1);

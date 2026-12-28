@@ -32,14 +32,14 @@ pub(super) fn validate_mp4_description(description: &MediaDescription) -> Result
         match track.codec {
             Codec::H264
             | Codec::H265
-            | Codec::Aac
-            | Codec::Opus
-            | Codec::Mp3
-            | Codec::Pcma
-            | Codec::Pcmu
-            | Codec::Ac3
-            | Codec::Eac3
-            | Codec::Text => {}
+            | Codec::AAC
+            | Codec::OPUS
+            | Codec::MP3
+            | Codec::PCMA
+            | Codec::PCMU
+            | Codec::AC3
+            | Codec::EAC3
+            | Codec::TEXT => {}
             other => {
                 return Err(Error::Media(format!(
                     "mp4 recording does not support codec {other:?}"
@@ -223,11 +223,11 @@ impl Mp4SegmentWriter {
             .enumerate()
         {
             let default_dur = match track.codec {
-                Codec::Aac => 1024,
-                Codec::Opus => 960,
-                Codec::Ac3 | Codec::Eac3 => 1536,
-                Codec::Mp3 => 1152,
-                Codec::Pcma | Codec::Pcmu => 160,
+                Codec::AAC => 1024,
+                Codec::OPUS => 960,
+                Codec::AC3 | Codec::EAC3 => 1536,
+                Codec::MP3 => 1152,
+                Codec::PCMA | Codec::PCMU => 160,
                 _ => (track.clock_rate / 25).max(1),
             };
             track_index.insert(track.id, index);
@@ -315,9 +315,9 @@ impl Mp4SegmentWriter {
                 let params = match codec {
                     Codec::H264 => Some(TrackParams::Avc(desc.extradata.clone())),
                     Codec::H265 => Some(TrackParams::Hvc(desc.extradata.clone())),
-                    Codec::Aac => Some(TrackParams::Aac(desc.extradata.clone())),
-                    Codec::Ac3 => Some(TrackParams::Ac3(desc.extradata.clone())),
-                    Codec::Eac3 => Some(TrackParams::Eac3(desc.extradata.clone())),
+                    Codec::AAC => Some(TrackParams::Aac(desc.extradata.clone())),
+                    Codec::AC3 => Some(TrackParams::Ac3(desc.extradata.clone())),
+                    Codec::EAC3 => Some(TrackParams::Eac3(desc.extradata.clone())),
                     _ => None,
                 };
                 if let Some(params) = params {
@@ -380,7 +380,7 @@ impl Mp4SegmentWriter {
                     }
                     found
                 }
-                Codec::Aac => {
+                Codec::AAC => {
                     let asc = fmtp
                         .and_then(|f| fmtp_param(f, "config="))
                         .and_then(decode_hex)
@@ -394,22 +394,22 @@ impl Mp4SegmentWriter {
                         });
                     Some(TrackParams::Aac(asc))
                 }
-                Codec::Opus => Some(TrackParams::Opus),
-                Codec::Ac3 => self
+                Codec::OPUS => Some(TrackParams::Opus),
+                Codec::AC3 => self
                     .pending
                     .iter()
                     .find(|unit| unit.track_id == track_id)
                     .and_then(|unit| rtflow_media::bitstream::ac3_dac3_from_frame(&unit.data))
                     .map(|config| TrackParams::Ac3(Bytes::from(config))),
-                Codec::Eac3 => self
+                Codec::EAC3 => self
                     .pending
                     .iter()
                     .find(|unit| unit.track_id == track_id)
                     .and_then(|unit| rtflow_media::bitstream::eac3_dec3_from_frame(&unit.data))
                     .map(|config| TrackParams::Eac3(Bytes::from(config))),
-                Codec::Mp3 => Some(TrackParams::Esds(0x6B)),
-                Codec::Pcma => Some(TrackParams::Esds(0xA9)),
-                Codec::Pcmu => Some(TrackParams::Esds(0xAA)),
+                Codec::MP3 => Some(TrackParams::Esds(0x6B)),
+                Codec::PCMA => Some(TrackParams::Esds(0xA9)),
+                Codec::PCMU => Some(TrackParams::Esds(0xAA)),
                 _ => None,
             };
             if let Some(track) = self.tracks.get_mut(index) {
@@ -814,8 +814,8 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
                 entry.extend_from_slice(&child);
             }
         }
-        Codec::Opus => {
-            entry.extend_from_slice(&rtflow_media::Codec::Opus.fourcc());
+        Codec::OPUS => {
+            entry.extend_from_slice(&rtflow_media::Codec::OPUS.fourcc());
             audio_entry_prefix(&mut entry, track);
             let mut dops = vec![0u8, track.channels.min(255) as u8];
             dops.extend_from_slice(&0u16.to_be_bytes());
@@ -825,8 +825,8 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             bx(&mut child, b"dOps", &dops);
             entry.extend_from_slice(&child);
         }
-        Codec::Ac3 => {
-            entry.extend_from_slice(&rtflow_media::Codec::Ac3.fourcc());
+        Codec::AC3 => {
+            entry.extend_from_slice(&rtflow_media::Codec::AC3.fourcc());
             audio_entry_prefix(&mut entry, track);
             if let Some(TrackParams::Ac3(config)) = &track.params {
                 let mut child: Vec<u8> = Vec::new();
@@ -834,8 +834,8 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
                 entry.extend_from_slice(&child);
             }
         }
-        Codec::Eac3 => {
-            entry.extend_from_slice(&rtflow_media::Codec::Eac3.fourcc());
+        Codec::EAC3 => {
+            entry.extend_from_slice(&rtflow_media::Codec::EAC3.fourcc());
             audio_entry_prefix(&mut entry, track);
             if let Some(TrackParams::Eac3(config)) = &track.params {
                 let mut child: Vec<u8> = Vec::new();
@@ -844,7 +844,7 @@ fn sample_entry(track: &TrackState) -> Vec<u8> {
             }
         }
         _ => {
-            entry.extend_from_slice(&rtflow_media::Codec::Aac.fourcc());
+            entry.extend_from_slice(&rtflow_media::Codec::AAC.fourcc());
             audio_entry_prefix(&mut entry, track);
             let (object_type, specific): (u8, Bytes) = match &track.params {
                 Some(TrackParams::Aac(asc)) => (0x40, asc.clone()),

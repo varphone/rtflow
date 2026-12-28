@@ -171,7 +171,7 @@ pub fn setup_push_callback_with_clock(
                 let (data, meta) = buffer_to_bytes(buffer)?;
                 // AAC encoders hand out ADTS frames; the RTP packetiser
                 // (RFC 3640) writes its own AU header, so drop the ADTS one.
-                let data = if codec == Codec::Aac {
+                let data = if codec == Codec::AAC {
                     strip_adts(data)
                 } else {
                     data

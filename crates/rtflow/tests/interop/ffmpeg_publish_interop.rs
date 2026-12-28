@@ -94,7 +94,7 @@ async fn run_publish(transport: &str) {
     let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();
-    let mut media = description("ffmpeg-live-publish", &[Codec::H264, Codec::Aac]);
+    let mut media = description("ffmpeg-live-publish", &[Codec::H264, Codec::AAC]);
     for track in &mut media.tracks {
         track.control = Arc::from(format!("streamid={}", track.id));
     }
@@ -134,7 +134,7 @@ async fn run_publish(transport: &str) {
         codecs
     })
     .await;
-    assert_eq!(received, HashSet::from([Codec::H264, Codec::Aac]));
+    assert_eq!(received, HashSet::from([Codec::H264, Codec::AAC]));
     assert!(mount.snapshot().stats.accepted_frames > 0);
 
     child.kill().await.unwrap();

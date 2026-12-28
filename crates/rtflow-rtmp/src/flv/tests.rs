@@ -57,7 +57,7 @@ fn mp3_audio_tag_roundtrip() {
     let unit = AccessUnit {
         nal_offsets: None,
         track_id: 0,
-        codec: Codec::Mp3,
+        codec: Codec::MP3,
         pts: Duration::from_millis(10),
         dts: Some(Duration::from_millis(10)),
         rtp_timestamp: 4410,

@@ -59,8 +59,8 @@ impl MpegTsDemuxer {
         let mut descriptions = Vec::new();
         for program in program_tracks {
             let (clock_rate, channels, fmtp) = match program.codec {
-                Codec::H264 | Codec::H265 | Codec::Scte35 => (90_000, None, None),
-                Codec::Aac => {
+                Codec::H264 | Codec::H265 | Codec::SCTE35 => (90_000, None, None),
+                Codec::AAC => {
                     let config = aac_configs.get(&program.pid).ok_or_else(|| {
                         Error::Media(format!(
                             "MPEG-TS AAC PID {} has no readable ADTS configuration",
@@ -74,7 +74,7 @@ impl MpegTsDemuxer {
                     let (sample_rate, channels, fmtp) = aac_audio_specific_config(&asc)?;
                     (sample_rate, Some(channels), Some(fmtp))
                 }
-                Codec::Mp3 => {
+                Codec::MP3 => {
                     let config = mp3_configs.get(&program.pid).ok_or_else(|| {
                         Error::Media(format!(
                             "MPEG-TS MP3 PID {} has no readable frame header",
@@ -83,7 +83,7 @@ impl MpegTsDemuxer {
                     })?;
                     (config.sample_rate, Some(config.channels), None)
                 }
-                Codec::Ac3 | Codec::Eac3 => {
+                Codec::AC3 | Codec::EAC3 => {
                     let config = ac3_configs.get(&program.pid).ok_or_else(|| {
                         Error::Media(format!(
                             "MPEG-TS AC-3 PID {} has no readable frame header",
@@ -92,18 +92,18 @@ impl MpegTsDemuxer {
                     })?;
                     (config.sample_rate, Some(config.channels), None)
                 }
-                Codec::Pcma | Codec::Pcmu => (8_000, Some(1), None),
-                Codec::Text => (1_000, None, None),
-                Codec::Opus => (48_000, Some(2), None),
-                Codec::Vp8 | Codec::Vp9 => (90_000, None, None),
+                Codec::PCMA | Codec::PCMU => (8_000, Some(1), None),
+                Codec::TEXT => (1_000, None, None),
+                Codec::OPUS => (48_000, Some(2), None),
+                Codec::VP8 | Codec::VP9 => (90_000, None, None),
                 Codec::G726_16
                 | Codec::G726_24
                 | Codec::G726_32
                 | Codec::G726_40
-                | Codec::Av1
-                | Codec::Jpeg
+                | Codec::AV1
+                | Codec::JPEG
                 | Codec::H263
-                | Codec::Mpeg4 => {
+                | Codec::MPEG4 => {
                     return Err(Error::Media(
                         "MPEG-TS track uses a codec the demuxer does not support".into(),
                     ));
@@ -125,7 +125,7 @@ impl MpegTsDemuxer {
                 clock_rate,
                 channels,
                 fmtp,
-                if matches!(program.codec, Codec::Ac3 | Codec::Eac3) {
+                if matches!(program.codec, Codec::AC3 | Codec::EAC3) {
                     ac3_configs
                         .get(&program.pid)
                         .map(|config| config.extradata.clone())
@@ -163,7 +163,7 @@ impl MpegTsDemuxer {
                 .map(|caption_id| {
                     descriptions.push(track_description(
                         caption_id,
-                        Codec::Text,
+                        Codec::TEXT,
                         1_000,
                         None,
                         None,
@@ -312,21 +312,21 @@ impl MpegTsDemuxer {
         let pts_90k = pts_unwrapped.saturating_sub(origin);
         let dts_90k = dts_unwrapped.map(|value| value.saturating_sub(origin));
         match track.codec {
-            Codec::Aac => split_adts(
+            Codec::AAC => split_adts(
                 parsed.payload,
                 pts_90k,
                 track,
                 self.max_sample_size,
                 &mut self.pending,
             ),
-            Codec::Ac3 | Codec::Eac3 => split_ac3_frames(
+            Codec::AC3 | Codec::EAC3 => split_ac3_frames(
                 parsed.payload,
                 pts_90k,
                 track,
                 self.max_sample_size,
                 &mut self.pending,
             ),
-            Codec::Mp3 => split_mp3_frames(
+            Codec::MP3 => split_mp3_frames(
                 parsed.payload,
                 pts_90k,
                 track,
@@ -337,10 +337,10 @@ impl MpegTsDemuxer {
             | Codec::G726_24
             | Codec::G726_32
             | Codec::G726_40
-            | Codec::Av1
-            | Codec::Jpeg
+            | Codec::AV1
+            | Codec::JPEG
             | Codec::H263
-            | Codec::Mpeg4 => Err(Error::Media(
+            | Codec::MPEG4 => Err(Error::Media(
                 "MPEG-TS demuxer does not support this codec".into(),
             )),
             Codec::H264 | Codec::H265 => {
@@ -369,7 +369,7 @@ impl MpegTsDemuxer {
                 }
                 Ok(())
             }
-            Codec::Scte35 => {
+            Codec::SCTE35 => {
                 if parsed.payload.len() > self.max_sample_size {
                     return Err(Error::Limit("MPEG-TS SCTE-35 section size"));
                 }
@@ -389,7 +389,7 @@ impl MpegTsDemuxer {
                 });
                 Ok(())
             }
-            Codec::Pcma | Codec::Pcmu => {
+            Codec::PCMA | Codec::PCMU => {
                 if parsed.payload.len() > self.max_sample_size {
                     return Err(Error::Limit("MPEG-TS G.711 access unit size"));
                 }
@@ -419,10 +419,10 @@ impl MpegTsDemuxer {
                 });
                 Ok(())
             }
-            Codec::Opus | Codec::Vp8 | Codec::Vp9 => {
+            Codec::OPUS | Codec::VP8 | Codec::VP9 => {
                 Err(Error::Media("MPEG-TS does not support Opus/VP8/VP9".into()))
             }
-            Codec::Text => {
+            Codec::TEXT => {
                 // Teletext (EN 300 472): PES payloads decode into
                 // subtitle cues on this track via the teletext state.
                 if parsed.payload.len() > self.max_sample_size {

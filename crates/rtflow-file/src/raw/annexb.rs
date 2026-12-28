@@ -281,21 +281,21 @@ pub(super) fn nal_properties(codec: Codec, nal: &[u8]) -> (bool, bool, bool, boo
                 matches!(kind, 19..=21),
             )
         }
-        Codec::Aac
-        | Codec::Pcma
-        | Codec::Pcmu
-        | Codec::Opus
-        | Codec::Vp8
-        | Codec::Vp9
-        | Codec::Mp3
+        Codec::AAC
+        | Codec::PCMA
+        | Codec::PCMU
+        | Codec::OPUS
+        | Codec::VP8
+        | Codec::VP9
+        | Codec::MP3
         | Codec::G726_16
         | Codec::G726_24
         | Codec::G726_32
         | Codec::G726_40
-        | Codec::Av1
-        | Codec::Jpeg
+        | Codec::AV1
+        | Codec::JPEG
         | Codec::H263
-        | Codec::Mpeg4 => (true, true, false, true),
+        | Codec::MPEG4 => (true, true, false, true),
         _ => (true, true, false, true),
     }
 }

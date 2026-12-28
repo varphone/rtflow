@@ -382,7 +382,7 @@ fn segmenter_rotates_audio_only_stream_by_time() {
             extradata: Default::default(),
             id: 0,
             kind: MediaKind::Audio,
-            codec: Codec::Aac,
+            codec: Codec::AAC,
             clock_rate: 48_000,
             channels: Some(2),
             payload_type: 97,
@@ -411,7 +411,7 @@ fn segmenter_rotates_audio_only_stream_by_time() {
         segmenter.push(AccessUnit {
             nal_offsets: None,
             track_id: 0,
-            codec: Codec::Aac,
+            codec: Codec::AAC,
             pts: Duration::from_millis(i as u64 * 40),
             dts: None,
             rtp_timestamp: i * 480,
@@ -473,7 +473,7 @@ fn segmenter_survives_av_clock_drift() {
         let audio_pts = Duration::from_micros(index * 20_000);
         segmenter.push(AccessUnit::audio(
             1,
-            Codec::Aac,
+            Codec::AAC,
             audio_pts,
             (index * 960) as u32,
             Bytes::from_static(&[0xff, 0xf1, 0x50, 0x80, 0x00, 0x1f, 0xfc, 0x00]),
@@ -584,7 +584,7 @@ fn pcmu_segment_uses_ulaw_sample_entry() {
         segmenter.push(AccessUnit {
             nal_offsets: None,
             track_id: 1,
-            codec: Codec::Pcmu,
+            codec: Codec::PCMU,
             pts: Duration::from_millis(i as u64 * 20),
             dts: None,
             rtp_timestamp: i * 160,

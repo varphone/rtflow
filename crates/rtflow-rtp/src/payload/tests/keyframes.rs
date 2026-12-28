@@ -146,7 +146,7 @@ mod audit_tests {
 
     #[test]
     fn opus_depacketizes_single_packet() {
-        let mut dep = Depacketizer::new(Codec::Opus, 0, 48_000);
+        let mut dep = Depacketizer::new(Codec::OPUS, 0, 48_000);
         let unit = dep.push(opus_packet(&[0xf8, 0xff, 0xfe, 0x00])).unwrap();
         assert_eq!(unit.len(), 1);
         assert_eq!(unit[0].data.as_ref(), &[0xf8, 0xff, 0xfe, 0x00]);
@@ -156,7 +156,7 @@ mod audit_tests {
     /// Unsupported codecs must surface a typed error, never a panic.
     #[test]
     fn unsupported_codec_returns_error_not_panic() {
-        let mut dep = Depacketizer::new(Codec::Vp9, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP9, 0, 90_000);
         let err = dep.push(opus_packet(&[0x80])).unwrap_err();
         assert!(
             matches!(err, Error::Media(_)),

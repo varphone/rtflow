@@ -203,7 +203,7 @@ mod tests {
         let data = Bytes::from_static(&[0, 0, 0, 2, 0x65, 0x88]);
         assert_eq!(AnnexbToAvccElement::convert(&data, Codec::H264), data);
         let audio = Bytes::from_static(&[1, 2, 3]);
-        assert_eq!(AnnexbToAvccElement::convert(&audio, Codec::Aac), audio);
+        assert_eq!(AnnexbToAvccElement::convert(&audio, Codec::AAC), audio);
     }
 
     #[test]

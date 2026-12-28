@@ -485,7 +485,7 @@ async fn whep_streams_pcma_audio_over_real_ice_dtls_srtp() {
                         extradata: Default::default(),
                         id: 0,
                         kind: MediaKind::Audio,
-                        codec: Codec::Pcma,
+                        codec: Codec::PCMA,
                         clock_rate: 8_000,
                         channels: Some(1),
                         payload_type: 8,
@@ -611,7 +611,7 @@ async fn whep_streams_pcma_audio_over_real_ice_dtls_srtp() {
             .push(AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Pcma,
+                codec: Codec::PCMA,
                 pts: Duration::from_millis(u64::from(i) * 20),
                 dts: None,
                 rtp_timestamp: i * 160,

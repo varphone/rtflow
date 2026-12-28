@@ -89,11 +89,11 @@ impl Packetizer {
             meta: Vec::new(),
         };
         match self.codec {
-            Codec::Vp8 => self.vp8_into(frame, &mut sink)?,
-            Codec::Vp9 => self.vp9_into(frame, &mut sink)?,
+            Codec::VP8 => self.vp8_into(frame, &mut sink)?,
+            Codec::VP9 => self.vp9_into(frame, &mut sink)?,
             Codec::H264 => self.h264_into(frame, &mut sink)?,
             Codec::H265 => self.h265_into(frame, &mut sink)?,
-            Codec::Pcma | Codec::Pcmu | Codec::Opus => {
+            Codec::PCMA | Codec::PCMU | Codec::OPUS => {
                 self.ensure_single_packet_fits(frame)?;
                 sink.emit(&[], &frame.data, true);
             }
@@ -111,7 +111,7 @@ impl Packetizer {
                 self.ensure_single_packet_fits(frame)?;
                 sink.emit(&[], &frame.data, true);
             }
-            Codec::Aac => {
+            Codec::AAC => {
                 let size_bytes = frame.data.len();
                 if size_bytes > 0x1fff {
                     return Err(Error::Media(
@@ -127,9 +127,9 @@ impl Packetizer {
                 let descriptor = [0, 16, (au_header >> 8) as u8, au_header as u8];
                 sink.emit(&descriptor, &frame.data, true);
             }
-            Codec::Mp3 => self.mpa_into(frame, &mut sink)?,
-            Codec::Ac3 => self.ac3_into(frame, &mut sink, false)?,
-            Codec::Eac3 => self.ac3_into(frame, &mut sink, true)?,
+            Codec::MP3 => self.mpa_into(frame, &mut sink)?,
+            Codec::AC3 => self.ac3_into(frame, &mut sink, false)?,
+            Codec::EAC3 => self.ac3_into(frame, &mut sink, true)?,
             _ => {
                 let mut packets = self.packetize(frame)?;
                 let mut meta = Vec::with_capacity(packets.len());

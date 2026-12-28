@@ -651,7 +651,7 @@ mod sync_tests {
     fn sender_reports_align_same_wall_instant() {
         let description = MediaDescription {
             session_name: "sync".into(),
-            tracks: vec![track(0, Codec::H264, 90_000), track(1, Codec::Pcma, 48_000)],
+            tracks: vec![track(0, Codec::H264, 90_000), track(1, Codec::PCMA, 48_000)],
             connection: None,
         };
         let mut tracks = std::collections::BTreeMap::new();

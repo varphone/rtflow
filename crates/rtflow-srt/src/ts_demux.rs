@@ -107,9 +107,9 @@ impl TsStreamDemuxer {
                 extradata: Default::default(),
                 id: t.track_id,
                 kind: match t.codec {
-                    Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9 => MediaKind::Video,
-                    Codec::Text => MediaKind::Subtitle,
-                    Codec::Scte35 => MediaKind::Metadata,
+                    Codec::H264 | Codec::H265 | Codec::VP8 | Codec::VP9 => MediaKind::Video,
+                    Codec::TEXT => MediaKind::Subtitle,
+                    Codec::SCTE35 => MediaKind::Metadata,
                     _ => MediaKind::Audio,
                 },
                 codec: t.codec,
@@ -279,8 +279,8 @@ impl TsStreamDemuxer {
             let codec = match stream_type {
                 0x1B => Some(Codec::H264),
                 0x24 => Some(Codec::H265),
-                0x86 => Some(Codec::Scte35),
-                0x0F | 0x11 => Some(Codec::Aac),
+                0x86 => Some(Codec::SCTE35),
+                0x0F | 0x11 => Some(Codec::AAC),
                 0x06 => {
                     // Private stream: teletext descriptor (0x56) means
                     // EN 300 472 teletext subtitles.
@@ -293,7 +293,7 @@ impl TsStreamDemuxer {
                         let dlen =
                             usize::from(data.get(dpos.saturating_add(1)).copied().unwrap_or(0));
                         if tag == 0x56 {
-                            found = Some(Codec::Text);
+                            found = Some(Codec::TEXT);
                             break;
                         }
                         dpos = dpos.saturating_add(2).saturating_add(dlen);
@@ -310,9 +310,9 @@ impl TsStreamDemuxer {
                 self.next_track_id = self.next_track_id.saturating_add(1);
 
                 let (clock_rate, channels) = match codec {
-                    Codec::H264 | Codec::H265 | Codec::Scte35 => (90000, None),
-                    Codec::Text => (1000, None),
-                    Codec::Aac => (44100, Some(2)),
+                    Codec::H264 | Codec::H265 | Codec::SCTE35 => (90000, None),
+                    Codec::TEXT => (1000, None),
+                    Codec::AAC => (44100, Some(2)),
                     _ => (90000, None),
                 };
 
@@ -325,7 +325,7 @@ impl TsStreamDemuxer {
                         channels,
                         last_pts: None,
                         last_dts: None,
-                        configured: !matches!(codec, Codec::Aac),
+                        configured: !matches!(codec, Codec::AAC),
                     },
                 );
             }
@@ -400,7 +400,7 @@ impl TsStreamDemuxer {
                         pid | 0x8000,
                         TrackInfo {
                             track_id: id,
-                            codec: Codec::Text,
+                            codec: Codec::TEXT,
                             clock_rate: 1_000,
                             channels: None,
                             last_pts: None,
@@ -416,7 +416,7 @@ impl TsStreamDemuxer {
             self.output.push(AccessUnit {
                 nal_offsets: None,
                 track_id,
-                codec: Codec::Text,
+                codec: Codec::TEXT,
                 pts,
                 dts: Some(pts),
                 rtp_timestamp: rtflow_media::clock::duration_to_ticks(pts, 1_000) as u32,
@@ -447,7 +447,7 @@ impl TsStreamDemuxer {
                 self.output.push(AccessUnit {
                     nal_offsets: None,
                     track_id: prev_track,
-                    codec: Codec::Text,
+                    codec: Codec::TEXT,
                     pts: prev_pts,
                     dts: Some(prev_pts),
                     rtp_timestamp: rtflow_media::clock::duration_to_ticks(prev_pts, 1_000) as u32,
@@ -517,7 +517,7 @@ impl TsStreamDemuxer {
         // the whole PES as one sample compresses ~9 frames into one 1024-tick
         // sample and breaks the audio timeline (non-monotonic DTS at segment
         // boundaries, audible gaps).
-        if track.codec == Codec::Aac
+        if track.codec == Codec::AAC
             && let Some(frames) = split_adts(payload)
         {
             let (sample_rate, channels) = (frames.0, frames.1);
@@ -556,7 +556,7 @@ impl TsStreamDemuxer {
             return;
         }
 
-        if track.codec == Codec::Text {
+        if track.codec == Codec::TEXT {
             let text_track_id = track.track_id;
             self.extract_teletext(pid, text_track_id, pts_duration, payload);
             return;
@@ -574,7 +574,7 @@ impl TsStreamDemuxer {
 
         let video = matches!(
             track.codec,
-            Codec::H264 | Codec::H265 | Codec::Vp8 | Codec::Vp9
+            Codec::H264 | Codec::H265 | Codec::VP8 | Codec::VP9
         );
         let rtp_timestamp = if video {
             normalized_dts.checked_rem(u32::MAX as u64).unwrap_or(0) as u32
@@ -814,7 +814,7 @@ mod tests {
         let units = demuxer.take_units();
         let audio: Vec<_> = units
             .iter()
-            .filter(|unit| unit.codec == Codec::Aac)
+            .filter(|unit| unit.codec == Codec::AAC)
             .collect();
         assert!(
             audio.len() >= 8,
@@ -836,7 +836,7 @@ mod tests {
         let track = description
             .tracks
             .iter()
-            .find(|track| track.codec == Codec::Aac)
+            .find(|track| track.codec == Codec::AAC)
             .expect("audio track");
         assert_eq!(track.clock_rate, 48_000);
     }
@@ -881,7 +881,7 @@ mod tests {
             units.iter().any(|u| u.codec == Codec::H264),
             "no H264 units"
         );
-        assert!(units.iter().any(|u| u.codec == Codec::Aac), "no AAC units");
+        assert!(units.iter().any(|u| u.codec == Codec::AAC), "no AAC units");
     }
     #[test]
     fn demuxer_creation() {

@@ -27,12 +27,12 @@ mod vp8_tests {
     #[test]
     fn vp8_roundtrip_single_packet() {
         let frame = vp8_keyframe();
-        let mut pack = Packetizer::new(Codec::Vp8, 0, 90_000, 1200).unwrap();
+        let mut pack = Packetizer::new(Codec::VP8, 0, 90_000, 1200).unwrap();
         let packets = pack
             .packetize(&AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Vp8,
+                codec: Codec::VP8,
                 pts: Duration::from_millis(0),
                 dts: None,
                 rtp_timestamp: 1000,
@@ -45,7 +45,7 @@ mod vp8_tests {
         assert!(packets[0].header.marker);
         assert_eq!(packets[0].payload[0], 0x10);
 
-        let mut dep = Depacketizer::new(Codec::Vp8, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP8, 0, 90_000);
         let units = dep.push(packets[0].clone()).unwrap();
         assert_eq!(units.len(), 1);
         assert_eq!(units[0].data, frame);
@@ -60,12 +60,12 @@ mod vp8_tests {
             v.resize(3000, 0xab);
             Bytes::from(v)
         };
-        let mut pack = Packetizer::new(Codec::Vp8, 0, 90_000, 1200).unwrap();
+        let mut pack = Packetizer::new(Codec::VP8, 0, 90_000, 1200).unwrap();
         let packets = pack
             .packetize(&AccessUnit {
                 nal_offsets: None,
                 track_id: 0,
-                codec: Codec::Vp8,
+                codec: Codec::VP8,
                 pts: Duration::from_millis(0),
                 dts: None,
                 rtp_timestamp: 2000,
@@ -79,7 +79,7 @@ mod vp8_tests {
         assert_eq!(packets[0].payload[0] & 0x0f, 0, "PID 0");
         assert!(packets.last().unwrap().header.marker, "marker on last");
 
-        let mut dep = Depacketizer::new(Codec::Vp8, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP8, 0, 90_000);
         let mut units = Vec::new();
         for p in &packets {
             units.extend(dep.push(p.clone()).unwrap());
@@ -91,7 +91,7 @@ mod vp8_tests {
 
     #[test]
     fn vp8_continuation_without_start_is_dropped() {
-        let mut dep = Depacketizer::new(Codec::Vp8, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP8, 0, 90_000);
         // First fragment lost: a continuation packet must not panic and
         // must not emit a frame.
         let units = dep
@@ -107,7 +107,7 @@ mod vp8_tests {
 
     #[test]
     fn vp8_interframe_is_not_keyframe() {
-        let mut dep = Depacketizer::new(Codec::Vp8, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP8, 0, 90_000);
         let units = dep
             .push(packet(1, 4000, true, &[0x10, 0x01, 0x02]))
             .unwrap();
@@ -135,7 +135,7 @@ mod vp8_gap_tests {
     /// splicing fragments of two frames would emit a corrupted frame.
     #[test]
     fn vp8_sequence_gap_discards_inflight_frame() {
-        let mut dep = Depacketizer::new(Codec::Vp8, 0, 90_000);
+        let mut dep = Depacketizer::new(Codec::VP8, 0, 90_000);
         // Frame 1: fragments seq 1 (S) ... seq 2.
         let _ = dep
             .push(packet(1, 100, false, &[0x10, 0x00, 0x01]))

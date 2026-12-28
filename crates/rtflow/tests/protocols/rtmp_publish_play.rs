@@ -621,7 +621,7 @@ async fn rtmp_play_receives_aac_and_g711_audio_tags() {
                     for msg in dechunker.poll_messages() {
                         if msg.msg_type == MessageType::Audio as u8 {
                             assert_eq!(msg.payload[0] >> 4, expected_format);
-                            if codec == Codec::Aac {
+                            if codec == Codec::AAC {
                                 assert_eq!(msg.payload[1], 1, "AAC raw tag");
                                 assert_eq!(&msg.payload[2..], data);
                             } else {
@@ -638,9 +638,9 @@ async fn rtmp_play_receives_aac_and_g711_audio_tags() {
 
     let mounts = Arc::new(MountRegistry::new(10));
     for (path, codec) in [
-        ("/live/aac_play", Codec::Aac),
-        ("/live/alaw_play", Codec::Pcma),
-        ("/live/ulaw_play", Codec::Pcmu),
+        ("/live/aac_play", Codec::AAC),
+        ("/live/alaw_play", Codec::PCMA),
+        ("/live/ulaw_play", Codec::PCMU),
     ] {
         mounts
             .register(
@@ -663,7 +663,7 @@ async fn rtmp_play_receives_aac_and_g711_audio_tags() {
         addr,
         "/live/aac_play",
         "aac_play",
-        Codec::Aac,
+        Codec::AAC,
         10,
         &[0x21, 0x10, 0x04, 0x60],
         &aac.publisher().unwrap(),
@@ -675,7 +675,7 @@ async fn rtmp_play_receives_aac_and_g711_audio_tags() {
         addr,
         "/live/alaw_play",
         "alaw_play",
-        Codec::Pcma,
+        Codec::PCMA,
         7,
         &[0xD5, 0x55, 0xAA],
         &alaw.publisher().unwrap(),
@@ -687,7 +687,7 @@ async fn rtmp_play_receives_aac_and_g711_audio_tags() {
         addr,
         "/live/ulaw_play",
         "ulaw_play",
-        Codec::Pcmu,
+        Codec::PCMU,
         8,
         &[0xFF, 0x7F, 0x00],
         &ulaw.publisher().unwrap(),

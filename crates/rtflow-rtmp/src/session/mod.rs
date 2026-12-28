@@ -385,7 +385,7 @@ where
                             }
                             VideoData::Vp9SequenceHeader(data) => {
                                 tracing::info!(stream = %stream_name, codec = "vp9", "RTMP video sequence header");
-                                let codec = Codec::Vp9;
+                                let codec = Codec::VP9;
                                 *video_seq_header = Some(data.clone());
                                 if let Ok(mut headers) =
                                     mount_handle.mount().rtmp_seq_headers.lock()
@@ -411,7 +411,7 @@ where
                             }
                             VideoData::Av1SequenceHeader(data) => {
                                 tracing::info!(stream = %stream_name, codec = "av1", "RTMP video sequence header");
-                                let codec = Codec::Av1;
+                                let codec = Codec::AV1;
                                 *video_seq_header = Some(data.clone());
                                 if let Ok(mut headers) =
                                     mount_handle.mount().rtmp_seq_headers.lock()
@@ -440,7 +440,7 @@ where
                                 is_keyframe,
                                 composition_time,
                             } => {
-                                let codec = Codec::Vp9;
+                                let codec = Codec::VP9;
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
                                 let pts_ms = (ts_ms as i64)
@@ -466,7 +466,7 @@ where
                                 is_keyframe,
                                 composition_time,
                             } => {
-                                let codec = Codec::Av1;
+                                let codec = Codec::AV1;
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
                                 let pts_ms = (ts_ms as i64)
@@ -516,7 +516,7 @@ where
                             AudioData::AacSequenceHeader(data) => {
                                 tracing::info!(stream = %stream_name, codec = "aac", "RTMP audio sequence header");
                                 *audio_seq_header = Some(data.clone());
-                                *audio_codec = Some(Codec::Aac);
+                                *audio_codec = Some(Codec::AAC);
                                 if let Some((rate, channels)) = aac_audio_config(&data) {
                                     *audio_sample_rate = Some(rate);
                                     *audio_channels = Some(channels);
@@ -544,7 +544,7 @@ where
                                 );
                             }
                             AudioData::AacRaw(data) => {
-                                audio_codec.get_or_insert(Codec::Aac);
+                                audio_codec.get_or_insert(Codec::AAC);
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
                                 let ts_ms = msg.timestamp.wrapping_sub(base);
                                 let track_id: u8 = if *has_video { 1 } else { 0 };
@@ -552,7 +552,7 @@ where
                                 let unit = AccessUnit {
                                     nal_offsets: None,
                                     track_id,
-                                    codec: Codec::Aac,
+                                    codec: Codec::AAC,
                                     pts: Duration::from_millis(ts_ms as u64),
                                     dts: None,
                                     // 44.1/48/32kHz from ms: use 64-bit
@@ -576,7 +576,7 @@ where
                             AudioData::OpusSequenceHeader(data) => {
                                 tracing::info!(stream = %stream_name, codec = "opus", "RTMP audio sequence header");
                                 *audio_seq_header = Some(data.clone());
-                                *audio_codec = Some(Codec::Opus);
+                                *audio_codec = Some(Codec::OPUS);
                                 *audio_sample_rate = Some(48_000);
                                 // OpusHead: 8-byte magic, version, channel count.
                                 if data.len() >= 10 && data.get(..8) == Some(b"OpusHead".as_slice())
@@ -609,7 +609,7 @@ where
                                 );
                             }
                             AudioData::OpusRaw(data) => {
-                                audio_codec.get_or_insert(Codec::Opus);
+                                audio_codec.get_or_insert(Codec::OPUS);
                                 let sample_rate = audio_sample_rate.unwrap_or(48_000);
                                 *audio_sample_rate = Some(sample_rate);
                                 let base = *base_timestamp.get_or_insert(msg.timestamp);
@@ -617,7 +617,7 @@ where
                                 let unit = AccessUnit {
                                     nal_offsets: None,
                                     track_id: if *has_video { 1 } else { 0 },
-                                    codec: Codec::Opus,
+                                    codec: Codec::OPUS,
                                     pts: Duration::from_millis(u64::from(ts_ms)),
                                     dts: None,
                                     rtp_timestamp: (u64::from(ts_ms)
@@ -636,7 +636,7 @@ where
                             AudioData::Ac3SequenceHeader(data) => {
                                 tracing::info!(stream = %stream_name, codec = "ac3", "RTMP audio sequence header");
                                 *audio_seq_header = Some(data.clone());
-                                *audio_codec = Some(Codec::Ac3);
+                                *audio_codec = Some(Codec::AC3);
                                 let fscod = data.first().map(|byte| byte >> 6).unwrap_or(0);
                                 *audio_sample_rate = Some(match fscod {
                                     0 => 48_000,
@@ -673,7 +673,7 @@ where
                             AudioData::Eac3SequenceHeader(data) => {
                                 tracing::info!(stream = %stream_name, codec = "eac3", "RTMP audio sequence header");
                                 *audio_seq_header = Some(data.clone());
-                                *audio_codec = Some(Codec::Eac3);
+                                *audio_codec = Some(Codec::EAC3);
                                 let fscod = data.get(2).map(|byte| byte >> 6).unwrap_or(0);
                                 *audio_sample_rate = Some(match fscod {
                                     0 => 48_000,
@@ -718,7 +718,7 @@ where
                                 data,
                                 composition_time,
                             } => {
-                                let codec = audio_codec.unwrap_or(Codec::Ac3);
+                                let codec = audio_codec.unwrap_or(Codec::AC3);
                                 audio_codec.get_or_insert(codec);
                                 // ffmpeg writes an empty AC-3/E-AC-3 sequence
                                 // start (FourCC only), so learn the real
@@ -727,7 +727,7 @@ where
                                 // mount description when they differ.
                                 if let Some(info) = rtflow_media::bitstream::ac3_frame_info(
                                     &data,
-                                    codec == Codec::Eac3,
+                                    codec == Codec::EAC3,
                                 ) {
                                     let mut changed = false;
                                     if *audio_sample_rate != Some(info.sample_rate) {
@@ -743,7 +743,7 @@ where
                                     // (and RTMP re-publishers) carry a real config.
                                     if audio_seq_header.as_deref().is_none_or(|seq| seq.is_empty())
                                     {
-                                        let synthesized = if codec == Codec::Eac3 {
+                                        let synthesized = if codec == Codec::EAC3 {
                                             rtflow_media::bitstream::eac3_dec3_from_frame(&data)
                                         } else {
                                             rtflow_media::bitstream::ac3_dac3_from_frame(&data)
@@ -809,7 +809,7 @@ where
                                 channels,
                             } => {
                                 let ok = publish_g711(
-                                    Codec::Mp3,
+                                    Codec::MP3,
                                     data,
                                     msg.timestamp,
                                     publisher,
@@ -839,9 +839,9 @@ where
                             AudioData::Pcma(data) | AudioData::Pcmu(data) => {
                                 let codec = if matches!(msg.payload.first(), Some(first) if (first >> 4) == 7)
                                 {
-                                    Codec::Pcma
+                                    Codec::PCMA
                                 } else {
-                                    Codec::Pcmu
+                                    Codec::PCMU
                                 };
                                 let ok = publish_g711(
                                     codec,

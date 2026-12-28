@@ -186,9 +186,9 @@ async fn publisheam(
             // rate (20 ms/block vs 33 ms/frame) would drift apart from
             // the video timeline over time and break A/V sync.
             let (clock_rate, codec) = match mode {
-                AudioMode::Aac => (48_000u32, Codec::Aac),
-                AudioMode::Pcma => (8_000, Codec::Pcma),
-                AudioMode::Pcmu => (8_000, Codec::Pcmu),
+                AudioMode::Aac => (48_000u32, Codec::AAC),
+                AudioMode::Pcma => (8_000, Codec::PCMA),
+                AudioMode::Pcmu => (8_000, Codec::PCMU),
                 AudioMode::None => unreachable!(),
             };
             let mut audio_clock = RtpClock::new(clock_rate);

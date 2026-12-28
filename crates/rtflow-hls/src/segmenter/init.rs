@@ -23,9 +23,9 @@ pub(super) fn write_ftyp(buf: &mut BytesMut, description: &MediaDescription) {
     let mut compatible: Vec<&[u8]> = vec![b"iso5", b"iso6"];
     for track in &description.tracks {
         let brand: &[u8] = match track.codec {
-            Codec::Av1 => b"av01",
-            Codec::Vp9 => b"vp09",
-            Codec::Vp8 => b"vp08",
+            Codec::AV1 => b"av01",
+            Codec::VP9 => b"vp09",
+            Codec::VP8 => b"vp08",
             Codec::H265 => b"hvc1",
             Codec::H264 => b"avc1",
             _ => continue,
@@ -187,7 +187,7 @@ pub(super) fn write_trak(
         match track.codec {
             Codec::H265 => codec_config.and_then(|c| h265_dimensions_from_hvcc(c)),
             Codec::H264 => codec_config.and_then(|c| h264_dimensions_from_avcc(c)),
-            Codec::Vp9 | Codec::Av1 | Codec::Vp8 => track
+            Codec::VP9 | Codec::AV1 | Codec::VP8 => track
                 .width
                 .zip(track.height)
                 .map(|(width, height)| (width as u16, height as u16)),

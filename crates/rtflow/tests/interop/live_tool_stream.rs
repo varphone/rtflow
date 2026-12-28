@@ -33,7 +33,7 @@ async fn ffmpeg_generated_stream_is_forwarded_to_gstreamer() {
     let server = RtspServer::bind(ServerConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();
-    let mut media = description("live-tool-stream", &[Codec::H264, Codec::Aac]);
+    let mut media = description("live-tool-stream", &[Codec::H264, Codec::AAC]);
     for track in &mut media.tracks {
         track.control = Arc::from(format!("streamid={}", track.id));
     }

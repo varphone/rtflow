@@ -560,7 +560,7 @@ impl LlHlsLiveManager {
                 if awaiting_keyframe {
                     if !matches!(
                         unit.codec,
-                        Codec::H264 | Codec::H265 | Codec::Vp9 | Codec::Av1
+                        Codec::H264 | Codec::H265 | Codec::VP9 | Codec::AV1
                     ) || !unit.is_keyframe
                     {
                         continue;
@@ -660,7 +660,7 @@ impl LlHlsLiveManager {
                 if part_cursor.is_none() {
                     part_cursor = Some(unit.pts);
                 }
-                let sample = if matches!(unit.codec, Codec::Aac | Codec::Pcma | Codec::Pcmu) {
+                let sample = if matches!(unit.codec, Codec::AAC | Codec::PCMA | Codec::PCMU) {
                     Sample::from_raw(
                         unit.data.clone(),
                         Some(ticks(unit.dts.unwrap_or(unit.pts))),

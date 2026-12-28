@@ -40,7 +40,7 @@ pub(crate) fn spawn_interleaved_sender_from(
             track.codec,
             track.payload_type,
             ssrc,
-            if track.codec == rtflow_media::Codec::Jpeg {
+            if track.codec == rtflow_media::Codec::JPEG {
                 60_000
             } else {
                 1200

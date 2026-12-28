@@ -171,7 +171,7 @@ async fn main() -> rtflow::Result<()> {
                 let _ = publisher.try_push(AccessUnit {
                     nal_offsets: None,
                     track_id: 1,
-                    codec: Codec::Pcma,
+                    codec: Codec::PCMA,
                     pts: Duration::from_micros(seq * 33_333),
                     dts: None,
                     rtp_timestamp: (seq * 160) as u32,

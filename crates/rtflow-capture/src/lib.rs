@@ -6,7 +6,7 @@
 //!
 //! Capability summary:
 //!
-//! - **MJPEG** is passed through as `Codec::Jpeg` (one complete JPEG image per
+//! - **MJPEG** is passed through as `Codec::JPEG` (one complete JPEG image per
 //!   AccessUnit, every frame a keyframe), which plays over RTSP/JPEG without
 //!   transcoding. This is the default and the only compressed format.
 //! - **NV12 / YUYV** are captured as raw frames and handed to a

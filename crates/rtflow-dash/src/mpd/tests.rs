@@ -32,7 +32,7 @@ fn test_description() -> MediaDescription {
                 extradata: Default::default(),
                 id: 1,
                 kind: MediaKind::Audio,
-                codec: Codec::Aac,
+                codec: Codec::AAC,
                 clock_rate: 44100,
                 channels: Some(2),
                 payload_type: 97,

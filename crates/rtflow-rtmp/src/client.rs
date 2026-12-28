@@ -444,10 +444,10 @@ impl RtmpPullClient {
                 self.state.note_video(Codec::H265, Some(data));
             }
             VideoData::Vp9SequenceHeader(data) => {
-                self.state.note_video(Codec::Vp9, Some(data));
+                self.state.note_video(Codec::VP9, Some(data));
             }
             VideoData::Av1SequenceHeader(data) => {
-                self.state.note_video(Codec::Av1, Some(data));
+                self.state.note_video(Codec::AV1, Some(data));
             }
             VideoData::AvcNalu {
                 data,
@@ -508,7 +508,7 @@ impl RtmpPullClient {
                 is_keyframe,
                 composition_time,
             } => {
-                self.state.note_video(Codec::Vp9, None);
+                self.state.note_video(Codec::VP9, None);
                 self.state.finalize();
                 let ts_ms = self.state.base(timestamp);
                 let pts_ms = i64::from(ts_ms)
@@ -517,7 +517,7 @@ impl RtmpPullClient {
                 out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.state.video_track_id,
-                    codec: Codec::Vp9,
+                    codec: Codec::VP9,
                     pts: Duration::from_millis(u64::from(pts_ms)),
                     dts: Some(Duration::from_millis(u64::from(ts_ms))),
                     rtp_timestamp: ts_ms.wrapping_mul(90),
@@ -530,7 +530,7 @@ impl RtmpPullClient {
                 is_keyframe,
                 composition_time,
             } => {
-                self.state.note_video(Codec::Av1, None);
+                self.state.note_video(Codec::AV1, None);
                 self.state.finalize();
                 let ts_ms = self.state.base(timestamp);
                 let pts_ms = i64::from(ts_ms)
@@ -539,7 +539,7 @@ impl RtmpPullClient {
                 out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.state.video_track_id,
-                    codec: Codec::Av1,
+                    codec: Codec::AV1,
                     pts: Duration::from_millis(u64::from(pts_ms)),
                     dts: Some(Duration::from_millis(u64::from(ts_ms))),
                     rtp_timestamp: ts_ms.wrapping_mul(90),
@@ -588,20 +588,20 @@ impl RtmpPullClient {
             AudioData::AacSequenceHeader(data) => {
                 let (rate, channels) = aac_config_from_asc(&data).unwrap_or((48_000, 2));
                 self.state
-                    .note_audio(Codec::Aac, Some(data), Some(rate), Some(channels));
+                    .note_audio(Codec::AAC, Some(data), Some(rate), Some(channels));
             }
             AudioData::AacRaw(data) => {
-                self.state.note_audio(Codec::Aac, None, None, None);
-                self.audio_unit(Codec::Aac, data, timestamp, 0, out);
+                self.state.note_audio(Codec::AAC, None, None, None);
+                self.audio_unit(Codec::AAC, data, timestamp, 0, out);
             }
             AudioData::OpusSequenceHeader(data) => {
                 let channels = data.get(9).copied().unwrap_or(2).max(1);
                 self.state
-                    .note_audio(Codec::Opus, Some(data), Some(48_000), Some(channels));
+                    .note_audio(Codec::OPUS, Some(data), Some(48_000), Some(channels));
             }
             AudioData::OpusRaw(data) => {
-                self.state.note_audio(Codec::Opus, None, Some(48_000), None);
-                self.audio_unit(Codec::Opus, data, timestamp, 0, out);
+                self.state.note_audio(Codec::OPUS, None, Some(48_000), None);
+                self.audio_unit(Codec::OPUS, data, timestamp, 0, out);
             }
             AudioData::Mp3 {
                 data,
@@ -609,22 +609,22 @@ impl RtmpPullClient {
                 channels,
             } => {
                 self.state
-                    .note_audio(Codec::Mp3, None, Some(sample_rate), Some(channels));
-                self.audio_unit(Codec::Mp3, data, timestamp, 0, out);
+                    .note_audio(Codec::MP3, None, Some(sample_rate), Some(channels));
+                self.audio_unit(Codec::MP3, data, timestamp, 0, out);
             }
             AudioData::Pcma(data) => {
                 self.state
-                    .note_audio(Codec::Pcma, None, Some(8_000), Some(1));
-                self.audio_unit(Codec::Pcma, data, timestamp, 0, out);
+                    .note_audio(Codec::PCMA, None, Some(8_000), Some(1));
+                self.audio_unit(Codec::PCMA, data, timestamp, 0, out);
             }
             AudioData::Pcmu(data) => {
                 self.state
-                    .note_audio(Codec::Pcmu, None, Some(8_000), Some(1));
-                self.audio_unit(Codec::Pcmu, data, timestamp, 0, out);
+                    .note_audio(Codec::PCMU, None, Some(8_000), Some(1));
+                self.audio_unit(Codec::PCMU, data, timestamp, 0, out);
             }
             AudioData::Ac3SequenceHeader(data) | AudioData::Eac3SequenceHeader(data) => {
                 let eac3 = is_eac3;
-                let codec = if eac3 { Codec::Eac3 } else { Codec::Ac3 };
+                let codec = if eac3 { Codec::EAC3 } else { Codec::AC3 };
                 let (rate, channels) = if eac3 {
                     let fscod = data.get(2).map_or(0, |b| b >> 6);
                     let rate = match fscod {
@@ -659,15 +659,15 @@ impl RtmpPullClient {
                 data,
                 composition_time,
             } => {
-                self.state.note_audio(Codec::Ac3, None, None, None);
-                self.audio_unit(Codec::Ac3, data, timestamp, composition_time, out);
+                self.state.note_audio(Codec::AC3, None, None, None);
+                self.audio_unit(Codec::AC3, data, timestamp, composition_time, out);
             }
             AudioData::Eac3Raw {
                 data,
                 composition_time,
             } => {
-                self.state.note_audio(Codec::Eac3, None, None, None);
-                self.audio_unit(Codec::Eac3, data, timestamp, composition_time, out);
+                self.state.note_audio(Codec::EAC3, None, None, None);
+                self.audio_unit(Codec::EAC3, data, timestamp, composition_time, out);
             }
         }
     }
@@ -760,12 +760,12 @@ impl RtmpPublishClient {
         let (msg_type, csid, payload) = match unit.codec {
             Codec::H264
             | Codec::H265
-            | Codec::Vp8
-            | Codec::Vp9
-            | Codec::Av1
-            | Codec::Jpeg
+            | Codec::VP8
+            | Codec::VP9
+            | Codec::AV1
+            | Codec::JPEG
             | Codec::H263
-            | Codec::Mpeg4 => (MSG_VIDEO, CSID_VIDEO, flv::build_video_tag(unit, false)),
+            | Codec::MPEG4 => (MSG_VIDEO, CSID_VIDEO, flv::build_video_tag(unit, false)),
             _ => match unit.kind() {
                 MediaKind::Audio => (MSG_AUDIO, CSID_AUDIO, flv::build_audio_tag(unit, false)),
                 _ => return Ok(()),
@@ -815,10 +815,10 @@ fn synthesize_sequence_header(unit: &AccessUnit) -> Option<bytes::Bytes> {
             let (vps, sps, pps) = (params.vps?, params.sps?, params.pps?);
             rtflow_media::bitstream::build_hevc_config_record(&vps, &sps, &pps)
         }
-        Codec::Ac3 => {
+        Codec::AC3 => {
             rtflow_media::bitstream::ac3_dac3_from_frame(&unit.data).map(bytes::Bytes::from)
         }
-        Codec::Eac3 => {
+        Codec::EAC3 => {
             rtflow_media::bitstream::eac3_dec3_from_frame(&unit.data).map(bytes::Bytes::from)
         }
         _ => None,

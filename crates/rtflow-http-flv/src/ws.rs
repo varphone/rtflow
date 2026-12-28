@@ -159,7 +159,7 @@ async fn handle_connection(
         .find(|t| t.kind == rtflow_media::MediaKind::Video)
         .map(|t| t.codec);
     let mut video_seq_pending = video_codec.is_some();
-    let mut audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::Aac);
+    let mut audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::AAC);
     let mut fmtp_snapshot = fmtp_source.announce_fmtp();
 
     let mut muxer = FlvMuxer::new(&description);
@@ -244,7 +244,7 @@ async fn handle_connection(
                     tracing::debug!("ws-flv lagged {n}; waiting for a keyframe");
                     muxer.reset_after_discontinuity();
                     video_seq_pending = video_codec.is_some();
-                    audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::Aac);
+                    audio_seq_pending = description.tracks.iter().any(|t| t.codec == Codec::AAC);
                     awaiting_video_keyframe = video_codec.is_some();
                     dropping_h265_cra_leading_pictures = false;
                     continue;
@@ -303,7 +303,7 @@ async fn handle_connection(
                 video_seq_pending = false;
             }
         }
-        if audio_seq_pending && unit.codec == Codec::Aac {
+        if audio_seq_pending && unit.codec == Codec::AAC {
             audio_seq_pending = false;
         }
 
