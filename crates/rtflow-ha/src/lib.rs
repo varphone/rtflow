@@ -19,6 +19,7 @@ pub struct HeartbeatState {
     pub rtsp_port: u16,
     pub heartbeat_token: Option<String>,
     pub members: Arc<Mutex<Vec<String>>>,
+    pub term: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Heartbeat payload protocol version (bump on incompatible
@@ -82,7 +83,7 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                 .collect::<Vec<_>>()
                 .join(",");
             let body = format!(
-                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{},\"members\":[{members}]}}",
+                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{},\"members\":[{members}],\"term\":{}}}",
                 state.mounts.publish_active(),
                 paths.len(),
                 state.config_digest,
@@ -97,6 +98,7 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                     .mounts_active
                     .load(std::sync::atomic::Ordering::Relaxed),
                 HEARTBEAT_VERSION,
+                state.term.load(std::sync::atomic::Ordering::Relaxed),
             );
             writer
                 .write_body(200, "application/json", body.as_bytes())
@@ -117,6 +119,7 @@ pub struct PeerStatus {
     pub rtsp_port: u16,
     pub sessions_active: i64,
     pub version: u32,
+    pub term: u64,
     pub members: Vec<String>,
 }
 
@@ -265,6 +268,22 @@ pub fn persisted_node_id(state_dir: &std::path::Path) -> String {
     node_id
 }
 
+/// Persisted cluster term high-water mark (exchanged via
+/// heartbeats; bumped on every promotion so leadership ordering
+/// does not depend on wall clocks across machines).
+pub fn persisted_term(state_dir: &std::path::Path) -> u64 {
+    std::fs::read_to_string(state_dir.join("ha-term"))
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+/// Persist the cluster term high-water mark (best effort).
+pub fn persist_cluster_term(state_dir: &std::path::Path, term: u64) {
+    let _ = std::fs::create_dir_all(state_dir);
+    let _ = std::fs::write(state_dir.join("ha-term"), term.to_string());
+}
+
 /// Parameters for spawn_watchdog.
 pub struct WatchdogConfig {
     pub mounts: Arc<MountRegistry>,
@@ -279,6 +298,8 @@ pub struct WatchdogConfig {
     pub peer_file: Option<std::path::PathBuf>,
     pub quorum: Option<bool>,
     pub members: Arc<Mutex<Vec<String>>>,
+    pub term: Arc<std::sync::atomic::AtomicU64>,
+    pub state_dir: std::path::PathBuf,
     pub cluster: Arc<ClusterTable>,
 }
 
@@ -317,9 +338,10 @@ pub fn load_peer_bases(peers: &[String], peer_file: Option<&std::path::Path>) ->
 }
 
 /// Total-order tie-break between simultaneously active nodes:
-/// higher epoch wins, then higher node_id (lexicographic).
-fn peer_beats(peer: &PeerStatus, own_epoch: u64, own_node_id: &str) -> bool {
-    (peer.epoch, peer.node_id.as_deref().unwrap_or("")) > (own_epoch, own_node_id)
+/// higher cluster term wins, then higher boot epoch, then higher node_id.
+fn peer_beats(peer: &PeerStatus, own_term: u64, own_epoch: u64, own_node_id: &str) -> bool {
+    (peer.term, peer.epoch, peer.node_id.as_deref().unwrap_or(""))
+        > (own_term, own_epoch, own_node_id)
 }
 
 /// Spawn the heartbeat watchdog probing every peer base URL such
@@ -341,6 +363,8 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         peer_file,
         quorum,
         members,
+        term,
+        state_dir,
         cluster,
     } = config;
     let prune_cluster = cluster.clone();
@@ -415,6 +439,8 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 own_node_id,
                 quorum,
                 members: members.clone(),
+                term: term.clone(),
+                state_dir: state_dir.clone(),
             },
         )
         .await;
@@ -431,6 +457,8 @@ struct LoopParams {
     own_node_id: String,
     quorum: Option<bool>,
     members: Arc<Mutex<Vec<String>>>,
+    term: Arc<std::sync::atomic::AtomicU64>,
+    state_dir: std::path::PathBuf,
 }
 
 fn demote_self(
@@ -502,6 +530,8 @@ where
         own_node_id,
         quorum,
         members,
+        term,
+        state_dir,
     } = params;
     let mut misses = Duration::ZERO;
     let mut lease_misses = Duration::ZERO;
@@ -551,6 +581,11 @@ where
         let any_active = alive.iter().any(|status| status.active);
         let mine = mounts.publish_active();
         learn_members(&members, &alive);
+        let seen_term = alive.iter().map(|status| status.term).max().unwrap_or(0);
+        if seen_term > term.load(std::sync::atomic::Ordering::Relaxed) {
+            term.store(seen_term, std::sync::atomic::Ordering::Relaxed);
+            persist_cluster_term(&state_dir, seen_term);
+        }
         let total = results.len().saturating_add(1);
         let reachable = alive.len().saturating_add(1);
         let quorum_on = quorum.unwrap_or(total >= 3);
@@ -570,10 +605,14 @@ where
             lease_misses = Duration::ZERO;
             // Deterministic split-brain resolution across all active
             // peers: the (epoch, node_id) maximum stays active.
-            let beaten = alive
-                .iter()
-                .filter(|status| status.active)
-                .any(|status| peer_beats(status, own_epoch, &own_node_id));
+            let beaten = alive.iter().filter(|status| status.active).any(|status| {
+                peer_beats(
+                    status,
+                    term.load(std::sync::atomic::Ordering::Relaxed),
+                    own_epoch,
+                    &own_node_id,
+                )
+            });
             if beaten {
                 demote_self(
                     &mounts,
@@ -643,6 +682,19 @@ where
                             "HA promotion: peer mounts without local counterpart (awaiting publisher reconnect)"
                         );
                     }
+                    let bumped_term = term
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .max(
+                            confirm
+                                .iter()
+                                .filter_map(Option::as_ref)
+                                .map(|status| status.term)
+                                .max()
+                                .unwrap_or(0),
+                        )
+                        .saturating_add(1);
+                    term.store(bumped_term, std::sync::atomic::Ordering::Relaxed);
+                    persist_cluster_term(&state_dir, bumped_term);
                     tracing::warn!("HA failover: no active peer reachable; promoting self");
                     counters.record_ha_promotion();
                     mounts.set_publish_active(true);
@@ -797,6 +849,7 @@ fn parse_peer_body(text: &str) -> Option<PeerStatus> {
         rtsp_port: u16::try_from(extract_i64_field(text, "rtsp_port", 0)).unwrap_or(0),
         sessions_active: extract_i64_field(text, "sessions_active", 0),
         version: u32::try_from(extract_i64_field(text, "version", 0)).unwrap_or(0),
+        term: u64::try_from(extract_i64_field(text, "term", 0)).unwrap_or(0),
         members: extract_string_array(text, "members"),
     })
 }
@@ -815,6 +868,7 @@ mod tests {
             rtsp_port: 0,
             sessions_active: 0,
             version: 0,
+            term: 0,
             members: Vec::new(),
         })
     }
@@ -845,6 +899,7 @@ mod tests {
                         rtsp_port: 0,
                         sessions_active: 0,
                         version: 0,
+                        term: 2,
                         members: Vec::new(),
                     }),
                     Some(PeerStatus {
@@ -856,6 +911,7 @@ mod tests {
                         rtsp_port: 0,
                         sessions_active: 0,
                         version: 0,
+                        term: 2,
                         members: Vec::new(),
                     }),
                 ]
@@ -888,6 +944,8 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
                 },
             )
             .await;
@@ -909,7 +967,7 @@ mod tests {
         let mounts = Arc::new(MountRegistry::new(16));
         mounts.set_publish_active(false);
         let counters = Arc::new(MetricsRegistry::default());
-        let peer = |epoch: u64, node: &str| {
+        let peer = |epoch: u64, node: &str, term: u64| {
             Some(PeerStatus {
                 active: true,
                 mounts: Vec::new(),
@@ -919,6 +977,7 @@ mod tests {
                 rtsp_port: 8554,
                 sessions_active: 0,
                 version: 0,
+                term,
                 members: Vec::new(),
             })
         };
@@ -929,19 +988,19 @@ mod tests {
         let script: Arc<std::sync::Mutex<std::collections::VecDeque<Vec<Option<PeerStatus>>>>> =
             Arc::new(std::sync::Mutex::new(
                 [
-                    vec![peer(10, "node-a"), None],
-                    vec![None, peer(10, "node-b")],
+                    vec![peer(10, "node-a", 0), None],
+                    vec![None, peer(10, "node-b", 0)],
                     vec![None, None],
                     vec![None, None],
                     vec![None, None],
                     vec![None, None],
                     vec![None, None],
-                    vec![peer(10, "node-a"), None],
-                    vec![peer(10, "node-a"), None],
-                    vec![peer(10, "node-a"), None],
-                    vec![peer(10, "node-a"), None],
-                    vec![peer(10, "node-a"), None],
-                    vec![None, peer(100, "node-zzz")],
+                    vec![peer(10, "node-a", 0), None],
+                    vec![peer(10, "node-a", 0), None],
+                    vec![peer(10, "node-a", 0), None],
+                    vec![peer(10, "node-a", 0), None],
+                    vec![peer(10, "node-a", 0), None],
+                    vec![None, peer(100, "node-zzz", 2)],
                 ]
                 .into_iter()
                 .collect(),
@@ -970,6 +1029,8 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
                 },
             )
             .await;
@@ -1010,14 +1071,19 @@ mod tests {
             rtsp_port: 0,
             sessions_active: 0,
             version: 0,
+            term: 0,
             members: Vec::new(),
         };
-        assert!(peer_beats(&mk(101, None), 100, "node-100"));
-        assert!(peer_beats(&mk(100, Some("node-zzz")), 100, "node-100"));
-        assert!(!peer_beats(&mk(99, Some("node-zzz")), 100, "node-100"));
-        assert!(!peer_beats(&mk(100, Some("node-099")), 100, "node-100"));
-        assert!(!peer_beats(&mk(100, Some("node-100")), 100, "node-100"));
-        assert!(!peer_beats(&mk(100, None), 100, "node-100"));
+        assert!(peer_beats(&mk(101, None), 0, 100, "node-100"));
+        assert!(peer_beats(&mk(100, Some("node-zzz")), 0, 100, "node-100"));
+        assert!(!peer_beats(&mk(99, Some("node-zzz")), 0, 100, "node-100"));
+        assert!(!peer_beats(&mk(100, Some("node-099")), 0, 100, "node-100"));
+        assert!(!peer_beats(&mk(100, Some("node-100")), 0, 100, "node-100"));
+        assert!(!peer_beats(&mk(100, None), 0, 100, "node-100"));
+        let mut veteran = mk(1, Some("node-aaa"));
+        veteran.term = 5;
+        assert!(peer_beats(&veteran, 4, 9999, "node-zzz"));
+        assert!(!peer_beats(&veteran, 6, 0, "a"));
     }
 
     #[test]
@@ -1035,6 +1101,7 @@ mod tests {
         assert_eq!(parsed.rtsp_port, 8554);
         assert_eq!(parsed.sessions_active, 3);
         assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.term, 0);
         assert_eq!(parsed.members, vec!["http://10.0.0.2:13080".to_string()]);
         let body =
             "{\"active\":false,\"mounts\":0,\"mount_list\":[],\"config_digest\":\"\",\"epoch\":0}";
@@ -1057,6 +1124,7 @@ mod tests {
             rtsp_port: 8554,
             sessions_active: sessions,
             version: 0,
+            term: 0,
             members: Vec::new(),
         };
         table.observe("http://10.0.0.1:13080", mk("n1", true, 9, &["/live/a"]));
@@ -1161,6 +1229,8 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
                 },
             )
             .await;
@@ -1191,6 +1261,8 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
                 },
             )
             .await;
@@ -1233,6 +1305,8 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
                     members: learn_mounts,
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
                 },
             )
             .await;
@@ -1267,6 +1341,8 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
                 },
             )
             .await;

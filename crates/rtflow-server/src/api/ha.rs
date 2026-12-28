@@ -43,6 +43,10 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
                 "node_id": node_id,
                 "publish_active": state.mounts.publish_active(),
                 "heartbeat_version": rtflow::ha::HEARTBEAT_VERSION,
+                "term": state
+                    .ha_term
+                    .as_ref()
+                    .map_or(0, |term| term.load(std::sync::atomic::Ordering::Relaxed)),
                 "quorum": state.config.ha.quorum,
                 "members": members,
             }))
@@ -61,13 +65,19 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
             // Safety gate: refuse to promote over a higher-order
             // active peer (demote that peer first). A lower-order
             // active peer is legitimately outranked and allowed.
+            let own_term = state
+                .ha_term
+                .as_ref()
+                .map_or(0, |term| term.load(std::sync::atomic::Ordering::Relaxed));
             if let (Some(cluster), Some((epoch, node_id))) = (&state.ha_cluster, &state.ha_identity)
             {
                 let blocker = cluster
                     .alive(Duration::from_secs(30))
                     .into_iter()
                     .find(|peer| {
-                        peer.status.active && (peer.status.epoch, &peer.node_id) > (*epoch, node_id)
+                        peer.status.active
+                            && (peer.status.term, peer.status.epoch, &peer.node_id)
+                                > (own_term, *epoch, node_id)
                     });
                 if let Some(peer) = blocker {
                     return Err((

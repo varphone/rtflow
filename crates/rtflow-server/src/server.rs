@@ -202,8 +202,18 @@ impl ServerApp {
         } else {
             None
         };
-        if let (Some((epoch, node_id)), Some(cluster)) = (&ha_identity, &ha_cluster) {
+        let ha_term = if config.ha.enabled {
+            Some(Arc::new(std::sync::atomic::AtomicU64::new(
+                rtflow::ha::persisted_term(&config.server.state_dir),
+            )))
+        } else {
+            None
+        };
+        if let (Some((epoch, node_id)), Some(cluster), Some(term)) =
+            (&ha_identity, &ha_cluster, &ha_term)
+        {
             let cluster = cluster.clone();
+            let term = term.clone();
             let epoch = *epoch;
             let node_id = node_id.clone();
             mounts.set_publish_fence(Arc::new(move |path: &str| {
@@ -212,7 +222,12 @@ impl ServerApp {
                     .iter()
                     .any(|peer| {
                         peer.status.active
-                            && (peer.status.epoch, &peer.node_id) > (epoch, &node_id)
+                            && (peer.status.term, peer.status.epoch, &peer.node_id)
+                                > (
+                                    term.load(std::sync::atomic::Ordering::Relaxed),
+                                    epoch,
+                                    &node_id,
+                                )
                             && peer.status.mounts.iter().any(|mount| mount == path)
                     })
             }));
@@ -317,8 +332,11 @@ impl ServerApp {
                 proxies.clone(),
             )
             .await?;
-            if let (Some((epoch, node_id)), Some(cluster)) = (&ha_identity, &ha_cluster) {
+            if let (Some((epoch, node_id)), Some(cluster), Some(term)) =
+                (&ha_identity, &ha_cluster, &ha_term)
+            {
                 let cluster = cluster.clone();
+                let term = term.clone();
                 let epoch = *epoch;
                 let node_id = node_id.clone();
                 server.set_publish_steering(Arc::new(move |path: &str| {
@@ -329,7 +347,12 @@ impl ServerApp {
                         .filter(|peer| {
                             peer.status.active
                                 && peer.status.rtsp_port != 0
-                                && (peer.status.epoch, &peer.node_id) > (epoch, &node_id)
+                                && (peer.status.term, peer.status.epoch, &peer.node_id)
+                                    > (
+                                        term.load(std::sync::atomic::Ordering::Relaxed),
+                                        epoch,
+                                        &node_id,
+                                    )
                                 && peer.status.mounts.iter().any(|mount| mount == path)
                         })
                         .min_by_key(|peer| peer.status.sessions_active)
@@ -759,6 +782,9 @@ impl ServerApp {
                 rtsp_port: config.rtsp.listen.port(),
                 heartbeat_token: config.ha.heartbeat_token.clone(),
                 members: ha_members.clone(),
+                term: ha_term
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicU64::new(0))),
             });
             http.add_route(
                 Method::Get,
@@ -858,6 +884,10 @@ impl ServerApp {
                 peer_file: config.ha.peer_file.clone(),
                 quorum: config.ha.quorum,
                 members: ha_members.clone(),
+                term: ha_term
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicU64::new(0))),
+                state_dir: config.server.state_dir.clone(),
                 interval: config
                     .ha
                     .heartbeat_interval
@@ -959,6 +989,7 @@ impl ServerApp {
             last_reload.clone(),
             config_path.clone(),
             ha_cluster.clone(),
+            ha_term.clone(),
             ha_identity.clone(),
         )
         .await;
