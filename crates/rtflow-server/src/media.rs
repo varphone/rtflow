@@ -48,6 +48,35 @@ pub(crate) fn ready_handler(mounts: Arc<MountRegistry>, ha_role: String) -> Hand
     })
 }
 
+/// Publish readiness for load balancers: HTTP 200 only while this
+/// node accepts publish registrations (503 while gated), unlike
+/// /readyz which stays 200 so playback keeps working on standby.
+pub(crate) fn publish_ready_handler(mounts: Arc<MountRegistry>) -> Handler {
+    Arc::new(move |_req, mut writer| {
+        let mounts = mounts.clone();
+        Box::pin(async move {
+            if mounts.publish_active() {
+                writer
+                    .write_body(
+                        200,
+                        "application/json",
+                        br#"{"status":"ok","publish_active":true}"#,
+                    )
+                    .await?;
+            } else {
+                writer
+                    .write_body(
+                        503,
+                        "application/json",
+                        br#"{"status":"not_ready","publish_active":false}"#,
+                    )
+                    .await?;
+            }
+            Ok(writer)
+        })
+    })
+}
+
 pub(crate) fn auth_guard(
     inner: Handler,
     auth: Arc<AppAuth>,

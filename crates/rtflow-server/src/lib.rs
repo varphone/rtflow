@@ -8,6 +8,7 @@ pub mod config;
 pub mod control;
 pub mod discovery;
 pub mod hooks;
+pub mod key_sync;
 pub mod keys;
 pub mod media;
 pub mod metrics;

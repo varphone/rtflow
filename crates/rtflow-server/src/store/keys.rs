@@ -39,6 +39,26 @@ pub(crate) fn insert(store: &Store, record: &KeyRecord) -> StoreResult<()> {
     Ok(())
 }
 
+pub(crate) fn upsert(store: &Store, record: &KeyRecord) -> StoreResult<bool> {
+    let changed = store.connection().execute(
+        "INSERT INTO stream_keys (kid, name, roles, paths, protocols, max_connections, hash, created_at, expires_at, enabled, revision) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(kid) DO UPDATE SET name=excluded.name, roles=excluded.roles, paths=excluded.paths, protocols=excluded.protocols, max_connections=excluded.max_connections, hash=excluded.hash, created_at=excluded.created_at, expires_at=excluded.expires_at, enabled=excluded.enabled, revision=excluded.revision WHERE excluded.revision > stream_keys.revision",
+        params![
+            record.kid,
+            record.name,
+            json(&record.roles)?,
+            json(&record.paths)?,
+            json(&record.protocols)?,
+            record.max_connections as i64,
+            record.hash,
+            record.created_at as i64,
+            record.expires_at as i64,
+            record.enabled as i64,
+            record.revision as i64,
+        ],
+    )?;
+    Ok(changed > 0)
+}
+
 pub(crate) fn set_enabled(
     store: &Store,
     kid: &str,

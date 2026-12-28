@@ -213,6 +213,38 @@ impl KeyStore {
         Ok(())
     }
 
+    /// Full snapshot (including Argon2 hashes) for cluster key sync.
+    pub fn snapshot(&self) -> Vec<KeyRecord> {
+        self.keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Merge a peer snapshot: per-kid last-write-wins by revision.
+    /// Returns how many records changed locally.
+    pub fn apply_remote(&self, records: Vec<KeyRecord>) -> usize {
+        let mut changed: usize = 0;
+        let mut guard = self
+            .keys
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for record in records {
+            if let Some(local) = guard.iter_mut().find(|key| key.kid == record.kid) {
+                if record.revision > local.revision
+                    && store::keys::upsert(&self.store, &record).is_ok()
+                {
+                    *local = record;
+                    changed = changed.saturating_add(1);
+                }
+            } else if store::keys::upsert(&self.store, &record).is_ok() {
+                guard.push(record);
+                changed = changed.saturating_add(1);
+            }
+        }
+        changed
+    }
+
     pub fn verify(
         &self,
         token: &str,

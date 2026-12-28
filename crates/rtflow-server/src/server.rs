@@ -678,6 +678,12 @@ impl ServerApp {
                 ),
             )
             .await;
+            http.add_route(
+                Method::Get,
+                "/readyz/publish",
+                crate::media::publish_ready_handler(mounts.clone()),
+            )
+            .await;
         }
         if config.ha.enabled {
             let ha_epoch = rtflow::ha::persisted_boot_epoch(&config.server.state_dir);
@@ -690,8 +696,7 @@ impl ServerApp {
                 Some(cluster) => cluster.clone(),
                 None => rtflow::ha::ClusterTable::new(),
             };
-            let ha_members =
-                Arc::new(std::sync::Mutex::new(config.ha.peers()));
+            let ha_members = Arc::new(std::sync::Mutex::new(config.ha.peers()));
             let mut ha_recording = config.recording.clone();
             ha_recording.root = std::path::PathBuf::new();
             let ha_state = Arc::new(rtflow::ha::HeartbeatState {
@@ -719,6 +724,46 @@ impl ServerApp {
                 rtflow::ha::heartbeat_handler(ha_state.clone()),
             )
             .await;
+            {
+                let keys_route = keys.clone();
+                let keys_token = config.ha.heartbeat_token.clone();
+                http.add_route(
+                    Method::Get,
+                    "/ha/keys",
+                    Arc::new(move |req, mut writer: rtflow::http::ResponseWriter<_>| {
+                        let keys_route = keys_route.clone();
+                        let keys_token = keys_token.clone();
+                        Box::pin(async move {
+                            let authorized = match keys_token.as_deref() {
+                                None => true,
+                                Some("") => true,
+                                Some(expected) => req
+                                    .header("x-rtflow-heartbeat-token")
+                                    .is_some_and(|provided| provided == expected),
+                            };
+                            if !authorized {
+                                writer
+                                    .write_body(
+                                        401,
+                                        "application/json",
+                                        br#"{"error":"unauthorized"}"#,
+                                    )
+                                    .await?;
+                                return Ok(writer);
+                            }
+                            let body = serde_json::to_string(
+                                &serde_json::json!({"keys": keys_route.snapshot()}),
+                            )
+                            .unwrap_or_default();
+                            writer
+                                .write_body(200, "application/json", body.as_bytes())
+                                .await?;
+                            Ok(writer)
+                        })
+                    }),
+                )
+                .await;
+            }
             rtflow::ha::spawn_watchdog(rtflow::ha::WatchdogConfig {
                 mounts: mounts.clone(),
                 peers: config.ha.peers(),
@@ -745,6 +790,12 @@ impl ServerApp {
                 mounts.clone(),
                 proxies.clone(),
                 cluster.clone(),
+                cancel.clone(),
+            );
+            crate::key_sync::spawn_key_sync(
+                keys.clone(),
+                cluster.clone(),
+                config.ha.heartbeat_token.clone(),
                 cancel.clone(),
             );
         }

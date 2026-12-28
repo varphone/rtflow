@@ -767,7 +767,10 @@ impl Config {
                     "ha.peer_url, ha.peer_urls or ha.peer_file is required when ha.enabled".into(),
                 ));
             }
-            if self.ha.quorum == Some(true) && self.ha.peers().len() < 2 && self.ha.peer_file.is_none() {
+            if self.ha.quorum == Some(true)
+                && self.ha.peers().len() < 2
+                && self.ha.peer_file.is_none()
+            {
                 return Err(ConfigError::Invalid(
                     "ha.quorum requires at least 2 peers (3+ nodes) or peer_file".into(),
                 ));
