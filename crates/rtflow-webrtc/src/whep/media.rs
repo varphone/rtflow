@@ -15,6 +15,9 @@ use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
 use rtc::shared::marshal::{Marshal, MarshalSize};
 use rtc_rtcp::receiver_report::ReceiverReport;
 use rtc_rtcp::sender_report::SenderReport;
+use rtc_rtcp::transport_feedbacks::transport_layer_cc::{
+    PacketStatusChunk, RecvDelta, SymbolTypeTcc, TransportLayerCc,
+};
 use rtc_rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack;
 use tokio::sync::RwLock;
 use webrtc::media_stream::track_local::static_rtp::TrackLocalStaticRTP;
@@ -61,6 +64,37 @@ impl SentPackets {
             .get(Self::index(sequence))?
             .as_ref()
             .filter(|packet| packet.header.sequence_number == sequence)
+    }
+}
+
+/// Send instants keyed by transport-wide sequence number (the value
+/// stamped into every packet transport-cc extension), for the
+/// delay-based estimator. Ring indexed by sequence like SentPackets.
+struct TransportSendTimes {
+    slots: Vec<Option<(u16, Instant)>>,
+}
+
+impl TransportSendTimes {
+    const WINDOW: usize = 1024;
+
+    fn new() -> Self {
+        Self {
+            slots: vec![None; Self::WINDOW],
+        }
+    }
+
+    fn insert(&mut self, sequence: u16, at: Instant) {
+        let index = usize::from(sequence) & (Self::WINDOW - 1);
+        if let Some(slot) = self.slots.get_mut(index) {
+            *slot = Some((sequence, at));
+        }
+    }
+
+    fn get(&self, sequence: u16) -> Option<Instant> {
+        self.slots
+            .get(usize::from(sequence) & (Self::WINDOW - 1))?
+            .filter(|(stored, _)| *stored == sequence)
+            .map(|(_, at)| at)
     }
 }
 
@@ -132,14 +166,15 @@ fn trim_startup(frames: &mut Vec<Arc<rtflow_media::AccessUnit>>, codec: Codec, m
 /// write them to the RTP sender. H.264/H.265/VP8/VP9 Annex-B frames are
 /// converted by the shared packetizer; RTP timestamps come from the
 /// access unit's RTP clock (90 kHz video / 48 kHz Opus).
-/// Loss-based send pacer (sender-side BWE v1): token bucket driven
-/// by an AIMD estimate updated from RTCP Receiver Reports. With no
-/// estimate yet (no RR seen) sending is unpaced. Delay-based GCC
-/// estimation from transport-wide feedback arrival deltas is a
-/// later refinement; browsers still receive our transport-cc stamps
-/// and generate their own feedback for remote senders.
+/// Send pacer (sender-side BWE): token bucket driven by an AIMD
+/// estimate updated from RTCP Receiver Reports (loss-based),
+/// scaled by `delay_factor`, a GCC-style delay-gradient multiplier
+/// updated from transport-wide feedback arrival deltas (queue
+/// building shrinks it, draining recovers it toward 1). With no
+/// RR estimate yet (no RR seen) sending is unpaced.
 struct Pacer {
     estimate_bps: f64,
+    delay_factor: f64,
     tokens: f64,
     last_refill: Instant,
     window_bytes: u64,
@@ -150,6 +185,7 @@ impl Pacer {
     fn new() -> Self {
         Self {
             estimate_bps: 0.0,
+            delay_factor: 1.0,
             tokens: 0.0,
             last_refill: Instant::now(),
             window_bytes: 0,
@@ -178,12 +214,74 @@ impl Pacer {
         self.window_start = now;
     }
 
+    /// Delay-based GCC-lite update from transport-wide feedback:
+    /// compares receiver-side inter-arrival spacing against our
+    /// inter-departure spacing per packet pair; a sustained positive
+    /// trend means a queue is building (overuse) and shrinks
+    /// `delay_factor`, a negative trend lets it recover toward 1.
+    fn on_transport_feedback(
+        &mut self,
+        feedback: &TransportLayerCc,
+        send_times: &TransportSendTimes,
+    ) {
+        if feedback.packet_status_count > 8192 {
+            return;
+        }
+        let mut walk = ArrivalWalk {
+            seq: feedback.base_sequence_number,
+            arrival_us: i64::from(feedback.reference_time).saturating_mul(64_000),
+            deltas: feedback.recv_deltas.iter(),
+            matched: Vec::new(),
+        };
+        for chunk in &feedback.packet_chunks {
+            match chunk {
+                PacketStatusChunk::RunLengthChunk(run) => {
+                    for _ in 0..run.run_length {
+                        walk.symbol(run.packet_status_symbol, send_times);
+                    }
+                }
+                PacketStatusChunk::StatusVectorChunk(vector) => {
+                    for &symbol in &vector.symbol_list {
+                        walk.symbol(symbol, send_times);
+                    }
+                }
+            }
+        }
+        let matched = walk.matched;
+        let (Some(first), Some(last)) = (matched.first(), matched.last()) else {
+            return;
+        };
+        if last.1.saturating_sub(first.1) < 8_000 {
+            return;
+        }
+        let mut trend_us: i64 = 0;
+        let mut pairs: u32 = 0;
+        for (left, right) in matched.iter().zip(matched.iter().skip(1)) {
+            let Some(send_gap) = right.0.checked_duration_since(left.0) else {
+                continue;
+            };
+            let send_us = i64::try_from(send_gap.as_micros()).unwrap_or(i64::MAX);
+            let arrival_gap = right.1.saturating_sub(left.1);
+            trend_us = trend_us.saturating_add(arrival_gap.saturating_sub(send_us));
+            pairs = pairs.saturating_add(1);
+        }
+        if pairs < 8 {
+            return;
+        }
+        let avg_trend_ms = (trend_us as f64 / f64::from(pairs)) / 1000.0;
+        if avg_trend_ms > 0.02 {
+            let cut = (avg_trend_ms * 0.25).min(0.2);
+            self.delay_factor = (self.delay_factor * (1.0 - cut)).max(0.05);
+        } else if avg_trend_ms < -0.02 {
+            self.delay_factor = (self.delay_factor * 1.02).min(1.0);
+        }
+    }
     /// Deduct one packet; returns how long to wait before sending it.
     fn acquire(&mut self, bytes: usize) -> Duration {
         if self.estimate_bps <= 0.0 {
             return Duration::ZERO;
         }
-        let rate = self.estimate_bps / 8.0;
+        let rate = self.estimate_bps * self.delay_factor / 8.0;
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_refill).as_secs_f64();
         self.last_refill = now;
@@ -199,6 +297,34 @@ impl Pacer {
     }
 }
 
+/// Expands one transport-wide feedback report into (send instant,
+/// arrival us) pairs for packets we have a send time for. Arrival
+/// reconstruction mirrors the interceptor converter: deltas are
+/// consumed in order and accumulate from the 64 ms reference time.
+struct ArrivalWalk<'a> {
+    seq: u16,
+    arrival_us: i64,
+    deltas: std::slice::Iter<'a, RecvDelta>,
+    matched: Vec<(Instant, i64)>,
+}
+
+impl ArrivalWalk<'_> {
+    fn symbol(&mut self, symbol: SymbolTypeTcc, send_times: &TransportSendTimes) {
+        let current = self.seq;
+        self.seq = self.seq.wrapping_add(1);
+        if matches!(
+            symbol,
+            SymbolTypeTcc::PacketReceivedSmallDelta | SymbolTypeTcc::PacketReceivedLargeDelta
+        ) {
+            self.arrival_us = self
+                .arrival_us
+                .saturating_add(self.deltas.next().map_or(0, |delta| delta.delta));
+            if let Some(sent) = send_times.get(current) {
+                self.matched.push((sent, self.arrival_us));
+            }
+        }
+    }
+}
 /// Data-channel label carrying subtitle cues to WHEP viewers.
 pub(super) const SUBTITLE_CHANNEL_LABEL: &str = "subtitles";
 
@@ -380,6 +506,7 @@ pub(super) async fn spawn_play_task(
             // (a NACK previously scanned a VecDeque linearly). 256 packets
             // matches the RFC 4585 feedback window used by the WHEP track.
             let mut sent_packets = SentPackets::new();
+            let mut send_times = TransportSendTimes::new();
             let mut pacer = Pacer::new();
             let mut last_sr = Instant::now();
             let mut last_rtp_timestamp = 0u32;
@@ -405,7 +532,9 @@ pub(super) async fn spawn_play_task(
                                 for pair in &nack.nacks {
                                     for sequence in pair.packet_list() {
                                         if let Some(rtp) = sent_packets.get(sequence) {
-                                            let _ = {
+                                            let transport_sequence = twcc_counter
+                                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                            {
                                                 let mut extensions: Vec<HeaderExtension> = Vec::new();
                                                 if let Some(rid_value) = &rid {
                                                     extensions.push(HeaderExtension::Custom {
@@ -417,17 +546,29 @@ pub(super) async fn spawn_play_task(
                                                 }
                                                 extensions.push(HeaderExtension::TransportCc(
                                                     TransportCcExtension {
-                                                        transport_sequence: twcc_counter
-                                                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                                                        transport_sequence,
                                                     },
                                                 ));
-                                                track
+                                                if track
                                                     .write_rtp_with_extensions(rtp.clone(), &extensions)
                                                     .await
-                                            };
+                                                    .is_ok()
+                                                {
+                                                    send_times
+                                                        .insert(transport_sequence, Instant::now());
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                            }
+                        }
+                        for packet in &packets {
+                            if let Some(fb) = packet
+                                .as_any()
+                                .downcast_ref::<TransportLayerCc>()
+                            {
+                                pacer.on_transport_feedback(fb, &send_times);
                             }
                         }
                         for packet in &packets {
@@ -543,15 +684,19 @@ pub(super) async fn spawn_play_task(
                                     )),
                                 });
                             }
+                            let transport_sequence = twcc_counter
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             extensions.push(HeaderExtension::TransportCc(
                                 TransportCcExtension {
-                                    transport_sequence: twcc_counter
-                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                                    transport_sequence,
                                 },
                             ));
                             let write_result = track
                                 .write_rtp_with_extensions(rtp, &extensions)
                                 .await;
+                            if write_result.is_ok() {
+                                send_times.insert(transport_sequence, Instant::now());
+                            }
                             if write_result.is_err() {
                                 break;
                             }
@@ -681,5 +826,84 @@ mod subtitle_pump_tests {
         assert!(msg.contains("\\\""), "quote escape: {msg}");
         assert!(msg.contains("\\\\"), "backslash escape: {msg}");
         assert!(msg.contains("\\n"), "newline escape: {msg}");
+    }
+}
+
+#[cfg(test)]
+mod gcc_delay_tests {
+    use super::*;
+    use rtc_rtcp::transport_feedbacks::transport_layer_cc::{
+        StatusChunkTypeTcc, StatusVectorChunk, SymbolSizeTypeTcc,
+    };
+
+    fn feedback_with_deltas(deltas_us: &[i64]) -> TransportLayerCc {
+        let symbols: Vec<SymbolTypeTcc> = deltas_us
+            .iter()
+            .map(|_| SymbolTypeTcc::PacketReceivedSmallDelta)
+            .collect();
+        TransportLayerCc {
+            base_sequence_number: 100,
+            packet_status_count: u16::try_from(deltas_us.len()).unwrap_or(u16::MAX),
+            reference_time: 0,
+            packet_chunks: vec![PacketStatusChunk::StatusVectorChunk(StatusVectorChunk {
+                type_tcc: StatusChunkTypeTcc::StatusVectorChunk,
+                symbol_size: SymbolSizeTypeTcc::TwoBit,
+                symbol_list: symbols,
+            })],
+            recv_deltas: deltas_us
+                .iter()
+                .map(|delta| RecvDelta {
+                    type_tcc_packet: SymbolTypeTcc::PacketReceivedSmallDelta,
+                    delta: *delta,
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn send_times_at(offsets_ms: &[u64]) -> TransportSendTimes {
+        let base = Instant::now();
+        let mut times = TransportSendTimes::new();
+        for (index, offset) in offsets_ms.iter().enumerate() {
+            let at = base
+                .checked_add(Duration::from_millis(*offset))
+                .unwrap_or(base);
+            let seq = 100u16.saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
+            times.insert(seq, at);
+        }
+        times
+    }
+
+    #[test]
+    fn delay_trend_cuts_factor_on_overuse() {
+        // Arrivals stretch out (gaps 1,3,3,... ms) while departures
+        // are 1 ms apart: queue building -> factor drops.
+        let fb = feedback_with_deltas(&[0, 1000, 3000, 3000, 3000, 3000, 3000, 3000, 3000]);
+        let times = send_times_at(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut pacer = Pacer::new();
+        pacer.on_transport_feedback(&fb, &times);
+        assert!(pacer.delay_factor < 0.99, "factor {}", pacer.delay_factor);
+    }
+
+    #[test]
+    fn delay_trend_recovers_on_underuse() {
+        // Arrivals compressed (1 ms gaps) vs departures 3 ms apart:
+        // queue draining -> factor recovers toward 1.
+        let fb = feedback_with_deltas(&[0, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]);
+        let times = send_times_at(&[0, 3, 6, 9, 12, 15, 18, 21, 24]);
+        let mut pacer = Pacer::new();
+        pacer.delay_factor = 0.5;
+        pacer.on_transport_feedback(&fb, &times);
+        assert!(pacer.delay_factor > 0.5, "factor {}", pacer.delay_factor);
+    }
+
+    #[test]
+    fn send_times_ring_evicts_older_sequence() {
+        let mut times = TransportSendTimes::new();
+        let now = Instant::now();
+        times.insert(7, now);
+        assert_eq!(times.get(7), Some(now));
+        times.insert(7u16.wrapping_add(1024), now);
+        assert_eq!(times.get(7), None);
     }
 }
