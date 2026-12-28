@@ -114,6 +114,8 @@ enum TestCmd {
     Live555,
     /// Headless-Chrome browser playback smoke (WHEP/HLS).
     Chrome,
+    /// HA cluster chaos drill: in-process 3-node failover/lease test (ignored by default).
+    Ha,
     /// DASH example smoke: dash_server + fixture push + segment decode checks.
     DashSmoke,
     /// Dispatcher: run the cross/live555 suites, plus opt-in rust/bench extras.
@@ -168,6 +170,30 @@ pub enum BenchCmd {
     Cputime { pid: u32 },
 }
 
+fn run_ha_chaos() -> i32 {
+    let status = std::process::Command::new("cargo")
+        .args([
+            "test",
+            "-p",
+            "rtflow-server",
+            "--test",
+            "ha_cluster",
+            "--",
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .status();
+    match status {
+        Ok(status) if status.success() => 0,
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            eprintln!("ha chaos: failed to run cargo test: {error}");
+            1
+        }
+    }
+}
+
 fn run_all_checks() -> i32 {
     let mut code = 0i32;
     for (name, f) in [
@@ -200,6 +226,7 @@ fn main() -> ExitCode {
             TestCmd::Cross => cross_check::run(),
             TestCmd::Live555 => live555::run(),
             TestCmd::Chrome => chrome::run(),
+            TestCmd::Ha => run_ha_chaos(),
             TestCmd::DashSmoke => dash_smoke::run(),
             TestCmd::ThirdParty { only } => thirdparty::run(only),
         },
