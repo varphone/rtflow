@@ -7,6 +7,10 @@
 
 ### Added
 
+- 集群任期 (term)：任期经心跳交换高水位并以 state_dir/ha-term 持久化，换主时递增落盘并广播；胜负全序升级为 (term, epoch, node_id)，不再依赖各机器墙钟的相对偏差（时钟回拨/快慢机不再系统性扭曲选主）；fence、steering、手动 promote 安全门与看门狗降级统一使用三元组全序，HA status 暴露 term。旧对端无 term 字段按 0 兼容。
+- sharded 多活发布分片模式：[ha] mode = "sharded" 时全部节点门禁常开（role/quorum 校验跳过，看门狗只维护成员表/gossip/任期不翻门禁），每条路径按 rendezvous (HRW) 哈希归属在存活成员中唯一的 owner——非 owner 的 Publisher 注册经 fence 在注册表层拒绝，RTSP ANNOUNCE 直接 302 到 owner；成员变化只重映射新发布、存量发布不受影响。promote/demote 在该模式返回 409，status 暴露 mode。实测三节点全 active 且同路径仅 owner 可发布、其余节点经中继可播。
+- HA chaos 回归演练：新增进程内三节点 chaos 测试（cargo xtask test ha，默认忽略）：peer_file 逐台入网、发布中继传播、stream key 同步、主节点关闭后恰一幸存者提升、孤立节点租约过期自降级全程断言。演练抓出并修复心跳广告端口在 :0 监听时为 0、导致中继/steering 跳过对端的问题（改为广告实际绑定端口）。
+- Helm 共享录制卷：values.storage.sharedRecordings=true 时录制目录改用 ReadWriteMany 卷（需支持 RWX 的存储类），各节点 VOD 扫描可达彼此录制文件；状态卷仍每 Pod 独立。
 - 发布 fencing 前移：MountRegistry 新增 PublishFence 钩子，同一路径已有更高 (epoch,node_id) 的 active 对端在播时，本机 Publisher 注册在注册时刻即被拒（全协议），RTSP ANNOUNCE 同路径直接 302 到在播对端——双主收敛不再依赖事后降级排空的双写窗口。节点身份/任期在启动早期计算一次供心跳、fence 与 steering 共享。
 - 控制面同步扩至 API 路径规则：/ha/paths 快照（仅 source=api）每 10 秒随 keys 一并拉取合并（按名 revision last-write-wins，config 来源永不被覆盖）；删除改墓碑传播（disabled+revision 递增记录，陈旧快照无法复活，pull 托管记录豁免墓碑保持硬删语义）。模块 key_sync 泛化为 control_sync；proxy_mounts 因上游凭据按节点主密钥封存不纳入同步。
 - 优雅关机与手动切换安全门：SIGTERM/Ctrl-C 退出前先降级并排空 publisher 再走关闭流程；POST /ha/promote 在更高序对端仍 active 时返回 409 提示先降级（两步切换由代码强制，低序 active 仍可被合法高序接管）；status 的 node_id 改报生效的持久化身份。心跳探测改并发（JoinSet 按索引回收保持顺序），单轮耗时不再随成员数线性累加。
