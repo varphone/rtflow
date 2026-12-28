@@ -44,6 +44,13 @@ keepalived-rtflow-backup.conf（其余节点）、check-publish-active.sh。
 多 A 记录 + 短 TTL 对 HTTP 客户端勉强可用，但 RTSP/RTMP 长连接
 不重查 DNS、很多摄像头缓存解析结果，切换不可靠，不推荐。
 
+注：RTSP 摄像头经 VIP/LB 时须用 TCP interleaved 传输（媒体走
+RTSP 的 TCP 连接内）。UDP RTP 模式下媒体走会话协商出的独立
+UDP 端口，四层转发/L3 漂移（VIP 落到另一节点后）都无法把这段
+媒体送回原会话所在节点，会表现为控制通、媒体黑；如摄像头只
+支持 UDP 模式，需让它与节点直连（独立地址），不要经 VIP/LB。
+RTMP(TCP)、SRT(UDP 单端口整会话）不受此限制。
+
 ## 两种方案的共同前提
 
 - 摄像头（及播放器 SDK）开启断线自动重连到同一固定地址；
