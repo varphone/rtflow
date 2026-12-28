@@ -67,11 +67,19 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
             }
             let mut paths = state.mounts.paths();
             paths.sort();
-            let list = paths
-                .iter()
-                .map(|path| format!("\"{path}\""))
-                .collect::<Vec<_>>()
-                .join(",");
+            let digest = config_digest_of(&paths);
+            let unchanged = req
+                .header("x-ha-mount-digest")
+                .is_some_and(|client_digest| client_digest == digest);
+            let list = if unchanged {
+                String::new()
+            } else {
+                paths
+                    .iter()
+                    .map(|path| format!("\"{path}\""))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
             let mut node_id = String::new();
             json_escape(&state.node_id, &mut node_id);
             let members = state
@@ -83,7 +91,7 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                 .collect::<Vec<_>>()
                 .join(",");
             let body = format!(
-                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{},\"members\":[{members}],\"term\":{}}}",
+                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{},\"members\":[{members}],\"mounts_digest\":\"{digest}\",\"mounts_unchanged\":{},\"term\":{}}}",
                 state.mounts.publish_active(),
                 paths.len(),
                 state.config_digest,
@@ -98,6 +106,7 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                     .mounts_active
                     .load(std::sync::atomic::Ordering::Relaxed),
                 HEARTBEAT_VERSION,
+                unchanged,
                 state.term.load(std::sync::atomic::Ordering::Relaxed),
             );
             writer
@@ -121,6 +130,8 @@ pub struct PeerStatus {
     pub version: u32,
     pub term: u64,
     pub members: Vec<String>,
+    pub mounts_digest: String,
+    pub mounts_unchanged: bool,
 }
 
 /// One cluster member observed via heartbeat.
@@ -353,6 +364,9 @@ pub fn persist_cluster_term(state_dir: &std::path::Path, term: u64) {
     }
 }
 
+/// Per-peer mount-list digest cache: base URL -> (digest, mounts).
+type MountDigests = Arc<Mutex<HashMap<String, (String, Vec<String>)>>>;
+
 /// Parameters for spawn_watchdog.
 pub struct WatchdogConfig {
     pub mounts: Arc<MountRegistry>,
@@ -467,6 +481,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         }
     });
     tokio::spawn(async move {
+        let mount_digests: MountDigests = Arc::new(Mutex::new(HashMap::new()));
         let probe_members = members.clone();
         let probe_own_id = own_node_id.clone();
         watch_loop(
@@ -484,17 +499,24 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 }
                 let cluster = cluster.clone();
                 let heartbeat_token = heartbeat_token.clone();
+                let mount_digests = mount_digests.clone();
                 let own_node_id = probe_own_id.clone();
                 async move {
                     let mut tasks = tokio::task::JoinSet::new();
                     for (index, base) in bases.iter().enumerate() {
                         let base = base.clone();
                         let token = heartbeat_token.clone();
+                        let digest_hint = mount_digests
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .get(&base)
+                            .map(|(digest, _)| digest.clone());
                         tasks.spawn(async move {
                             let status = probe_peer(
                                 &base,
                                 interval.min(Duration::from_secs(2)),
                                 token.as_deref(),
+                                digest_hint.as_deref(),
                             )
                             .await;
                             (index, base, status)
@@ -510,6 +532,25 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                     collected.sort_by_key(|(index, _, _)| *index);
                     let mut results = Vec::with_capacity(collected.len());
                     for (_, base, status) in collected {
+                        let mut status = status;
+                        if let Some(current) = &mut status {
+                            if current.mounts_unchanged {
+                                let cache = mount_digests
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if let Some((_, mounts)) = cache.get(&base) {
+                                    current.mounts = mounts.clone();
+                                }
+                            } else {
+                                mount_digests
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .insert(
+                                        base.clone(),
+                                        (current.mounts_digest.clone(), current.mounts.clone()),
+                                    );
+                            }
+                        }
                         if let Some(status) = &status
                             && status.node_id.as_deref() != Some(own_node_id.as_str())
                         {
@@ -811,7 +852,12 @@ fn random_bytes(len: usize) -> Vec<u8> {
     buf
 }
 
-async fn probe_peer(base_url: &str, timeout: Duration, token: Option<&str>) -> Option<PeerStatus> {
+async fn probe_peer(
+    base_url: &str,
+    timeout: Duration,
+    token: Option<&str>,
+    mount_digest: Option<&str>,
+) -> Option<PeerStatus> {
     let rest = base_url.strip_prefix("http://")?;
     let (authority, base_path) = match rest.find('/') {
         Some(index) => rest.split_at(index),
@@ -828,8 +874,12 @@ async fn probe_peer(base_url: &str, timeout: Duration, token: Option<&str>) -> O
     let auth_line = token.map_or_else(String::new, |token| {
         format!("X-Rtflow-Heartbeat-Token: {token}\r\n")
     });
-    let request =
-        format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\n{auth_line}Connection: close\r\n\r\n");
+    let digest_line = mount_digest.map_or_else(String::new, |digest| {
+        format!("X-Ha-Mount-Digest: {digest}\r\n")
+    });
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {authority}\r\n{auth_line}{digest_line}Connection: close\r\n\r\n"
+    );
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     stream.write_all(request.as_bytes()).await.ok()?;
     let mut raw: Vec<u8> = Vec::with_capacity(1024);
@@ -948,6 +998,8 @@ fn parse_peer_body(text: &str) -> Option<PeerStatus> {
         version: u32::try_from(extract_i64_field(text, "version", 0)).unwrap_or(0),
         term: u64::try_from(extract_i64_field(text, "term", 0)).unwrap_or(0),
         members: extract_string_array(text, "members"),
+        mounts_digest: extract_string_field(text, "mounts_digest").unwrap_or_default(),
+        mounts_unchanged: text.contains("\"mounts_unchanged\":true"),
     })
 }
 
@@ -967,6 +1019,8 @@ mod tests {
             version: 0,
             term: 0,
             members: Vec::new(),
+            mounts_digest: String::new(),
+            mounts_unchanged: false,
         })
     }
 
@@ -998,6 +1052,8 @@ mod tests {
                         version: 0,
                         term: 2,
                         members: Vec::new(),
+                        mounts_digest: String::new(),
+                        mounts_unchanged: false,
                     }),
                     Some(PeerStatus {
                         active: true,
@@ -1010,6 +1066,8 @@ mod tests {
                         version: 0,
                         term: 2,
                         members: Vec::new(),
+                        mounts_digest: String::new(),
+                        mounts_unchanged: false,
                     }),
                 ]
                 .into_iter()
@@ -1077,6 +1135,8 @@ mod tests {
                 version: 0,
                 term,
                 members: Vec::new(),
+                mounts_digest: String::new(),
+                mounts_unchanged: false,
             })
         };
         // Each entry is one probe round over two peers (a, b):
@@ -1172,6 +1232,8 @@ mod tests {
             version: 0,
             term: 0,
             members: Vec::new(),
+            mounts_digest: String::new(),
+            mounts_unchanged: false,
         };
         assert!(peer_beats(&mk(101, None), 0, 100, "node-100"));
         assert!(peer_beats(&mk(100, Some("node-zzz")), 0, 100, "node-100"));
@@ -1187,7 +1249,7 @@ mod tests {
 
     #[test]
     fn parse_peer_body_extracts_fields() {
-        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42,\"node_id\":\"node-1\",\"rtsp_port\":8554,\"sessions_active\":3,\"version\":1,\"members\":[\"http://10.0.0.2:13080\"]}";
+        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42,\"node_id\":\"node-1\",\"rtsp_port\":8554,\"sessions_active\":3,\"mounts_digest\":\"abc123\",\"version\":1,\"members\":[\"http://10.0.0.2:13080\"]}";
         let parsed = parse_peer_body(body).unwrap();
         assert!(parsed.active);
         assert_eq!(
@@ -1200,6 +1262,8 @@ mod tests {
         assert_eq!(parsed.rtsp_port, 8554);
         assert_eq!(parsed.sessions_active, 3);
         assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.mounts_digest, "abc123");
+        assert!(!parsed.mounts_unchanged);
         assert_eq!(parsed.term, 0);
         assert_eq!(parsed.members, vec!["http://10.0.0.2:13080".to_string()]);
         let body =
@@ -1225,6 +1289,8 @@ mod tests {
             version: 0,
             term: 0,
             members: Vec::new(),
+            mounts_digest: String::new(),
+            mounts_unchanged: false,
         };
         table.observe("http://10.0.0.1:13080", mk("n1", true, 9, &["/live/a"]));
         table.observe("http://10.0.0.2:13080", mk("n2", true, 2, &["/live/a"]));
@@ -1513,6 +1579,7 @@ mod probe_http_tests {
             &format!("http://{addr}"),
             Duration::from_secs(2),
             Some("secret-token"),
+            None,
         )
         .await
         .expect("probe parses response");
@@ -1532,7 +1599,13 @@ mod probe_http_tests {
         assert_eq!(status.version, 1);
         assert_eq!(status.members, vec!["http://10.0.0.5:13080".to_string()]);
         server.abort();
-        let gone = probe_peer(&format!("http://{addr}"), Duration::from_millis(300), None).await;
+        let gone = probe_peer(
+            &format!("http://{addr}"),
+            Duration::from_millis(300),
+            None,
+            None,
+        )
+        .await;
         assert!(gone.is_none());
     }
 }
