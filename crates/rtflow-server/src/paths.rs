@@ -500,7 +500,7 @@ impl PathStore {
         if existing.source == PathSource::Config {
             return Err(PathError::ReadOnly(name.into()));
         }
-        if existing.source == PathSource::Api {
+        if existing.source == PathSource::Api && !crate::pull_policy::is_managed(&existing) {
             // Tombstone instead of hard delete: the disabled record
             // with a bumped revision is what cluster path sync
             // propagates, so a stale peer snapshot cannot resurrect
