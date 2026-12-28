@@ -258,6 +258,9 @@ pub struct HaSection {
     pub role: String,
     /// Peer base URL, e.g. http://10.0.0.2:13080 (heartbeat at /ha/heartbeat).
     pub peer_url: String,
+    /// Stable node identity advertised in heartbeats
+    /// (default: node-<boot epoch>).
+    pub node_id: Option<String>,
     #[serde(default, with = "humantime_serde")]
     pub heartbeat_interval: Option<Duration>,
     #[serde(default, with = "humantime_serde")]

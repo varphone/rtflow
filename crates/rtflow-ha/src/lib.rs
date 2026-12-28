@@ -1,17 +1,8 @@
 //! Two-instance HA (primary/standby): a publish gate on the mount
-//! registry plus a peer heartbeat watchdog. The standby keeps its
-//! listeners bound but refuses new Publisher mount registrations;
-//! when the peer heartbeat is lost for failover_timeout it promotes
-//! itself. A primary that finds the peer active demotes itself, so
-//! a returning old primary cannot split-brain with the promoted
-//! peer. Heartbeats carry mount inventory, a config digest and a
-//! boot epoch: promotion logs which peer mounts have no local
-//! counterpart, config drift is flagged, and simultaneous-active
-//! conflicts resolve deterministically to the newer epoch.
-//! In-flight sessions on the old instance are not migrated:
-//! publishers reconnect via their own retry loops.
+//! registry plus a peer heartbeat watchdog.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rtflow_core::metrics::MetricsRegistry;
@@ -21,11 +12,26 @@ use rtflow_mount::MountRegistry;
 /// State served by the heartbeat endpoint.
 pub struct HeartbeatState {
     pub mounts: Arc<MountRegistry>,
+    pub metrics: Arc<MetricsRegistry>,
     pub config_digest: String,
     pub epoch: u64,
+    pub node_id: String,
+    pub rtsp_port: u16,
 }
 
-/// GET /ha/heartbeat: active flag, mount inventory, config digest, epoch.
+fn json_escape(value: &str, out: &mut String) {
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push('"'),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+}
+
+/// GET /ha/heartbeat: active flag, mount inventory, config digest,
+/// epoch, node identity and load counters.
 pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
     Arc::new(move |_req, mut writer: ResponseWriter<_>| {
         let state = state.clone();
@@ -37,12 +43,23 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                 .map(|path| format!("\"{path}\""))
                 .collect::<Vec<_>>()
                 .join(",");
+            let mut node_id = String::new();
+            json_escape(&state.node_id, &mut node_id);
             let body = format!(
-                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{}}}",
+                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{}}}",
                 state.mounts.publish_active(),
                 paths.len(),
                 state.config_digest,
-                state.epoch
+                state.epoch,
+                state.rtsp_port,
+                state
+                    .metrics
+                    .sessions_active
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                state
+                    .metrics
+                    .mounts_active
+                    .load(std::sync::atomic::Ordering::Relaxed)
             );
             writer
                 .write_body(200, "application/json", body.as_bytes())
@@ -59,6 +76,97 @@ pub struct PeerStatus {
     pub mounts: Vec<String>,
     pub digest: Option<String>,
     pub epoch: u64,
+    pub node_id: Option<String>,
+    pub rtsp_port: u16,
+    pub sessions_active: i64,
+}
+
+/// One cluster member observed via heartbeat.
+#[derive(Clone, Debug)]
+pub struct NodeInfo {
+    pub node_id: String,
+    pub base_url: String,
+    pub host: String,
+    pub status: PeerStatus,
+    pub last_seen: std::time::Instant,
+}
+
+/// Membership table fed by heartbeat probes: tracks every known
+/// peer with its last status and load, for mount-aware selection.
+#[derive(Default)]
+pub struct ClusterTable {
+    nodes: Mutex<HashMap<String, NodeInfo>>,
+}
+
+impl ClusterTable {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn observe(&self, base_url: &str, status: PeerStatus) {
+        let node_id = status
+            .node_id
+            .clone()
+            .unwrap_or_else(|| base_url.to_string());
+        let host = base_url
+            .strip_prefix("http://")
+            .unwrap_or(base_url)
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let info = NodeInfo {
+            node_id: node_id.clone(),
+            base_url: base_url.to_string(),
+            host,
+            status,
+            last_seen: std::time::Instant::now(),
+        };
+        self.nodes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(node_id, info);
+    }
+
+    /// Nodes seen within ttl (cloned snapshot).
+    pub fn alive(&self, ttl: Duration) -> Vec<NodeInfo> {
+        let now = std::time::Instant::now();
+        self.nodes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|info| now.saturating_duration_since(info.last_seen) <= ttl)
+            .cloned()
+            .collect()
+    }
+
+    /// Drop nodes not seen within ttl.
+    pub fn prune(&self, ttl: Duration) {
+        let now = std::time::Instant::now();
+        self.nodes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, info| now.saturating_duration_since(info.last_seen) <= ttl);
+    }
+
+    /// Least-loaded active node serving path, if any.
+    pub fn select_for_mount(&self, path: &str, ttl: Duration) -> Option<NodeInfo> {
+        self.alive(ttl)
+            .into_iter()
+            .filter(|info| info.status.active && info.status.mounts.iter().any(|m| m == path))
+            .min_by_key(|info| info.status.sessions_active)
+    }
+
+    /// Least-loaded active node (publish steering target), if any.
+    pub fn select_active(&self, ttl: Duration) -> Option<NodeInfo> {
+        self.alive(ttl)
+            .into_iter()
+            .filter(|info| info.status.active)
+            .min_by_key(|info| info.status.sessions_active)
+    }
 }
 
 /// Stable-ish digest of a config value (drift detection between
@@ -79,23 +187,53 @@ pub fn boot_epoch() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
+/// Parameters for spawn_watchdog.
+pub struct WatchdogConfig {
+    pub mounts: Arc<MountRegistry>,
+    pub peer_url: String,
+    pub interval: Duration,
+    pub failover_timeout: Duration,
+    pub counters: Arc<MetricsRegistry>,
+    pub own_digest: String,
+    pub own_epoch: u64,
+    pub cluster: Arc<ClusterTable>,
+}
+
 /// Spawn the heartbeat watchdog for a peer base URL such as
-/// http://10.0.0.2:13080 (heartbeat path appended).
-pub fn spawn_watchdog(
-    mounts: Arc<MountRegistry>,
-    peer_url: String,
-    interval: Duration,
-    failover_timeout: Duration,
-    counters: Arc<MetricsRegistry>,
-    own_digest: String,
-    own_epoch: u64,
-) {
+/// http://10.0.0.2:13080 (heartbeat path appended). Probe results
+/// also feed the cluster table for mount-aware selection.
+pub fn spawn_watchdog(config: WatchdogConfig) {
+    let WatchdogConfig {
+        mounts,
+        peer_url,
+        interval,
+        failover_timeout,
+        counters,
+        own_digest,
+        own_epoch,
+        cluster,
+    } = config;
+    let prune_cluster = cluster.clone();
+    let prune_ttl = failover_timeout.saturating_mul(3);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(interval).await;
+            prune_cluster.prune(prune_ttl);
+        }
+    });
     tokio::spawn(async move {
         let base = peer_url.trim_end_matches('/').to_string();
         watch_loop(
             move || {
                 let base = base.clone();
-                async move { probe_peer(&base, interval.min(Duration::from_secs(2))).await }
+                let cluster = cluster.clone();
+                async move {
+                    let status = probe_peer(&base, interval.min(Duration::from_secs(2))).await;
+                    if let Some(status) = &status {
+                        cluster.observe(&base, status.clone());
+                    }
+                    status
+                }
             },
             mounts,
             interval,
@@ -267,6 +405,45 @@ async fn probe_peer(base_url: &str, timeout: Duration) -> Option<PeerStatus> {
     parse_peer_body(text)
 }
 
+fn extract_string_field(text: &str, key: &str) -> Option<String> {
+    let at = text.find(key)?;
+    let tail = text.get(at..)?;
+    let colon = tail.find(':')?;
+    let rest = tail.get(colon..)?;
+    let open = rest.find('"')?;
+    let close = rest.get(open.saturating_add(1)..)?.find('"')?;
+    let start = open.saturating_add(1);
+    let value = rest.get(start..start.saturating_add(close))?;
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn extract_i64_field(text: &str, key: &str, fallback: i64) -> i64 {
+    let Some(at) = text.find(key) else {
+        return fallback;
+    };
+    let Some(tail) = text.get(at..) else {
+        return fallback;
+    };
+    let Some(colon) = tail.find(':') else {
+        return fallback;
+    };
+    let digits: String = tail
+        .get(colon..)
+        .map(|rest| {
+            rest.chars()
+                .skip(1)
+                .skip_while(|ch| ch.is_whitespace())
+                .take_while(|ch| ch.is_ascii_digit() || *ch == '-')
+                .collect()
+        })
+        .unwrap_or_default();
+    digits.parse::<i64>().unwrap_or(fallback)
+}
+
 fn parse_peer_body(text: &str) -> Option<PeerStatus> {
     let at = text.find("active")?;
     let rest = text.get(at..)?;
@@ -290,40 +467,14 @@ fn parse_peer_body(text: &str) -> Option<PeerStatus> {
             }
         }
     }
-    let digest = text.find("config_digest").and_then(|at| {
-        let tail = text.get(at..)?;
-        let colon = tail.find(':')?;
-        let rest = tail.get(colon..)?;
-        let open = rest.find('"')?;
-        let close = rest.get(open.saturating_add(1)..)?.find('"')?;
-        let start = open.saturating_add(1);
-        let value = rest.get(start..start.saturating_add(close))?;
-        if value.is_empty() {
-            None
-        } else {
-            Some(value.to_string())
-        }
-    });
-    let epoch = text
-        .find("epoch")
-        .and_then(|at| text.get(at..))
-        .and_then(|tail| {
-            let colon = tail.find(':')?;
-            let digits: String = tail
-                .get(colon..)?
-                .chars()
-                .skip(1)
-                .skip_while(|ch| ch.is_whitespace())
-                .take_while(|ch| ch.is_ascii_digit())
-                .collect();
-            digits.parse::<u64>().ok()
-        })
-        .unwrap_or(0);
     Some(PeerStatus {
         active,
         mounts,
-        digest,
-        epoch,
+        digest: extract_string_field(text, "config_digest"),
+        epoch: u64::try_from(extract_i64_field(text, "epoch", 0)).unwrap_or(0),
+        node_id: extract_string_field(text, "node_id"),
+        rtsp_port: u16::try_from(extract_i64_field(text, "rtsp_port", 0)).unwrap_or(0),
+        sessions_active: extract_i64_field(text, "sessions_active", 0),
     })
 }
 
@@ -337,6 +488,9 @@ mod tests {
             mounts: Vec::new(),
             digest: None,
             epoch: 0,
+            node_id: None,
+            rtsp_port: 0,
+            sessions_active: 0,
         })
     }
 
@@ -357,18 +511,23 @@ mod tests {
                     None,
                     None,
                     None,
-                    None,
                     Some(PeerStatus {
                         active: true,
                         mounts: Vec::new(),
                         digest: None,
                         epoch: 200,
+                        node_id: None,
+                        rtsp_port: 0,
+                        sessions_active: 0,
                     }),
                     Some(PeerStatus {
                         active: true,
                         mounts: Vec::new(),
                         digest: None,
                         epoch: 200,
+                        node_id: None,
+                        rtsp_port: 0,
+                        sessions_active: 0,
                     }),
                 ]
                 .into_iter()
@@ -403,7 +562,7 @@ mod tests {
         // Probes 3-7 (misses reach timeout, confirm probe): promoted.
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(mounts.publish_active());
-        // Probe 8 reports the peer active again: demoted.
+        // Probe 9 reports the peer active again: demoted.
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!mounts.publish_active());
         handle.abort();
@@ -411,7 +570,7 @@ mod tests {
 
     #[test]
     fn parse_peer_body_extracts_fields() {
-        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42}";
+        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42,\"node_id\":\"node-1\",\"rtsp_port\":8554,\"sessions_active\":3}";
         let parsed = parse_peer_body(body).unwrap();
         assert!(parsed.active);
         assert_eq!(
@@ -420,12 +579,49 @@ mod tests {
         );
         assert_eq!(parsed.digest.as_deref(), Some("abc123"));
         assert_eq!(parsed.epoch, 42);
+        assert_eq!(parsed.node_id.as_deref(), Some("node-1"));
+        assert_eq!(parsed.rtsp_port, 8554);
+        assert_eq!(parsed.sessions_active, 3);
         let body =
             "{\"active\":false,\"mounts\":0,\"mount_list\":[],\"config_digest\":\"\",\"epoch\":0}";
         let parsed = parse_peer_body(body).unwrap();
         assert!(!parsed.active);
         assert!(parsed.mounts.is_empty());
         assert_eq!(parsed.digest, None);
+    }
+
+    #[test]
+    fn cluster_table_selects_least_loaded_active_node() {
+        let table = ClusterTable::default();
+        let mk = |node: &str, active: bool, sessions: i64, mounts: &[&str]| PeerStatus {
+            active,
+            mounts: mounts.iter().map(|m| m.to_string()).collect(),
+            digest: None,
+            epoch: 0,
+            node_id: Some(node.to_string()),
+            rtsp_port: 8554,
+            sessions_active: sessions,
+        };
+        table.observe("http://10.0.0.1:13080", mk("n1", true, 9, &["/live/a"]));
+        table.observe("http://10.0.0.2:13080", mk("n2", true, 2, &["/live/a"]));
+        table.observe("http://10.0.0.3:13080", mk("n3", false, 0, &["/live/a"]));
+        let ttl = Duration::from_secs(30);
+        assert_eq!(
+            table.select_for_mount("/live/a", ttl).unwrap().node_id,
+            "n2"
+        );
+        assert_eq!(table.select_active(ttl).unwrap().node_id, "n2");
+        assert!(table.select_for_mount("/live/missing", ttl).is_none());
+        let info = table
+            .alive(ttl)
+            .into_iter()
+            .find(|n| n.node_id == "n1")
+            .unwrap();
+        assert_eq!(info.host, "10.0.0.1");
+        table.prune(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(5));
+        table.prune(Duration::from_millis(1));
+        assert!(table.alive(Duration::from_millis(1)).is_empty());
     }
 }
 
@@ -442,7 +638,7 @@ mod probe_http_tests {
                 use tokio::io::{AsyncReadExt, AsyncWriteExt};
                 let mut buf = [0u8; 512];
                 let _ = stream.read(&mut buf).await;
-                let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7}";
+                let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7,\"node_id\":\"node-9\",\"rtsp_port\":8554,\"sessions_active\":4}";
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -457,6 +653,9 @@ mod probe_http_tests {
         assert_eq!(status.mounts, vec!["/live/a".to_string()]);
         assert_eq!(status.digest.as_deref(), Some("deadbeef"));
         assert_eq!(status.epoch, 7);
+        assert_eq!(status.node_id.as_deref(), Some("node-9"));
+        assert_eq!(status.rtsp_port, 8554);
+        assert_eq!(status.sessions_active, 4);
         server.abort();
         let gone = probe_peer(&format!("http://{addr}"), Duration::from_millis(300)).await;
         assert!(gone.is_none());

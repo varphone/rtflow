@@ -653,10 +653,20 @@ impl ServerApp {
                 .await;
         }
         if config.ha.enabled {
+            let ha_epoch = rtflow::ha::boot_epoch();
+            let ha_node_id = config
+                .ha
+                .node_id
+                .clone()
+                .unwrap_or_else(|| format!("node-{ha_epoch}"));
+            let cluster = rtflow::ha::ClusterTable::new();
             let ha_state = Arc::new(rtflow::ha::HeartbeatState {
                 mounts: mounts.clone(),
+                metrics: metrics.clone(),
                 config_digest: rtflow::ha::config_digest_of(&config),
-                epoch: rtflow::ha::boot_epoch(),
+                epoch: ha_epoch,
+                node_id: ha_node_id.clone(),
+                rtsp_port: config.rtsp.listen.port(),
             });
             http.add_route(
                 Method::Get,
@@ -664,22 +674,29 @@ impl ServerApp {
                 rtflow::ha::heartbeat_handler(ha_state.clone()),
             )
             .await;
-            rtflow::ha::spawn_watchdog(
-                mounts.clone(),
-                config.ha.peer_url.clone(),
-                config
+            rtflow::ha::spawn_watchdog(rtflow::ha::WatchdogConfig {
+                mounts: mounts.clone(),
+                peer_url: config.ha.peer_url.clone(),
+                interval: config
                     .ha
                     .heartbeat_interval
                     .unwrap_or(std::time::Duration::from_secs(2)),
-                config
+                failover_timeout: config
                     .ha
                     .failover_timeout
                     .unwrap_or(std::time::Duration::from_secs(10)),
-                metrics.clone(),
-                ha_state.config_digest.clone(),
-                ha_state.epoch,
-            );
+                counters: metrics.clone(),
+                own_digest: ha_state.config_digest.clone(),
+                own_epoch: ha_state.epoch,
+                cluster: cluster.clone(),
+            });
             tracing::info!(role = %config.ha.role, peer = %config.ha.peer_url, "HA watchdog started");
+            crate::cluster_sync::spawn_cluster_sync(
+                mounts.clone(),
+                proxies.clone(),
+                cluster.clone(),
+                cancel.clone(),
+            );
         }
         if config.http.metrics {
             http.add_route(
