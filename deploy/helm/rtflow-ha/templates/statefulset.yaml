@@ -61,6 +61,10 @@ spec:
               readOnly: true
             - name: state
               mountPath: /work
+            {{- if .Values.storage.sharedRecordings }}
+            - name: recordings
+              mountPath: /work/recordings
+            {{- end }}
       volumes:
         - name: config-template
           configMap:
@@ -76,3 +80,15 @@ spec:
         {{- if .Values.storage.storageClass }}
         storageClassName: {{ .Values.storage.storageClass }}
         {{- end }}
+    {{- if .Values.storage.sharedRecordings }}
+    - metadata:
+        name: recordings
+      spec:
+        accessModes: ["ReadWriteMany"]
+        resources:
+          requests:
+            storage: {{ .Values.storage.recordingsSize }}
+        {{- if .Values.storage.storageClass }}
+        storageClassName: {{ .Values.storage.storageClass }}
+        {{- end }}
+    {{- end }}

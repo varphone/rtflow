@@ -24,3 +24,8 @@ resources:
 storage:
   size: 2Gi
   storageClass: ""
+  # 录制共享卷：true 时所有 Pod 共用一个 ReadWriteMany 卷放录制文件
+  # （需存储类支持 RWX），各节点 VOD 扫描可见彼此录制文件；
+  # 状态卷仍每 Pod 独立，录制索引以各节点本地 DB 为准。
+  sharedRecordings: false
+  recordingsSize: 10Gi
