@@ -8,13 +8,17 @@ use rtflow::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// Counters owned by the application (not the framework registry).
 pub struct ServerCounters {
     pub(crate) auth_failures: AtomicU64,
     started_at: std::time::Instant,
+    ha_promotions: AtomicU64,
+    ha_demotions: AtomicU64,
+    ha_last_failover_unix: AtomicU64,
+    ha_drift: AtomicBool,
 }
 
 impl Default for ServerCounters {
@@ -22,6 +26,10 @@ impl Default for ServerCounters {
         Self {
             auth_failures: AtomicU64::new(0),
             started_at: std::time::Instant::now(),
+            ha_promotions: AtomicU64::new(0),
+            ha_demotions: AtomicU64::new(0),
+            ha_last_failover_unix: AtomicU64::new(0),
+            ha_drift: AtomicBool::new(false),
         }
     }
 }
@@ -29,6 +37,26 @@ impl Default for ServerCounters {
 impl ServerCounters {
     pub fn auth_failure(&self) {
         self.auth_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_ha_promotion(&self) {
+        self.ha_promotions.fetch_add(1, Ordering::Relaxed);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        self.ha_last_failover_unix.store(now, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_ha_demotion(&self) {
+        self.ha_demotions.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn ha_config_drift(&self) -> bool {
+        self.ha_drift.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_ha_config_drift(&self, drifted: bool) {
+        self.ha_drift.store(drifted, Ordering::Relaxed);
     }
 }
 
@@ -90,6 +118,23 @@ pub(crate) fn metrics_handler(
             body.push_str(&format!(
                 "# HELP rtflow_ha_active 1 when this instance accepts publish registrations\n# TYPE rtflow_ha_active gauge\nrtflow_ha_active {}\n",
                 u8::from(mounts.publish_active())
+            ));
+
+            body.push_str(&format!(
+                "# HELP rtflow_ha_promotions_total HA self-promotions\n# TYPE rtflow_ha_promotions_total counter\nrtflow_ha_promotions_total {}\n",
+                counters.ha_promotions.load(Ordering::Relaxed)
+            ));
+            body.push_str(&format!(
+                "# HELP rtflow_ha_demotions_total HA split-brain demotions\n# TYPE rtflow_ha_demotions_total counter\nrtflow_ha_demotions_total {}\n",
+                counters.ha_demotions.load(Ordering::Relaxed)
+            ));
+            body.push_str(&format!(
+                "# HELP rtflow_ha_config_drift 1 when peer config digest differs\n# TYPE rtflow_ha_config_drift gauge\nrtflow_ha_config_drift {}\n",
+                u8::from(counters.ha_config_drift())
+            ));
+            body.push_str(&format!(
+                "# HELP rtflow_ha_last_failover_timestamp_seconds Unix time of last HA promotion\n# TYPE rtflow_ha_last_failover_timestamp_seconds gauge\nrtflow_ha_last_failover_timestamp_seconds {}\n",
+                counters.ha_last_failover_unix.load(Ordering::Relaxed)
             ));
             if let Some(path) = &tls_cert_path
                 && let Some(days) = rtflow::security::cert_days_remaining(path)

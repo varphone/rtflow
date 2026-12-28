@@ -653,10 +653,15 @@ impl ServerApp {
                 .await;
         }
         if config.ha.enabled {
+            let ha_state = Arc::new(crate::ha::HeartbeatState {
+                mounts: mounts.clone(),
+                config_digest: crate::ha::config_digest(&config),
+                epoch: crate::ha::boot_epoch(),
+            });
             http.add_route(
                 Method::Get,
                 "/ha/heartbeat",
-                crate::ha::heartbeat_handler(mounts.clone()),
+                crate::ha::heartbeat_handler(ha_state.clone()),
             )
             .await;
             crate::ha::spawn_watchdog(
@@ -670,6 +675,9 @@ impl ServerApp {
                     .ha
                     .failover_timeout
                     .unwrap_or(std::time::Duration::from_secs(10)),
+                counters.clone(),
+                ha_state.config_digest.clone(),
+                ha_state.epoch,
             );
             tracing::info!(role = %config.ha.role, peer = %config.ha.peer_url, "HA watchdog started");
         }
