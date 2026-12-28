@@ -1,0 +1,92 @@
+//! HA cluster admin endpoints: status snapshot and manual
+//! switchover (promote/demote). Registered only when [ha] is
+//! enabled; every route sits behind the admin authorization of
+//! api_json/api_write.
+use super::*;
+use std::time::Duration;
+
+pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
+    if !state.config.ha.enabled {
+        return;
+    }
+    http.add_route(
+        Method::Get,
+        "/admin/api/v1/ha/status",
+        api_json(state.clone(), |state, _req| async move {
+            let members: Vec<serde_json::Value> =
+                state.ha_cluster.as_ref().map_or_else(Vec::new, |cluster| {
+                    let mut nodes = cluster.alive(Duration::from_secs(30));
+                    nodes.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+                    nodes
+                        .into_iter()
+                        .map(|node| {
+                            json!({
+                                "node_id": node.node_id,
+                                "base_url": node.base_url,
+                                "host": node.host,
+                                "active": node.status.active,
+                                "rtsp_port": node.status.rtsp_port,
+                                "sessions_active": node.status.sessions_active,
+                                "version": node.status.version,
+                                "mounts": node.status.mounts,
+                            })
+                        })
+                        .collect()
+                });
+            Ok(json!({
+                "ha_enabled": true,
+                "ha_role": state.config.ha.role,
+                "node_id": state.config.ha.node_id,
+                "publish_active": state.mounts.publish_active(),
+                "heartbeat_version": rtflow::ha::HEARTBEAT_VERSION,
+                "quorum": state.config.ha.quorum,
+                "members": members,
+            }))
+        }),
+    )
+    .await;
+    // Manual switchover, step 1 of 2: demote the old active node
+    // first (its watchdog would otherwise demote this node again if
+    // the peer still wins the (epoch, node_id) tie-break), then
+    // promote the new one. Demotion schedules the same 10s publisher
+    // drain the watchdog uses.
+    http.add_route(
+        Method::Post,
+        "/admin/api/v1/ha/promote",
+        api_write(state.clone(), |state, _req| async move {
+            state.mounts.set_publish_active(true);
+            audit(&state, AuditEvent::new("ha.promote", "ok"));
+            tracing::warn!("HA switchover: promoted by admin API");
+            Ok(json!({
+                "publish_active": true,
+                "ha_role": state.config.ha.role,
+            }))
+        }),
+    )
+    .await;
+    http.add_route(
+        Method::Post,
+        "/admin/api/v1/ha/demote",
+        api_write(state.clone(), |state, _req| async move {
+            state.mounts.set_publish_active(false);
+            let drain_mounts = state.mounts.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let drained = drain_mounts.drain_publishers();
+                if drained > 0 {
+                    tracing::warn!(
+                        drained,
+                        "HA switchover demote drain: cancelled publisher mounts"
+                    );
+                }
+            });
+            audit(&state, AuditEvent::new("ha.demote", "ok"));
+            tracing::warn!("HA switchover: demoted by admin API (publisher drain in 10s)");
+            Ok(json!({
+                "publish_active": false,
+                "ha_role": state.config.ha.role,
+            }))
+        }),
+    )
+    .await;
+}

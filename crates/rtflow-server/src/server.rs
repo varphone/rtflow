@@ -813,6 +813,7 @@ impl ServerApp {
             cancel.clone(),
             last_reload.clone(),
             config_path.clone(),
+            ha_cluster.clone(),
         )
         .await;
         // The console's catch-all assets route must be registered after the

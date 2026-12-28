@@ -1,4 +1,5 @@
 //! HTTP control-plane API (paths, keys, recordings, VOD, discovery).
+mod ha;
 mod helper;
 use helper::expected_revision;
 #[cfg(feature = "onvif-discovery")]
@@ -50,6 +51,7 @@ pub(crate) async fn register_api_routes(
     proxy_cancel: tokio_util::sync::CancellationToken,
     last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
     config_path: Option<PathBuf>,
+    ha_cluster: Option<Arc<rtflow::ha::ClusterTable>>,
 ) {
     let state = ApiState {
         config,
@@ -70,6 +72,7 @@ pub(crate) async fn register_api_routes(
         proxy_cancel,
         last_reload,
         config_path,
+        ha_cluster,
         idempotency: std::sync::Mutex::new(std::collections::HashMap::new()),
     };
     let state = Arc::new(state);
@@ -509,6 +512,7 @@ pub(crate) async fn register_api_routes(
     #[cfg(feature = "onvif-discovery")]
     onvif::register(http, state.clone()).await;
     srt::register(http, state.clone()).await;
+    ha::register(http, state.clone()).await;
     http.add_route(
         Method::Get,
         "/admin/api/v1/recordings",
@@ -654,6 +658,7 @@ struct ApiState {
     proxy_event_sink: Arc<dyn rtflow::EventSink>,
     proxy_cancel: tokio_util::sync::CancellationToken,
     config_path: Option<PathBuf>,
+    ha_cluster: Option<Arc<rtflow::ha::ClusterTable>>,
     last_reload: Arc<std::sync::Mutex<Option<crate::server::ReloadReport>>>,
     /// Replayed responses for `Idempotency-Key` POSTs.
     idempotency: std::sync::Mutex<
