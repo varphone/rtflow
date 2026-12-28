@@ -813,6 +813,9 @@ impl ServerApp {
                 None => rtflow::ha::ClusterTable::new(),
             };
             let ha_members = Arc::new(std::sync::Mutex::new(config.ha.peers()));
+            let ha_vote = Arc::new(std::sync::Mutex::new(rtflow::ha::persisted_vote(
+                &config.server.state_dir,
+            )));
             let mut ha_recording = config.recording.clone();
             ha_recording.root = std::path::PathBuf::new();
             let ha_state = Arc::new(rtflow::ha::HeartbeatState {
@@ -840,11 +843,19 @@ impl ServerApp {
                     .clone()
                     .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicU64::new(0))),
                 pulling: relay_pulling.clone(),
+                vote: ha_vote.clone(),
+                state_dir: config.server.state_dir.clone(),
             });
             http.add_route(
                 Method::Get,
                 "/ha/heartbeat",
                 rtflow::ha::heartbeat_handler(ha_state.clone()),
+            )
+            .await;
+            http.add_route(
+                Method::Post,
+                "/ha/vote",
+                rtflow::ha::vote_handler(ha_state.clone()),
             )
             .await;
             {
@@ -942,6 +953,7 @@ impl ServerApp {
                 term: ha_term
                     .clone()
                     .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicU64::new(0))),
+                vote: ha_vote.clone(),
                 state_dir: config.server.state_dir.clone(),
                 sharded: config.ha.sharded(),
                 interval: config

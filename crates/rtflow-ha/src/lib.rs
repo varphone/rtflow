@@ -20,6 +20,8 @@ pub struct HeartbeatState {
     pub heartbeat_token: Option<String>,
     pub members: Arc<Mutex<Vec<String>>>,
     pub term: Arc<std::sync::atomic::AtomicU64>,
+    pub vote: Arc<Mutex<VoteState>>,
+    pub state_dir: std::path::PathBuf,
     pub pulling: Arc<Mutex<Vec<String>>>,
 }
 
@@ -47,19 +49,23 @@ fn json_escape(value: &str, out: &mut String) {
     }
 }
 
+fn heartbeat_authorized(state: &HeartbeatState, req: &rtflow_http::HttpRequest) -> bool {
+    match state.heartbeat_token.as_deref() {
+        None => true,
+        Some("") => true,
+        Some(expected) => req
+            .header("x-rtflow-heartbeat-token")
+            .is_some_and(|provided| token_eq(provided, expected)),
+    }
+}
+
 /// GET /ha/heartbeat: active flag, mount inventory, config digest,
 /// epoch, node identity and load counters.
 pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
     Arc::new(move |req, mut writer: ResponseWriter<_>| {
         let state = state.clone();
         Box::pin(async move {
-            let authorized = match state.heartbeat_token.as_deref() {
-                None => true,
-                Some("") => true,
-                Some(expected) => req
-                    .header("x-rtflow-heartbeat-token")
-                    .is_some_and(|provided| token_eq(provided, expected)),
-            };
+            let authorized = heartbeat_authorized(&state, &req);
             if !authorized {
                 writer
                     .write_body(401, "application/json", br#"{"error":"unauthorized"}"#)
@@ -240,6 +246,53 @@ impl ClusterTable {
     }
 }
 
+/// POST /ha/vote: majority-vote RPC for quorum promotion.
+/// Body {"term":N,"candidate":"node-id"}; responds
+/// {"granted":bool,"term":current,"voter":"node-id"}.
+pub fn vote_handler(state: Arc<HeartbeatState>) -> Handler {
+    Arc::new(move |req, mut writer: ResponseWriter<_>| {
+        let state = state.clone();
+        Box::pin(async move {
+            if !heartbeat_authorized(&state, &req) {
+                writer
+                    .write_body(401, "application/json", br#"{"error":"unauthorized"}"#)
+                    .await?;
+                return Ok(writer);
+            }
+            let body = String::from_utf8_lossy(&req.body).into_owned();
+            let candidate = extract_string_field(&body, "candidate").unwrap_or_default();
+            let term = u64::try_from(extract_i64_field(&body, "term", 0)).unwrap_or(0);
+            if candidate.is_empty() || term == 0 {
+                writer
+                    .write_body(400, "application/json", br#"{"error":"bad vote request"}"#)
+                    .await?;
+                return Ok(writer);
+            }
+            let (granted, current) = {
+                let mut vote = state
+                    .vote
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let granted = grant_vote(&mut vote, term, &candidate);
+                if granted {
+                    persist_vote(&state.state_dir, &vote);
+                }
+                (granted, vote.term)
+            };
+            let mut voter = String::new();
+            json_escape(&state.node_id, &mut voter);
+            let body = format!(
+                "{{\"granted\":{},\"term\":{},\"voter\":\"{voter}\"}}",
+                granted, current
+            );
+            writer
+                .write_body(200, "application/json", body.as_bytes())
+                .await?;
+            Ok(writer)
+        })
+    })
+}
+
 /// Stable-ish digest of a config value (drift detection between
 /// instances; not a security hash).
 pub fn config_digest_of<T: std::fmt::Debug>(value: &T) -> String {
@@ -267,6 +320,8 @@ pub fn boot_epoch() -> u64 {
 /// ha-term) are imported on first read and removed after the
 /// next store.
 struct HaState {
+    voted_term: u64,
+    voted_for: Option<String>,
     node_id: Option<String>,
     epoch: u64,
     term: u64,
@@ -284,6 +339,8 @@ fn load_ha_state(state_dir: &std::path::Path) -> HaState {
         node_id: None,
         epoch: 0,
         term: 0,
+        voted_term: 0,
+        voted_for: None,
     };
     if let Ok(text) = std::fs::read_to_string(state_dir.join("ha-state.toml")) {
         for line in text.lines() {
@@ -299,6 +356,13 @@ fn load_ha_state(state_dir: &std::path::Path) -> HaState {
                 }
                 "epoch" => state.epoch = value.trim().parse().unwrap_or(0),
                 "term" => state.term = value.trim().parse().unwrap_or(0),
+                "voted_term" => state.voted_term = value.trim().parse().unwrap_or(0),
+                "voted_for" => {
+                    let unquoted = value.trim().trim_matches('"');
+                    if !unquoted.is_empty() {
+                        state.voted_for = Some(unquoted.to_string());
+                    }
+                }
                 _ => {}
             }
         }
@@ -326,6 +390,10 @@ fn store_ha_state(state_dir: &std::path::Path, state: &HaState) {
     }
     text.push_str(&format!("epoch = {}\n", state.epoch));
     text.push_str(&format!("term = {}\n", state.term));
+    text.push_str(&format!("voted_term = {}\n", state.voted_term));
+    if let Some(voted_for) = &state.voted_for {
+        text.push_str(&format!("voted_for = \"{voted_for}\"\n"));
+    }
     let tmp = state_dir.join("ha-state.toml.tmp");
     if std::fs::write(&tmp, text).is_ok()
         && std::fs::rename(&tmp, state_dir.join("ha-state.toml")).is_ok()
@@ -382,8 +450,55 @@ pub fn persist_cluster_term(state_dir: &std::path::Path, term: u64) {
     }
 }
 
+/// Persisted vote record: the highest term this node has voted
+/// in and who received its vote (one vote per term).
+#[derive(Clone, Debug)]
+pub struct VoteState {
+    pub term: u64,
+    pub voted_for: Option<String>,
+}
+
+fn grant_vote(state: &mut VoteState, term: u64, candidate: &str) -> bool {
+    if term < state.term {
+        return false;
+    }
+    if term > state.term {
+        state.term = term;
+        state.voted_for = Some(candidate.to_string());
+        return true;
+    }
+    match &state.voted_for {
+        None => {
+            state.voted_for = Some(candidate.to_string());
+            true
+        }
+        Some(existing) => existing == candidate,
+    }
+}
+
+/// Load the persisted vote record for this node.
+pub fn persisted_vote(state_dir: &std::path::Path) -> VoteState {
+    let state = load_ha_state(state_dir);
+    VoteState {
+        term: state.voted_term,
+        voted_for: state.voted_for,
+    }
+}
+
+/// Persist the vote record (best effort).
+pub fn persist_vote(state_dir: &std::path::Path, vote: &VoteState) {
+    let mut state = load_ha_state(state_dir);
+    state.voted_term = vote.term;
+    state.voted_for = vote.voted_for.clone();
+    store_ha_state(state_dir, &state);
+}
+
 /// Per-peer mount-list digest cache: base URL -> (digest, mounts).
 type MountDigests = Arc<Mutex<HashMap<String, (String, Vec<String>)>>>;
+
+/// Vote RPC transport: (term, candidate node id) -> one
+/// (voter node id, granted) entry per probed peer.
+pub type VoteTransport = Arc<dyn Fn(u64, &str) -> Vec<(String, bool)> + Send + Sync>;
 
 /// Parameters for spawn_watchdog.
 pub struct WatchdogConfig {
@@ -400,6 +515,7 @@ pub struct WatchdogConfig {
     pub quorum: Option<bool>,
     pub members: Arc<Mutex<Vec<String>>>,
     pub term: Arc<std::sync::atomic::AtomicU64>,
+    pub vote: Arc<Mutex<VoteState>>,
     pub state_dir: std::path::PathBuf,
     pub sharded: bool,
     pub cluster: Arc<ClusterTable>,
@@ -486,6 +602,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         quorum,
         members,
         term,
+        vote,
         state_dir,
         sharded,
         cluster,
@@ -502,6 +619,49 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         let mount_digests: MountDigests = Arc::new(Mutex::new(HashMap::new()));
         let probe_members = members.clone();
         let probe_own_id = own_node_id.clone();
+        let vote_transport: VoteTransport = {
+            let vote_peers = peers.clone();
+            let vote_peer_file = peer_file.clone();
+            let vote_members = members.clone();
+            let vote_token = heartbeat_token.clone();
+            let vote_timeout = interval.min(Duration::from_secs(2));
+            Arc::new(move |vote_term: u64, candidate: &str| {
+                let mut bases = load_peer_bases(&vote_peers, vote_peer_file.as_deref());
+                {
+                    let known = vote_members
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    for member in known.iter() {
+                        if !bases.contains(member) && bases.len() < 64 {
+                            bases.push(member.clone());
+                        }
+                    }
+                }
+                let candidate = candidate.to_string();
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = bases
+                        .iter()
+                        .map(|base| {
+                            let token = vote_token.clone();
+                            let candidate = candidate.clone();
+                            scope.spawn(move || {
+                                probe_vote(
+                                    base,
+                                    vote_term,
+                                    &candidate,
+                                    token.as_deref(),
+                                    vote_timeout,
+                                )
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .filter_map(|handle| handle.join().ok())
+                        .collect()
+                })
+            })
+        };
         watch_loop(
             move || {
                 let mut bases = load_peer_bases(&peers, peer_file.as_deref());
@@ -590,6 +750,8 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 quorum,
                 members: members.clone(),
                 term: term.clone(),
+                vote: vote.clone(),
+                vote_transport: vote_transport.clone(),
                 state_dir: state_dir.clone(),
                 sharded,
             },
@@ -609,6 +771,8 @@ struct LoopParams {
     quorum: Option<bool>,
     members: Arc<Mutex<Vec<String>>>,
     term: Arc<std::sync::atomic::AtomicU64>,
+    vote: Arc<Mutex<VoteState>>,
+    vote_transport: VoteTransport,
     state_dir: std::path::PathBuf,
     sharded: bool,
 }
@@ -683,6 +847,8 @@ where
         quorum,
         members,
         term,
+        vote,
+        vote_transport,
         state_dir,
         sharded,
     } = params;
@@ -853,22 +1019,80 @@ where
                             "HA promotion: peer mounts without local counterpart (awaiting publisher reconnect)"
                         );
                     }
-                    let bumped_term = term
-                        .load(std::sync::atomic::Ordering::Relaxed)
-                        .max(
-                            confirm
-                                .iter()
-                                .filter_map(Option::as_ref)
-                                .map(|status| status.term)
-                                .max()
-                                .unwrap_or(0),
+                    let confirm_term_max = confirm
+                        .iter()
+                        .filter_map(Option::as_ref)
+                        .map(|status| status.term)
+                        .max()
+                        .unwrap_or(0);
+                    let promoted_term = if quorum_on_confirm {
+                        let vote_term_seen = vote
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .term;
+                        let candidate_term = term
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                            .max(confirm_term_max)
+                            .max(vote_term_seen)
+                            .saturating_add(1);
+                        let self_granted = {
+                            let mut record = vote
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let granted = grant_vote(&mut record, candidate_term, &own_node_id);
+                            if granted {
+                                persist_vote(&state_dir, &record);
+                            }
+                            granted
+                        };
+                        let transport = vote_transport.clone();
+                        let candidate = own_node_id.clone();
+                        let ballots = tokio::task::spawn_blocking(move || {
+                            transport(candidate_term, &candidate)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        let mut voters = std::collections::HashSet::new();
+                        if self_granted {
+                            voters.insert(own_node_id.clone());
+                        }
+                        for (voter, granted) in &ballots {
+                            if *granted && !voter.is_empty() && voter != &own_node_id {
+                                voters.insert(voter.clone());
+                            }
+                        }
+                        let granted_count = voters.len();
+                        if self_granted && granted_count.saturating_mul(2) > total {
+                            tracing::warn!(
+                                granted = granted_count,
+                                total,
+                                candidate_term,
+                                "HA quorum vote: majority granted; promoting self"
+                            );
+                            Some(candidate_term)
+                        } else {
+                            tracing::warn!(
+                                granted = granted_count,
+                                total,
+                                candidate_term,
+                                "HA quorum vote: majority not reached; staying standby"
+                            );
+                            None
+                        }
+                    } else {
+                        Some(
+                            term.load(std::sync::atomic::Ordering::Relaxed)
+                                .max(confirm_term_max)
+                                .saturating_add(1),
                         )
-                        .saturating_add(1);
-                    term.store(bumped_term, std::sync::atomic::Ordering::Relaxed);
-                    persist_cluster_term(&state_dir, bumped_term);
-                    tracing::warn!("HA failover: no active peer reachable; promoting self");
-                    counters.record_ha_promotion();
-                    mounts.set_publish_active(true);
+                    };
+                    if let Some(bumped_term) = promoted_term {
+                        term.store(bumped_term, std::sync::atomic::Ordering::Relaxed);
+                        persist_cluster_term(&state_dir, bumped_term);
+                        tracing::warn!("HA failover: no active peer reachable; promoting self");
+                        counters.record_ha_promotion();
+                        mounts.set_publish_active(true);
+                    }
                 }
                 misses = Duration::ZERO;
             }
@@ -883,6 +1107,63 @@ fn random_bytes(len: usize) -> Vec<u8> {
         let _ = file.read_exact(&mut buf);
     }
     buf
+}
+
+fn probe_vote(
+    base_url: &str,
+    term: u64,
+    candidate: &str,
+    token: Option<&str>,
+    timeout: Duration,
+) -> (String, bool) {
+    let reject = (String::new(), false);
+    let Some(rest) = base_url.strip_prefix("http://") else {
+        return reject;
+    };
+    let (authority, base_path) = match rest.find("/") {
+        Some(index) => rest.split_at(index),
+        None => (rest, ""),
+    };
+    if authority.is_empty() {
+        return reject;
+    }
+    let mut escaped = String::new();
+    json_escape(candidate, &mut escaped);
+    let body = format!("{{\"term\":{term},\"candidate\":\"{escaped}\"}}");
+    let auth_line = token.map_or_else(String::new, |token| {
+        format!("X-Rtflow-Heartbeat-Token: {token}\r\n")
+    });
+    let request = format!(
+        "POST {base_path}/ha/vote HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{auth_line}Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let Ok(mut stream) = std::net::TcpStream::connect(authority) else {
+        return reject;
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    use std::io::{Read, Write};
+    if stream.write_all(request.as_bytes()).is_err() {
+        return reject;
+    }
+    let mut raw: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(read) => {
+                raw.extend_from_slice(buf.get(..read).unwrap_or(&[]));
+                if raw.len() > 8192 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let granted = text.contains("\"granted\":true");
+    let voter = extract_string_field(&text, "voter").unwrap_or_default();
+    (voter, granted)
 }
 
 async fn probe_peer(
@@ -1139,6 +1420,11 @@ mod tests {
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
+                    vote: Arc::new(Mutex::new(VoteState {
+                        term: 0,
+                        voted_for: None,
+                    })),
+                    vote_transport: Arc::new(|_, _| Vec::new()),
                     members: Arc::new(Mutex::new(Vec::new())),
                     sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1229,6 +1515,11 @@ mod tests {
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
+                    vote: Arc::new(Mutex::new(VoteState {
+                        term: 0,
+                        voted_for: None,
+                    })),
+                    vote_transport: Arc::new(|_, _| Vec::new()),
                     members: Arc::new(Mutex::new(Vec::new())),
                     sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1439,6 +1730,11 @@ mod tests {
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
+                    vote: Arc::new(Mutex::new(VoteState {
+                        term: 0,
+                        voted_for: None,
+                    })),
+                    vote_transport: Arc::new(|_, _| Vec::new()),
                     members: Arc::new(Mutex::new(Vec::new())),
                     sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1472,6 +1768,13 @@ mod tests {
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
+                    vote: Arc::new(Mutex::new(VoteState {
+                        term: 0,
+                        voted_for: None,
+                    })),
+                    vote_transport: Arc::new(|_, _| {
+                        vec![("node-b".to_string(), true), ("node-c".to_string(), true)]
+                    }),
                     members: Arc::new(Mutex::new(Vec::new())),
                     sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1517,6 +1820,11 @@ mod tests {
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
+                    vote: Arc::new(Mutex::new(VoteState {
+                        term: 0,
+                        voted_for: None,
+                    })),
+                    vote_transport: Arc::new(|_, _| Vec::new()),
                     members: learn_mounts,
                     sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1554,6 +1862,11 @@ mod tests {
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
+                    vote: Arc::new(Mutex::new(VoteState {
+                        term: 0,
+                        voted_for: None,
+                    })),
+                    vote_transport: Arc::new(|_, _| Vec::new()),
                     members: Arc::new(Mutex::new(Vec::new())),
                     sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1571,6 +1884,73 @@ mod tests {
         assert!(!mounts.publish_active());
         handle.abort();
     }
+    #[test]
+    fn grant_vote_one_vote_per_term_and_persists() {
+        let mut record = VoteState {
+            term: 0,
+            voted_for: None,
+        };
+        assert!(grant_vote(&mut record, 1, "node-a"));
+        assert!(grant_vote(&mut record, 1, "node-a"));
+        assert!(!grant_vote(&mut record, 1, "node-b"));
+        assert!(!grant_vote(&mut record, 0, "node-b"));
+        assert!(grant_vote(&mut record, 2, "node-b"));
+        assert_eq!(record.term, 2);
+        assert_eq!(record.voted_for.as_deref(), Some("node-b"));
+        let root = std::env::temp_dir().join(format!("rtflow-vote-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        persist_vote(&root, &record);
+        let loaded = persisted_vote(&root);
+        assert_eq!(loaded.term, 2);
+        assert_eq!(loaded.voted_for.as_deref(), Some("node-b"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn watchdog_quorum_vote_blocks_without_majority() {
+        let mounts = Arc::new(MountRegistry::new(16));
+        mounts.set_publish_active(false);
+        let counters = Arc::new(MetricsRegistry::default());
+        let record = Arc::new(Mutex::new(VoteState {
+            term: 0,
+            voted_for: None,
+        }));
+        let probe_mounts = mounts.clone();
+        let probe_record = record.clone();
+        let handle = tokio::spawn(async move {
+            watch_loop(
+                move || async move { vec![None, status(false)] },
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                    quorum: Some(true),
+                    vote: probe_record,
+                    vote_transport: Arc::new(|_, _| vec![("node-b".to_string(), false)]),
+                    members: Arc::new(Mutex::new(Vec::new())),
+                    sharded: false,
+                    term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    state_dir: std::env::temp_dir(),
+                },
+            )
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!mounts.publish_active());
+        {
+            let record = record
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(record.term >= 1);
+            assert_eq!(record.voted_for.as_deref(), Some("node-100"));
+        }
+        handle.abort();
+    }
+
     #[test]
     fn rendezvous_owner_is_stable_and_deterministic() {
         let members = ["node-a", "node-b", "node-c"];
@@ -1654,5 +2034,29 @@ mod probe_http_tests {
         )
         .await;
         assert!(gone.is_none());
+    }
+    #[test]
+    fn probe_vote_parses_granted_response() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"granted\":true,\"term\":7,\"voter\":\"node-9\"}";
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        let (voter, granted) = probe_vote(
+            &format!("http://{addr}"),
+            7,
+            "node-100",
+            Some("secret-token"),
+            Duration::from_secs(2),
+        );
+        assert!(granted);
+        assert_eq!(voter, "node-9");
+        let _ = server.join();
     }
 }
