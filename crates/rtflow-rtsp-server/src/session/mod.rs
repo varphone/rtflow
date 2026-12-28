@@ -593,14 +593,7 @@ async fn cleanup_session(
             && snapshot.subscriber_count == 0
             && snapshot.broadcast_receivers == 0
             && state.mounts.unregister(handle.path.as_str()).is_some()
-        {
-            emit(
-                &state.config.event_sink,
-                FrameworkEvent::Mount(rtflow_core::observe::MountEvent::Unregistered {
-                    id: MountId::from(handle.path.as_str()),
-                }),
-            );
-        }
+        {}
     }
 }
 #[cfg(test)]

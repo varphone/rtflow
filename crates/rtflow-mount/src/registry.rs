@@ -16,6 +16,7 @@ pub struct MountRegistry {
     /// registrations are rejected with Conflict until promotion.
     publish_active: RwLock<bool>,
     global: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
+    event_sink: std::sync::Mutex<Option<Arc<dyn EventSink>>>,
 }
 
 /// Default per-consumer buffering limit (bytes) applied to every mount
@@ -140,6 +141,7 @@ impl MountRegistry {
             max_mounts,
             global: None,
             publish_active: RwLock::new(true),
+            event_sink: std::sync::Mutex::new(None),
         }
     }
 
@@ -186,6 +188,28 @@ impl MountRegistry {
         self.global = Some(registry);
     }
 
+    /// Set the sink receiving mount lifecycle events (Registered /
+    /// Unregistered) for every mount entering or leaving this
+    /// registry, regardless of which protocol server created it.
+    /// The RTSP server installs its configured sink at bind time.
+    pub fn set_event_sink(&self, sink: Arc<dyn EventSink>) {
+        *self
+            .event_sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+    }
+
+    fn emit_mount(&self, event: rtflow_core::observe::MountEvent) {
+        let sink = self
+            .event_sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(sink) = sink {
+            sink.record(&rtflow_core::observe::FrameworkEvent::Mount(event));
+        }
+    }
+
     /// Insert a pre-built mount. Returns error on conflict or limit.
     #[doc(hidden)]
     pub fn insert(&self, path: Arc<str>, mount: Arc<Mount>) -> Result<()> {
@@ -200,16 +224,25 @@ impl MountRegistry {
         if mounts.len() >= self.max_mounts {
             return Err(Error::Limit("mounts"));
         }
-        mounts.insert(id, mount);
+        mounts.insert(id.clone(), mount);
+        drop(mounts);
+        self.emit_mount(rtflow_core::observe::MountEvent::Registered { id });
         Ok(())
     }
 
     #[doc(hidden)]
     pub fn remove(&self, path: &str) -> Option<Arc<Mount>> {
-        self.mounts
+        let removed = self
+            .mounts
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(path)
+            .remove(path);
+        if let Some(mount) = &removed {
+            self.emit_mount(rtflow_core::observe::MountEvent::Unregistered {
+                id: mount.id.clone(),
+            });
+        }
+        removed
     }
 
     /// Shared mount state for `path` (control-plane access).
@@ -239,14 +272,21 @@ impl MountRegistry {
     /// callers become detached but their broadcast receivers close when
     /// those handles are dropped.
     pub fn cancel_all(&self) {
-        let mut mounts = self
-            .mounts
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for mount in mounts.values() {
-            mount.cancel.cancel();
+        let ids: Vec<MountId> = {
+            let mut mounts = self
+                .mounts
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let ids = mounts.keys().cloned().collect();
+            for mount in mounts.values() {
+                mount.cancel.cancel();
+            }
+            mounts.clear();
+            ids
+        };
+        for id in ids {
+            self.emit_mount(rtflow_core::observe::MountEvent::Unregistered { id });
         }
-        mounts.clear();
     }
 
     /// List all registered mounts in stable path order.
@@ -650,5 +690,46 @@ mod ha_gate_tests {
         assert_eq!(registry.drain_publishers(), 1);
         assert!(handle.mount().cancel.is_cancelled());
         assert_eq!(registry.drain_publishers(), 1);
+    }
+
+    #[test]
+    fn mount_lifecycle_events_pair_up() {
+        use rtflow_core::observe::{EventSink, FrameworkEvent, MountEvent};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct CountingSink {
+            registered: AtomicUsize,
+            unregistered: AtomicUsize,
+        }
+        impl EventSink for CountingSink {
+            fn record(&self, event: &FrameworkEvent) {
+                match event {
+                    FrameworkEvent::Mount(MountEvent::Registered { .. }) => {
+                        self.registered.fetch_add(1, Ordering::Relaxed);
+                    }
+                    FrameworkEvent::Mount(MountEvent::Unregistered { .. }) => {
+                        self.unregistered.fetch_add(1, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+        let sink = Arc::new(CountingSink::default());
+        let registry = MountRegistry::new(16);
+        registry.set_event_sink(sink.clone());
+        let handle = registry
+            .register("/live/lifecycle".into(), publisher_config())
+            .unwrap();
+        let _publisher = handle.publisher().unwrap();
+        assert_eq!(sink.registered.load(Ordering::Relaxed), 1);
+        assert_eq!(sink.unregistered.load(Ordering::Relaxed), 0);
+        assert!(registry.unregister("/live/lifecycle").is_some());
+        assert!(registry.unregister("/live/lifecycle").is_none());
+        assert_eq!(sink.unregistered.load(Ordering::Relaxed), 1);
+        drop(handle);
     }
 }

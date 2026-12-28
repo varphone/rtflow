@@ -27,9 +27,9 @@ use tasks::{MediaCrypto, SenderInput, spawn_udp_sender_from};
 
 use rtflow_core::{
     error::{Error, Operation, Result},
-    identity::{MountId, SessionId},
+    identity::SessionId,
     observe::{
-        EventSink, FrameworkEvent, MountEvent, NoopEventSink, RejectReason, SecurityEvent,
+        EventSink, FrameworkEvent, NoopEventSink, RejectReason, SecurityEvent,
         ServerEvent, SessionEvent, emit,
     },
 };
@@ -230,6 +230,7 @@ impl RtspServer {
                 config.no_subscriber_grace,
             )
         });
+        mounts.set_event_sink(config.event_sink.clone());
         let state = Arc::new(State {
             mounts,
             session_slots: Arc::new(Semaphore::new(config.max_sessions)),
@@ -546,12 +547,6 @@ impl RtspServer {
             tracks = handle.description().tracks.len(),
             "RTSP mount registered"
         );
-        emit(
-            &self.state.config.event_sink,
-            FrameworkEvent::Mount(MountEvent::Registered {
-                id: MountId::from(path.clone()),
-            }),
-        );
         #[cfg(feature = "multicast")]
         if let Some(connection) = &description.connection
             && connection.address.is_multicast()
@@ -581,12 +576,6 @@ impl RtspServer {
             .ok_or_else(|| Error::NotFound(path.into()))?;
         mount.cancel.cancel();
         tracing::info!(path, "RTSP mount unregistered");
-        emit(
-            &self.state.config.event_sink,
-            FrameworkEvent::Mount(MountEvent::Unregistered {
-                id: MountId::from(path),
-            }),
-        );
         Ok(())
     }
     pub async fn shutdown(mut self) -> Result<()> {
