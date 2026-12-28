@@ -18,6 +18,7 @@ pub struct HeartbeatState {
     pub node_id: String,
     pub rtsp_port: u16,
     pub heartbeat_token: Option<String>,
+    pub members: Arc<Mutex<Vec<String>>>,
 }
 
 /// Heartbeat payload protocol version (bump on incompatible
@@ -71,8 +72,16 @@ pub fn heartbeat_handler(state: Arc<HeartbeatState>) -> Handler {
                 .join(",");
             let mut node_id = String::new();
             json_escape(&state.node_id, &mut node_id);
+            let members = state
+                .members
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .map(|member| format!("\"{member}\""))
+                .collect::<Vec<_>>()
+                .join(",");
             let body = format!(
-                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{}}}",
+                "{{\"active\":{},\"mounts\":{},\"mount_list\":[{list}],\"config_digest\":\"{}\",\"epoch\":{},\"node_id\":\"{node_id}\",\"rtsp_port\":{},\"sessions_active\":{},\"mounts_active\":{},\"version\":{},\"members\":[{members}]}}",
                 state.mounts.publish_active(),
                 paths.len(),
                 state.config_digest,
@@ -107,6 +116,7 @@ pub struct PeerStatus {
     pub rtsp_port: u16,
     pub sessions_active: i64,
     pub version: u32,
+    pub members: Vec<String>,
 }
 
 /// One cluster member observed via heartbeat.
@@ -266,7 +276,8 @@ pub struct WatchdogConfig {
     pub own_epoch: u64,
     pub heartbeat_token: Option<String>,
     pub peer_file: Option<std::path::PathBuf>,
-    pub quorum: bool,
+    pub quorum: Option<bool>,
+    pub members: Arc<Mutex<Vec<String>>>,
     pub cluster: Arc<ClusterTable>,
 }
 
@@ -328,6 +339,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         heartbeat_token,
         peer_file,
         quorum,
+        members,
         cluster,
     } = config;
     let prune_cluster = cluster.clone();
@@ -339,9 +351,20 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         }
     });
     tokio::spawn(async move {
+        let probe_members = members.clone();
         watch_loop(
             move || {
-                let bases = load_peer_bases(&peers, peer_file.as_deref());
+                let mut bases = load_peer_bases(&peers, peer_file.as_deref());
+                {
+                    let known = probe_members
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    for member in known.iter() {
+                        if !bases.contains(member) && bases.len() < 64 {
+                            bases.push(member.clone());
+                        }
+                    }
+                }
                 let cluster = cluster.clone();
                 let heartbeat_token = heartbeat_token.clone();
                 async move {
@@ -370,6 +393,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 own_epoch,
                 own_node_id,
                 quorum,
+                members: members.clone(),
             },
         )
         .await;
@@ -384,7 +408,54 @@ struct LoopParams {
     own_digest: String,
     own_epoch: u64,
     own_node_id: String,
-    quorum: bool,
+    quorum: Option<bool>,
+    members: Arc<Mutex<Vec<String>>>,
+}
+
+fn demote_self(mounts: &Arc<MountRegistry>, counters: &Arc<MetricsRegistry>, reason: &str) {
+    tracing::warn!("HA demotion: {reason}");
+    counters.record_ha_demotion();
+    mounts.set_publish_active(false);
+    // Drain: after a grace window, cancel publisher mounts so
+    // producers reconnect to the active peer instead of splitting
+    // the data plane.
+    let drain_mounts = mounts.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let drained = drain_mounts.drain_publishers();
+        if drained > 0 {
+            tracing::warn!(
+                drained,
+                "HA demotion drain: cancelled publisher mounts; producers will reconnect to the active peer"
+            );
+        }
+    });
+}
+
+/// Gossip: merge member URLs advertised in peer heartbeats into the
+/// known set (bounded, http(s) only, first-seen order).
+fn learn_members(members: &Arc<Mutex<Vec<String>>>, alive: &[&PeerStatus]) {
+    let learned: Vec<String> = alive
+        .iter()
+        .flat_map(|status| status.members.iter().cloned())
+        .collect();
+    if learned.is_empty() {
+        return;
+    }
+    let mut known = members
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for member in learned {
+        let normalized = member.trim().trim_end_matches('/').to_string();
+        if known.len() >= 64 {
+            break;
+        }
+        if (normalized.starts_with("http://") || normalized.starts_with("https://"))
+            && !known.contains(&normalized)
+        {
+            known.push(normalized);
+        }
+    }
 }
 
 async fn watch_loop<F, Fut>(mut probe: F, params: LoopParams)
@@ -401,12 +472,22 @@ where
         own_epoch,
         own_node_id,
         quorum,
+        members,
     } = params;
     let mut misses = Duration::ZERO;
+    let mut lease_misses = Duration::ZERO;
     let mut last_peer_mounts: Vec<String> = Vec::new();
     loop {
         tokio::time::sleep(interval).await;
         let results = probe().await;
+        let results: Vec<Option<PeerStatus>> = results
+            .into_iter()
+            .filter(|result| {
+                result
+                    .as_ref()
+                    .is_none_or(|status| status.node_id.as_deref() != Some(own_node_id.as_str()))
+            })
+            .collect();
         let alive: Vec<&PeerStatus> = results.iter().filter_map(Option::as_ref).collect();
         if let Some(first) = alive.first() {
             last_peer_mounts = first.mounts.clone();
@@ -429,7 +510,23 @@ where
         }
         let any_active = alive.iter().any(|status| status.active);
         let mine = mounts.publish_active();
-        if mine && any_active {
+        learn_members(&members, &alive);
+        let total = results.len().saturating_add(1);
+        let reachable = alive.len().saturating_add(1);
+        let quorum_on = quorum.unwrap_or(total >= 3);
+        if mine && quorum_on && reachable.saturating_mul(2) <= total {
+            lease_misses = lease_misses.saturating_add(interval);
+            if lease_misses >= failover_timeout {
+                demote_self(
+                    &mounts,
+                    &counters,
+                    "quorum lease lost: majority not reachable",
+                );
+                lease_misses = Duration::ZERO;
+                misses = Duration::ZERO;
+            }
+        } else if mine && any_active {
+            lease_misses = Duration::ZERO;
             // Deterministic split-brain resolution across all active
             // peers: the (epoch, node_id) maximum stays active.
             let beaten = alive
@@ -437,28 +534,15 @@ where
                 .filter(|status| status.active)
                 .any(|status| peer_beats(status, own_epoch, &own_node_id));
             if beaten {
-                tracing::warn!(
-                    "HA split-brain: active peer wins tie-break; demoting self to standby"
+                demote_self(
+                    &mounts,
+                    &counters,
+                    "split-brain: active peer wins tie-break",
                 );
-                counters.record_ha_demotion();
-                mounts.set_publish_active(false);
-                // Drain: after a grace window, cancel publisher
-                // mounts so producers reconnect to the active peer
-                // instead of splitting the data plane.
-                let drain_mounts = mounts.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(10)).await;
-                    let drained = drain_mounts.drain_publishers();
-                    if drained > 0 {
-                        tracing::warn!(
-                            drained,
-                            "HA demotion drain: cancelled publisher mounts; producers will reconnect to the active peer"
-                        );
-                    }
-                });
                 misses = Duration::ZERO;
             }
         } else if any_active || mine {
+            lease_misses = Duration::ZERO;
             misses = Duration::ZERO;
         } else {
             misses = misses.saturating_add(interval);
@@ -475,6 +559,14 @@ where
                 )
                 .await;
                 let confirm = probe().await;
+                let confirm: Vec<Option<PeerStatus>> = confirm
+                    .into_iter()
+                    .filter(|result| {
+                        result.as_ref().is_none_or(|status| {
+                            status.node_id.as_deref() != Some(own_node_id.as_str())
+                        })
+                    })
+                    .collect();
                 let confirm_active = confirm
                     .iter()
                     .filter_map(Option::as_ref)
@@ -485,7 +577,8 @@ where
                     .filter(|result| result.is_some())
                     .count()
                     .saturating_add(1);
-                let quorum_ok = !quorum || reachable.saturating_mul(2) > total;
+                let quorum_on_confirm = quorum.unwrap_or(total >= 3);
+                let quorum_ok = !quorum_on_confirm || reachable.saturating_mul(2) > total;
                 if !confirm_active && !quorum_ok {
                     tracing::warn!(
                         reachable,
@@ -612,6 +705,24 @@ fn extract_i64_field(text: &str, key: &str, fallback: i64) -> i64 {
     digits.parse::<i64>().unwrap_or(fallback)
 }
 
+fn extract_string_array(text: &str, field: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    if let Some(at) = text.find(field) {
+        let tail = text.get(at..).unwrap_or("");
+        if let (Some(open), Some(close)) = (tail.find('['), tail.find(']'))
+            && let Some(list) = tail.get(open.saturating_add(1)..close)
+        {
+            for part in list.split(',') {
+                let trimmed = part.trim().trim_matches('"');
+                if !trimmed.is_empty() {
+                    values.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+    values
+}
+
 fn parse_peer_body(text: &str) -> Option<PeerStatus> {
     let at = text.find("active")?;
     let rest = text.get(at..)?;
@@ -644,6 +755,7 @@ fn parse_peer_body(text: &str) -> Option<PeerStatus> {
         rtsp_port: u16::try_from(extract_i64_field(text, "rtsp_port", 0)).unwrap_or(0),
         sessions_active: extract_i64_field(text, "sessions_active", 0),
         version: u32::try_from(extract_i64_field(text, "version", 0)).unwrap_or(0),
+        members: extract_string_array(text, "members"),
     })
 }
 
@@ -661,6 +773,7 @@ mod tests {
             rtsp_port: 0,
             sessions_active: 0,
             version: 0,
+            members: Vec::new(),
         })
     }
 
@@ -690,6 +803,7 @@ mod tests {
                         rtsp_port: 0,
                         sessions_active: 0,
                         version: 0,
+                        members: Vec::new(),
                     }),
                     Some(PeerStatus {
                         active: true,
@@ -700,6 +814,7 @@ mod tests {
                         rtsp_port: 0,
                         sessions_active: 0,
                         version: 0,
+                        members: Vec::new(),
                     }),
                 ]
                 .into_iter()
@@ -729,7 +844,8 @@ mod tests {
                     own_digest: "digest-a".to_string(),
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
-                    quorum: false,
+                    quorum: Some(false),
+                    members: Arc::new(Mutex::new(Vec::new())),
                 },
             )
             .await;
@@ -761,6 +877,7 @@ mod tests {
                 rtsp_port: 8554,
                 sessions_active: 0,
                 version: 0,
+                members: Vec::new(),
             })
         };
         // Each entry is one probe round over two peers (a, b):
@@ -809,7 +926,8 @@ mod tests {
                     own_digest: "digest-a".to_string(),
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
-                    quorum: false,
+                    quorum: Some(false),
+                    members: Arc::new(Mutex::new(Vec::new())),
                 },
             )
             .await;
@@ -850,6 +968,7 @@ mod tests {
             rtsp_port: 0,
             sessions_active: 0,
             version: 0,
+            members: Vec::new(),
         };
         assert!(peer_beats(&mk(101, None), 100, "node-100"));
         assert!(peer_beats(&mk(100, Some("node-zzz")), 100, "node-100"));
@@ -861,7 +980,7 @@ mod tests {
 
     #[test]
     fn parse_peer_body_extracts_fields() {
-        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42,\"node_id\":\"node-1\",\"rtsp_port\":8554,\"sessions_active\":3,\"version\":1}";
+        let body = "{\"active\":true,\"mounts\":2,\"mount_list\":[\"/live/a\",\"/live/b\"],\"config_digest\":\"abc123\",\"epoch\":42,\"node_id\":\"node-1\",\"rtsp_port\":8554,\"sessions_active\":3,\"version\":1,\"members\":[\"http://10.0.0.2:13080\"]}";
         let parsed = parse_peer_body(body).unwrap();
         assert!(parsed.active);
         assert_eq!(
@@ -874,6 +993,7 @@ mod tests {
         assert_eq!(parsed.rtsp_port, 8554);
         assert_eq!(parsed.sessions_active, 3);
         assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.members, vec!["http://10.0.0.2:13080".to_string()]);
         let body =
             "{\"active\":false,\"mounts\":0,\"mount_list\":[],\"config_digest\":\"\",\"epoch\":0}";
         let parsed = parse_peer_body(body).unwrap();
@@ -895,6 +1015,7 @@ mod tests {
             rtsp_port: 8554,
             sessions_active: sessions,
             version: 0,
+            members: Vec::new(),
         };
         table.observe("http://10.0.0.1:13080", mk("n1", true, 9, &["/live/a"]));
         table.observe("http://10.0.0.2:13080", mk("n2", true, 2, &["/live/a"]));
@@ -996,7 +1117,8 @@ mod tests {
                     own_digest: "digest-a".to_string(),
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
-                    quorum: true,
+                    quorum: Some(true),
+                    members: Arc::new(Mutex::new(Vec::new())),
                 },
             )
             .await;
@@ -1025,7 +1147,8 @@ mod tests {
                     own_digest: "digest-a".to_string(),
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
-                    quorum: true,
+                    quorum: Some(true),
+                    members: Arc::new(Mutex::new(Vec::new())),
                 },
             )
             .await;
@@ -1037,6 +1160,82 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(mounts.publish_active());
+        handle.abort();
+    }
+    #[tokio::test]
+    async fn watchdog_learns_members_from_peer_heartbeats() {
+        let mounts = Arc::new(MountRegistry::new(16));
+        mounts.set_publish_active(false);
+        let counters = Arc::new(MetricsRegistry::default());
+        let members = Arc::new(Mutex::new(Vec::new()));
+        let mut advertised = status(false).expect("status fixture");
+        advertised.members = vec![
+            "http://10.0.0.9:13080".to_string(),
+            "http://10.0.0.10:13080".to_string(),
+        ];
+        let probe_mounts = mounts.clone();
+        let learn_mounts = members.clone();
+        let handle = tokio::spawn(async move {
+            watch_loop(
+                move || {
+                    let advertised = advertised.clone();
+                    async move { vec![Some(advertised)] }
+                },
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                    quorum: Some(false),
+                    members: learn_mounts,
+                },
+            )
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let known = members
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(known.contains(&"http://10.0.0.9:13080".to_string()));
+        assert!(known.contains(&"http://10.0.0.10:13080".to_string()));
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn watchdog_quorum_lease_demotes_isolated_leader() {
+        let mounts = Arc::new(MountRegistry::new(16));
+        // Starts active (registry default), quorum on, peers
+        // unreachable: the lease expires after failover_timeout and
+        // the isolated leader demotes itself.
+        let counters = Arc::new(MetricsRegistry::default());
+        let probe_mounts = mounts.clone();
+        let handle = tokio::spawn(async move {
+            watch_loop(
+                move || async move { vec![None, None] },
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                    quorum: Some(true),
+                    members: Arc::new(Mutex::new(Vec::new())),
+                },
+            )
+            .await;
+        });
+        for _ in 0..40 {
+            if !mounts.publish_active() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!mounts.publish_active());
         handle.abort();
     }
 }
@@ -1061,7 +1260,7 @@ mod probe_http_tests {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = text.to_string();
                 }
-                let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7,\"node_id\":\"node-9\",\"rtsp_port\":8554,\"sessions_active\":4,\"version\":1}";
+                let body = "{\"active\":true,\"mounts\":1,\"mount_list\":[\"/live/a\"],\"config_digest\":\"deadbeef\",\"epoch\":7,\"node_id\":\"node-9\",\"rtsp_port\":8554,\"sessions_active\":4,\"version\":1,\"members\":[\"http://10.0.0.5:13080\"]}";
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -1090,6 +1289,7 @@ mod probe_http_tests {
         assert_eq!(status.rtsp_port, 8554);
         assert_eq!(status.sessions_active, 4);
         assert_eq!(status.version, 1);
+        assert_eq!(status.members, vec!["http://10.0.0.5:13080".to_string()]);
         server.abort();
         let gone = probe_peer(&format!("http://{addr}"), Duration::from_millis(300), None).await;
         assert!(gone.is_none());

@@ -690,6 +690,8 @@ impl ServerApp {
                 Some(cluster) => cluster.clone(),
                 None => rtflow::ha::ClusterTable::new(),
             };
+            let ha_members =
+                Arc::new(std::sync::Mutex::new(config.ha.peers()));
             let mut ha_recording = config.recording.clone();
             ha_recording.root = std::path::PathBuf::new();
             let ha_state = Arc::new(rtflow::ha::HeartbeatState {
@@ -709,6 +711,7 @@ impl ServerApp {
                 node_id: ha_node_id.clone(),
                 rtsp_port: config.rtsp.listen.port(),
                 heartbeat_token: config.ha.heartbeat_token.clone(),
+                members: ha_members.clone(),
             });
             http.add_route(
                 Method::Get,
@@ -723,6 +726,7 @@ impl ServerApp {
                 heartbeat_token: config.ha.heartbeat_token.clone(),
                 peer_file: config.ha.peer_file.clone(),
                 quorum: config.ha.quorum,
+                members: ha_members.clone(),
                 interval: config
                     .ha
                     .heartbeat_interval

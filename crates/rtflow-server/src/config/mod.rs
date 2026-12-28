@@ -267,11 +267,11 @@ pub struct HaSection {
     /// merged with peer_urls (deduplicated).
     #[serde(default)]
     pub peer_file: Option<PathBuf>,
-    /// Require a majority of configured members to be reachable
-    /// before promoting (3+ node deployments; a minority partition
-    /// then never promotes). No effect with fewer than 3 members.
+    /// Majority discipline for promotion and lease renewal.
+    /// None (default) auto-enables at 3+ members, Some(true)
+    /// forces it on, Some(false) disables it entirely.
     #[serde(default)]
-    pub quorum: bool,
+    pub quorum: Option<bool>,
     /// Stable node identity advertised in heartbeats
     /// (default: node-<boot epoch>).
     pub node_id: Option<String>,
@@ -767,7 +767,7 @@ impl Config {
                     "ha.peer_url, ha.peer_urls or ha.peer_file is required when ha.enabled".into(),
                 ));
             }
-            if self.ha.quorum && self.ha.peers().len() < 2 && self.ha.peer_file.is_none() {
+            if self.ha.quorum == Some(true) && self.ha.peers().len() < 2 && self.ha.peer_file.is_none() {
                 return Err(ConfigError::Invalid(
                     "ha.quorum requires at least 2 peers (3+ nodes) or peer_file".into(),
                 ));
