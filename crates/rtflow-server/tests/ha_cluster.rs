@@ -558,6 +558,91 @@ async fn proxy_mount_syncs_encrypted_between_nodes() {
     }
     assert!(synced, "proxy mount never synced to second node");
 
+    // Enable the mount on A against a live publisher: B must sync
+    // the new revision (its proxy_config gains the new upstream,
+    // which the relay path cannot write) and register it at
+    // runtime until it streams.
+    let rtsp_addr = handle_a.rtsp_addr.unwrap();
+    let live_url = format!("rtsp://{rtsp_addr}/live/chaos-cam");
+    let media = rtflow_testkit::description("chaos-cam", &[Codec::H264]);
+    let mut publisher = RtspClient::publish(
+        &live_url,
+        media,
+        ClientOptions::builder()
+            .transport(UpstreamTransport::TcpInterleaved)
+            .build()
+            .unwrap(),
+    )
+    .await
+    .expect("publish chaos-cam to A");
+    let _ = publisher
+        .push(rtflow_testkit::unit(0, Codec::H264, 0))
+        .await;
+    let upserted = client
+        .patch(format!(
+            "http://{}/admin/api/v1/proxies",
+            handle_a.http_addr
+        ))
+        .basic_auth("admin", Some("testpass"))
+        .json(&serde_json::json!({
+            "path": "/pull/chaos-cam",
+            "enabled": true,
+            "mode": "always",
+            "upstreams": [{"url": live_url, "transport": "tcp"}],
+        }))
+        .send()
+        .await
+        .expect("upsert proxy on A");
+    assert!(
+        upserted.status().is_success(),
+        "upsert status: {}",
+        upserted.text().await.unwrap()
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let mut upstream_synced = false;
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(response) = client
+            .get(format!(
+                "http://{}/admin/api/v1/proxies/config",
+                handle_b.http_addr
+            ))
+            .basic_auth("admin", Some("testpass"))
+            .send()
+            .await
+            && let Ok(text) = response.text().await
+            && text.contains("/live/chaos-cam")
+        {
+            upstream_synced = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(upstream_synced, "enabled proxy revision never synced to B");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let mut streaming = false;
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(response) = client
+            .get(format!(
+                "http://{}/admin/api/v1/proxies",
+                handle_b.http_addr
+            ))
+            .basic_auth("admin", Some("testpass"))
+            .send()
+            .await
+            && let Ok(body) = response.json::<serde_json::Value>().await
+            && let Some(entry) = body["proxies"]
+                .as_array()
+                .and_then(|items| items.iter().find(|item| item["path"] == "/pull/chaos-cam"))
+            && entry["state"] == "streaming"
+        {
+            streaming = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(streaming, "synced proxy mount never streamed on B");
+    let _ = publisher.teardown().await;
+
     // Deleting on A propagates a tombstone to B.
     let deleted = client
         .delete(format!(

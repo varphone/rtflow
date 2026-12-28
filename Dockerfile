@@ -5,7 +5,10 @@
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY . .
-RUN cargo build --release --locked -p rtflow-server
+# No --locked: this repository does not commit Cargo.lock (see the
+# version pins in the workspace manifest, which keep resolution on
+# known-good releases).
+RUN cargo build --release -p rtflow-server
 
 FROM debian:bookworm-slim AS runtime
 # hadolint ignore=DL3008 (runtime CA bundle: prefer distro security updates over a pinned version)
