@@ -7,6 +7,7 @@
 
 ### Added
 
+- ha-state.toml 并发写入串行化修复：epoch/node_id/term/vote 四个写入方各自读-改-写无同步，投票 RPC 与看门狗并发落盘时后写者会用陈旧快照覆盖先写者的 term 高水位更新（重启后 term 回退）；改为进程级锁串行化所有读-改-写，读路径保持无锁（tmp+rename 原子替换）。新增多线程并发写入回归测试。附带 cross harness 显式指定 MediaMTX 的 WebRTC UDP 端口（webrtcLocalUDPAddress :8191）：其默认 :8189 在开发机上被无关本地服务（实测 hi-ipc）占用时 MediaMTX 启动即退出、全部 MTX 相关检查红（与被测代码无关）。
 - 投票任期采纳：probe_vote 回传对端当前 term，候选轮未过半时若收票见证的最高 term 高于本轮候选任期，本地投票记录跟进该 term 并清空低任期自投票后落盘，下一轮直接越过对端已投票的任期（只动投票记录、不动集群 term，避免未当选节点以虚高 term 压过在位主）。新增任期采纳看门狗用例与探针 term 解析断言。
 - Docker 构建修复与验证：Dockerfile 去掉 --locked（仓库不提交 Cargo.lock，新鲜检出中该标志必然构建失败；解析安全由工作区已有的 broadcast 版本 pin 保证）。用 git archive 干净副本实测 builder 阶段等价命令冷构建通过；本机无容器运行时（userns 被拒、无免密 sudo），运行时阶段的真实 docker build 仍待有 docker 环境时于发版前验一次。代理同步 chaos 扩展覆盖 enabled 挂载同步后的运行时流式注册。
 - 代理挂载加密跨节点同步：控制面同步扩至 proxy_mounts——拉取方发送临时 X25519 公钥，源端以转录绑定派生密钥 AES-256-GCM 封存快照回传，凭据永不以明文上网线、落盘按本机主密钥 reseal；端点强制 heartbeat_token（未配置则拒绝服务且拉取方跳过），弱公钥（零共享秘密）直接拒绝。表结构 v4 新增 deleted 墓碑列：删除软删递增 revision、墓碑不携凭据、重建 upsert 复活递增，种子导入改判快照空避免墓碑库重启复活配置挂载；应用端镜像管理 API 的运行时注册/注销与调度延迟注册。新增密码学往返/篡改拒绝、存储层墓碑与 LWW、双节点 chaos（密封线形态、无 token 拒绝、同步与墓碑传播）测试。补记格式矩阵含 /ha/proxies 与 /ha/vote。
