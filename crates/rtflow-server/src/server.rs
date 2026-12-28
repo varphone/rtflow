@@ -718,6 +718,8 @@ impl ServerApp {
                 peers: config.ha.peers(),
                 own_node_id: ha_node_id.clone(),
                 heartbeat_token: config.ha.heartbeat_token.clone(),
+                peer_file: config.ha.peer_file.clone(),
+                quorum: config.ha.quorum,
                 interval: config
                     .ha
                     .heartbeat_interval

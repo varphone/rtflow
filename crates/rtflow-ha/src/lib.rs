@@ -265,7 +265,43 @@ pub struct WatchdogConfig {
     pub own_digest: String,
     pub own_epoch: u64,
     pub heartbeat_token: Option<String>,
+    pub peer_file: Option<std::path::PathBuf>,
+    pub quorum: bool,
     pub cluster: Arc<ClusterTable>,
+}
+
+/// Effective probe targets for one round: configured peers plus
+/// entries from the optional peer file (one URL per line, blank
+/// lines and #-comments ignored), deduplicated in first-seen order
+/// with trailing slashes normalized. A missing/unreadable file
+/// contributes nothing.
+pub fn load_peer_bases(peers: &[String], peer_file: Option<&std::path::Path>) -> Vec<String> {
+    let mut bases: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let normalized = raw.trim().trim_end_matches('/').to_string();
+        if !normalized.is_empty() && !bases.contains(&normalized) {
+            bases.push(normalized);
+        }
+    };
+    for peer in peers {
+        push(peer);
+    }
+    if let Some(path) = peer_file {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                for line in text.lines() {
+                    let line = line.trim();
+                    if !line.is_empty() && !line.starts_with('#') {
+                        push(line);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, path = %path.display(), "HA peer_file unreadable; using configured peers only");
+            }
+        }
+    }
+    bases
 }
 
 /// Total-order tie-break between simultaneously active nodes:
@@ -290,6 +326,8 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         own_epoch,
         own_node_id,
         heartbeat_token,
+        peer_file,
+        quorum,
         cluster,
     } = config;
     let prune_cluster = cluster.clone();
@@ -301,13 +339,9 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         }
     });
     tokio::spawn(async move {
-        let bases: Vec<String> = peers
-            .iter()
-            .map(|peer| peer.trim_end_matches('/').to_string())
-            .collect();
         watch_loop(
             move || {
-                let bases = bases.clone();
+                let bases = load_peer_bases(&peers, peer_file.as_deref());
                 let cluster = cluster.clone();
                 let heartbeat_token = heartbeat_token.clone();
                 async move {
@@ -335,6 +369,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 own_digest,
                 own_epoch,
                 own_node_id,
+                quorum,
             },
         )
         .await;
@@ -349,6 +384,7 @@ struct LoopParams {
     own_digest: String,
     own_epoch: u64,
     own_node_id: String,
+    quorum: bool,
 }
 
 async fn watch_loop<F, Fut>(mut probe: F, params: LoopParams)
@@ -364,6 +400,7 @@ where
         own_digest,
         own_epoch,
         own_node_id,
+        quorum,
     } = params;
     let mut misses = Duration::ZERO;
     let mut last_peer_mounts: Vec<String> = Vec::new();
@@ -442,7 +479,21 @@ where
                     .iter()
                     .filter_map(Option::as_ref)
                     .any(|status| status.active);
-                if !confirm_active {
+                let total = confirm.len().saturating_add(1);
+                let reachable = confirm
+                    .iter()
+                    .filter(|result| result.is_some())
+                    .count()
+                    .saturating_add(1);
+                let quorum_ok = !quorum || reachable.saturating_mul(2) > total;
+                if !confirm_active && !quorum_ok {
+                    tracing::warn!(
+                        reachable,
+                        total,
+                        "HA quorum: majority not reachable; staying standby"
+                    );
+                }
+                if !confirm_active && quorum_ok {
                     if let Some(first) = confirm.iter().filter_map(Option::as_ref).next() {
                         last_peer_mounts = first.mounts.clone();
                     }
@@ -678,6 +729,7 @@ mod tests {
                     own_digest: "digest-a".to_string(),
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
+                    quorum: false,
                 },
             )
             .await;
@@ -757,6 +809,7 @@ mod tests {
                     own_digest: "digest-a".to_string(),
                     own_epoch: 100,
                     own_node_id: "node-100".to_string(),
+                    quorum: false,
                 },
             )
             .await;
@@ -891,6 +944,100 @@ mod tests {
         assert_eq!(first, second);
         assert!(first.starts_with("node-"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn load_peer_bases_merges_file_entries_and_dedupes() {
+        let root =
+            std::env::temp_dir().join(format!("rtflow-ha-peerfile-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create temp dir");
+        let file = root.join("peers.txt");
+        let entries = [
+            "# cluster members",
+            "http://10.0.0.2:13080",
+            "",
+            "http://10.0.0.1:13080/",
+            "http://10.0.0.2:13080",
+        ];
+        {
+            use std::io::Write as _;
+            let mut handle = std::fs::File::create(&file).expect("create peer file");
+            for entry in entries {
+                writeln!(handle, "{entry}").expect("write peer entry");
+            }
+        }
+        let bases = load_peer_bases(&["http://10.0.0.1:13080".to_string()], Some(&file));
+        assert_eq!(
+            bases,
+            vec![
+                "http://10.0.0.1:13080".to_string(),
+                "http://10.0.0.2:13080".to_string()
+            ]
+        );
+        let missing = load_peer_bases(&[], Some(&root.join("missing.txt")));
+        assert!(missing.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn watchdog_quorum_blocks_minority_promotion() {
+        let mounts = Arc::new(MountRegistry::new(16));
+        mounts.set_publish_active(false);
+        let counters = Arc::new(MetricsRegistry::default());
+        let probe_mounts = mounts.clone();
+        let handle = tokio::spawn(async move {
+            watch_loop(
+                move || async move { vec![None, None] },
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                    quorum: true,
+                },
+            )
+            .await;
+        });
+        // Without quorum this would promote after ~4 rounds; with a
+        // 1-of-3 minority it must stay standby indefinitely.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!mounts.publish_active());
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn watchdog_quorum_allows_majority_promotion() {
+        let mounts = Arc::new(MountRegistry::new(16));
+        mounts.set_publish_active(false);
+        let counters = Arc::new(MetricsRegistry::default());
+        let probe_mounts = mounts.clone();
+        let handle = tokio::spawn(async move {
+            watch_loop(
+                move || async move { vec![None, status(false)] },
+                LoopParams {
+                    mounts: probe_mounts,
+                    interval: Duration::from_millis(10),
+                    failover_timeout: Duration::from_millis(35),
+                    counters,
+                    own_digest: "digest-a".to_string(),
+                    own_epoch: 100,
+                    own_node_id: "node-100".to_string(),
+                    quorum: true,
+                },
+            )
+            .await;
+        });
+        for _ in 0..40 {
+            if mounts.publish_active() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(mounts.publish_active());
+        handle.abort();
     }
 }
 

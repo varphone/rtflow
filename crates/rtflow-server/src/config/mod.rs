@@ -262,6 +262,16 @@ pub struct HaSection {
     /// When non-empty, takes precedence over peer_url.
     #[serde(default)]
     pub peer_urls: Vec<String>,
+    /// Optional file with one peer base URL per line (blank lines
+    /// and #-comments ignored), re-read every probe round and
+    /// merged with peer_urls (deduplicated).
+    #[serde(default)]
+    pub peer_file: Option<PathBuf>,
+    /// Require a majority of configured members to be reachable
+    /// before promoting (3+ node deployments; a minority partition
+    /// then never promotes). No effect with fewer than 3 members.
+    #[serde(default)]
+    pub quorum: bool,
     /// Stable node identity advertised in heartbeats
     /// (default: node-<boot epoch>).
     pub node_id: Option<String>,
@@ -752,9 +762,14 @@ impl Config {
             }
         }
         if self.ha.enabled {
-            if self.ha.peers().is_empty() {
+            if self.ha.peers().is_empty() && self.ha.peer_file.is_none() {
                 return Err(ConfigError::Invalid(
-                    "ha.peer_url or ha.peer_urls is required when ha.enabled".into(),
+                    "ha.peer_url, ha.peer_urls or ha.peer_file is required when ha.enabled".into(),
+                ));
+            }
+            if self.ha.quorum && self.ha.peers().len() < 2 && self.ha.peer_file.is_none() {
+                return Err(ConfigError::Invalid(
+                    "ha.quorum requires at least 2 peers (3+ nodes) or peer_file".into(),
                 ));
             }
             if self.ha.role != "primary" && self.ha.role != "standby" {
