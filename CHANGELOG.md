@@ -7,6 +7,8 @@
 
 ### Added
 
+- 集群成员表与回程同步（HA v3）：心跳新增 node_id（[ha] node_id 或 node-<epoch>）、rtsp_port 与负载计数（sessions_active/mounts_active）；rtflow-ha 新增 ClusterTable（observe/alive/prune 及 select_for_mount/select_active 按挂载归属与负载选节点，该 API 仅内部与单测使用，无对外选路端点）。服务端 cluster_sync 每 2s 把对端广告且本机缺失的挂载注册为按需 RTSP 代理（一次 DESCRIBE、媒体拉流惰性、失败 10s 退避、owner 消失自动注销），播放请求落到无此挂载的节点亦可播。RTSP 发布重定向 steering 与多节点 lease/仲裁未做（epoch 破平局维持成对部署收敛），watchdog 仍单 peer_url 探测。
+- 备灾打包 --backup-dir：基于既有 VACUUM INTO 快照打包 state.sqlite、配置文件拷贝（0600）与 MANIFEST.txt（打包时间、版本、HA 启用状态与角色、文件清单与字节数），在线可执行；运维手册新增集群章节（拓扑、回程行为、选路 API 现状、steering 未做）与备灾章节（恢复四步、RPO/RTO、SQLite 不可双开、录制本体不入包须另行备份）及双实例联调调参说明。
 - WebRTC AV1 发布/播放补齐：WHIP `negotiated_codec` 与 WHEP 播放门控放行 AV1（fmtp 恒 `profile-id=0`，与上游默认注册一致）；新增 `Codec::G722`（SDP 静态 PT 9 / `rtpmap`、RTP 直通打包/解包、WHIP/WHEP/客户端映射；`Codec` 为 `#[non_exhaustive]` 的加法变更，RTP 时钟 8000 ≠ 采样率 16000）。
 - RTMP/HTTP-FLV MP3 双向：FLV 声音格式 2 的解析与生成，发布侧按标签头声明的采样率/声道建轨（不再一律按 AAC 处理）。
 - HLS/经典 DASH 放行 VP8/VP9/AV1/Opus：分片关键帧切割由 H.264/H.265 泛化到 VP8/VP9/AV1，MPD 补 `vp08`/`vp09`/`av01` 编码串；LL-DASH 仍限 H.264/H.265/AAC（transmux 无 VP9/AV1 配置类型）。
