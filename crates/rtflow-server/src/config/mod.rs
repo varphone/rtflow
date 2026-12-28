@@ -272,6 +272,11 @@ pub struct HaSection {
     /// forces it on, Some(false) disables it entirely.
     #[serde(default)]
     pub quorum: Option<bool>,
+    /// HA mode: empty / "primary-standby" (single active, default)
+    /// or "sharded" (multi-active: each path is owned by one node
+    /// via rendezvous hashing over cluster membership).
+    #[serde(default)]
+    pub mode: String,
     /// Stable node identity advertised in heartbeats
     /// (default: node-<boot epoch>).
     pub node_id: Option<String>,
@@ -288,6 +293,11 @@ pub struct HaSection {
 impl HaSection {
     /// Effective peer base URLs: the explicit list wins, else the
     /// legacy single peer_url, else empty.
+    /// Whether multi-active sharded publishing is configured.
+    pub fn sharded(&self) -> bool {
+        self.mode == "sharded"
+    }
+
     pub fn peers(&self) -> Vec<String> {
         if !self.peer_urls.is_empty() {
             self.peer_urls.clone()
@@ -762,6 +772,16 @@ impl Config {
             }
         }
         if self.ha.enabled {
+            if !matches!(self.ha.mode.as_str(), "" | "primary-standby" | "sharded") {
+                return Err(ConfigError::Invalid(
+                    "ha.mode must be primary-standby or sharded".into(),
+                ));
+            }
+            if self.ha.sharded() && self.ha.quorum == Some(true) {
+                return Err(ConfigError::Invalid(
+                    "ha.quorum is not applicable in sharded mode".into(),
+                ));
+            }
             if self.ha.peers().is_empty() && self.ha.peer_file.is_none() {
                 return Err(ConfigError::Invalid(
                     "ha.peer_url, ha.peer_urls or ha.peer_file is required when ha.enabled".into(),
@@ -775,7 +795,7 @@ impl Config {
                     "ha.quorum requires at least 2 peers (3+ nodes) or peer_file".into(),
                 ));
             }
-            if self.ha.role != "primary" && self.ha.role != "standby" {
+            if !self.ha.sharded() && self.ha.role != "primary" && self.ha.role != "standby" {
                 return Err(ConfigError::Invalid(
                     "ha.role must be primary or standby".into(),
                 ));

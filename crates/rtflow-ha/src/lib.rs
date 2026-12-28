@@ -300,6 +300,7 @@ pub struct WatchdogConfig {
     pub members: Arc<Mutex<Vec<String>>>,
     pub term: Arc<std::sync::atomic::AtomicU64>,
     pub state_dir: std::path::PathBuf,
+    pub sharded: bool,
     pub cluster: Arc<ClusterTable>,
 }
 
@@ -337,6 +338,26 @@ pub fn load_peer_bases(peers: &[String], peer_file: Option<&std::path::Path>) ->
     bases
 }
 
+/// Rendezvous (highest-random-weight) score for a node/path pair.
+pub fn rendezvous_score(node_id: &str, path: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    node_id.hash(&mut hasher);
+    path.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Owner node id for path among candidates (deterministic for a
+/// fixed candidate set; removing a non-owner member never changes
+/// ownership). Ties resolve to the last maximum in slice order —
+/// callers pass a sorted slice for cross-node determinism.
+pub fn rendezvous_owner<'a>(candidates: &[&'a str], path: &str) -> Option<&'a str> {
+    candidates
+        .iter()
+        .max_by_key(|node_id| rendezvous_score(node_id, path))
+        .copied()
+}
+
 /// Total-order tie-break between simultaneously active nodes:
 /// higher cluster term wins, then higher boot epoch, then higher node_id.
 fn peer_beats(peer: &PeerStatus, own_term: u64, own_epoch: u64, own_node_id: &str) -> bool {
@@ -365,6 +386,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
         members,
         term,
         state_dir,
+        sharded,
         cluster,
     } = config;
     let prune_cluster = cluster.clone();
@@ -441,6 +463,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 members: members.clone(),
                 term: term.clone(),
                 state_dir: state_dir.clone(),
+                sharded,
             },
         )
         .await;
@@ -459,6 +482,7 @@ struct LoopParams {
     members: Arc<Mutex<Vec<String>>>,
     term: Arc<std::sync::atomic::AtomicU64>,
     state_dir: std::path::PathBuf,
+    sharded: bool,
 }
 
 fn demote_self(
@@ -532,6 +556,7 @@ where
         members,
         term,
         state_dir,
+        sharded,
     } = params;
     let mut misses = Duration::ZERO;
     let mut lease_misses = Duration::ZERO;
@@ -577,6 +602,9 @@ where
                 }
                 version_mismatch = mismatch;
             }
+        }
+        if sharded {
+            continue;
         }
         let any_active = alive.iter().any(|status| status.active);
         let mine = mounts.publish_active();
@@ -944,6 +972,7 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     state_dir: std::env::temp_dir(),
                 },
@@ -1029,6 +1058,7 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     state_dir: std::env::temp_dir(),
                 },
@@ -1229,6 +1259,7 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     state_dir: std::env::temp_dir(),
                 },
@@ -1261,6 +1292,7 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     state_dir: std::env::temp_dir(),
                 },
@@ -1305,6 +1337,7 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(false),
                     members: learn_mounts,
+                    sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     state_dir: std::env::temp_dir(),
                 },
@@ -1341,6 +1374,7 @@ mod tests {
                     own_node_id: "node-100".to_string(),
                     quorum: Some(true),
                     members: Arc::new(Mutex::new(Vec::new())),
+                    sharded: false,
                     term: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     state_dir: std::env::temp_dir(),
                 },
@@ -1355,6 +1389,27 @@ mod tests {
         }
         assert!(!mounts.publish_active());
         handle.abort();
+    }
+    #[test]
+    fn rendezvous_owner_is_stable_and_deterministic() {
+        let members = ["node-a", "node-b", "node-c"];
+        let owner = rendezvous_owner(&members, "/live/cam").expect("owner");
+        assert_eq!(owner, rendezvous_owner(&members, "/live/cam").unwrap());
+        assert!(members.contains(&owner));
+        // Removing a non-owner member does not change ownership.
+        let non_owner = members.iter().find(|id| **id != owner).unwrap();
+        let shrunk: Vec<&str> = members
+            .iter()
+            .copied()
+            .filter(|id| id != non_owner)
+            .collect();
+        assert_eq!(rendezvous_owner(&shrunk, "/live/cam"), Some(owner));
+        // Removing the owner reassigns to the best remaining member.
+        let ownerless: Vec<&str> = members.iter().copied().filter(|id| *id != owner).collect();
+        let new_owner = rendezvous_owner(&ownerless, "/live/cam").unwrap();
+        assert_ne!(new_owner, owner);
+        assert!(ownerless.contains(&new_owner));
+        assert!(rendezvous_owner(&[], "/live/cam").is_none());
     }
 }
 

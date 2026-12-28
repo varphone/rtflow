@@ -142,7 +142,7 @@ impl ServerApp {
         let metrics = Arc::new(MetricsRegistry::default());
         let mut mounts = MountRegistry::new(4096);
         mounts.attach_global(metrics.clone());
-        if config.ha.enabled && config.ha.role == "standby" {
+        if config.ha.enabled && config.ha.role == "standby" && !config.ha.sharded() {
             mounts.set_publish_active(false);
             tracing::info!("HA standby: publish registrations gated until promotion");
         }
@@ -216,21 +216,37 @@ impl ServerApp {
             let term = term.clone();
             let epoch = *epoch;
             let node_id = node_id.clone();
-            mounts.set_publish_fence(Arc::new(move |path: &str| {
-                cluster
-                    .alive(std::time::Duration::from_secs(30))
-                    .iter()
-                    .any(|peer| {
-                        peer.status.active
-                            && (peer.status.term, peer.status.epoch, &peer.node_id)
-                                > (
-                                    term.load(std::sync::atomic::Ordering::Relaxed),
-                                    epoch,
-                                    &node_id,
-                                )
-                            && peer.status.mounts.iter().any(|mount| mount == path)
-                    })
-            }));
+            if config.ha.sharded() {
+                mounts.set_publish_fence(Arc::new(move |path: &str| {
+                    let alive = cluster.alive(std::time::Duration::from_secs(30));
+                    if alive.is_empty() {
+                        return false;
+                    }
+                    let mut candidates: Vec<&str> =
+                        alive.iter().map(|peer| peer.node_id.as_str()).collect();
+                    candidates.push(&node_id);
+                    candidates.sort();
+                    candidates.dedup();
+                    rtflow::ha::rendezvous_owner(&candidates, path)
+                        .is_some_and(|owner| owner != node_id.as_str())
+                }));
+            } else {
+                mounts.set_publish_fence(Arc::new(move |path: &str| {
+                    cluster
+                        .alive(std::time::Duration::from_secs(30))
+                        .iter()
+                        .any(|peer| {
+                            peer.status.active
+                                && (peer.status.term, peer.status.epoch, &peer.node_id)
+                                    > (
+                                        term.load(std::sync::atomic::Ordering::Relaxed),
+                                        epoch,
+                                        &node_id,
+                                    )
+                                && peer.status.mounts.iter().any(|mount| mount == path)
+                        })
+                }));
+            }
         }
         let proxy_supervisor = rtflow::runtime::TaskSupervisor::new(event_sink.clone());
         let proxy_config = Arc::new(std::sync::RwLock::new(config.proxy.clone()));
@@ -339,8 +355,34 @@ impl ServerApp {
                 let term = term.clone();
                 let epoch = *epoch;
                 let node_id = node_id.clone();
+                let sharded = config.ha.sharded();
                 server.set_publish_steering(Arc::new(move |path: &str| {
                     let ttl = std::time::Duration::from_secs(30);
+                    if sharded {
+                        let alive = cluster.alive(ttl);
+                        let mut candidates: Vec<&str> =
+                            alive.iter().map(|peer| peer.node_id.as_str()).collect();
+                        candidates.push(&node_id);
+                        candidates.sort();
+                        candidates.dedup();
+                        let owner_id =
+                            rtflow::ha::rendezvous_owner(&candidates, path).map(str::to_owned);
+                        drop(candidates);
+                        if let Some(owner) = owner_id.as_deref()
+                            && owner != node_id.as_str()
+                        {
+                            return alive
+                                .into_iter()
+                                .find(|peer| peer.node_id == owner && peer.status.rtsp_port != 0)
+                                .map(|node| {
+                                    format!(
+                                        "rtsp://{}:{}{}",
+                                        node.host, node.status.rtsp_port, path
+                                    )
+                                });
+                        }
+                        return None;
+                    }
                     let target = cluster
                         .alive(ttl)
                         .into_iter()
@@ -888,6 +930,7 @@ impl ServerApp {
                     .clone()
                     .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicU64::new(0))),
                 state_dir: config.server.state_dir.clone(),
+                sharded: config.ha.sharded(),
                 interval: config
                     .ha
                     .heartbeat_interval

@@ -40,6 +40,11 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
             Ok(json!({
                 "ha_enabled": true,
                 "ha_role": state.config.ha.role,
+                "mode": if state.config.ha.sharded() {
+                    "sharded"
+                } else {
+                    "primary-standby"
+                },
                 "node_id": node_id,
                 "publish_active": state.mounts.publish_active(),
                 "heartbeat_version": rtflow::ha::HEARTBEAT_VERSION,
@@ -65,6 +70,9 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
             // Safety gate: refuse to promote over a higher-order
             // active peer (demote that peer first). A lower-order
             // active peer is legitimately outranked and allowed.
+            if state.config.ha.sharded() {
+                return Err((409, "sharded mode: promotion is not applicable".to_string()));
+            }
             let own_term = state
                 .ha_term
                 .as_ref()
@@ -103,6 +111,9 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
         Method::Post,
         "/admin/api/v1/ha/demote",
         api_write(state.clone(), |state, _req| async move {
+            if state.config.ha.sharded() {
+                return Err((409, "sharded mode: demotion is not applicable".to_string()));
+            }
             state.mounts.set_publish_active(false);
             let drain_mounts = state.mounts.clone();
             tokio::spawn(async move {
