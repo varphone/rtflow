@@ -121,6 +121,6 @@ RPO 与 RTO：
 约束：
 
 - 同一 SQLite 数据库文件不可被两个实例同时打开（文件锁/单写）；不要把同一 state_dir 挂到两台机器上共享运行。备灾恢复始终是文件级拷贝。
-- state_dir 内的 node-id 与 ha-epoch 不在备份包内（包只含 state.sqlite 与配置）：恢复到新机后身份重新生成、epoch 取墙钟与新机文件的高水位，属预期；需要保留原身份时手动拷回这两个小文件。
+- state_dir 内的 ha-state.toml（node_id/epoch/term）不在备份包内（包只含 state.sqlite 与配置）：恢复到新机后身份重新生成、epoch/term 取新机文件高水位，属预期；需要保留原身份时可手动拷回该文件。
 - 恢复到新机后如该实例仍与旧节点互为 ha peer，必须先确认旧节点已下线或网络隔离，再启动恢复实例，避免双主（epoch 破平局只兜底收敛，不替代停旧流程）。
 - 建议用定时任务周期执行 --backup-dir 并落到独立于数据盘的备份存储；MANIFEST.txt 中的 version 与 ha_role 可用于恢复前核对来源节点与版本是否匹配目标二进制。

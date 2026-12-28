@@ -19,6 +19,7 @@
 |---|---|
 | [architecture/overview.md](architecture/overview.md) | 分层、模块职责、数据面与所有权约定 |
 | [architecture/crates.md](architecture/crates.md) | workspace 内各 crate 的职责与依赖方向 |
+| [architecture/configuration.md](architecture/configuration.md) | 配置文件体系：格式矩阵、优先级、state_dir 文件地图与迁移规则 |
 | [architecture/rtsp-server-matrix.md](architecture/rtsp-server-matrix.md) | RTSP 服务端：方法/状态码/传输/SDP/资源上限 |
 | [architecture/rtsp-client-matrix.md](architecture/rtsp-client-matrix.md) | RTSP 客户端：方法、传输回退、保活、弱网反馈、发布 |
 | [architecture/rtcp-matrix.md](architecture/rtcp-matrix.md) | RTCP：报文类型、复合包校验、反馈与统计 |
