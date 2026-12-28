@@ -30,12 +30,13 @@ HTTP/RTSP/RTMPS 的 TLS 证书文件支持热重载：certbot 或 acme.sh 原地
 
 ## 双实例 HA（主备）
 
-两个实例用相同的 [ha] 配置互为 peer：主实例 role = "primary"，备实例 role = "standby"，peer_url 指向对方的 HTTP 基址。备实例监听照常绑定，但 Publisher 注册被门禁拒绝（Conflict），其余静态/代理/VOD 挂载不受影响。看门狗每 heartbeat_interval 向对方 GET /ha/heartbeat；连续不可达累计超过 failover_timeout 后备实例自动提升为主实例放开注册；恢复的主实例若发现对端也 active 会自动降级，避免双主。已连接的会话不迁移，发布端靠各自重连恢复；浏览器播放会话断开后重新 WHEP 即可。
+多个实例用 [ha] 配置互为对端：主实例 role = "primary"，其余为 standby；peer_urls 列出全部对端 HTTP 基址（旧 peer_url 单点配置仍兼容，非空时以 peer_urls 为准）。备实例监听照常绑定，但 Publisher 注册被门禁拒绝（Conflict，RTSP 动态发布例外见集群章节的发布重定向），其余静态/代理/VOD 挂载不受影响。看门狗每 heartbeat_interval 向每个对端 GET /ha/heartbeat 并喂入成员表：仅当全部对端都无 active 报告且累计超过 failover_timeout 时备实例自动提升；多个 active 并存时按 (epoch, node_id) 全序由最大者保留、其余自动降级（含 10 秒排空），避免双主。已连接的会话不迁移，发布端靠各自重连恢复；浏览器播放会话断开后重新 WHEP 即可。
 
     [ha]
     enabled = true
     role = "standby"
     peer_url = "http://10.0.0.1:13080"
+    peer_urls = ["http://10.0.0.1:13080", "http://10.0.0.3:13080"]
     heartbeat_interval = "2s"
     failover_timeout = "10s"
 
@@ -43,13 +44,13 @@ rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它
 
 ## 集群：成员表与回程同步（backhaul）
 
-在主备之上，心跳 v3 额外广告 node_id、rtsp_port 与负载计数（sessions_active、mounts_active），watchdog 把每次探针结果喂入 ClusterTable 成员表（observe/alive/prune）。当前仍是成对部署：每实例只探一个 peer_url，多节点 mesh/gossip 成员发现未做，成员表实际只含该 peer；自身状态由心跳端点直接读本机注册表，不查成员表。
+在主备之上，心跳 v3 额外广告 node_id、rtsp_port 与负载计数（sessions_active、mounts_active），看门狗每轮探测 peer_urls 配置的全部对端（顺序探测，单轮耗时随对端数上升）并逐个喂入 ClusterTable 成员表（observe/alive/prune）；成员表内是全部已配置对端，自身状态由心跳端点直接读本机注册表，不查成员表。对端靠显式配置列全：自动发现/gossip 成员加入未做，新节点上线要逐台补 peer_urls。网络分区时两侧可能各自提升（无 quorum/lease），分区愈合后按 (epoch, node_id) 全序收敛为单一 active。
 
-ClusterTable 提供 select_for_mount（在心跳 TTL 内广告了该挂载的存活节点中取 sessions_active 最低者）与 select_active（存活且 active 的节点中取负载最低者）两个选节点 API。现状如实说明：这两个 API 目前只在服务端内部与单元测试中使用，没有对外选路端点；RTSP 发布重定向（DESCRIBE 重定向到目标节点）未实现，发布端落点仍由客户端连哪个 VIP 或地址决定。把选节点结果接进发布/播放入口是后续工作，不在当前版本的能力范围内。
+ClusterTable 提供 select_for_mount（TTL 内广告了该挂载的存活节点中取 sessions_active 最低者）与 select_active（存活且 active 的节点中取负载最低者）。接线现状：select_active 已接进 RTSP 发布重定向——向门禁关闭的 standby 做 RTSP 动态发布 ANNOUNCE 时，本机回 302 Found + Location: rtsp://目标host:目标rtsp_port/路径（目标为成员表中负载最低的 active 节点），跟随重定向的客户端一次落点。select_for_mount 仍仅内部与单测使用。边界如实说明：并非所有发布器都跟随 RTSP 重定向（须实测你的发布端），发布端仍应配置双地址或自身重连兜底；RTMP/SRT/WHIP 向 standby 发布仍本地拒绝、无重定向；播放侧不做重定向，靠下文回程同步解决。
 
 回程同步（cluster_sync）解决播放侧跨节点可达：节点 A 的心跳广告了挂载 /live/cam1 而节点 B 本机无此挂载时，B 每 2 秒同步一轮，把它注册为指向 A 的按需 RTSP 代理挂载（上游为 rtsp://A地址:A的rtsp_port/live/cam1，TCP interleaved）。注册时只做一次上游 DESCRIBE 确认描述，媒体拉流仍惰性（仅当 B 上出现订阅者时才从 A 拉流，订阅消失后按代理空闲回收策略停拉）。注册失败按路径 10 秒退避重试；A 消失（心跳 TTL 过期）或不再广告该路径时，B 自动注销该代理挂载。注意回程媒体流要走节点间网络，跨机房部署需评估带宽与时延；rtsp_port 为 0 的旧对端（不支持 v3 心跳）会被跳过。
 
-边界：HA 仍是主备门禁形态（standby 拒绝 Publisher 注册），回程同步只让已收到成员表的节点能播放对端挂载，不构成双活；会话不跨机迁移，故障转移与会话恢复契约见下文。
+边界：HA 仍是主备门禁形态（standby 拒绝 Publisher 注册，RTSP 动态发布按上段重定向），回程同步只让已收到成员表的节点能播放对端挂载，不构成双活；无 quorum/lease，分区期间可能双主、愈合后按 (epoch, node_id) 收敛；会话不跨机迁移，故障转移与会话恢复契约见下文。
 
 ## 转码（外部 ffmpeg 监督器，v1）
 
@@ -77,9 +78,9 @@ ClusterTable 提供 select_for_mount（在心跳 TTL 内广告了该挂载的存
 
 同机双实例联调时注意：两实例必须错开全部监听端口（http/rtsp/rtmp/srt/ws-flv），并使用独立 state/media/recordings 目录（SQLite 与录制文件不可双开）。
 
-集群联调参数：两实例的 heartbeat_interval 与 failover_timeout 建议成对调整——联调可用 1s/3s 快速收敛，生产按机房时延与抖动放大（如默认 2s/10s），failover_timeout 过小会把短暂网络抖动误判为对端失联并触发提升。同机联调时 peer_url 用 127.0.0.1 回环地址，两实例的 state_dir、media、recordings 全部独立（各用一份 SQLite，靠心跳同步挂载清单而非共享库文件）。
+集群联调参数：各实例的 heartbeat_interval 与 failover_timeout 建议成对调整——联调可用 1s/3s 快速收敛，生产按机房时延与抖动放大（如默认 2s/10s），failover_timeout 过小会把短暂网络抖动误判为对端失联并触发提升。多节点时每个实例的 peer_urls 须列全其余节点（看门狗逐个探测，节点数大时单轮耗时随之上升）。同机联调时对端地址用 127.0.0.1 回环，各实例的 state_dir、media、recordings 全部独立（各用一份 SQLite，靠心跳同步挂载清单而非共享库文件）。
 
-节点身份与 epoch：[ha] node_id 未配置时默认 node-<启动时刻秒>，两实例在同一秒内启动会得到相同默认 node_id，联调时建议显式配置 node_id 区分。epoch 同为启动时刻秒，同秒启动或同秒重启时破平局无法区分先后，双方可能同时降级并在超时后重新提升，表现为短暂不可用；规避办法是显式配置不同 node_id 并错开启动时刻。
+节点身份与 epoch：[ha] node_id 未配置时默认 node-<启动时刻秒>。破平局为 (epoch, node_id) 全序：epoch 为启动时刻秒，同秒启动时由 node_id 字典序决定胜负，不再双双降级；仅当 epoch 与 node_id 全同（同秒启动且未配 node_id、或多台误配相同 node_id）时全序无法区分，双方可能同时降级并在超时后重新提升，表现为短暂不可用。规避办法是每台显式配置不同的 node_id（生产推荐），同秒启动便无碍。
 
 ## 备灾：打包备份与恢复
 
