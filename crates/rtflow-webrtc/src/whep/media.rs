@@ -8,10 +8,12 @@ use rtc::rtcp::payload_feedbacks::{
     full_intra_request::FullIntraRequest, picture_loss_indication::PictureLossIndication,
 };
 use rtc::rtp::extension::HeaderExtension;
+use rtc::rtp::extension::transport_cc_extension::TransportCcExtension;
 use rtc::rtp::header::Header as RtpHeader;
 use rtc::rtp::packet::Packet as RtpPacket;
 use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
 use rtc::shared::marshal::{Marshal, MarshalSize};
+use rtc_rtcp::receiver_report::ReceiverReport;
 use rtc_rtcp::sender_report::SenderReport;
 use rtc_rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack;
 use tokio::sync::RwLock;
@@ -131,6 +133,73 @@ fn trim_startup(frames: &mut Vec<Arc<rtflow_media::AccessUnit>>, codec: Codec, m
 /// converted by the shared packetizer; RTP timestamps come from the
 /// access unit's RTP clock (90 kHz video / 48 kHz Opus).
 #[allow(clippy::too_many_arguments)]
+/// Loss-based send pacer (sender-side BWE v1): token bucket driven
+/// by an AIMD estimate updated from RTCP Receiver Reports. With no
+/// estimate yet (no RR seen) sending is unpaced. Delay-based GCC
+/// estimation from transport-wide feedback arrival deltas is a
+/// later refinement; browsers still receive our transport-cc stamps
+/// and generate their own feedback for remote senders.
+struct Pacer {
+    estimate_bps: f64,
+    tokens: f64,
+    last_refill: Instant,
+    window_bytes: u64,
+    window_start: Instant,
+}
+
+impl Pacer {
+    fn new() -> Self {
+        Self {
+            estimate_bps: 0.0,
+            tokens: 0.0,
+            last_refill: Instant::now(),
+            window_bytes: 0,
+            window_start: Instant::now(),
+        }
+    }
+
+    fn observe_sent(&mut self, bytes: usize) {
+        self.window_bytes = self.window_bytes.saturating_add(bytes as u64);
+    }
+
+    fn on_receiver_report(&mut self, fraction_lost: f64) {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.window_start).as_secs_f64();
+        if self.estimate_bps <= 0.0 {
+            if elapsed > 0.2 && self.window_bytes > 0 {
+                self.estimate_bps = ((self.window_bytes as f64 * 8.0) / elapsed).max(64_000.0);
+            }
+        } else if fraction_lost <= 0.0 {
+            self.estimate_bps = (self.estimate_bps * 1.1).min(100_000_000.0);
+        } else {
+            let cut = (fraction_lost * 0.5).min(0.5);
+            self.estimate_bps = (self.estimate_bps * (1.0 - cut)).max(16_000.0);
+        }
+        self.window_bytes = 0;
+        self.window_start = now;
+    }
+
+    /// Deduct one packet; returns how long to wait before sending it.
+    fn acquire(&mut self, bytes: usize) -> Duration {
+        if self.estimate_bps <= 0.0 {
+            return Duration::ZERO;
+        }
+        let rate = self.estimate_bps / 8.0;
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.last_refill).as_secs_f64();
+        self.last_refill = now;
+        let burst = (rate * 0.1).max(16_384.0);
+        self.tokens = (self.tokens + elapsed * rate).min(burst);
+        self.tokens -= bytes as f64;
+        if self.tokens >= 0.0 {
+            return Duration::ZERO;
+        }
+        let wait_secs = (-self.tokens / rate).min(0.025);
+        self.tokens = (-wait_secs * rate).max(self.tokens);
+        Duration::from_secs_f64(wait_secs.max(0.0))
+    }
+}
+
 pub(super) async fn spawn_play_task(
     session: &Arc<RwLock<WebrtcSession>>,
     pc: Arc<dyn PeerConnection>,
@@ -148,6 +217,7 @@ pub(super) async fn spawn_play_task(
     mtu: usize,
     track_id: u8,
     rid: Option<String>,
+    twcc_counter: Arc<std::sync::atomic::AtomicU16>,
     sessions: Arc<SessionRegistry>,
 ) {
     let cancel = session.read().await.cancel.clone();
@@ -207,6 +277,7 @@ pub(super) async fn spawn_play_task(
             // (a NACK previously scanned a VecDeque linearly). 256 packets
             // matches the RFC 4585 feedback window used by the WHEP track.
             let mut sent_packets = SentPackets::new();
+            let mut pacer = Pacer::new();
             let mut last_sr = Instant::now();
             let mut last_rtp_timestamp = 0u32;
             let mut packet_count = 0u32;
@@ -231,23 +302,41 @@ pub(super) async fn spawn_play_task(
                                 for pair in &nack.nacks {
                                     for sequence in pair.packet_list() {
                                         if let Some(rtp) = sent_packets.get(sequence) {
-                                            let _ = match &rid {
-                                                Some(rid_value) => {
-                                                    track
-                                                        .write_rtp_with_extensions(
-                                                            rtp.clone(),
-                                                            &[HeaderExtension::Custom {
-                                                                uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id".into(),
-                                                                extension: Box::new(RidExtension(
-                                                                    rid_value.as_bytes().to_vec(),
-                                                                )),
-                                                            }],
-                                                        )
-                                                        .await
+                                            let _ = {
+                                                let mut extensions: Vec<HeaderExtension> = Vec::new();
+                                                if let Some(rid_value) = &rid {
+                                                    extensions.push(HeaderExtension::Custom {
+                                                        uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id".into(),
+                                                        extension: Box::new(RidExtension(
+                                                            rid_value.as_bytes().to_vec(),
+                                                        )),
+                                                    });
                                                 }
-                                                None => track.write_rtp(rtp.clone()).await,
+                                                extensions.push(HeaderExtension::TransportCc(
+                                                    TransportCcExtension {
+                                                        transport_sequence: twcc_counter
+                                                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                                                    },
+                                                ));
+                                                track
+                                                    .write_rtp_with_extensions(rtp.clone(), &extensions)
+                                                    .await
                                             };
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        for packet in &packets {
+                            if let Some(rr) = packet
+                                .as_any()
+                                .downcast_ref::<ReceiverReport>()
+                            {
+                                for block in &rr.reports {
+                                    if block.ssrc == ssrc_value {
+                                        pacer.on_receiver_report(
+                                            f64::from(block.fraction_lost) / 256.0,
+                                        );
                                     }
                                 }
                             }
@@ -337,22 +426,29 @@ pub(super) async fn spawn_play_task(
                             // 出口码率统计（SRTP 之后真正写出的字节）。
                             rtflow_security::guard::global()
                                 .note_egress((rtp.payload.len() as u64).saturating_add(12));
-                            let write_result = match &rid {
-                                Some(rid_value) => {
-                                    track
-                                        .write_rtp_with_extensions(
-                                            rtp,
-                                            &[HeaderExtension::Custom {
-                                                uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id".into(),
-                                                extension: Box::new(RidExtension(
-                                                    rid_value.as_bytes().to_vec(),
-                                                )),
-                                            }],
-                                        )
-                                        .await
-                                }
-                                None => track.write_rtp(rtp).await,
-                            };
+                            pacer.observe_sent(rtp.payload.len().saturating_add(12));
+                            let wait = pacer.acquire(rtp.payload.len().saturating_add(12));
+                            if !wait.is_zero() {
+                                tokio::time::sleep(wait).await;
+                            }
+                            let mut extensions: Vec<HeaderExtension> = Vec::new();
+                            if let Some(rid_value) = &rid {
+                                extensions.push(HeaderExtension::Custom {
+                                    uri: "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id".into(),
+                                    extension: Box::new(RidExtension(
+                                        rid_value.as_bytes().to_vec(),
+                                    )),
+                                });
+                            }
+                            extensions.push(HeaderExtension::TransportCc(
+                                TransportCcExtension {
+                                    transport_sequence: twcc_counter
+                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                                },
+                            ));
+                            let write_result = track
+                                .write_rtp_with_extensions(rtp, &extensions)
+                                .await;
                             if write_result.is_err() {
                                 break;
                             }
@@ -395,6 +491,31 @@ mod tests {
         let mut buf = vec![0u8; 2];
         assert_eq!(ext.marshal_to(&mut buf).unwrap(), 2);
         assert_eq!(&buf[..], b"l1");
+    }
+
+    #[test]
+    fn pacer_seeds_from_measured_rate_and_backs_off_on_loss() {
+        let mut pacer = Pacer::new();
+        // No estimate yet: unpaced.
+        assert!(pacer.acquire(10_000).is_zero());
+        // Simulate 1 MB sent over the last second, then a clean RR.
+        pacer.observe_sent(1_000_000);
+        pacer.window_start = Instant::now() - Duration::from_secs(1);
+        pacer.on_receiver_report(0.0);
+        assert!(pacer.estimate_bps > 7_000_000.0 && pacer.estimate_bps < 9_000_000.0);
+        // Clean RR grows the estimate by 10%.
+        let before = pacer.estimate_bps;
+        pacer.on_receiver_report(0.0);
+        assert!(pacer.estimate_bps > before);
+        // 20% loss cuts it roughly in half-ish (factor 0.9).
+        let before = pacer.estimate_bps;
+        pacer.on_receiver_report(0.2);
+        assert!(pacer.estimate_bps < before * 0.95);
+        // A burst larger than the token bucket must wait.
+        pacer.tokens = 0.0;
+        pacer.last_refill = Instant::now();
+        let wait = pacer.acquire(1_000_000);
+        assert!(!wait.is_zero() && wait <= Duration::from_millis(25));
     }
 
     fn packet(sequence: u16) -> RtpPacket {

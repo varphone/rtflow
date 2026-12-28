@@ -482,6 +482,8 @@ pub async fn handle_whep_post(
     // 把包判成畸形，表现为「WHEP 协商成功但没有视频轨」（实测）。要做必须做进
     // 引擎的扩展表。见 docs/lessons.md。
 
+    // One transport-cc sequence space per session (across SSRCs).
+    let twcc_counter = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0));
     // Start the play pipeline: mount → packetizer → RTP sender.
     for (track, sender, kind, codec, ssrc, track_id, rid) in &senders {
         let Some(pt) = sender_payload_type(sender, mime_for(*codec)).await else {
@@ -503,6 +505,7 @@ pub async fn handle_whep_post(
             config.mtu,
             *track_id,
             rid.clone(),
+            twcc_counter.clone(),
             sessions.clone(),
         )
         .await;

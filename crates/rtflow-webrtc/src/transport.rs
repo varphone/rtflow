@@ -266,6 +266,16 @@ where
             rtflow_core::error::Error::Media(format!("WebRTC AAC registration failed: {e}"))
         })?;
 
+    // Default interceptors: NACK generation, TWCC receiver feedback
+    // (engine-generated transport feedback for remote senders),
+    // RTCP reports and simulcast header extensions.
+    use rtc::interceptor::Registry;
+    use rtc::peer_connection::configuration::interceptor_registry::register_default_interceptors;
+    let registry =
+        register_default_interceptors(Registry::new(), &mut media_engine).map_err(|e| {
+            rtflow_core::error::Error::Media(format!("WebRTC interceptor registry failed: {e}"))
+        })?;
+
     let config = RTCConfigurationBuilder::default()
         .with_ice_servers(ice_servers)
         .with_ice_transport_policy(ice_transport_policy)
@@ -273,6 +283,7 @@ where
     let builder = PeerConnectionBuilder::new()
         .with_configuration(config)
         .with_media_engine(media_engine)
+        .with_interceptor_registry(registry)
         .with_handler(handler)
         .with_udp_addrs(udp_addrs);
     let builder = if data_channel_send_buffer_limit > 0 {

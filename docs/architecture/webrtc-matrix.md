@@ -84,7 +84,7 @@
 
 | 项 | 现状 |
 |---|---|
-| BWE（TWCC/REMB） | 不实现，也不声明 `goog-remb`；无 pacer |
+| BWE（TWCC/REMB） | 接收侧：register_default_interceptors 生成 TWCC 反馈（引擎拦截器）；发送侧：transport-cc 扩展盖章 + 基于 RTCP RR 丢失率的 AIMD 限速器（media.rs Pacer）。不声明 goog-remb；延迟型 GCC 估计未实现 |
 | simulcast / rid | 支持：WHIP 多 SSRC 层全量摄入（每层独立 depacketizer，以独立内部轨道发布、共享 `simulcast_id` 分组）；WHEP 按层生成多编码（SSRC+RID）单 m 段并逐层附带 rid 扩展头，浏览器自适应选层 |
 | ICE-TCP / `ice-lite` | 不支持 |
 | 服务端 trickle | 不支持（answer 内联候选） |
