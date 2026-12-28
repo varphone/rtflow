@@ -56,6 +56,10 @@ ClusterTable 提供 select_for_mount（TTL 内广告了该挂载的存活节点�
 
 Kubernetes 部署见 deploy/helm/rtflow-ha/：StatefulSet 三副本（0 号 primary）、无头服务按 Pod DNS 互探、peer_file 名单由副本数自动生成、各自独立 PVC；对外仍需在端口前放 LB/Ingress。
 
+## 统一入口：VIP/LB 部署
+
+固定推流地址指向 VIP/LB（rtflow 不内置入口网关），现成配置见 deploy/lb/：同网段双机用 keepalived VIP 直绑 rtflow 节点（track_script 读 /readyz 的 publish_active 给持有者动态 +50 权重，VIP 跟随 active 节点，SRT/UDP 也适用）；标准生产用 HAProxy 双机 + keepalived VIP——RTSP/RTMP 前端以响应体门禁只送 active 节点，HTTP 前端任意节点可落（播放靠集群中继），SRT(UDP) 无健康响应协议只能无门禁转发、靠摄像头重连。云 LB/K8s Service 同为四层透传模型，健康检查做不到 publish_active 门禁时靠 RTSP 重定向与摄像头重连兜底。LB 自身必须双实例，否则是新的单点；DNS 轮询对 RTSP 长连接不可靠，不推荐。详见 deploy/lb/README.md。
+
 ## 转码（外部 ffmpeg 监督器，v1）
 
 定位：v1 不做内置转码器，用外部 ffmpeg 子进程做阶梯转码——每路源挂载被拉到本机 RTSP 环回口转码后以新挂载发布。创建 [[transcode]] 配置后，/transcoded/<name>/<height>p 即为可播放的 rendition 挂载（HLS/RTSP/WHEP 照常）。前置条件：系统 ffmpeg 含 libx264、RTSP 动态发布开启。局限：各 rendition 是独立挂载，HLS 主播放列表的自适应切换未聚合；转码 worker 退出后按 1-30s 退避自动拉起，ffmpeg 不存在则只告警一次并停工。
