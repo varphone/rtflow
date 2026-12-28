@@ -150,7 +150,31 @@ export function playUrl(url, title, options = {}) {
       try { event.receiver.jitterBufferTarget = 0; } catch (_) {}
       video.srcObject = stream;
     };
-    pc.onconnectionstatechange = () => {
+    // 字幕：自己先建一条 subtitles 通道让 offer 带上 m=application，
+    // 服务端有字幕轨时会往同名通道推 cue JSON 并在自己的通道或
+    // 这条客户端通道上送达，两边都挂上（按 start_ms 去重）。
+    const seenCues = new Set();
+    const attachSubtitles = (dc) => {
+      if (dc.label !== "subtitles") return;
+      let track = null;
+      dc.onmessage = (msg) => {
+        try {
+          const cue = JSON.parse(msg.data);
+          if (!cue.text || seenCues.has(cue.start_ms)) return;
+          seenCues.add(cue.start_ms);
+          if (!track) {
+            track = video.addTextTrack("subtitles", "Subtitles", "und");
+            track.mode = "showing";
+          }
+          const start = cue.start_ms / 1000;
+          const end = Math.max(cue.end_ms / 1000, start + 0.001);
+          track.addCue(new VTTCue(start, end, cue.text));
+          while (track.cues && track.cues.length > 60) track.removeCue(track.cues[0]);
+        } catch (_) {}
+      };
+    };
+    pc.ondatachannel = (event) => attachSubtitles(event.channel);
+    try { attachSubtitles(pc.createDataChannel("subtitles")); } catch (_) {}    pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         if (!closed) {
           status.textContent = "WebRTC 连接已断开";

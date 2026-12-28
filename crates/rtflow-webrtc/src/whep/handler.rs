@@ -19,7 +19,7 @@ use rtflow_media::Codec;
 use rtflow_mount::MountRegistry;
 
 use super::WhepConfig;
-use super::media::{rand_ssrc, spawn_play_task};
+use super::media::{SUBTITLE_CHANNEL_LABEL, rand_ssrc, spawn_play_task, spawn_subtitle_cue_task};
 use super::respond_plain;
 use super::sdp::{
     assemble_answer_sdp, codec_encoding, codec_fmtp, kind_str, live_h264_profile_level_id,
@@ -183,6 +183,31 @@ pub async fn handle_whep_post(
         }
     }
     data_channels.create_server_channels(&pc, offer).await;
+    // 有字幕轨时额外建一条服务端字幕数据通道，cue 经独立任务以
+    // JSON {start_ms,end_ms,text} 推送给播放器渲染。
+    let has_subtitles = mount
+        .description()
+        .tracks
+        .iter()
+        .any(|track| track.kind == rtflow_media::MediaKind::Subtitle);
+    if has_subtitles && crate::data_channel::offer_has_data_channel(offer) {
+        let spec = crate::data_channel::DataChannelSpec::new(SUBTITLE_CHANNEL_LABEL)
+            .with_protocol("rtflow-subtitles");
+        match data_channels.create_local_channel(&pc, &spec).await {
+            Ok(_) => {
+                let cancel = session.read().await.cancel.clone();
+                spawn_subtitle_cue_task(
+                    mounts.clone(),
+                    path.clone(),
+                    data_channels.clone(),
+                    cancel,
+                );
+            }
+            Err(error) => {
+                tracing::warn!(%error, "WHEP: subtitle data channel failed");
+            }
+        }
+    }
 
     /// offer 里是否有「只发不收」的音频段（语音对讲：浏览器 sendonly，我们要 recvonly 接住）。
     // SDP 的方向默认是 sendrecv（RFC 4566）：没有方向行等于双方都收发。

@@ -199,6 +199,109 @@ impl Pacer {
     }
 }
 
+/// Data-channel label carrying subtitle cues to WHEP viewers.
+pub(super) const SUBTITLE_CHANNEL_LABEL: &str = "subtitles";
+
+fn escape_json_text(text: &str, out: &mut String) {
+    for ch in text.chars() {
+        match ch {
+            '"' => {
+                out.push('\\');
+                out.push('"');
+            }
+            '\\' => {
+                out.push('\\');
+                out.push('\\');
+            }
+            '\n' => {
+                out.push('\\');
+                out.push('n');
+            }
+            '\r' => {
+                out.push('\\');
+                out.push('r');
+            }
+            '\t' => {
+                out.push('\\');
+                out.push('t');
+            }
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+}
+
+fn subtitle_cue_json(start_ms: u64, end_ms: u64, text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    escape_json_text(text, &mut escaped);
+    format!("{{\"start_ms\":{start_ms},\"end_ms\":{end_ms},\"text\":\"{escaped}\"}}")
+}
+
+/// Holds one subtitle cue until the next arrives, then renders it
+/// as JSON with its end time filled in (empty text = screen erase:
+/// flushes the pending cue and starts none).
+pub(super) struct SubtitleCuePump {
+    pending: Option<(u64, String)>,
+}
+
+impl SubtitleCuePump {
+    pub(super) fn new() -> Self {
+        Self { pending: None }
+    }
+
+    pub(super) fn push(&mut self, pts: Duration, text: &str) -> Option<String> {
+        let start_ms = u64::try_from(pts.as_millis()).unwrap_or(u64::MAX);
+        let flushed = self
+            .pending
+            .take()
+            .map(|(start, pending_text)| subtitle_cue_json(start, start_ms, &pending_text));
+        if !text.is_empty() {
+            self.pending = Some((start_ms, text.to_string()));
+        }
+        flushed
+    }
+}
+
+/// Pump subtitle cues from the mount to the viewer's "subtitles"
+/// data channel as JSON messages.
+pub(super) fn spawn_subtitle_cue_task(
+    mounts: Arc<MountRegistry>,
+    mount_path: String,
+    channels: Arc<crate::data_channel::SessionDataChannels>,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    tokio::spawn(async move {
+        let Some(mount) = mounts.get_handle(&mount_path) else {
+            return;
+        };
+        let mut rx = mount.subscribe();
+        let mut pump = SubtitleCuePump::new();
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                frame = rx.recv() => {
+                    let unit = match frame {
+                        Ok(unit) => unit,
+                        Err(rtflow_mount::FrameRecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    };
+                    if unit.codec != Codec::Text {
+                        continue;
+                    }
+                    let text = String::from_utf8_lossy(&unit.data).into_owned();
+                    if let Some(message) = pump.push(unit.pts, &text) {
+                        let _ = channels
+                            .try_send_text(SUBTITLE_CHANNEL_LABEL, &message)
+                            .await;
+                    }
+                }
+            }
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn spawn_play_task(
     session: &Arc<RwLock<WebrtcSession>>,
@@ -547,5 +650,36 @@ mod tests {
         assert!(wrap.get(0).is_some());
         assert!(wrap.get(1).is_some());
         assert!(wrap.get(0xFFFD).is_none());
+    }
+}
+
+#[cfg(test)]
+mod subtitle_pump_tests {
+    use super::*;
+
+    #[test]
+    fn pump_flushes_previous_cue_with_end() {
+        let mut pump = SubtitleCuePump::new();
+        assert_eq!(pump.push(Duration::ZERO, "Hello"), None);
+        assert_eq!(
+            pump.push(Duration::from_secs(1), "World").as_deref(),
+            Some("{\"start_ms\":0,\"end_ms\":1000,\"text\":\"Hello\"}")
+        );
+        // Empty text flushes the pending cue and starts none.
+        assert_eq!(
+            pump.push(Duration::from_secs(2), "").as_deref(),
+            Some("{\"start_ms\":1000,\"end_ms\":2000,\"text\":\"World\"}")
+        );
+        assert_eq!(pump.push(Duration::from_secs(3), "Again"), None);
+    }
+
+    #[test]
+    fn pump_escapes_json_text() {
+        let mut pump = SubtitleCuePump::new();
+        let _ = pump.push(Duration::ZERO, "a\"b\\c\nd");
+        let msg = pump.push(Duration::from_secs(1), "").expect("flush");
+        assert!(msg.contains("\\\""), "quote escape: {msg}");
+        assert!(msg.contains("\\\\"), "backslash escape: {msg}");
+        assert!(msg.contains("\\n"), "newline escape: {msg}");
     }
 }
