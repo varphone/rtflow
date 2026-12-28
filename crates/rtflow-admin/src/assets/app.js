@@ -13,6 +13,7 @@ import * as recordings from "./js/pages/recordings.js";
 import * as system from "./js/pages/system.js";
 import * as testing from "./js/pages/testing.js";
 import * as audit from "./js/pages/audit.js";
+import * as ha from "./js/pages/ha.js";
 
 const BASE = window.__ADMIN_BASE__ || "/admin";
 const app = document.getElementById("app");
@@ -29,6 +30,7 @@ const routes = {
   testing: { page: testing, group: "系统", label: "测试体验" },
   system: { page: system, group: "系统", label: "系统" },
   audit: { page: audit, group: "系统", label: "审计日志" },
+  ha: { page: ha, group: "系统", label: "高可用" },
 };
 const state = { session: null, route: "overview", loading: false, counts: { live: 0, proxies: 0, srt: 0 } };
 let pageCleanup = null;
@@ -38,9 +40,9 @@ let navSeq = 0;
 const navGroups = [
   ["运行", [["overview", "概览"], ["live", "直播流"], ["vod", "点播"]]],
   ["配置", [["config/paths", "路径"], ["config/keys", "推流密钥"], ["config/proxies", "RTSP 拉流"], ["config/srt", "SRT"], ["config/recordings", "录制"]]],
-  ["系统", [["testing", "测试体验"], ["system", "系统"], ["audit", "审计日志"]]],
+  ["系统", [["testing", "测试体验"], ["system", "系统"], ["audit", "审计日志"], ["ha", "高可用"]]],
 ];
-const navIcons = { overview: "overview", live: "live", vod: "vod", "config/paths": "paths", "config/keys": "keys", "config/proxies": "proxy", "config/srt": "srt", "config/recordings": "record", testing: "test", system: "system", audit: "audit" };
+const navIcons = { overview: "overview", live: "live", vod: "vod", "config/paths": "paths", "config/keys": "keys", "config/proxies": "proxy", "config/srt": "srt", "config/recordings": "record", testing: "test", system: "system", audit: "audit", ha: "ha" };
 
 async function refreshCounts() {
   try {
