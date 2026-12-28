@@ -3,7 +3,7 @@
 pub mod api;
 pub mod audit;
 pub mod auth;
-pub mod cluster_sync;
+pub mod cluster_relay;
 pub mod config;
 pub mod control;
 pub mod discovery;

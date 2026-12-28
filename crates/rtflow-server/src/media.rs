@@ -29,7 +29,7 @@ pub(crate) fn health_handler() -> Handler {
 /// Readiness with HA role: liveness stays static; readiness also
 /// reports whether this node currently accepts publish
 /// registrations so a load balancer can tell a standby apart.
-/// (Playback keeps working on a standby via cluster backhaul, so
+/// (Playback keeps working on a standby via cluster relay, so
 /// a standby still reports ready.)
 pub(crate) fn ready_handler(mounts: Arc<MountRegistry>, ha_role: String) -> Handler {
     Arc::new(move |_req, mut writer| {

@@ -732,7 +732,7 @@ impl ServerApp {
                 cluster: cluster.clone(),
             });
             tracing::info!(role = %config.ha.role, peers = %config.ha.peers().join(","), "HA watchdog started");
-            crate::cluster_sync::spawn_cluster_sync(
+            crate::cluster_relay::spawn_cluster_relay(
                 mounts.clone(),
                 proxies.clone(),
                 cluster.clone(),

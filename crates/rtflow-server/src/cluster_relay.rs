@@ -1,4 +1,4 @@
-//! Cluster backhaul sync: mounts advertised by peer heartbeats are
+//! Cluster relay sync: mounts advertised by peer heartbeats are
 //! registered locally as on-demand RTSP proxy mounts, so playback
 //! for a path published on another node works on this node without
 //! clients knowing the topology. Pulls stay lazy (the proxy only
@@ -19,7 +19,7 @@ const SYNC_INTERVAL: Duration = Duration::from_secs(2);
 const NODE_TTL: Duration = Duration::from_secs(30);
 const RETRY_BACKOFF: Duration = Duration::from_secs(10);
 
-pub(crate) fn spawn_cluster_sync(
+pub(crate) fn spawn_cluster_relay(
     mounts: Arc<MountRegistry>,
     proxies: Arc<ProxyService>,
     cluster: Arc<ClusterTable>,
@@ -34,7 +34,7 @@ pub(crate) fn spawn_cluster_sync(
                 _ = tokio::time::sleep(SYNC_INTERVAL) => {}
             }
             let alive = cluster.alive(NODE_TTL);
-            // Cleanup: drop backhaul mounts whose owner vanished or
+            // Cleanup: drop relay mounts whose owner vanished or
             // stopped advertising the path.
             let stale: Vec<String> = owned
                 .iter()
@@ -49,7 +49,7 @@ pub(crate) fn spawn_cluster_sync(
                 owned.remove(&path);
                 retry_after.remove(&path);
                 mounts.unregister(&path);
-                tracing::info!(path = %path, "cluster backhaul: removed mount whose owner left");
+                tracing::info!(path = %path, "cluster relay: removed mount whose owner left");
             }
             for node in &alive {
                 if node.status.rtsp_port == 0 {
@@ -82,7 +82,7 @@ pub(crate) fn spawn_cluster_sync(
                             tracing::info!(
                                 path = %path,
                                 node = %node.node_id,
-                                "cluster backhaul: registered proxy mount"
+                                "cluster relay: registered proxy mount"
                             );
                         }
                         Err(error) => {
@@ -94,7 +94,7 @@ pub(crate) fn spawn_cluster_sync(
                                 %error,
                                 path = %path,
                                 node = %node.node_id,
-                                "cluster backhaul: register failed, will retry"
+                                "cluster relay: register failed, will retry"
                             );
                         }
                     }

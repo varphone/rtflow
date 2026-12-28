@@ -42,15 +42,15 @@ HTTP/RTSP/RTMPS 的 TLS 证书文件支持热重载：certbot 或 acme.sh 原地
 
 rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它确认故障转移是否发生。
 
-## 集群：成员表与回程同步（backhaul）
+## 集群：成员表与集群中继（cluster relay）
 
 在主备之上，心跳 v3 额外广告 node_id、rtsp_port 与负载计数（sessions_active、mounts_active），看门狗每轮探测 peer_urls 配置的全部对端（顺序探测，单轮耗时随对端数上升）并逐个喂入 ClusterTable 成员表（observe/alive/prune）；成员表内是全部已配置对端，自身状态由心跳端点直接读本机注册表，不查成员表。对端靠显式配置列全：自动发现/gossip 成员加入未做，新节点上线要逐台补 peer_urls。网络分区时两侧可能各自提升（无 quorum/lease），分区愈合后按 (epoch, node_id) 全序收敛为单一 active。
 
-ClusterTable 提供 select_for_mount（TTL 内广告了该挂载的存活节点中取 sessions_active 最低者）与 select_active（存活且 active 的节点中取负载最低者）。接线现状：select_active 已接进 RTSP 发布重定向——向门禁关闭的 standby 做 RTSP 动态发布 ANNOUNCE 时，本机回 302 Found + Location: rtsp://目标host:目标rtsp_port/路径（目标为成员表中负载最低的 active 节点），跟随重定向的客户端一次落点。select_for_mount 仍仅内部与单测使用。边界如实说明：并非所有发布器都跟随 RTSP 重定向（须实测你的发布端），发布端仍应配置双地址或自身重连兜底；RTMP/SRT/WHIP 向 standby 发布仍本地拒绝、无重定向；播放侧不做重定向，靠下文回程同步解决。
+ClusterTable 提供 select_for_mount（TTL 内广告了该挂载的存活节点中取 sessions_active 最低者）与 select_active（存活且 active 的节点中取负载最低者）。接线现状：select_active 已接进 RTSP 发布重定向——向门禁关闭的 standby 做 RTSP 动态发布 ANNOUNCE 时，本机回 302 Found + Location: rtsp://目标host:目标rtsp_port/路径（目标为成员表中负载最低的 active 节点），跟随重定向的客户端一次落点。select_for_mount 仍仅内部与单测使用。边界如实说明：并非所有发布器都跟随 RTSP 重定向（须实测你的发布端），发布端仍应配置双地址或自身重连兜底；RTMP/SRT/WHIP 向 standby 发布仍本地拒绝、无重定向；播放侧不做重定向，靠下文集群中继解决。
 
-回程同步（cluster_sync）解决播放侧跨节点可达：节点 A 的心跳广告了挂载 /live/cam1 而节点 B 本机无此挂载时，B 每 2 秒同步一轮，把它注册为指向 A 的按需 RTSP 代理挂载（上游为 rtsp://A地址:A的rtsp_port/live/cam1，TCP interleaved）。注册时只做一次上游 DESCRIBE 确认描述，媒体拉流仍惰性（仅当 B 上出现订阅者时才从 A 拉流，订阅消失后按代理空闲回收策略停拉）。注册失败按路径 10 秒退避重试；A 消失（心跳 TTL 过期）或不再广告该路径时，B 自动注销该代理挂载。注意回程媒体流要走节点间网络，跨机房部署需评估带宽与时延；rtsp_port 为 0 的旧对端（不支持 v3 心跳）会被跳过。
+集群中继（cluster_sync）解决播放侧跨节点可达：节点 A 的心跳广告了挂载 /live/cam1 而节点 B 本机无此挂载时，B 每 2 秒同步一轮，把它注册为指向 A 的按需 RTSP 代理挂载（上游为 rtsp://A地址:A的rtsp_port/live/cam1，TCP interleaved）。注册时只做一次上游 DESCRIBE 确认描述，媒体拉流仍惰性（仅当 B 上出现订阅者时才从 A 拉流，订阅消失后按代理空闲回收策略停拉）。注册失败按路径 10 秒退避重试；A 消失（心跳 TTL 过期）或不再广告该路径时，B 自动注销该代理挂载。注意回程媒体流要走节点间网络，跨机房部署需评估带宽与时延；rtsp_port 为 0 的旧对端（不支持 v3 心跳）会被跳过。
 
-边界：HA 仍是主备门禁形态（standby 拒绝 Publisher 注册，RTSP 动态发布按上段重定向），回程同步只让已收到成员表的节点能播放对端挂载，不构成双活；无 quorum/lease，分区期间可能双主、愈合后按 (epoch, node_id) 收敛；会话不跨机迁移，故障转移与会话恢复契约见下文。
+边界：HA 仍是主备门禁形态（standby 拒绝 Publisher 注册，RTSP 动态发布按上段重定向），集群中继只让已收到成员表的节点能播放对端挂载，不构成双活；无 quorum/lease，分区期间可能双主、愈合后按 (epoch, node_id) 收敛；会话不跨机迁移，故障转移与会话恢复契约见下文。
 
 ## 转码（外部 ffmpeg 监督器，v1）
 
