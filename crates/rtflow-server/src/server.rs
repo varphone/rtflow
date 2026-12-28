@@ -506,11 +506,41 @@ impl ServerApp {
         }
         if config.webrtc.enabled {
             let mut webrtc_config = WebRtcConfig::default();
-            webrtc_config.whip.ice_servers = config.webrtc.ice_servers.clone();
+            // Built-in TURN relay: start it and advertise a turn: URL.
+            let mut ice_servers = config.webrtc.ice_servers.clone();
+            if let Some(listen) = config.webrtc.turn_listen {
+                let turn_config = rtflow::webrtc::turn::TurnServerConfig {
+                    listen,
+                    public_addr: config.webrtc.turn_public_addr,
+                    realm: if config.webrtc.turn_realm.is_empty() {
+                        "rtflow".to_string()
+                    } else {
+                        config.webrtc.turn_realm.clone()
+                    },
+                    username: config.webrtc.turn_username.clone(),
+                    password: config.webrtc.turn_password.clone(),
+                };
+                match rtflow::webrtc::turn::bind_turn_server(turn_config).await {
+                    Ok((bound, _task)) => {
+                        tracing::info!(addr = %bound, "built-in TURN relay listening");
+                        let advertised = config.webrtc.turn_public_addr.unwrap_or(bound);
+                        if !advertised.ip().is_unspecified() {
+                            let url = format!("turn:{}:{}", advertised.ip(), advertised.port());
+                            if !ice_servers.contains(&url) {
+                                ice_servers.push(url);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "built-in TURN relay failed to start")
+                    }
+                }
+            }
+            webrtc_config.whip.ice_servers = ice_servers.clone();
             webrtc_config.whip.ice_username = config.webrtc.ice_username.clone();
             webrtc_config.whip.ice_credential = config.webrtc.ice_credential.clone();
             webrtc_config.whip.ice_transport_policy = config.webrtc.ice_transport_policy.clone();
-            webrtc_config.whep.ice_servers = config.webrtc.ice_servers.clone();
+            webrtc_config.whep.ice_servers = ice_servers;
             webrtc_config.whep.ice_username = config.webrtc.ice_username.clone();
             webrtc_config.whep.ice_credential = config.webrtc.ice_credential.clone();
             webrtc_config.whep.ice_transport_policy = config.webrtc.ice_transport_policy.clone();

@@ -376,6 +376,18 @@ pub(crate) async fn wait_for_gathering(state: &PcState, timeout: Duration) {
         if state.gathered.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
+        // Early answer (trickle substitute): once a server-reflexive
+        // or relay candidate exists, the answer is usable; do not
+        // wait out mDNS/host gathering on every interface.
+        {
+            let candidates = state.candidates.read().await;
+            if candidates
+                .iter()
+                .any(|c| c.contains(" typ srflx") || c.contains(" typ relay"))
+            {
+                return;
+            }
+        }
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         if left.is_zero() {
             return;

@@ -30,3 +30,6 @@ tokio-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 webrtc.workspace = true
+hmac = "0.12"
+md-5 = "0.10"
+sha1 = "0.10"

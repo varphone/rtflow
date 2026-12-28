@@ -12,6 +12,7 @@ use webrtc::peer_connection::{RTCIceServer, RTCIceTransportPolicy, RTCSessionDes
 use crate::session::{SessionRegistry, SessionType};
 use crate::transport::{
     GATHER_TIMEOUT, PcHandler, PcState, build_peer_connection, sender_payload_type,
+    wait_for_gathering,
 };
 use rtflow_core::error::{Error, Result};
 use rtflow_http::ResponseWriter;
@@ -475,12 +476,7 @@ pub async fn handle_whep_post(
         return Err(Error::Http(format!("WHEP: set_local_description: {e}")));
     }
 
-    // 同 PATCH 路径：先看状态位，避免 gathering 早已完成时白等满超时
-    if !pc_state.gathered.load(std::sync::atomic::Ordering::SeqCst) {
-        tokio::time::timeout(GATHER_TIMEOUT, pc_state.gather_done.notified())
-            .await
-            .ok();
-    }
+    wait_for_gathering(&pc_state, GATHER_TIMEOUT).await;
     let answer_sdp = assemble_answer_sdp(pc_state.clone(), &answer).await;
     // Keep the answer truthful to the bitstream (RFC 6184 allows a different
     // level; the offered profile is kept when the stream uses another one).

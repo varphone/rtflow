@@ -194,6 +194,17 @@ pub struct WebrtcSection {
     pub ice_credential: String,
     /// `all` (host/srflx/relay) or `relay` (TURN only).
     pub ice_transport_policy: String,
+    /// Built-in TURN relay UDP listen address; when set (with
+    /// turn_username/turn_password) the server relays WebRTC media
+    /// for NATted clients and advertises a turn: URL automatically.
+    pub turn_listen: Option<SocketAddr>,
+    /// Relay address advertised to clients when turn_listen is a
+    /// wildcard address.
+    pub turn_public_addr: Option<SocketAddr>,
+    /// Long-term credential realm for the built-in TURN relay.
+    pub turn_realm: String,
+    pub turn_username: String,
+    pub turn_password: String,
     /// Maximum concurrent WebRTC sessions (0 = unlimited).
     pub max_sessions: usize,
     /// Maximum concurrent sessions per mount (0 = unlimited).
@@ -220,6 +231,11 @@ impl Default for WebrtcSection {
             ice_username: String::new(),
             ice_credential: String::new(),
             ice_transport_policy: "all".into(),
+            turn_listen: None,
+            turn_public_addr: None,
+            turn_realm: "rtflow".into(),
+            turn_username: String::new(),
+            turn_password: String::new(),
             max_sessions: 64,
             max_sessions_per_mount: 16,
             max_tracks: 2,
@@ -642,6 +658,13 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.webrtc.turn_listen.is_some()
+            && (self.webrtc.turn_username.is_empty() || self.webrtc.turn_password.is_empty())
+        {
+            return Err(ConfigError::Invalid(
+                "webrtc.turn_listen requires turn_username and turn_password".into(),
+            ));
+        }
         if self.webrtc.max_tracks == 0 {
             return Err(ConfigError::Invalid("webrtc.max_tracks is zero".into()));
         }
