@@ -159,6 +159,27 @@ impl MountRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = active;
     }
 
+    /// Cancel every Publisher mount with a connected publisher
+    /// (HA demotion drain: existing sessions keep flowing during
+    /// the grace window, then publishers reconnect to the new
+    /// active instance). Returns how many mounts were cancelled.
+    pub fn drain_publishers(&self) -> usize {
+        let mounts = self
+            .mounts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut drained = 0usize;
+        for mount in mounts.values() {
+            if matches!(mount.config, MountConfig::Publisher { .. })
+                && mount.publishers.load(std::sync::atomic::Ordering::Relaxed) > 0
+            {
+                mount.cancel.cancel();
+                drained = drained.saturating_add(1);
+            }
+        }
+        drained
+    }
+
     /// Mirror per-mount frame counters into a global metrics registry.
     /// Must be called before mounts are registered.
     pub fn attach_global(&mut self, registry: Arc<rtflow_core::metrics::MetricsRegistry>) {
@@ -617,5 +638,17 @@ mod ha_gate_tests {
             "active registration should succeed: {:?}",
             handle.err()
         );
+    }
+
+    #[test]
+    fn drain_publishers_cancels_connected_publisher_mounts() {
+        let registry = MountRegistry::new(16);
+        let handle = registry
+            .register("/live/drain".into(), publisher_config())
+            .unwrap();
+        let _publisher = handle.publisher().unwrap();
+        assert_eq!(registry.drain_publishers(), 1);
+        assert!(handle.mount().cancel.is_cancelled());
+        assert_eq!(registry.drain_publishers(), 1);
     }
 }

@@ -150,6 +150,20 @@ async fn watch_loop<F, Fut>(
                     tracing::warn!("HA split-brain: peer also active; demoting self to standby");
                     counters.record_ha_demotion();
                     mounts.set_publish_active(false);
+                    // Drain: after a grace window, cancel publisher
+                    // mounts so producers reconnect to the active peer
+                    // instead of splitting the data plane.
+                    let drain_mounts = mounts.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        let drained = drain_mounts.drain_publishers();
+                        if drained > 0 {
+                            tracing::warn!(
+                                drained,
+                                "HA demotion drain: cancelled publisher mounts; producers will reconnect to the active peer"
+                            );
+                        }
+                    });
                     misses = Duration::ZERO;
                 }
             }
