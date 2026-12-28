@@ -462,4 +462,3 @@ mod probe_http_tests {
         assert!(gone.is_none());
     }
 }
-
