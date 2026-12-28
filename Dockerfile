@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1
+# rtflow-server container image (used by deploy/helm/rtflow-ha).
+# Build: docker build -t ghcr.io/varphone/rtflow-server:0.13.0 .
+
+FROM rust:1-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p rtflow-server
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd -r rtflow \
+ && useradd -r -g rtflow -d /work rtflow \
+ && mkdir -p /work/state \
+ && chown -R rtflow:rtflow /work
+COPY --from=build /src/target/release/rtflow-server /usr/local/bin/rtflow-server
+WORKDIR /work
+USER rtflow
+EXPOSE 8554 1935 13080 18088 9000/udp
+ENTRYPOINT ["rtflow-server"]
+CMD ["--config", "/work/rtflow.toml"]
