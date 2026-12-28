@@ -12,6 +12,9 @@ pub struct MountRegistry {
     /// this registry (R12: frame counters were previously only wired for
     /// mounts registered via RtspServer, leaving RTMP/SRT/gateway mounts
     /// invisible in /metrics).
+    /// HA publish gate: when false (standby), Publisher mount
+    /// registrations are rejected with Conflict until promotion.
+    publish_active: RwLock<bool>,
     global: Option<Arc<rtflow_core::metrics::MetricsRegistry>>,
 }
 
@@ -136,7 +139,24 @@ impl MountRegistry {
             mounts: RwLock::new(HashMap::new()),
             max_mounts,
             global: None,
+            publish_active: RwLock::new(true),
         }
+    }
+
+    /// Whether Publisher registrations are currently accepted (HA gate).
+    pub fn publish_active(&self) -> bool {
+        *self
+            .publish_active
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Open or close the HA publish gate (standby promotion/demotion).
+    pub fn set_publish_active(&self, active: bool) {
+        *self
+            .publish_active
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = active;
     }
 
     /// Mirror per-mount frame counters into a global metrics registry.
@@ -269,6 +289,11 @@ impl MountRegistry {
         if !path.starts_with('/') {
             return Err(Error::InvalidConfig(
                 "mount path must start with '/'".into(),
+            ));
+        }
+        if matches!(config, MountConfig::Publisher { .. }) && !self.publish_active() {
+            return Err(Error::Conflict(
+                "standby: publish registration disabled until HA promotion".into(),
             ));
         }
         let description = description_for(&config)?;
@@ -558,5 +583,39 @@ mod tests {
             options.timeline,
             Some(rtflow_rtsp::range::TimelineMode::Absolute { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod ha_gate_tests {
+    use super::*;
+
+    fn publisher_config() -> MountConfig {
+        MountConfig::Publisher {
+            description: rtflow_media::MediaDescription {
+                session_name: "ha-test".into(),
+                connection: None,
+                tracks: Vec::new(),
+            },
+            allow_replace_after_disconnect: false,
+        }
+    }
+
+    #[test]
+    fn standby_gate_rejects_publisher_registration() {
+        let registry = MountRegistry::new(16);
+        registry.set_publish_active(false);
+        let err = match registry.register("/live/x".into(), publisher_config()) {
+            Ok(_) => panic!("standby registration must fail"),
+            Err(error) => error,
+        };
+        assert!(err.to_string().contains("standby"), "gate error: {err}");
+        registry.set_publish_active(true);
+        let handle = registry.register("/live/x".into(), publisher_config());
+        assert!(
+            handle.is_ok(),
+            "active registration should succeed: {:?}",
+            handle.err()
+        );
     }
 }

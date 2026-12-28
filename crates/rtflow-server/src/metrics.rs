@@ -86,6 +86,11 @@ pub(crate) fn metrics_handler(
                 "# HELP rtflow_uptime_seconds Seconds since server start\n# TYPE rtflow_uptime_seconds gauge\nrtflow_uptime_seconds {}\n",
                 counters.started_at.elapsed().as_secs()
             ));
+
+            body.push_str(&format!(
+                "# HELP rtflow_ha_active 1 when this instance accepts publish registrations\n# TYPE rtflow_ha_active gauge\nrtflow_ha_active {}\n",
+                u8::from(mounts.publish_active())
+            ));
             if let Some(path) = &tls_cert_path
                 && let Some(days) = rtflow::security::cert_days_remaining(path)
             {

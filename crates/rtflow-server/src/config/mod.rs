@@ -45,6 +45,7 @@ pub struct Config {
     pub rtmp: RtmpSection,
     pub srt: SrtSection,
     pub webrtc: WebrtcSection,
+    pub ha: HaSection,
     pub http: HttpSection,
     pub hls: HlsSection,
     pub dash: DashSection,
@@ -247,6 +248,20 @@ impl Default for WebrtcSection {
     }
 }
 
+/// Two-instance HA (primary/standby) for publish failover.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HaSection {
+    pub enabled: bool,
+    /// "primary" or "standby" (empty/other is treated as primary).
+    pub role: String,
+    /// Peer base URL, e.g. http://10.0.0.2:13080 (heartbeat at /ha/heartbeat).
+    pub peer_url: String,
+    #[serde(default, with = "humantime_serde")]
+    pub heartbeat_interval: Option<Duration>,
+    #[serde(default, with = "humantime_serde")]
+    pub failover_timeout: Option<Duration>,
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct HttpSection {
@@ -658,6 +673,18 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.ha.enabled {
+            if self.ha.peer_url.is_empty() {
+                return Err(ConfigError::Invalid(
+                    "ha.peer_url is required when ha.enabled".into(),
+                ));
+            }
+            if self.ha.role != "primary" && self.ha.role != "standby" {
+                return Err(ConfigError::Invalid(
+                    "ha.role must be primary or standby".into(),
+                ));
+            }
+        }
         if self.webrtc.turn_listen.is_some()
             && (self.webrtc.turn_username.is_empty() || self.webrtc.turn_password.is_empty())
         {

@@ -141,6 +141,10 @@ impl ServerApp {
         let metrics = Arc::new(MetricsRegistry::default());
         let mut mounts = MountRegistry::new(4096);
         mounts.attach_global(metrics.clone());
+        if config.ha.enabled && config.ha.role == "standby" {
+            mounts.set_publish_active(false);
+            tracing::info!("HA standby: publish registrations gated until promotion");
+        }
         let mounts = Arc::new(mounts);
         let paths = Arc::new(PathStore::with_store(&config, false, store.clone())?);
         let keys = Arc::new(KeyStore::with_store(&config, store.clone())?);
@@ -647,6 +651,27 @@ impl ServerApp {
                 .await;
             http.add_route(Method::Get, "/readyz", crate::media::health_handler())
                 .await;
+        }
+        if config.ha.enabled {
+            http.add_route(
+                Method::Get,
+                "/ha/heartbeat",
+                crate::ha::heartbeat_handler(mounts.clone()),
+            )
+            .await;
+            crate::ha::spawn_watchdog(
+                mounts.clone(),
+                config.ha.peer_url.clone(),
+                config
+                    .ha
+                    .heartbeat_interval
+                    .unwrap_or(std::time::Duration::from_secs(2)),
+                config
+                    .ha
+                    .failover_timeout
+                    .unwrap_or(std::time::Duration::from_secs(10)),
+            );
+            tracing::info!(role = %config.ha.role, peer = %config.ha.peer_url, "HA watchdog started");
         }
         if config.http.metrics {
             http.add_route(

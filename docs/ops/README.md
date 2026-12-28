@@ -27,3 +27,16 @@ HTTP/RTSP/RTMPS 的 TLS 证书文件支持热重载：certbot 或 acme.sh 原地
 ## 内置 TURN 的运维注意
 
 [webrtc] 配置 turn_listen 后，服务在该 UDP 端口提供 TURN 中继，turn: URL 会自动注入给客户端（ice_username/ice_credential 需与 turn_username/turn_password 一致）。turn_listen 为通配地址时必须用 turn_public_addr 声明对外地址，否则 relay 地址不可达。
+
+## 双实例 HA（主备）
+
+两个实例用相同的 [ha] 配置互为 peer：主实例 role = "primary"，备实例 role = "standby"，peer_url 指向对方的 HTTP 基址。备实例监听照常绑定，但 Publisher 注册被门禁拒绝（Conflict），其余静态/代理/VOD 挂载不受影响。看门狗每 heartbeat_interval 向对方 GET /ha/heartbeat；连续不可达累计超过 failover_timeout 后备实例自动提升为主实例放开注册；恢复的主实例若发现对端也 active 会自动降级，避免双主。已连接的会话不迁移，发布端靠各自重连恢复；浏览器播放会话断开后重新 WHEP 即可。
+
+    [ha]
+    enabled = true
+    role = "standby"
+    peer_url = "http://10.0.0.1:13080"
+    heartbeat_interval = "2s"
+    failover_timeout = "10s"
+
+rtflow_ha_active 指标反映当前是否接受发布注册，应急时可用它确认故障转移是否发生。
