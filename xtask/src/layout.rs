@@ -12,7 +12,7 @@ fn layer_of(name: &str) -> Option<i32> {
         "rtflow-rtsp" => 4,
         "rtflow-runtime" => 5,
         "rtflow-framing" | "rtflow-mount" | "rtflow-pipeline" | "rtflow-http" | "rtflow-file" => 6,
-        "rtflow-storage" | "rtflow-metrics" => 7,
+        "rtflow-storage" | "rtflow-metrics" | "rtflow-ha" => 7,
         "rtflow-rtsp-client" | "rtflow-rtsp-server" | "rtflow-source" | "rtflow-capture"
         | "rtflow-shm" => 8,
         "rtflow-hls" | "rtflow-http-flv" | "rtflow-rtmp" | "rtflow-srt" | "rtflow-onvif"
