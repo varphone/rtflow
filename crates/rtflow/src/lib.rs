@@ -23,8 +23,8 @@
 //! # Feature profiles
 //!
 //! - default: `full`
-//! - `embedded-gateway`: RTSP client/server + TLS + metrics + HTTP-FLV + HLS
-//! - `experimental-protocols`: DASH, RTMP, SRT, WebRTC
+//! - `embedded-gateway`: multi-protocol gateway preset (gateway crate + RTSP/RTMP/SRT/HTTP-FLV/HLS + TLS + metrics)
+//! - `media-protocols`: DASH, RTMP, SRT, WebRTC (included in `full`)
 //! - `gstreamer` is opt-in (system GStreamer libraries required).
 //!
 //! # Quick start
@@ -34,13 +34,18 @@
 
 #[cfg(feature = "admin")]
 pub use rtflow_admin as admin;
-#[cfg(feature = "capture")]
+#[cfg(any(
+    feature = "capture-camera",
+    feature = "capture-microphone",
+    feature = "capture"
+))]
 pub use rtflow_capture as capture;
 pub use rtflow_core as core;
 #[cfg(feature = "file-storage")]
 pub use rtflow_file as file;
 #[cfg(feature = "framing")]
 pub use rtflow_framing as framing;
+#[cfg(feature = "gateway")]
 pub use rtflow_gateway as gateway;
 #[cfg(feature = "ha")]
 pub use rtflow_ha as ha;

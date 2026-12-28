@@ -24,12 +24,19 @@ default = ["full"]
 full = [
     "tls", "mp4", "mkv", "client", "server", "file-storage",
     "metrics", "http", "http-flv", "hls", "ws-flv", "logging",
+    "media-protocols", "onvif",
 ]
-embedded-gateway = ["client", "server", "tls", "metrics", "http", "http-flv", "hls", "ws-flv"]
+embedded-gateway = [
+    "gateway", "client", "server", "tls", "metrics", "http",
+    "http-flv", "hls", "ws-flv", "rtmp", "srt",
+]
+gateway = ["dep:rtflow-gateway"]
 ha = ["dep:rtflow-ha"]
-experimental-protocols = ["dash", "rtmp", "srt", "webrtc"]
+media-protocols = ["dash", "rtmp", "srt", "webrtc"]
 # Local camera (V4L2) and microphone (ALSA) capture; Linux only.
-capture = ["dep:rtflow-capture", "rtflow-capture/camera", "rtflow-capture/microphone"]
+capture-camera = ["dep:rtflow-capture", "rtflow-capture/camera"]
+capture-microphone = ["dep:rtflow-capture", "rtflow-capture/microphone"]
+capture = ["capture-camera", "capture-microphone"]
 # 第三方工具（FFmpeg/GStreamer 等）依赖的兼容性测试：默认不编译，见 scripts/third-party/。
 third-party = []
 
@@ -67,7 +74,7 @@ srt = ["dep:rtflow-srt"]
 onvif = ["dep:rtflow-onvif"]
 # Low-level RTSP/interleaved framer (exposed for fuzzing and tooling).
 framing = ["dep:rtflow-framing"]
-webrtc = ["http", "dep:rtflow-webrtc", "rtflow-rtsp-client/webrtc"]
+webrtc = ["http", "dep:rtflow-webrtc", "rtflow-webrtc/turn", "rtflow-rtsp-client/webrtc"]
 srtp = ["dep:rtflow-srtp", "rtflow-rtsp/srtp", "rtflow-rtsp-client/srtp", "rtflow-rtsp-server/srtp"]
 multicast = [
     "rtflow-media/multicast",
@@ -143,11 +150,11 @@ required-features = ["webrtc", "http", "server"]
 [[example]]
 name = "live_vod_gateway"
 path = "examples/gateway/live_vod_gateway.rs"
-required-features = ["server", "rtmp", "hls", "admin", "file-storage", "mp4", "mkv"]
+required-features = ["gateway", "server", "rtmp", "hls", "admin", "file-storage", "mp4", "mkv"]
 [[example]]
 name = "multi_protocol_gateway"
 path = "examples/gateway/multi_protocol_gateway.rs"
-required-features = ["rtmp", "srt", "dash", "webrtc", "server", "hls", "http-flv"]
+required-features = ["gateway", "rtmp", "srt", "dash", "webrtc", "server", "hls", "http-flv"]
 [[example]]
 name = "ffmpeg_live_publish"
 path = "examples/embedded/ffmpeg_live_publish.rs"
@@ -205,7 +212,7 @@ rtflow-core.workspace = true
 rtflow-dash = { workspace = true, optional = true }
 rtflow-file = { workspace = true, optional = true }
 rtflow-framing = { workspace = true, optional = true }
-rtflow-gateway.workspace = true
+rtflow-gateway = { workspace = true, optional = true }
 rtflow-ha = { workspace = true, optional = true }
 rtflow-gst = { workspace = true, optional = true }
 rtflow-hls = { workspace = true, optional = true }

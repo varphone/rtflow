@@ -29,7 +29,7 @@ third-party = []
 rtflow = { workspace = true, features = [
     "full",
     "admin",
-    "experimental-protocols",
+    "media-protocols",
     "ha",
     "srtp",
     "multicast",

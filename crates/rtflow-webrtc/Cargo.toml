@@ -10,8 +10,10 @@ readme = false
 publish = true
 
 [features]
-default = []
+default = ["turn"]
 metrics = []
+# Built-in UDP TURN relay (RFC 8656) in the turn module.
+turn = ["dep:hmac", "dep:md-5", "dep:sha1"]
 
 [dependencies]
 rtflow-core.workspace = true
@@ -30,6 +32,6 @@ tokio-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 webrtc.workspace = true
-hmac = "0.12"
-md-5 = "0.10"
-sha1 = "0.10"
+hmac = { version = "0.12", optional = true }
+md-5 = { version = "0.10", optional = true }
+sha1 = { version = "0.10", optional = true }
