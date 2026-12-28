@@ -31,8 +31,10 @@ pub struct TsStreamDemuxer {
     origin_pts: Option<u64>,
     /// Whether we've detected the program map.
     pmt_pid: Option<u16>,
-    /// CEA-608 caption extraction state (A/53 SEI in video PES).
+    /// CEA-608/708 caption extraction state (A/53 SEI in video PES).
     caption_decoders: HashMap<u16, rtflow_media::caption::Caption608Decoder>,
+    caption708_decoders: HashMap<u16, rtflow_media::caption708::Caption708Decoder>,
+    caption708_seen: std::collections::HashSet<u16>,
     output: Vec<AccessUnit>,
     caption_track_id: Option<u8>,
     caption_last_text: Option<String>,
@@ -61,6 +63,8 @@ impl TsStreamDemuxer {
             pmt_pid: None,
             output: Vec::new(),
             caption_decoders: HashMap::new(),
+            caption708_decoders: HashMap::new(),
+            caption708_seen: std::collections::HashSet::new(),
             caption_track_id: None,
             caption_last_text: None,
         }
@@ -327,11 +331,22 @@ impl TsStreamDemuxer {
     /// subtitle track (all video PIDs share it in this v1: decoders stay
     /// per-PID, cues merge into one track in emission order).
     fn extract_captions(&mut self, pid: u16, hevc: bool, pts: Duration, data: &[u8]) {
-        let decoder = self
-            .caption_decoders
+        // CEA-708 takes precedence once it has produced text on this
+        // PID: streams carrying both carry the same captions twice.
+        let mut captures = self
+            .caption708_decoders
             .entry(pid)
-            .or_default();
-        let captures = decoder.push_frame(data, hevc);
+            .or_default()
+            .push_frame(data, hevc);
+        for text in &captures {
+            if !text.is_empty() {
+                self.caption708_seen.insert(pid);
+            }
+        }
+        if !self.caption708_seen.contains(&pid) {
+            let decoder = self.caption_decoders.entry(pid).or_default();
+            captures.extend(decoder.push_frame(data, hevc));
+        }
         for text in captures {
             if self.caption_last_text.as_deref() == Some(text.as_str()) {
                 continue;

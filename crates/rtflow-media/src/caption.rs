@@ -1,11 +1,9 @@
 //! Closed-caption extraction from video bitstreams: ATSC A/53 caption
-//! data carried in H.264/H.265 SEI user_data_registered messages, and a
+//! data carried in H.264/H.265 SEI user_data_registered messages, and
 //! CEA-608 field-1 screen decoder producing plain-text cues.
 //!
-//! Only CEA-608 is decoded (the dominant legacy caption channel in ATSC
-//! streams); CEA-708 service blocks (cc_type 2/3) are passed through by
-//! a53_cc_pairs but not decoded, matching FFmpeg's ccaption decoder.
-//! DVB bitmap subtitles and teletext are not handled here.
+//! CEA-608 (field 1) and CEA-708 (DTVCC, see caption708) are both
+//! decoded; DVB bitmap subtitles and teletext are not handled here.
 
 /// One A/53 cc_data triple reduced to (cc_type, [hi, lo]) with the
 /// 608 parity bit stripped.

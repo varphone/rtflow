@@ -1,12 +1,13 @@
-//! CEA-608 caption extraction for MPEG-TS: probe video PIDs for A/53
+//! CEA-608/708 caption extraction for MPEG-TS: probe video PIDs for A/53
 //! caption data and turn decoder screen captures into timed-text samples
 //! on a synthetic subtitle track.
 
 use super::*;
 use rtflow_media::caption::{Caption608Decoder, has_608_captions};
+use rtflow_media::caption708::{Caption708Decoder, has_708_captions};
 use std::collections::HashSet;
 
-/// Scan TS packets for A/53 CEA-608 data on the given video tracks;
+/// Scan TS packets for A/53 CEA-608/708 data on the given video tracks;
 /// returns the set of PIDs that carry captions.
 pub(super) fn probe_captions(
     reader: &mut TsReader,
@@ -29,7 +30,7 @@ pub(super) fn probe_captions(
         let Some(&(_, hevc)) = video_pids.iter().find(|(pid, _)| *pid == packet.pid) else {
             continue;
         };
-        if has_608_captions(&packet.payload, hevc) {
+        if has_608_captions(&packet.payload, hevc) || has_708_captions(&packet.payload, hevc) {
             found.insert(packet.pid);
             if found.len() == video_pids.len() {
                 break;
@@ -46,6 +47,8 @@ pub(super) fn probe_captions(
 pub(crate) struct CaptionState {
     track_id: u8,
     decoders: HashMap<u16, Caption608Decoder>,
+    decoders708: HashMap<u16, Caption708Decoder>,
+    seen708: HashSet<u16>,
     pending_cue: Option<(Duration, String)>,
     last_emitted: Option<String>,
 }
@@ -55,6 +58,8 @@ impl CaptionState {
         Self {
             track_id,
             decoders: HashMap::new(),
+            decoders708: HashMap::new(),
+            seen708: HashSet::new(),
             pending_cue: None,
             last_emitted: None,
         }
@@ -62,6 +67,8 @@ impl CaptionState {
 
     pub(super) fn reset(&mut self) {
         self.decoders.clear();
+        self.decoders708.clear();
+        self.seen708.clear();
         self.pending_cue = None;
         self.last_emitted = None;
     }
@@ -74,10 +81,25 @@ impl CaptionState {
         data: &[u8],
         pending: &mut VecDeque<DemuxedSample>,
     ) {
-        let decoder = self
-            .decoders
+        // CEA-708 takes precedence once it has produced text on this
+        // PID: streams carrying both carry the same captions twice.
+        let cues708 = self
+            .decoders708
             .entry(pid)
-            .or_default();
+            .or_default()
+            .push_frame(data, hevc);
+        for text in &cues708 {
+            if !text.is_empty() {
+                self.seen708.insert(pid);
+            }
+        }
+        for text in cues708 {
+            self.on_capture(pts, text, pending);
+        }
+        if self.seen708.contains(&pid) {
+            return;
+        }
+        let decoder = self.decoders.entry(pid).or_default();
         for text in decoder.push_frame(data, hevc) {
             self.on_capture(pts, text, pending);
         }
