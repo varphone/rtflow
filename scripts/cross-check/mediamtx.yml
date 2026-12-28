@@ -3,6 +3,12 @@ rtspAddress: :8555
 rtmpAddress: :1936
 hlsAddress: :8888
 webrtcAddress: :8889
+# Non-default WebRTC UDP port: the suite never exercises MediaMTX
+# WebRTC, and the :8189 default collides with unrelated local
+# services on developer machines (observed with a local hi-ipc
+# process holding UDP 8189, which made MediaMTX exit on startup
+# and every MediaMTX-dependent check fail).
+webrtcLocalUDPAddress: :8191
 paths:
   rtflow-av1:
     source: rtsp://127.0.0.1:8554/live/av1
