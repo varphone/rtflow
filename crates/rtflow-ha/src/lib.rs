@@ -352,6 +352,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
     });
     tokio::spawn(async move {
         let probe_members = members.clone();
+        let probe_own_id = own_node_id.clone();
         watch_loop(
             move || {
                 let mut bases = load_peer_bases(&peers, peer_file.as_deref());
@@ -367,6 +368,7 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                 }
                 let cluster = cluster.clone();
                 let heartbeat_token = heartbeat_token.clone();
+                let own_node_id = probe_own_id.clone();
                 async move {
                     let mut results = Vec::with_capacity(bases.len());
                     for base in &bases {
@@ -376,7 +378,9 @@ pub fn spawn_watchdog(config: WatchdogConfig) {
                             heartbeat_token.as_deref(),
                         )
                         .await;
-                        if let Some(status) = &status {
+                        if let Some(status) = &status
+                            && status.node_id.as_deref() != Some(own_node_id.as_str())
+                        {
                             cluster.observe(base, status.clone());
                         }
                         results.push(status);
