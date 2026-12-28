@@ -43,7 +43,7 @@ pub(super) fn probe_captions(
 /// feeding a single synthetic subtitle track. A captured cue is held
 /// until the next distinct cue arrives (its end time), then emitted
 /// with that duration; consecutive duplicates are suppressed.
-pub(super) struct CaptionState {
+pub(crate) struct CaptionState {
     track_id: u8,
     decoders: HashMap<u16, Caption608Decoder>,
     pending_cue: Option<(Duration, String)>,
@@ -77,7 +77,7 @@ impl CaptionState {
         let decoder = self
             .decoders
             .entry(pid)
-            .or_insert_with(Caption608Decoder::new);
+            .or_default();
         for text in decoder.push_frame(data, hevc) {
             self.on_capture(pts, text, pending);
         }

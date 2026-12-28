@@ -49,10 +49,7 @@ pub fn a53_cc_pairs(data: &[u8], hevc: bool) -> Vec<CcPair> {
         let Some(mut payload) = nal.get(header_len..) else {
             continue;
         };
-        loop {
-            let Some((payload_type, type_len)) = read_sei_len(payload) else {
-                break;
-            };
+        while let Some((payload_type, type_len)) = read_sei_len(payload) {
             let Some(after_type) = payload.get(type_len..) else {
                 break;
             };
@@ -100,9 +97,10 @@ fn parse_a53_user_data(message: &[u8], out: &mut Vec<CcPair>) {
         if triple.len() < 3 {
             return;
         }
-        let b0 = triple[0];
-        let b1 = triple[1];
-        let b2 = triple[2];
+        let (Some(&b0), Some(&b1), Some(&b2)) = (triple.first(), triple.get(1), triple.get(2))
+        else {
+            return;
+        };
         offset = offset.saturating_add(3);
         // Patch-welcome / non-data patterns are not caption data.
         if matches!(b0, 0xfa | 0xfc | 0xfd) && b1 & 0x7f == 0 && b2 & 0x7f == 0 {
@@ -241,15 +239,16 @@ impl Caption608Decoder {
             return;
         }
         let index = self.writing_screen();
-        if let Some(screen) = self.screens.get_mut(index) {
-            if let Some(row) = screen.cells.get_mut(self.cursor_row) {
-                if let Some(cell) = row.get_mut(self.cursor_col) {
-                    *cell = text.to_string();
-                }
-            }
-            if let Some(slot) = screen.used.get_mut(self.cursor_row) {
-                *slot = true;
-            }
+        if let Some(screen) = self.screens.get_mut(index)
+            && let Some(row) = screen.cells.get_mut(self.cursor_row)
+            && let Some(cell) = row.get_mut(self.cursor_col)
+        {
+            *cell = text.to_string();
+        }
+        if let Some(screen) = self.screens.get_mut(index)
+            && let Some(slot) = screen.used.get_mut(self.cursor_row)
+        {
+            *slot = true;
         }
         self.cursor_col = self.cursor_col.saturating_add(1).min(COLS);
     }
@@ -261,8 +260,11 @@ impl Caption608Decoder {
     }
 
     fn roll_up(&mut self) {
-        let keep = (self.cursor_row + 1).min(self.rollup_rows.max(1));
-        let start = (self.cursor_row + 1).saturating_sub(keep);
+        let keep = self
+            .cursor_row
+            .saturating_add(1)
+            .min(self.rollup_rows.max(1));
+        let start = self.cursor_row.saturating_add(1).saturating_sub(keep);
         let index = self.writing_screen();
         let Some(screen) = self.screens.get_mut(index) else {
             return;
@@ -298,7 +300,7 @@ impl Caption608Decoder {
         if row <= 0 {
             return;
         }
-        self.cursor_row = (row - 1) as usize;
+        self.cursor_row = (row as usize).saturating_sub(1);
         self.cursor_col = 0;
     }
 
@@ -385,12 +387,11 @@ impl Caption608Decoder {
                 if self.cursor_col > 0 {
                     self.cursor_col = self.cursor_col.saturating_sub(1);
                     let index = self.writing_screen();
-                    if let Some(screen) = self.screens.get_mut(index) {
-                        if let Some(row) = screen.cells.get_mut(self.cursor_row) {
-                            if let Some(cell) = row.get_mut(self.cursor_col) {
-                                *cell = " ".to_string();
-                            }
-                        }
+                    if let Some(screen) = self.screens.get_mut(index)
+                        && let Some(row) = screen.cells.get_mut(self.cursor_row)
+                        && let Some(cell) = row.get_mut(self.cursor_col)
+                    {
+                        *cell = " ".to_string();
                     }
                 }
                 None
@@ -398,11 +399,11 @@ impl Caption608Decoder {
             0x24 => {
                 // Delete to end of row.
                 let index = self.writing_screen();
-                if let Some(screen) = self.screens.get_mut(index) {
-                    if let Some(row) = screen.cells.get_mut(self.cursor_row) {
-                        for cell in row.iter_mut().skip(self.cursor_col) {
-                            *cell = " ".to_string();
-                        }
+                if let Some(screen) = self.screens.get_mut(index)
+                    && let Some(row) = screen.cells.get_mut(self.cursor_row)
+                {
+                    for cell in row.iter_mut().skip(self.cursor_col) {
+                        *cell = " ".to_string();
                     }
                 }
                 None
@@ -578,7 +579,7 @@ mod tests {
     use super::*;
 
     fn parity(byte: u8) -> u8 {
-        if byte.count_ones() % 2 == 0 {
+        if byte.count_ones().is_multiple_of(2) {
             byte | 0x80
         } else {
             byte

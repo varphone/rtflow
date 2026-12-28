@@ -150,7 +150,7 @@ async fn read_messages(
     if n == 0 {
         return Ok(None);
     }
-    dechunker.feed(&buf[..n.min(buf.len())]);
+    dechunker.feed(buf.get(..n).unwrap_or(&[]));
     let mut out = Vec::new();
     for msg in dechunker.poll_messages() {
         match msg.msg_type {
@@ -196,7 +196,9 @@ async fn connect_and_create_stream(
     ];
     send_command(stream, chunker, 0, &create_values).await?;
     // Drain until the createStream result arrives (bounded).
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now()
+        .checked_add(Duration::from_secs(5))
+        .unwrap_or_else(tokio::time::Instant::now);
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -455,7 +457,9 @@ impl RtmpPullClient {
                 self.state.note_video(Codec::H264, None);
                 self.state.finalize();
                 let ts_ms = self.state.base(timestamp);
-                let pts_ms = (i64::from(ts_ms) + i64::from(composition_time)).max(0) as u32;
+                let pts_ms = i64::from(ts_ms)
+                    .saturating_add(i64::from(composition_time))
+                    .max(0) as u32;
                 let converted = if is_keyframe {
                     flv::avcc_to_annexb(&data, self.state.video_seq.as_deref())
                 } else {
@@ -480,7 +484,9 @@ impl RtmpPullClient {
                 self.state.note_video(Codec::H265, None);
                 self.state.finalize();
                 let ts_ms = self.state.base(timestamp);
-                let pts_ms = (i64::from(ts_ms) + i64::from(composition_time)).max(0) as u32;
+                let pts_ms = i64::from(ts_ms)
+                    .saturating_add(i64::from(composition_time))
+                    .max(0) as u32;
                 let converted = if is_keyframe {
                     flv::avcc_to_annexb(&data, self.state.video_seq.as_deref())
                 } else {
@@ -505,7 +511,9 @@ impl RtmpPullClient {
                 self.state.note_video(Codec::Vp9, None);
                 self.state.finalize();
                 let ts_ms = self.state.base(timestamp);
-                let pts_ms = (i64::from(ts_ms) + i64::from(composition_time)).max(0) as u32;
+                let pts_ms = i64::from(ts_ms)
+                    .saturating_add(i64::from(composition_time))
+                    .max(0) as u32;
                 out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.state.video_track_id,
@@ -525,7 +533,9 @@ impl RtmpPullClient {
                 self.state.note_video(Codec::Av1, None);
                 self.state.finalize();
                 let ts_ms = self.state.base(timestamp);
-                let pts_ms = (i64::from(ts_ms) + i64::from(composition_time)).max(0) as u32;
+                let pts_ms = i64::from(ts_ms)
+                    .saturating_add(i64::from(composition_time))
+                    .max(0) as u32;
                 out.push(AccessUnit {
                     nal_offsets: None,
                     track_id: self.state.video_track_id,
@@ -550,7 +560,9 @@ impl RtmpPullClient {
     ) {
         self.state.finalize();
         let ts_ms = self.state.base(timestamp);
-        let pts_ms = (i64::from(ts_ms) + i64::from(composition_time)).max(0) as u32;
+        let pts_ms = i64::from(ts_ms)
+            .saturating_add(i64::from(composition_time))
+            .max(0) as u32;
         let sample_rate = self.state.audio_sample_rate.unwrap_or(48_000);
         out.push(AccessUnit {
             nal_offsets: None,

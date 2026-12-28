@@ -334,7 +334,7 @@ pub async fn handle_whep_post(
         {
             continue;
         }
-        let track_id = format!("rtflow-{}-{}", kind_str(kind), members[0].id);
+        let track_id = format!("rtflow-{}-{}", kind_str(kind), track.id);
         let mut layer_meta: Vec<(u32, Option<String>)> = Vec::with_capacity(members.len());
         let mut encodings = Vec::with_capacity(members.len());
         for (index, member) in members.iter().enumerate() {

@@ -59,14 +59,13 @@ impl<'a> Cursor<'a> {
     }
     fn u16(&mut self) -> Option<u16> {
         let b = self.take(2)?;
-        Some(u16::from_be_bytes([b[0], b[1]]))
+        let bytes: [u8; 2] = b.try_into().ok()?;
+        Some(u16::from_be_bytes(bytes))
     }
     fn u32(&mut self) -> Option<u32> {
         let b = self.take(4)?;
-        Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    fn remaining(&self) -> usize {
-        self.data.len().saturating_sub(self.pos)
+        let bytes: [u8; 4] = b.try_into().ok()?;
+        Some(u32::from_be_bytes(bytes))
     }
 }
 
@@ -128,8 +127,12 @@ fn parse_segmentation_descriptor(body: &[u8]) -> Option<SegmentationDescriptor> 
     }
     if duration_flag {
         let raw = cursor.take(5)?;
-        let ticks = (u64::from(raw[0] & 0x1f) << 32)
-            | u64::from(u32::from_be_bytes([raw[1], raw[2], raw[3], raw[4]]));
+        let first = raw.first().copied().unwrap_or(0);
+        let lo_bytes: [u8; 4] = raw
+            .get(1..5)
+            .and_then(|slice| slice.try_into().ok())
+            .unwrap_or_default();
+        let ticks = (u64::from(first & 0x1f) << 32) | u64::from(u32::from_be_bytes(lo_bytes));
         descriptor.duration = Some(crate::clock::ticks_to_duration(ticks, 90_000));
     }
     Some(descriptor)
@@ -283,7 +286,7 @@ mod tests {
         section.push(command_type);
         section.extend_from_slice(command_body);
         let total = section.len();
-        let declared = (total - 3) as u16;
+        let declared = total.saturating_sub(3) as u16;
         if let Some(dst) = section.get_mut(1..3) {
             dst[0] = 0x30 | ((declared >> 8) as u8 & 0x0f);
             dst[1] = (declared & 0xff) as u8;

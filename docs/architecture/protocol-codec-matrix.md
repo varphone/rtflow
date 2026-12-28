@@ -8,8 +8,8 @@
 
 | RTSP 1.0 | ✅ 发布接入+播放 | ✅ 拉流/发布 | UDP/TCP/组播；2.0 明确 505；与 live555 2026.12.26 双向互通验证（`scripts/rtsp-live555-check`，见审计报告） |
 | RTP/RTCP/SRTP | ✅ | ✅ | SRTP 原地加解密 |
-| RTMP | ✅ 发布接入+播放（RTMPS 经 `[rtmp.tls]` 启用） | ❌ 无拉流/发布客户端 | Enhanced RTMP（HEVC/VP9/AV1/Opus） |
-| SRT | ✅ 监听接入 | ✅ Caller 推送 + 服务器拉流代理 | 加密可选；TS 内仅识别 H264/H265/AAC |
+| RTMP | ✅ 发布接入+播放（RTMPS 经 `[rtmp.tls]` 启用） | ✅ 拉流（`[rtmp] pull`）/发布（`[rtmp] push`） | Enhanced RTMP（HEVC/VP9/AV1/Opus/AC3） |
+| SRT | ✅ 监听接入 | ✅ Caller 推送 + 服务器拉流代理 | 加密可选；TS 内识别 H264/H265/AAC/AC3/EAC3/SCTE-35，CEA-608 内嵌提取 |
 | WebRTC WHIP | ✅ 发布接入 | ❌ Rust 发布客户端未提供 | 浏览器/OBS 发布 |
 | WebRTC WHEP | ✅ 播放 | ✅ Rust 客户端播放 | 含 DataChannel、重协商、ICE restart |
 | HLS | ✅ live/VOD/LL | —（输出） | fMP4；MSE 可播集门控见 §2 |
@@ -29,11 +29,14 @@
 | JPEG | ✅ 入/出 | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 仅原始 AnnexB/文件源 |
 | H.263 / MPEG-4 | ✅ 入/出（遗留） | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 原始源 |
 | AAC | ✅ 入/出 | ✅ 入/出 | ✅ | ✅ 入/出（额外注册） | ✅ | ✅ | ✅ MP4/MKV |
+| AC3/E-AC-3 | ✅ 入/出 | ✅ 入/出（Enhanced） | ✅ | ❌ | ✅ | ✅（Enhanced） | ✅ MP4/MKV/TS |
 | Opus | ✅ 入/出 | ✅ 入/出（Enhanced Audio） | ❌ TS 私有流未识别 | ✅ 入/出 | ✅ 经典 HLS/DASH；LL-DASH ❌ | ❌ 经典 FLV 无 | ✅ MP4(`Opus`)/MKV(`A_OPUS`) |
 | PCMA/PCMU | ✅ 入/出 | ✅ 入/出 | ❌ | ✅ 入/出 | ❌ MSE 不支持（真机证据，维持排除） | ✅ | ✅ WAV/MP4(alaw/ulaw)/MKV(ACM) |
 | MP3 | ✅ 入/出 | ✅ 入/出 | ❌ PMT 未识别 | ❌ | ❌ | ✅ | ✅ MP4(`.mp3`)/MKV(`A_MPEG/LAYER`) |
 | G.726 | ✅ 入/出 | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 仅 RTP 直通 |
 | G.722 | ✅ 入/出（静态 PT 9，RTP 时钟 8000） | ❌ | ❌ | ✅ 入/出 | ❌ | ❌ | ❌ |
+| Text（字幕） | ✅ 入/出（T140） | ❌ | ✅ 入（CEA-608 提取） | ❌ | ✅ VOD/live WebVTT rendition | ❌ | ✅ MP4 tx3g/MKV/TS(608) |
+| Scte35（元数据） | ❌（SDP 不协商） | ❌ | ✅ 入（TS 0x86） | ❌ | ✅ fMP4 emsg（HLS/DASH） | ❌ | ✅ TS |
 
 ## 3. 明确不支持（有意为之，非缺陷）
 

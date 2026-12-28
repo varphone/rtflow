@@ -330,7 +330,7 @@ impl TsStreamDemuxer {
         let decoder = self
             .caption_decoders
             .entry(pid)
-            .or_insert_with(rtflow_media::caption::Caption608Decoder::new);
+            .or_default();
         let captures = decoder.push_frame(data, hevc);
         for text in captures {
             if self.caption_last_text.as_deref() == Some(text.as_str()) {

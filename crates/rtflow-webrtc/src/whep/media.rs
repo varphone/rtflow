@@ -132,7 +132,6 @@ fn trim_startup(frames: &mut Vec<Arc<rtflow_media::AccessUnit>>, codec: Codec, m
 /// write them to the RTP sender. H.264/H.265/VP8/VP9 Annex-B frames are
 /// converted by the shared packetizer; RTP timestamps come from the
 /// access unit's RTP clock (90 kHz video / 48 kHz Opus).
-#[allow(clippy::too_many_arguments)]
 /// Loss-based send pacer (sender-side BWE v1): token bucket driven
 /// by an AIMD estimate updated from RTCP Receiver Reports. With no
 /// estimate yet (no RR seen) sending is unpaced. Delay-based GCC
@@ -200,6 +199,7 @@ impl Pacer {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn spawn_play_task(
     session: &Arc<RwLock<WebrtcSession>>,
     pc: Arc<dyn PeerConnection>,
