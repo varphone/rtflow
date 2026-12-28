@@ -6,7 +6,8 @@ pub(crate) fn load_all(store: &Store) -> StoreResult<Vec<ProxyMount>> {
     let connection = store.connection();
     let mut statement = connection.prepare(
         "SELECT path, enabled, mode, idle_grace_ms, description_refresh_ms,
-                upstreams_enc, outputs, schedule, revision FROM proxy_mounts ORDER BY path",
+                upstreams_enc, outputs, schedule, revision FROM proxy_mounts
+         WHERE deleted = 0 ORDER BY path",
     )?;
     let rows = statement.query_map([], |row| row_to_mount(store, row))?;
     let mut mounts = Vec::new();
@@ -35,8 +36,15 @@ pub(crate) fn insert(store: &Store, mount: &ProxyMount) -> StoreResult<()> {
     store.connection().execute(
         "INSERT INTO proxy_mounts (path, enabled, mode, idle_grace_ms,
                                    description_refresh_ms, upstreams_enc, outputs,
-                                   schedule, created_at, updated_at, revision)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,1)",
+                                   schedule, deleted, created_at, updated_at, revision)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?9,1)
+         ON CONFLICT(path) DO UPDATE SET
+           enabled=excluded.enabled, mode=excluded.mode,
+           idle_grace_ms=excluded.idle_grace_ms,
+           description_refresh_ms=excluded.description_refresh_ms,
+           upstreams_enc=excluded.upstreams_enc, outputs=excluded.outputs,
+           schedule=excluded.schedule, deleted=0,
+           updated_at=excluded.updated_at, revision=proxy_mounts.revision+1",
         params![
             mount.path,
             mount.enabled as i64,
@@ -72,9 +80,9 @@ pub(crate) fn update(store: &Store, mount: &ProxyMount, expected: u64) -> StoreR
     let changed = store.connection().execute(
         "UPDATE proxy_mounts SET enabled=?2, mode=?3, idle_grace_ms=?4,
                                 description_refresh_ms=?5, upstreams_enc=?6,
-                                outputs=?7, schedule=?8, updated_at=?9,
+                                outputs=?7, schedule=?8, deleted=0, updated_at=?9,
                                 revision=revision+1
-         WHERE path=?1 AND revision=?10",
+         WHERE path=?1 AND revision=?10 AND deleted=0",
         params![
             mount.path,
             mount.enabled as i64,
@@ -109,9 +117,15 @@ pub(crate) fn revision(store: &Store, path: &str) -> StoreResult<Option<u64>> {
 }
 
 pub(crate) fn delete(store: &Store, path: &str) -> StoreResult<()> {
-    let changed = store
-        .connection()
-        .execute("DELETE FROM proxy_mounts WHERE path=?1", [path])?;
+    // Soft delete: keep a tombstone row with a bumped revision so the
+    // deletion propagates to cluster peers (and stale snapshots
+    // cannot resurrect the mount). load_all excludes tombstones.
+    let changed = store.connection().execute(
+        "UPDATE proxy_mounts SET deleted=1, enabled=0, updated_at=?2,
+                                revision=revision+1
+         WHERE path=?1 AND deleted=0",
+        params![path, crate::paths::unix_now() as i64],
+    )?;
     if changed == 0 {
         return Err(StoreError::NotFound(path.into()));
     }
@@ -124,11 +138,118 @@ pub(crate) fn get(store: &Store, path: &str) -> StoreResult<Option<ProxyMount>> 
     Ok(connection
         .query_row(
             "SELECT path, enabled, mode, idle_grace_ms, description_refresh_ms,
-                    upstreams_enc, outputs, schedule, revision FROM proxy_mounts WHERE path=?1",
+                    upstreams_enc, outputs, schedule, revision FROM proxy_mounts
+             WHERE path=?1 AND deleted=0",
             [path],
             |row| row_to_mount(store, row),
         )
         .optional()?)
+}
+
+/// One proxy-mount record exchanged by cluster control sync
+/// (encrypted in transit; see control_sync). Tombstones carry
+/// deleted=true with a bumped revision and no upstreams.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ProxySyncRecord {
+    #[serde(flatten)]
+    pub mount: ProxyMount,
+    #[serde(default = "initial_revision")]
+    pub revision: u64,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+fn initial_revision() -> u64 {
+    1
+}
+
+/// Full snapshot including tombstones, ordered by path.
+pub(crate) fn snapshot(store: &Store) -> StoreResult<Vec<ProxySyncRecord>> {
+    let connection = store.connection();
+    let mut statement = connection.prepare(
+        "SELECT path, enabled, mode, idle_grace_ms, description_refresh_ms,
+                upstreams_enc, outputs, schedule, revision, deleted
+         FROM proxy_mounts ORDER BY path",
+    )?;
+    let rows = statement.query_map([], |row| {
+        let mount = row_to_mount(store, row)?;
+        let revision = row.get::<_, i64>(8)? as u64;
+        let deleted = row.get::<_, i64>(9)? != 0;
+        Ok((mount, revision, deleted))
+    })?;
+    let mut records = Vec::new();
+    for row in rows {
+        let (mut mount, revision, deleted) = row?;
+        if deleted {
+            // Tombstones carry no credentials: the sealed blob
+            // stays local-only and never enters a sync payload.
+            mount.upstreams.clear();
+        }
+        records.push(ProxySyncRecord {
+            mount,
+            revision,
+            deleted,
+        });
+    }
+    Ok(records)
+}
+
+/// Merge a remote record: last-write-wins by revision. Returns
+/// true when local state changed (including tombstone applies).
+pub(crate) fn apply_remote(store: &Store, record: &ProxySyncRecord) -> StoreResult<bool> {
+    let mount = &record.mount;
+    if record.revision <= revision(store, &mount.path)?.unwrap_or(0) {
+        return Ok(false);
+    }
+    let upstreams = if record.deleted {
+        Vec::new()
+    } else {
+        mount.upstreams.clone()
+    };
+    let plain =
+        serde_json::to_vec(&upstreams).map_err(|error| StoreError::Data(error.to_string()))?;
+    let sealed = store.seal(&aad(&mount.path), &plain)?;
+    let outputs = mount
+        .outputs
+        .map(|value| serde_json::to_string(&value))
+        .transpose()
+        .map_err(|error| StoreError::Data(error.to_string()))?;
+    let schedule = mount
+        .schedule
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| StoreError::Data(error.to_string()))?;
+    let now = crate::paths::unix_now() as i64;
+    store.connection().execute(
+        "INSERT INTO proxy_mounts (path, enabled, mode, idle_grace_ms,
+                                   description_refresh_ms, upstreams_enc, outputs,
+                                   schedule, deleted, created_at, updated_at, revision)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11)
+         ON CONFLICT(path) DO UPDATE SET
+           enabled=excluded.enabled, mode=excluded.mode,
+           idle_grace_ms=excluded.idle_grace_ms,
+           description_refresh_ms=excluded.description_refresh_ms,
+           upstreams_enc=excluded.upstreams_enc, outputs=excluded.outputs,
+           schedule=excluded.schedule, deleted=excluded.deleted,
+           updated_at=excluded.updated_at, revision=excluded.revision",
+        params![
+            mount.path,
+            mount.enabled as i64,
+            mode_str(mount.mode),
+            mount.idle_grace.map(|value| value.as_millis() as i64),
+            mount
+                .description_refresh
+                .map(|value| value.as_millis() as i64),
+            sealed,
+            outputs,
+            schedule,
+            record.deleted as i64,
+            now,
+            record.revision as i64,
+        ],
+    )?;
+    Ok(true)
 }
 
 fn row_to_mount(store: &Store, row: &rusqlite::Row<'_>) -> rusqlite::Result<ProxyMount> {

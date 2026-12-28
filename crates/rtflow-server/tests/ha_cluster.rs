@@ -140,6 +140,42 @@ async fn start_node(
     handle
 }
 
+async fn start_with_config(
+    config: Config,
+    peer_file: &Path,
+) -> rtflow_server::server::ServerHandle {
+    let handle = ServerApp::start(config).await.unwrap();
+    let mut text = std::fs::read_to_string(peer_file).unwrap();
+    text.push_str(&format!("http://{}\n", handle.http_addr));
+    std::fs::write(peer_file, text).unwrap();
+    handle
+}
+
+async fn proxy_config_mounts(client: &reqwest::Client, addr: SocketAddr) -> Option<Vec<String>> {
+    let response = client
+        .get(format!("http://{addr}/admin/api/v1/proxies/config"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let value: serde_json::Value = response.json().await.ok()?;
+    let mounts = value.get("mounts")?.as_array()?;
+    Some(
+        mounts
+            .iter()
+            .filter_map(|mount| {
+                mount
+                    .get("path")
+                    .and_then(|path| path.as_str())
+                    .map(str::to_string)
+            })
+            .collect(),
+    )
+}
+
 #[tokio::test]
 #[ignore = "chaos drill: run via cargo xtask test ha"]
 async fn three_node_cluster_failover_and_minority_lease() {
@@ -436,4 +472,121 @@ async fn external_partition_blocks_minority_then_heals() {
     for node in &mut nodes {
         let _ = node.child.wait();
     }
+}
+
+#[tokio::test]
+#[ignore = "chaos drill: run via cargo xtask test ha"]
+async fn proxy_mount_syncs_encrypted_between_nodes() {
+    let root = tempfile::tempdir().unwrap();
+    let peer_file: PathBuf = root.path().join("peers.txt");
+    std::fs::write(&peer_file, "").unwrap();
+    rtflow_server::install_crypto_provider();
+    let client = reqwest::Client::new();
+
+    let mut config_a = node_config(root.path(), 0, "primary", "chaos-p1", &peer_file);
+    config_a.ha.heartbeat_token = Some("chaos-proxy-token".to_string());
+    config_a.http.admin = true;
+    config_a.http.admin_password = "testpass".to_string();
+    config_a
+        .proxy
+        .mounts
+        .push(rtflow_server::config::ProxyMount {
+            path: "/pull/chaos-cam".to_string(),
+            enabled: false,
+            upstreams: vec![rtflow_server::config::ProxyUpstream {
+                url: "rtsp://127.0.0.1:9/unused".to_string(),
+                password: Some("s3cret".to_string()),
+                ..rtflow_server::config::ProxyUpstream::default()
+            }],
+            ..rtflow_server::config::ProxyMount::default()
+        });
+    let handle_a = start_with_config(config_a, &peer_file).await;
+
+    let mut config_b = node_config(root.path(), 1, "standby", "chaos-p2", &peer_file);
+    config_b.ha.heartbeat_token = Some("chaos-proxy-token".to_string());
+    config_b.http.admin = true;
+    config_b.http.admin_password = "testpass".to_string();
+    let handle_b = start_with_config(config_b, &peer_file).await;
+
+    // The wire form must be sealed: no plaintext password or path.
+    let sealed = client
+        .get(format!(
+            "http://{}/ha/proxies?key=CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            handle_a.http_addr
+        ))
+        .header("X-Rtflow-Heartbeat-Token", "chaos-proxy-token")
+        .send()
+        .await
+        .expect("proxies pull");
+    assert!(sealed.status().is_success());
+    let sealed_text = sealed.text().await.unwrap();
+    assert!(
+        sealed_text.contains("ciphertext"),
+        "unexpected shape: {sealed_text}"
+    );
+    assert!(
+        !sealed_text.contains("s3cret"),
+        "plaintext leaked: {sealed_text}"
+    );
+    assert!(
+        !sealed_text.contains("chaos-cam"),
+        "plaintext leaked: {sealed_text}"
+    );
+    // Without the token the endpoint refuses entirely.
+    let refused = client
+        .get(format!(
+            "http://{}/ha/proxies?key=CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            handle_a.http_addr
+        ))
+        .send()
+        .await
+        .expect("proxies pull without token");
+    assert_eq!(refused.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    // Node B picks the mount up through encrypted control sync.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let mut synced = false;
+    while tokio::time::Instant::now() < deadline {
+        if proxy_config_mounts(&client, handle_b.http_addr)
+            .await
+            .is_some_and(|paths| paths.iter().any(|path| path == "/pull/chaos-cam"))
+        {
+            synced = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(synced, "proxy mount never synced to second node");
+
+    // Deleting on A propagates a tombstone to B.
+    let deleted = client
+        .delete(format!(
+            "http://{}/admin/api/v1/proxies?path=%2Fpull%2Fchaos-cam",
+            handle_a.http_addr
+        ))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .expect("delete proxy on A");
+    assert!(
+        deleted.status().is_success(),
+        "delete status: {}",
+        deleted.status()
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let mut gone = false;
+    while tokio::time::Instant::now() < deadline {
+        if proxy_config_mounts(&client, handle_b.http_addr)
+            .await
+            .is_some_and(|paths| !paths.iter().any(|path| path == "/pull/chaos-cam"))
+        {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(gone, "proxy tombstone never reached second node");
+
+    handle_b.shutdown().await;
+    handle_a.shutdown().await;
 }

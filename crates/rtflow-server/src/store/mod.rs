@@ -173,6 +173,9 @@ impl Store {
             if current < 3 {
                 transaction.execute_batch(schema::MIGRATION_V3)?;
             }
+            if current < 4 {
+                transaction.execute_batch(schema::MIGRATION_V4)?;
+            }
             transaction.pragma_update(None, "user_version", schema::VERSION)?;
             transaction.commit()?;
         }

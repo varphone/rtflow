@@ -49,6 +49,7 @@ rtflow-webrtc = { path = "crates/rtflow-webrtc", version = "0.13.0" }
 # Third-party
 aes = { version = "0.9" }
 aes-gcm = "0.11"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 argon2 = { version = "0.6" }
 async-trait = { version = "0.1" }
 base64 = "0.23"

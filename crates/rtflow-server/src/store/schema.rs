@@ -1,4 +1,4 @@
-pub(super) const VERSION: u32 = 3;
+pub(super) const VERSION: u32 = 4;
 
 pub(super) const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -89,4 +89,11 @@ ALTER TABLE proxy_mounts ADD COLUMN outputs TEXT;
 /// v3: optional weekly pull window.
 pub(super) const MIGRATION_V3: &str = r#"
 ALTER TABLE proxy_mounts ADD COLUMN schedule TEXT;
+"#;
+
+/// v4: deletion tombstones for cluster proxy-mount sync (rows are
+/// soft-deleted with a bumped revision instead of being removed, so
+/// deletions propagate like stream-key tombstones).
+pub(super) const MIGRATION_V4: &str = r#"
+ALTER TABLE proxy_mounts ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
 "#;

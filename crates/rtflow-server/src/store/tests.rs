@@ -4,16 +4,16 @@ use super::*;
 fn migrations_and_store_info() {
     let store = Store::open_in_memory().unwrap();
     let info = store.info().unwrap();
-    assert_eq!(info.schema_version, 3);
+    assert_eq!(info.schema_version, 4);
     let columns: i64 = store
         .connection()
         .query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('proxy_mounts') WHERE name IN ('outputs','schedule')",
+            "SELECT COUNT(*) FROM pragma_table_info('proxy_mounts') WHERE name IN ('outputs','schedule','deleted')",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(columns, 2);
+    assert_eq!(columns, 3);
     let connection = store.connection();
     let table: String = connection
         .query_row(
@@ -91,6 +91,90 @@ fn legacy_proxy_row_without_outputs_loads_none() {
 }
 
 #[test]
+fn proxy_delete_tombstone_and_recreate() {
+    use crate::config::{ProxyMount, ProxyUpstream};
+    let store = Store::open_in_memory().unwrap();
+    let mount = ProxyMount {
+        path: "/pull/cam".into(),
+        upstreams: vec![ProxyUpstream {
+            url: "rtsp://127.0.0.1/live".into(),
+            password: Some("s3cret".into()),
+            ..ProxyUpstream::default()
+        }],
+        ..ProxyMount::default()
+    };
+    super::proxies::insert(&store, &mount).unwrap();
+    assert_eq!(
+        super::proxies::revision(&store, "/pull/cam").unwrap(),
+        Some(1)
+    );
+    super::proxies::delete(&store, "/pull/cam").unwrap();
+    assert!(super::proxies::load_all(&store).unwrap().is_empty());
+    assert_eq!(
+        super::proxies::revision(&store, "/pull/cam").unwrap(),
+        Some(2)
+    );
+    let snapshot = super::proxies::snapshot(&store).unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert!(snapshot[0].deleted);
+    assert!(snapshot[0].mount.upstreams.is_empty());
+    assert!(super::proxies::delete(&store, "/pull/cam").is_err());
+    super::proxies::insert(&store, &mount).unwrap();
+    assert_eq!(
+        super::proxies::revision(&store, "/pull/cam").unwrap(),
+        Some(3)
+    );
+    let loaded = super::proxies::load_all(&store).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].upstreams[0].password.as_deref(), Some("s3cret"));
+}
+
+#[test]
+fn proxy_apply_remote_respects_revision() {
+    use super::proxies::ProxySyncRecord;
+    use crate::config::{ProxyMount, ProxyUpstream};
+    let store = Store::open_in_memory().unwrap();
+    let mount = ProxyMount {
+        path: "/pull/cam".into(),
+        upstreams: vec![ProxyUpstream {
+            url: "rtsp://127.0.0.1/live".into(),
+            password: Some("s3cret".into()),
+            ..ProxyUpstream::default()
+        }],
+        ..ProxyMount::default()
+    };
+    let record = ProxySyncRecord {
+        mount: mount.clone(),
+        revision: 5,
+        deleted: false,
+    };
+    assert!(super::proxies::apply_remote(&store, &record).unwrap());
+    assert_eq!(
+        super::proxies::revision(&store, "/pull/cam").unwrap(),
+        Some(5)
+    );
+    let loaded = super::proxies::load_all(&store).unwrap();
+    assert_eq!(loaded[0].upstreams[0].password.as_deref(), Some("s3cret"));
+    let stale = ProxySyncRecord {
+        mount: ProxyMount {
+            path: "/pull/cam".into(),
+            ..ProxyMount::default()
+        },
+        revision: 3,
+        deleted: true,
+    };
+    assert!(!super::proxies::apply_remote(&store, &stale).unwrap());
+    assert_eq!(super::proxies::load_all(&store).unwrap().len(), 1);
+    let tombstone = ProxySyncRecord {
+        revision: 6,
+        deleted: true,
+        ..stale
+    };
+    assert!(super::proxies::apply_remote(&store, &tombstone).unwrap());
+    assert!(super::proxies::load_all(&store).unwrap().is_empty());
+}
+
+#[test]
 fn upgrades_v1_database_and_keeps_legacy_proxy() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
@@ -112,7 +196,7 @@ fn upgrades_v1_database_and_keeps_legacy_proxy() {
         connection.pragma_update(None, "user_version", 1).unwrap();
     }
     let store = Store::open(&crate::config::StorageSection::default(), state).unwrap();
-    assert_eq!(store.info().unwrap().schema_version, 3);
+    assert_eq!(store.info().unwrap().schema_version, 4);
     let mounts = super::proxies::load_all(&store).unwrap();
     assert_eq!(mounts.len(), 1);
     assert_eq!(mounts[0].path, "/legacy");

@@ -118,7 +118,13 @@ impl ServerApp {
         );
         let stored_proxies = crate::store::proxies::load_all(&store)
             .map_err(|error| format!("cannot load proxy mounts: {error}"))?;
-        if stored_proxies.is_empty() {
+        // Seed only when the table is completely empty: a database
+        // holding only tombstones must not resurrect deleted mounts
+        // from the config file on restart.
+        let stored_any = !crate::store::proxies::snapshot(&store)
+            .map_err(|error| format!("cannot load proxy mounts: {error}"))?
+            .is_empty();
+        if !stored_any {
             // One-time legacy import: a pre-database proxies.toml
             // overlay seeds the business database exactly once (the
             // file is archived below); afterwards the database is
@@ -942,6 +948,90 @@ impl ServerApp {
                 )
                 .await;
             }
+            {
+                // Proxy-mount snapshot for cluster control sync. The
+                // payload carries upstream credentials, so it is
+                // sealed to the puller's ephemeral X25519 key and
+                // the endpoint refuses to serve without a configured
+                // heartbeat token authenticating the puller.
+                let proxies_store = store.clone();
+                let proxies_token = config.ha.heartbeat_token.clone();
+                http.add_route(
+                    Method::Get,
+                    "/ha/proxies",
+                    Arc::new(move |req, mut writer: rtflow::http::ResponseWriter<_>| {
+                        let proxies_store = proxies_store.clone();
+                        let proxies_token = proxies_token.clone();
+                        Box::pin(async move {
+                            let authorized = proxies_token.as_deref().is_some_and(|expected| {
+                                !expected.is_empty()
+                                    && req.header("x-rtflow-heartbeat-token").is_some_and(
+                                        |provided| rtflow::ha::token_eq(provided, expected),
+                                    )
+                            });
+                            if !authorized {
+                                writer
+                                    .write_body(
+                                        401,
+                                        "application/json",
+                                        br#"{"error":"unauthorized"}"#,
+                                    )
+                                    .await?;
+                                return Ok(writer);
+                            }
+                            let Some(key) = req.query.get("key").cloned() else {
+                                writer
+                                    .write_body(
+                                        400,
+                                        "application/json",
+                                        br#"{"error":"missing key"}"#,
+                                    )
+                                    .await?;
+                                return Ok(writer);
+                            };
+                            let records = match crate::store::proxies::snapshot(&proxies_store) {
+                                Ok(records) => records,
+                                Err(error) => {
+                                    tracing::warn!(%error, "ha proxies snapshot failed");
+                                    writer
+                                        .write_body(
+                                            500,
+                                            "application/json",
+                                            br#"{"error":"snapshot failed"}"#,
+                                        )
+                                        .await?;
+                                    return Ok(writer);
+                                }
+                            };
+                            let plaintext = serde_json::to_vec(&records).unwrap_or_default();
+                            match crate::control_sync::seal_proxy_snapshot(&key, &plaintext) {
+                                Some((source_pub, nonce, ciphertext)) => {
+                                    let body = serde_json::json!({
+                                        "source_pub": source_pub,
+                                        "nonce": nonce,
+                                        "ciphertext": ciphertext,
+                                    })
+                                    .to_string();
+                                    writer
+                                        .write_body(200, "application/json", body.as_bytes())
+                                        .await?;
+                                }
+                                None => {
+                                    writer
+                                        .write_body(
+                                            400,
+                                            "application/json",
+                                            br#"{"error":"bad key"}"#,
+                                        )
+                                        .await?;
+                                }
+                            }
+                            Ok(writer)
+                        })
+                    }),
+                )
+                .await;
+            }
             rtflow::ha::spawn_watchdog(rtflow::ha::WatchdogConfig {
                 mounts: mounts.clone(),
                 peers: config.ha.peers(),
@@ -977,13 +1067,17 @@ impl ServerApp {
                 relay_pulling.clone(),
                 cancel.clone(),
             );
-            crate::control_sync::spawn_control_sync(
-                keys.clone(),
-                paths.clone(),
-                cluster.clone(),
-                config.ha.heartbeat_token.clone(),
-                cancel.clone(),
-            );
+            crate::control_sync::spawn_control_sync(crate::control_sync::ControlSyncParams {
+                keys: keys.clone(),
+                paths: paths.clone(),
+                store: store.clone(),
+                proxies: proxies.clone(),
+                proxy_config: proxy_config.clone(),
+                event_sink: event_sink.clone(),
+                cluster: cluster.clone(),
+                token: config.ha.heartbeat_token.clone(),
+                cancel: cancel.clone(),
+            });
         }
         if config.http.metrics {
             http.add_route(

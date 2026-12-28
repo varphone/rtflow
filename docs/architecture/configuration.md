@@ -7,12 +7,12 @@ rtflow 曾经的配置来源混杂：手写配置之外还有多份运行时状�
 | 类别 | 格式 | 位置 | 说明 |
 |---|---|---|---|
 | 运维配置（唯一手写入口） | TOML | --config 指向的文件（默认 ./rtflow.toml） | 服务端全部参数；--print-config 输出脱敏后的生效配置 |
-| 业务状态 | SQLite | state_dir/rtflow.db（storage.database 可改） | stream keys（哈希）、API 路径规则、代理挂载（凭据封存）、录制索引；跨节点经控制面同步的当前只有 keys 与 API 路径 |
+| 业务状态 | SQLite | state_dir/rtflow.db（storage.database 可改） | stream keys（哈希）、API 路径规则、代理挂载（凭据封存）、录制索引；跨节点经控制面同步当前覆盖 keys、API 路径与代理挂载（凭据加密传输后本地 reseal；未配 heartbeat_token 时代理同步关闭） |
 | HA 本地状态 | TOML（程序生成） | state_dir/ha-state.toml | node_id、epoch 高水位、term 高水位；程序托管勿手改。旧散文件 node-id / ha-epoch / ha-term 在首次读取时一次性导入、写入后清理 |
 | 审计日志 | JSON Lines | state_dir/audit.log（audit.path 可改） | append-only 事件流，不是配置 |
 | 描述缓存 | JSON | state_dir/proxy-descriptions/ | 代理上游描述缓存；可整目录删除，运行时自动重建 |
 | 遗留迁移 | JSON / TOML | state_dir/keys.json、paths.json（旧版 JSON 存储）、proxies.toml（旧 overlay） | 仅在业务库为空时一次性导入并归档（*.migrated-*），之后不再读写；新部署不会生成 |
-| 集群同步协议 | JSON over HTTP | /ha/heartbeat、/ha/keys、/ha/paths | 机器间线协议（心跳与快照），不是配置文件；token 鉴权同心跳 |
+| 集群同步协议 | JSON over HTTP | /ha/heartbeat、/ha/keys、/ha/paths、/ha/proxies（加密载荷）、/ha/vote | 机器间线协议（心跳、快照与投票），不是配置文件；token 鉴权同心跳 |
 | 外部工具标准格式 | YAML / JSON | Helm values 与 chart 模板、Prometheus alerts 与抓取配置、Grafana 仪表盘 JSON、GitHub Actions 工作流 | 生态强制格式，不属于应用配置面；Helm 最终仍生成 rtflow.toml 作为应用配置 |
 
 ## 生效优先级
