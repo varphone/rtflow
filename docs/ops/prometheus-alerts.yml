@@ -87,6 +87,14 @@ groups:
         annotations:
           summary: "HA 反复双主冲突降级"
           description: "两实例多次同时 active，检查网络分区与心跳配置。"
+      - alert: RtflowHaLeaseLost
+        expr: increase(rtflow_ha_lease_lost_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HA 租约丢失（多数派不可达后主动降级）"
+          description: "本实例曾因 quorum 租约过期降级，检查网络分区与对端存活；恢复多数派后会自动重新提升。"
       - alert: RtflowHaConfigDrift
         expr: rtflow_ha_config_drift == 1
         for: 5m
@@ -94,4 +102,4 @@ groups:
           severity: warning
         annotations:
           summary: "双实例配置 digest 不一致"
-          description: "两实例配置已漂移（路径、凭据、端口等），提升时可能行为不一致。"
+          description: "两实例共享面配置已漂移（路径规则、录制设置、keys 策略），提升时可能行为不一致。"

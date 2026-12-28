@@ -739,7 +739,9 @@ impl ServerApp {
                                 Some("") => true,
                                 Some(expected) => req
                                     .header("x-rtflow-heartbeat-token")
-                                    .is_some_and(|provided| provided == expected),
+                                    .is_some_and(|provided| {
+                                        rtflow::ha::token_eq(provided, expected)
+                                    }),
                             };
                             if !authorized {
                                 writer

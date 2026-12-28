@@ -129,6 +129,7 @@ pub struct MetricsRegistry {
     // HA (primary/standby watchdog, rtflow-ha)
     pub ha_promotions_total: CachePadded<AtomicU64>,
     pub ha_demotions_total: CachePadded<AtomicU64>,
+    pub ha_lease_lost_total: CachePadded<AtomicU64>,
     pub ha_last_failover_unix: CachePadded<AtomicU64>,
     pub ha_config_drift: CachePadded<std::sync::atomic::AtomicBool>,
 }
@@ -188,6 +189,7 @@ impl MetricsRegistry {
             flv_streams_active: CachePadded::new(AtomicI64::new(0)),
             ha_promotions_total: CachePadded::new(AtomicU64::new(0)),
             ha_demotions_total: CachePadded::new(AtomicU64::new(0)),
+            ha_lease_lost_total: CachePadded::new(AtomicU64::new(0)),
             ha_last_failover_unix: CachePadded::new(AtomicU64::new(0)),
             ha_config_drift: CachePadded::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -203,6 +205,10 @@ impl MetricsRegistry {
 
     pub fn record_ha_demotion(&self) {
         self.ha_demotions_total.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_ha_lease_lost(&self) {
+        self.ha_lease_lost_total.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn ha_config_drift(&self) -> bool {

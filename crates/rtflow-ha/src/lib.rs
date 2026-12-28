@@ -25,7 +25,8 @@ pub struct HeartbeatState {
 /// heartbeat schema changes; absent field parses as 0 = legacy).
 pub const HEARTBEAT_VERSION: u32 = 1;
 
-fn token_eq(provided: &str, expected: &str) -> bool {
+/// Constant-time-ish equality for heartbeat tokens.
+pub fn token_eq(provided: &str, expected: &str) -> bool {
     let mut diff = provided.len() ^ expected.len();
     for (a, b) in provided.bytes().zip(expected.bytes()) {
         diff |= usize::from(a ^ b);
@@ -416,9 +417,17 @@ struct LoopParams {
     members: Arc<Mutex<Vec<String>>>,
 }
 
-fn demote_self(mounts: &Arc<MountRegistry>, counters: &Arc<MetricsRegistry>, reason: &str) {
+fn demote_self(
+    mounts: &Arc<MountRegistry>,
+    counters: &Arc<MetricsRegistry>,
+    reason: &str,
+    lease_lost: bool,
+) {
     tracing::warn!("HA demotion: {reason}");
     counters.record_ha_demotion();
+    if lease_lost {
+        counters.record_ha_lease_lost();
+    }
     mounts.set_publish_active(false);
     // Drain: after a grace window, cancel publisher mounts so
     // producers reconnect to the active peer instead of splitting
@@ -480,6 +489,7 @@ where
     } = params;
     let mut misses = Duration::ZERO;
     let mut lease_misses = Duration::ZERO;
+    let mut version_mismatch = false;
     let mut last_peer_mounts: Vec<String> = Vec::new();
     loop {
         tokio::time::sleep(interval).await;
@@ -511,6 +521,16 @@ where
                 );
             }
             counters.set_ha_config_drift(drifted);
+            let mismatch = alive
+                .iter()
+                .any(|status| status.version != HEARTBEAT_VERSION);
+            if mismatch != version_mismatch {
+                if mismatch {
+                    let versions: Vec<u32> = alive.iter().map(|status| status.version).collect();
+                    tracing::warn!(?versions, "HA heartbeat protocol version mismatch vs peer");
+                }
+                version_mismatch = mismatch;
+            }
         }
         let any_active = alive.iter().any(|status| status.active);
         let mine = mounts.publish_active();
@@ -525,6 +545,7 @@ where
                     &mounts,
                     &counters,
                     "quorum lease lost: majority not reachable",
+                    true,
                 );
                 lease_misses = Duration::ZERO;
                 misses = Duration::ZERO;
@@ -542,6 +563,7 @@ where
                     &mounts,
                     &counters,
                     "split-brain: active peer wins tie-break",
+                    false,
                 );
                 misses = Duration::ZERO;
             }

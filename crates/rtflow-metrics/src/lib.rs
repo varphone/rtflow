@@ -381,6 +381,12 @@ fn metrics_response(registry: &MetricsRegistry) -> String {
                 "HA split-brain demotions",
                 registry.ha_demotions_total.load(Ordering::Relaxed),
             );
+            write_counter(
+                &mut out,
+                "rtflow_ha_lease_lost_total",
+                "HA demotions from quorum lease expiry (majority unreachable)",
+                registry.ha_lease_lost_total.load(Ordering::Relaxed),
+            );
             write_gauge(
                 &mut out,
                 "rtflow_ha_config_drift",
