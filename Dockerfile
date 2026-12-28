@@ -8,6 +8,7 @@ COPY . .
 RUN cargo build --release --locked -p rtflow-server
 
 FROM debian:bookworm-slim AS runtime
+# hadolint ignore=DL3008 (runtime CA bundle: prefer distro security updates over a pinned version)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \

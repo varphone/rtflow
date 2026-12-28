@@ -6,7 +6,7 @@ data:
   # 每个 Pod 的 peer_file：全部成员的 HTTP 基址，服务端每轮重读，
   # 增删节点只需改副本数后 helm upgrade，无需逐台改配置。
   peers.txt: |
-    {{- range $i, $e := until .Values.replicas }}
+    {{- range $i, $e := until (int .Values.replicas) }}
     http://{{ $.Release.Name }}-{{ $i }}.{{ $.Release.Name }}:13080
     {{- end }}
   # __ROLE__ / __NODE_ID__ 由启动脚本按 Pod 序号替换：

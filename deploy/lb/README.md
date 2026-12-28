@@ -24,8 +24,9 @@ keepalived-rtflow-backup.conf（其余节点）、check-publish-active.sh。
 - RTSP/RTMP 前端只转发到 publish_active=true 的节点（健康检查读
   /readyz 响应体，不是只看 HTTP 200）；HTTP 前端所有节点可落
   （播放靠集群中继在任意节点可播）。
-- SRT(UDP) 无健康响应协议，只能无门禁转发：落到 standby 的
-  发布会被拒、靠摄像头重连；SRT 占比高时优先选方案 A。
+- SRT(UDP) 无法经 HAProxy：实测 HAProxy 2.8 不支持通用 UDP 转发
+  （无 `mode udp` / `bind ... udp`），落到 standby 的 SRT 发布会被拒、
+  靠摄像头重连；SRT 占比高时优先选方案 A（keepalived VIP）或云 UDP LB。
 - 调参：HAProxy 检查 fall 2 x inter 2s 约 4s 摘除，与 rtflow
   failover_timeout（默认 10s）叠加决定总恢复时间；过渡期连接
   可能短暂收到 503/拒绝，摄像头退避重试即可。
