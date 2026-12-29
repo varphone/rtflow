@@ -95,7 +95,7 @@ pub const SH_CODEC: usize = 33;
 pub const SH_FLAGS: usize = 34;
 /// SlotHeader.reserved8 offset (must be written as zero).
 pub const SH_RESERVED8: usize = 35;
-/// SlotHeader.reserved32[0] offset (three u32s, must be written as zero).
+/// `SlotHeader.reserved32[0]` offset (three u32s, must be written as zero).
 pub const SH_RESERVED32: usize = 36;
 
 /// Handshake request flag (offset 12): a track-description blob follows

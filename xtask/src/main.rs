@@ -166,7 +166,7 @@ pub enum BenchCmd {
     Glass { url: String, duration: f64 },
     /// HLS playlist / first-segment join latency.
     Hls { url: String, duration: f64 },
-    /// Process CPU seconds from /proc/<pid>/stat (utime+stime).
+    /// Process CPU seconds from `/proc/<pid>/stat` (utime+stime).
     Cputime { pid: u32 },
 }
 

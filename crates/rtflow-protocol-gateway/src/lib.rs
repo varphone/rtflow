@@ -1,6 +1,6 @@
 //! Multi-protocol gateway orchestration.
 //!
-//! The [`Gateway`] binds multiple protocol servers (RTSP, HTTP, RTMP, SRT, etc.)
+//! The [`ProtocolGateway`] binds multiple protocol servers (RTSP, HTTP, RTMP, SRT, etc.)
 //! to a shared [`MountRegistry`], enabling cross-protocol stream relay.
 pub mod protocol;
 

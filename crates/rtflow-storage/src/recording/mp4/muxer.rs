@@ -5,7 +5,7 @@ use rtflow_core::error::Result;
 use rtflow_media::Muxer;
 use std::time::Duration;
 
-/// [`Muxer`] adapter over [`Mp4SegmentWriter`]: fragmented-MP4 segment
+/// [`Muxer`] adapter over `Mp4SegmentWriter`: fragmented-MP4 segment
 /// files written through the generic media output interface.
 pub struct Mp4Muxer {
     inner: Mp4SegmentWriter,

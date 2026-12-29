@@ -16,9 +16,9 @@
 //! | Primitives | [`core`] (error/identity/observe/metrics registry), [`media`] |
 //! | Wire formats | [`rtsp`], [`rtp`], [`rtcp`], [`srtp`], [`security`] |
 //! | Streaming | [`mount`], [`pipeline`], [`runtime`] |
-//! | Endpoints | [`rtsp-server`], [`rtsp-client`], [`http-server`], [`metrics`] |
+//! | Endpoints | [`server`], [`client`], [`http`], [`metrics`] |
 //! | Adapters | [`protocols`] (HLS, DASH, HTTP-FLV, RTMP, SRT, WebRTC, GStreamer) |
-//! | Composition | [`protocol_gateway`] |
+//! | Composition | `protocol_gateway` (feature-gated) |
 //!
 //! # Feature profiles
 //!

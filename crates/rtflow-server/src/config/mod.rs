@@ -278,7 +278,7 @@ pub struct HaSection {
     #[serde(default)]
     pub mode: String,
     /// Stable node identity advertised in heartbeats
-    /// (default: node-<boot epoch>).
+    /// (default: `node-<boot epoch>`).
     pub node_id: Option<String>,
     /// Shared token required on heartbeat requests (header
     /// X-Rtflow-Heartbeat-Token). Unset/empty disables the check;
@@ -313,7 +313,7 @@ impl HaSection {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct TranscodeSource {
-    /// Output naming: renditions land at /transcoded/<name>/<height>p.
+    /// Output naming: renditions land at `/transcoded/<name>/<height>p`.
     pub name: String,
     /// Source mount path pulled over RTSP loopback, e.g. /live/camera1.
     pub source: String,
