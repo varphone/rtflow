@@ -12,7 +12,7 @@ use crate::{
 };
 use rtflow::{
     MountRegistry,
-    admin::{Admin, AdminConfig},
+    admin::{Admin, AdminConfig, IceServer},
     dash::vod::{DashVodConfig, DashVodManager, create_dash_vod_handler},
     hls::{
         HlsConfig,
@@ -1099,6 +1099,25 @@ impl ServerApp {
             paths.clone(),
             mounts.clone(),
         ));
+        // Advertise the built-in TURN relay to browser previews
+        // when configured with a routable address, so WebRTC
+        // preview works across NAT instead of LAN-only.
+        let admin_ice_servers: Vec<IceServer> = config
+            .webrtc
+            .turn_listen
+            .and_then(|listen| {
+                let addr = config.webrtc.turn_public_addr.unwrap_or(listen);
+                if addr.ip().is_unspecified() {
+                    return None;
+                }
+                Some(IceServer {
+                    urls: vec![format!("stun:{addr}"), format!("turn:{addr}")],
+                    username: Some(config.webrtc.turn_username.clone()),
+                    credential: Some(config.webrtc.turn_password.clone()),
+                })
+            })
+            .into_iter()
+            .collect();
         let admin = if config.http.admin && !config.http.admin_password.is_empty() {
             let admin_config =
                 AdminConfig::new(&config.http.admin_username, &config.http.admin_password)?
@@ -1111,6 +1130,7 @@ impl ServerApp {
                     .with_rtsp_base(
                         public_rtsp(&config).unwrap_or_else(|| "rtsp://127.0.0.1:8554".into()),
                     )
+                    .with_ice_servers(admin_ice_servers)
                     .with_vod(vod_manager.clone())
                     .with_control(Arc::new(crate::control::ControlBridge {
                         discovery: discovery.clone(),

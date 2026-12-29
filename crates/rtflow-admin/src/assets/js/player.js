@@ -146,7 +146,7 @@ export function playUrl(url, title, options = {}) {
     }).catch((error) => { if (!closed && gen === generation) { status.textContent = error.message; retry.hidden = false; } });
   };
   const startWebRtc = (gen) => {
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection({ iceServers: options.iceServers || [] });
     whepPc = pc;
     const stream = new MediaStream();
     pc.addTransceiver("video", { direction: "recvonly" });

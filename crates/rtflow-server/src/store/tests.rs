@@ -175,6 +175,42 @@ fn proxy_apply_remote_respects_revision() {
 }
 
 #[test]
+fn srt_insert_update_reject_duplicate_name_and_mount() {
+    use super::srt::{SrtDirection, SrtRecord};
+    let store = Store::open_in_memory().unwrap();
+    let rec = |id: &str, name: &str, mount: &str| SrtRecord {
+        id: id.into(),
+        name: name.into(),
+        enabled: true,
+        direction: SrtDirection::Pull,
+        remote: "192.0.2.1:9000".into(),
+        stream_id: None,
+        mount: Some(mount.into()),
+        passphrase: None,
+        pbkeylen: 0,
+        latency_ms: None,
+        revision: 0,
+    };
+    super::srt::insert(&store, &rec("a", "cam-1", "/live/a")).unwrap();
+    assert!(super::srt::insert(&store, &rec("b", "cam-1", "/live/b")).is_err());
+    assert!(super::srt::insert(&store, &rec("c", "cam-2", "/live/a")).is_err());
+    let mut push = rec("d", "cam-1", "/live/a");
+    push.direction = SrtDirection::Push;
+    super::srt::insert(&store, &push).unwrap();
+    super::srt::insert(&store, &rec("e", "", "/live/e")).unwrap();
+    super::srt::insert(&store, &rec("f", "", "/live/f")).unwrap();
+    let clash = rec("a", "cam-9", "/live/e");
+    assert!(super::srt::update(&store, &clash, 1).is_err());
+    let renamed = rec("a", "cam-9", "/live/a");
+    super::srt::update(&store, &renamed, 1).unwrap();
+    let loaded = super::srt::load_all(&store).unwrap();
+    assert_eq!(
+        loaded.iter().find(|record| record.id == "a").unwrap().name,
+        "cam-9"
+    );
+}
+
+#[test]
 fn upgrades_v1_database_and_keeps_legacy_proxy() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();

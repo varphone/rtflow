@@ -72,7 +72,29 @@ pub(crate) fn load_all(store: &Store) -> StoreResult<Vec<SrtRecord>> {
     Ok(records)
 }
 
+fn ensure_unique(store: &Store, record: &SrtRecord) -> StoreResult<()> {
+    for existing in load_all(store)? {
+        if existing.id == record.id || existing.direction != record.direction {
+            continue;
+        }
+        if !record.name.is_empty() && existing.name == record.name {
+            return Err(StoreError::Conflict(format!(
+                "duplicate SRT endpoint name: {}",
+                record.name
+            )));
+        }
+        if record.mount.is_some() && existing.mount == record.mount {
+            return Err(StoreError::Conflict(format!(
+                "duplicate SRT mount for same direction: {}",
+                record.mount.as_deref().unwrap_or_default()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn insert(store: &Store, record: &SrtRecord) -> StoreResult<()> {
+    ensure_unique(store, record)?;
     let sealed = seal(store, record)?;
     let now = crate::paths::unix_now() as i64;
     store.connection().execute(
@@ -98,6 +120,7 @@ pub(crate) fn insert(store: &Store, record: &SrtRecord) -> StoreResult<()> {
 }
 
 pub(crate) fn update(store: &Store, record: &SrtRecord, expected: u64) -> StoreResult<()> {
+    ensure_unique(store, record)?;
     let sealed = seal(store, record)?;
     let changed = store.connection().execute(
         "UPDATE srt_endpoints SET name=?2, enabled=?3, remote=?4, stream_id=?5,

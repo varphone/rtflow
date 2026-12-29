@@ -214,7 +214,7 @@ export async function render(params, ctx) {
           if (action === "play-dash") {
             playUrl(stream.dash_url, `${stream.name} · DASH`, { dash: true });
           } else if (action === "play-webrtc") {
-            playUrl(stream.webrtc_url, `${stream.name} · WebRTC`, { webrtc: true });
+            playUrl(stream.webrtc_url, `${stream.name} · WebRTC`, { webrtc: true, iceServers: stream.ice_servers || [] });
           } else {
             playUrl(action === "play" ? stream.hls_url : stream.ll_hls_url, `${stream.name} · ${action === "play" ? "HLS" : "LL-HLS"}`);
           }
@@ -324,7 +324,7 @@ function openDetail(stream, ctx) {
       root.querySelector("[data-detail-play=ll]").onclick = () => playUrl(stream.ll_hls_url, `${stream.name} · LL-HLS`);
       root.querySelector("[data-detail-play=dash]").onclick = () => playUrl(stream.dash_url, `${stream.name} · DASH`, { dash: true });
       root.querySelector("[data-detail-play=dash-ll]").onclick = () => playUrl(stream.dash_ll_url, `${stream.name} · LL-DASH`, { dash: true, ll: true });
-      root.querySelector("[data-detail-play=webrtc]").onclick = () => playUrl(stream.webrtc_url, `${stream.name} · WebRTC`, { webrtc: true });
+      root.querySelector("[data-detail-play=webrtc]").onclick = () => playUrl(stream.webrtc_url, `${stream.name} · WebRTC`, { webrtc: true, iceServers: stream.ice_servers || [] });
       root.querySelector("[data-detail-copy-all]").onclick = async () => {
         const urls = [stream.hls_url, stream.ll_hls_url, stream.dash_url, stream.dash_ll_url, stream.webrtc_url, stream.rtsp_url, stream.rtmp_url].filter(Boolean);
         try { await copyText(urls.join("\n")); toast("播放地址已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }

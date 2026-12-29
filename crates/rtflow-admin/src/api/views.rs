@@ -34,6 +34,16 @@ pub(super) struct StreamView {
     pub rtmp_url: String,
     pub rtsp_url: String,
     pub protocols: Vec<&'static str>,
+    pub ice_servers: Vec<IceServerView>,
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct IceServerView {
+    pub urls: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
 }
 
 pub(super) fn track_view(track: &TrackDescription) -> TrackView {
@@ -124,6 +134,16 @@ pub(super) fn stream_view(state: &AdminState, path: &str) -> Option<StreamView> 
         rtmp_url,
         rtsp_url,
         protocols: vec!["HLS", "DASH", "LL-DASH", "RTSP"],
+        ice_servers: state
+            .config
+            .ice_servers
+            .iter()
+            .map(|server| IceServerView {
+                urls: server.urls.clone(),
+                username: server.username.clone(),
+                credential: server.credential.clone(),
+            })
+            .collect(),
     })
 }
 

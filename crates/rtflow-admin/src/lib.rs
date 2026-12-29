@@ -46,6 +46,17 @@ pub struct AdminConfig {
     pub rtsp_base: Option<String>,
     pub(crate) vod: Option<Arc<rtflow_hls::vod::HlsVodManager>>,
     pub(crate) control: Option<Arc<dyn ControlPlane>>,
+    /// ICE servers (STUN/TURN) advertised to browser previews so
+    /// WebRTC playback works across NAT when TURN is configured.
+    pub ice_servers: Vec<IceServer>,
+}
+
+/// One ICE server entry for browser `RTCPeerConnection` setup.
+#[derive(Clone, Debug, Default)]
+pub struct IceServer {
+    pub urls: Vec<String>,
+    pub username: Option<String>,
+    pub credential: Option<String>,
 }
 
 /// Optional control plane exposed by the admin console: path registration,
@@ -119,6 +130,7 @@ impl AdminConfig {
             rtsp_base: None,
             vod: None,
             control: None,
+            ice_servers: Vec::new(),
         };
         config.validate()?;
         Ok(config)
@@ -167,6 +179,11 @@ impl AdminConfig {
         self.rtmp_base = Some(base.into());
         self
     }
+    pub fn with_ice_servers(mut self, ice_servers: Vec<IceServer>) -> Self {
+        self.ice_servers = ice_servers;
+        self
+    }
+
     pub fn with_vod(mut self, vod: Arc<rtflow_hls::vod::HlsVodManager>) -> Self {
         self.vod = Some(vod);
         self
