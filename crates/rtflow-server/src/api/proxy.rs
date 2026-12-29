@@ -299,7 +299,11 @@ fn proxy_upsert(
             if cleared {
                 upstream.password = None;
             }
-            if let Some(old) = previous.upstreams.iter().find(|old| old.url == upstream.url) {
+            if let Some(old) = previous
+                .upstreams
+                .iter()
+                .find(|old| old.url == upstream.url)
+            {
                 if !cleared && upstream.password.is_none() {
                     upstream.password = old.password.clone();
                 }
@@ -335,8 +339,9 @@ fn proxy_upsert(
     // Same preservation for the description refresh interval: a
     // PATCH that omits it keeps the stored value.
     if mount.description_refresh.is_none() {
-        mount.description_refresh =
-            previous.as_ref().and_then(|mount| mount.description_refresh);
+        mount.description_refresh = previous
+            .as_ref()
+            .and_then(|mount| mount.description_refresh);
     }
     mount.upstream_config().map_err(|error| (400, error))?;
     if let Some(outputs) = mount.outputs {
