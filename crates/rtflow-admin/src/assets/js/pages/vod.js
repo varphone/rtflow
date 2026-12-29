@@ -20,9 +20,11 @@ export async function render(params, ctx) {
   let page = Math.max(1, Number(params?.get("page") || 1) || 1);
   const linkedCache = params?.get("cache");
   cacheFilter = ["cached", "uncached"].includes(linkedCache) ? linkedCache : "all";
-  const payload = await apiV1("/vods");
-  const vods = normalizeVods(payload.items || payload);
-  const initial = filter(vods, query);
+  const initialQs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE), sort, cache: cacheFilter });
+  if (query.trim()) initialQs.set("q", query.trim());
+  const payload = await apiV1(`/vods?${initialQs}`);
+  const initial = normalizeVods(payload.items || []);
+  const initialTotal = payload.total ?? initial.length;
   return {
     title: "点播",
     subtitle: "录制目录与文件 VOD 资源。",
@@ -31,7 +33,7 @@ export async function render(params, ctx) {
       <div class="search">${iconSvg("search")}<input class="input" type="search" data-vod-search aria-label="搜索点播" value="${esc(query)}" placeholder="搜索点播名称或 ID"></div>
       <select class="input" data-vod-sort aria-label="点播排序" style="width:auto"><option value="recent" ${sort === "recent" ? "selected" : ""}>最新录制</option><option value="duration" ${sort === "duration" ? "selected" : ""}>按时长</option><option value="cached" ${sort === "cached" ? "selected" : ""}>已缓存优先</option></select>
       <div class="seg"><button data-vod-cache-filter="all" aria-pressed="${cacheFilter === "all"}" class="${cacheFilter === "all" ? "active" : ""}">全部</button><button data-vod-cache-filter="cached" aria-pressed="${cacheFilter === "cached"}" class="${cacheFilter === "cached" ? "active" : ""}">已缓存</button><button data-vod-cache-filter="uncached" aria-pressed="${cacheFilter === "uncached"}" class="${cacheFilter === "uncached" ? "active" : ""}">未缓存</button></div>
-      <span class="toolbar-end"><span class="meta" data-vod-count>${initial.length} 条 · ${initial.filter((vod) => vod.cached).length} 已缓存</span><span class="meta" data-vod-updated></span>
+      <span class="toolbar-end"><span class="meta" data-vod-count>${initialTotal} 条</span><span class="meta" data-vod-updated></span>
       <button class="btn small ghost" data-vod-reset ${query.trim() || cacheFilter !== "all" ? "" : "hidden"}>重置</button>
       <button class="btn small ghost" data-vod-copy-bulk disabled>复制所选地址</button>
       ${ctx.readonly ? "" : `<button class="btn small ghost" data-vod-bulk disabled>刷新所选缓存</button>`}</span></div>
@@ -50,7 +52,8 @@ export async function render(params, ctx) {
       const bulk = root.querySelector("[data-vod-bulk]");
       const copyBulk = root.querySelector("[data-vod-copy-bulk]");
       const selected = new Set();
-      let allVods = vods;
+      let windowItems = initial;
+      let totalVods = initialTotal;
       let visible = initial;
       const sync = () => {
         if (bulk) {
@@ -59,7 +62,7 @@ export async function render(params, ctx) {
         }
         copyBulk.disabled = selected.size === 0;
         copyBulk.textContent = selected.size ? `复制所选地址 (${selected.size})` : "复制所选地址";
-        const pageItems = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+        const pageItems = visible;
         const picked = pageItems.filter((item) => selected.has(item.id)).length;
         selectAll.checked = pageItems.length > 0 && picked === pageItems.length;
         selectAll.indeterminate = picked > 0 && picked < pageItems.length;
@@ -68,16 +71,31 @@ export async function render(params, ctx) {
       const pageLabel = root.querySelector("[data-vod-page]");
       const prevBtn = root.querySelector("[data-vod-prev]");
       const nextBtn = root.querySelector("[data-vod-next]");
+      const fetchWindow = async () => {
+        const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE), sort, cache: cacheFilter });
+        const q = search.value.trim();
+        if (q) qs.set("q", q);
+        const result = await apiV1(`/vods?${qs}`);
+        return { items: normalizeVods(result.items || []), total: result.total ?? (result.items || []).length };
+      };
+      const reloadWindow = async () => {
+        try {
+          const result = await fetchWindow();
+          windowItems = result.items;
+          totalVods = result.total;
+          paint();
+        } catch (_) { /* keep current window */ }
+      };
       const paint = () => {
-        visible = filter(allVods, search.value);
-        const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+        visible = windowItems;
+        const pages = Math.max(1, Math.ceil(totalVods / PAGE_SIZE));
         page = Math.min(Math.max(1, page), pages);
         const start = (page - 1) * PAGE_SIZE;
-        const slice = visible.slice(start, start + PAGE_SIZE);
-        count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.cached).length} 已缓存`;
+        const slice = visible;
+        count.textContent = `${totalVods} 条`;
         markUpdated();
         reset.hidden = !(query.trim() || cacheFilter !== "all");
-        if (range) range.textContent = visible.length ? `${start + 1}–${start + slice.length} / ${visible.length}` : "0 条";
+        if (range) range.textContent = totalVods ? `${start + 1}–${start + slice.length} / ${totalVods}` : "0 条";
         if (pageLabel) pageLabel.textContent = `${page} / ${pages}`;
         if (prevBtn) prevBtn.disabled = page <= 1;
         if (nextBtn) nextBtn.disabled = page >= pages;
@@ -94,7 +112,7 @@ export async function render(params, ctx) {
           return;
         }
         if (event.target === selectAll) {
-          for (const item of visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)) {
+          for (const item of visible) {
             if (selectAll.checked) selected.add(item.id); else selected.delete(item.id);
           }
           paint();
@@ -102,7 +120,7 @@ export async function render(params, ctx) {
       });
       copyBulk.onclick = async () => {
         if (!selected.size) return;
-        const urls = allVods.filter((item) => selected.has(item.id)).map((item) => location.origin + item.playlist);
+        const urls = [...selected].map((id) => `${location.origin}/vod/${id}/index.m3u8`);
         try { await copyText(urls.join("\n")); toast(`已复制 ${urls.length} 个地址`, "ok"); }
         catch (_) { toast("复制失败", "bad"); }
       };
@@ -129,25 +147,55 @@ export async function render(params, ctx) {
         const qs = params.toString();
         history.replaceState(null, "", `#/vod${qs ? `?${qs}` : ""}`);
       };
-      search.oninput = () => { query = search.value; page = 1; paint(); syncUrl(); };
-      prevBtn?.addEventListener("click", () => { page -= 1; paint(); syncUrl(); });
-      nextBtn?.addEventListener("click", () => { page += 1; paint(); syncUrl(); });
+      let searchTimer = null;
+      search.oninput = () => {
+        query = search.value;
+        syncUrl();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { page = 1; reloadWindow(); }, 250);
+      };
+      const gotoPage = async (delta) => {
+        const before = page;
+        page += delta;
+        try {
+          const result = await fetchWindow();
+          windowItems = result.items;
+          totalVods = result.total;
+          paint();
+          syncUrl();
+        } catch (_) { page = before; }
+      };
+      prevBtn?.addEventListener("click", () => gotoPage(-1));
+      nextBtn?.addEventListener("click", () => gotoPage(1));
       reset.onclick = () => {
         query = ""; cacheFilter = "all"; sort = "recent"; page = 1; search.value = ""; sorter.value = "recent";
-        paint(); syncUrl();
+        reloadWindow(); syncUrl();
       };
-      sorter.onchange = () => { sort = sorter.value; page = 1; paint(); syncUrl(); };
+      sorter.onchange = () => { sort = sorter.value; page = 1; reloadWindow(); syncUrl(); };
       root.querySelectorAll("[data-vod-cache-filter]").forEach((button) => button.onclick = () => {
         cacheFilter = button.dataset.vodCacheFilter;
         page = 1;
-        root.querySelectorAll("[data-vod-cache-filter]").forEach((item) => item.classList.toggle("active", item === button));
-        paint(); syncUrl();
+        reloadWindow();
+        syncUrl();
       });
-      root.querySelector("[data-vod-export]").onclick = () => {
+      root.querySelector("[data-vod-export]").onclick = async () => {
+        const collected = [];
+        let total = Number.POSITIVE_INFINITY;
+        while (collected.length < total) {
+          const qs = new URLSearchParams({ limit: "1000", offset: String(collected.length), sort, cache: cacheFilter });
+          const q = search.value.trim();
+          if (q) qs.set("q", q);
+          let payload;
+          try { payload = await apiV1(`/vods?${qs}`); } catch (error) { toast("导出失败：" + error.message, "bad"); return; }
+          const batch = normalizeVods(payload.items || []);
+          total = payload.total ?? batch.length;
+          collected.push(...batch);
+          if (!batch.length) break;
+        }
         exportCsv(`vod-${new Date().toISOString().slice(0, 10)}.csv`,
           ["id", "title", "duration_ms", "cached", "cache_bytes", "playlist"],
-          visible.map((item) => [item.id, item.title, item.duration_ms, item.cached, item.cache_bytes || 0, item.playlist]));
-        toast(`已导出 ${visible.length} 条点播`, "ok");
+          collected.map((item) => [item.id, item.title, item.duration_ms, item.cached, item.cache_bytes || 0, item.playlist]));
+        toast(`已导出 ${collected.length} 条点播`, "ok");
       };
       root.querySelector("[data-vod-refresh]").onclick = () => ctx.reload();
       root.addEventListener("click", async (event) => {
@@ -170,22 +218,19 @@ export async function render(params, ctx) {
         if (document.hidden || cacheRefreshing) return;
         cacheRefreshing = true;
         try {
-          let next;
-          try { next = normalizeVods((await apiV1("/vods")).items || []); } catch (_) { return; }
-          const before = allVods.map((item) => item.id).join("|");
-          const after = next.map((item) => item.id).join("|");
-          allVods = next;
-          const aliveIds = new Set(next.map((item) => item.id));
-          for (const id of [...selected]) {
-            if (!aliveIds.has(id)) selected.delete(id);
-          }
-          sync();
-          if (before !== after) {
+          let result;
+          try { result = await fetchWindow(); } catch (_) { return; }
+          const sameIds = result.items.length === windowItems.length && result.items.every((item, index) => item.id === windowItems[index].id);
+          totalVods = result.total;
+          if (!sameIds) {
+            windowItems = result.items;
             if (!results.contains(document.activeElement)) paint();
-            else count.textContent = `${visible.length} 条 · ${next.filter((item) => item.cached).length} 已缓存`;
+            else { count.textContent = `${totalVods} 条`; markUpdated(); }
             return;
           }
-          for (const item of next) {
+          windowItems = result.items;
+          visible = result.items;
+          for (const item of result.items) {
             const card = results.querySelector(`[data-vod-card="${CSS.escape(item.id)}"]`);
             if (!card) continue;
             const badge = card.querySelector("[data-vod-cache]");
@@ -197,8 +242,7 @@ export async function render(params, ctx) {
             if (durationNode) durationNode.textContent = item.duration_ms ? duration(item.duration_ms) : "生成中";
             card.querySelectorAll('[data-action="play"], [data-action="play-dash"]').forEach((button) => { button.disabled = !item.duration_ms; });
           }
-          visible = filter(allVods, search.value);
-          count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.cached).length} 已缓存`;
+          count.textContent = `${totalVods} 条`;
           markUpdated();
         } finally {
           cacheRefreshing = false;
@@ -207,20 +251,6 @@ export async function render(params, ctx) {
       return () => clearInterval(cacheTimer);
     },
   };
-}
-
-function filter(vods, value) {
-  const q = String(value || "").trim().toLowerCase().replace(/^\/+/, "");
-  const items = vods.filter((item) => {
-    const match = !q || `${item.title} ${item.id}`.toLowerCase().includes(q);
-    const cache = cacheFilter === "all" || (cacheFilter === "cached" ? item.cached : !item.cached);
-    return match && cache;
-  });
-  const stamp = (item) => Number(String(item.id).split("@").pop()) || 0;
-  if (sort === "duration") items.sort((a, b) => Number(b.duration_ms || 0) - Number(a.duration_ms || 0));
-  else if (sort === "cached") items.sort((a, b) => Number(Boolean(b.cached)) - Number(Boolean(a.cached)) || stamp(b) - stamp(a));
-  else items.sort((a, b) => stamp(b) - stamp(a));
-  return items;
 }
 
 function cards(items, selected, readonly = false) {

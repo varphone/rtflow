@@ -396,10 +396,32 @@ pub(crate) async fn register_api_routes(
     http.add_route(
         Method::Get,
         "/admin/api/v1/vods",
-        api_json(state.clone(), |state, _req| async move {
+        api_json(state.clone(), |state, req| async move {
+            let vod = state.vod.clone();
             // cache_size walks generated cache directories; keep it
             // off the async runtime workers.
-            let vod = state.vod.clone();
+            if let Some(raw_limit) = req.query.get("limit") {
+                let limit = raw_limit.parse::<usize>().unwrap_or(24).clamp(1, 1000);
+                let offset = req
+                    .query
+                    .get("offset")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let sort = req.query.get("sort").cloned().unwrap_or_default();
+                let cache = req.query.get("cache").cloned().unwrap_or_default();
+                let query = req.query.get("q").cloned().unwrap_or_default();
+                let (items, total) = tokio::task::spawn_blocking(move || {
+                    vod.list_with_cache_window(offset, limit, &sort, &cache, &query)
+                })
+                .await
+                .unwrap_or_default();
+                return Ok(json!({
+                    "items": items,
+                    "total": total,
+                    "limit": limit,
+                    "offset": offset,
+                }));
+            }
             let list = tokio::task::spawn_blocking(move || vod.list_with_cache())
                 .await
                 .unwrap_or_default();

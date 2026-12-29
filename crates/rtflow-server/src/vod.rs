@@ -172,6 +172,115 @@ impl VodCatalog {
         list
     }
 
+    fn status_of(
+        &self,
+        entry: &rtflow::hls::vod::HlsVodEntry,
+        known: &std::collections::HashMap<String, KnownState>,
+    ) -> VodStatus {
+        VodStatus {
+            id: entry.id.clone(),
+            title: entry.title.clone(),
+            duration_seconds: entry
+                .duration
+                .map(|duration| duration.as_secs_f64())
+                .unwrap_or(0.0),
+            playlist: format!("/vod/{}/index.m3u8", entry.id),
+            dash: format!("/dash-vod/{}/manifest.mpd", entry.id),
+            plays: self.manager.play_count(&entry.id),
+            cached: false,
+            cache_bytes: 0,
+            rtsp: known
+                .get(&entry.id)
+                .and_then(|state| state.rtsp_mount.clone()),
+        }
+    }
+
+    /// Paginated admin listing: filter (text/cache), sort
+    /// (recent/duration/cached, mirroring the console), then only
+    /// the returned window pays the cache_size directory walks
+    /// unless the sort or cache filter needs sizes for every row.
+    pub fn list_with_cache_window(
+        &self,
+        offset: usize,
+        limit: usize,
+        sort: &str,
+        cache: &str,
+        query: &str,
+    ) -> (Vec<VodStatus>, usize) {
+        let stamp_of = |id: &str| {
+            id.rsplit('@')
+                .next()
+                .and_then(|suffix| suffix.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let needle = query.trim().to_lowercase();
+        let mut rows: Vec<(rtflow::hls::vod::HlsVodEntry, u64)> = self
+            .manager
+            .entries()
+            .into_iter()
+            .map(|entry| {
+                let stamp = stamp_of(&entry.id);
+                (entry, stamp)
+            })
+            .collect();
+        if !needle.is_empty() {
+            rows.retain(|(entry, _)| {
+                entry.id.to_lowercase().contains(&needle)
+                    || entry.title.to_lowercase().contains(&needle)
+            });
+        }
+        let needs_cache = sort == "cached" || cache == "cached" || cache == "uncached";
+        let mut cache_sizes: std::collections::HashMap<String, u64> = Default::default();
+        if needs_cache {
+            for (entry, _) in &rows {
+                cache_sizes.insert(
+                    entry.id.clone(),
+                    self.manager.cache_size(&entry.id).unwrap_or(0),
+                );
+            }
+            if cache == "cached" || cache == "uncached" {
+                rows.retain(|(entry, _)| {
+                    let cached = cache_sizes.get(&entry.id).copied().unwrap_or(0) > 0;
+                    cached == (cache == "cached")
+                });
+            }
+        }
+        match sort {
+            "duration" => rows.sort_by_key(|left| std::cmp::Reverse(left.0.duration)),
+            "cached" => rows.sort_by(|left, right| {
+                let cached = |entry: &rtflow::hls::vod::HlsVodEntry| {
+                    cache_sizes.get(&entry.id).copied().unwrap_or(0) > 0
+                };
+                cached(&right.0)
+                    .cmp(&cached(&left.0))
+                    .then_with(|| right.1.cmp(&left.1))
+            }),
+            _ => rows.sort_by_key(|left| std::cmp::Reverse(left.1)),
+        }
+        let total = rows.len();
+        let known = self
+            .known
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let window = rows
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|(entry, _)| {
+                let mut status = self.status_of(&entry, &known);
+                let size = cache_sizes
+                    .get(&entry.id)
+                    .copied()
+                    .unwrap_or_else(|| self.manager.cache_size(&entry.id).unwrap_or(0));
+                status.cache_bytes = size;
+                status.cached = size > 0;
+                status
+            })
+            .collect();
+        (window, total)
+    }
+
     pub fn list(&self) -> Vec<VodStatus> {
         let known = self
             .known
@@ -180,23 +289,8 @@ impl VodCatalog {
             .clone();
         self.manager
             .entries()
-            .into_iter()
-            .map(|entry| VodStatus {
-                id: entry.id.clone(),
-                title: entry.title,
-                duration_seconds: entry
-                    .duration
-                    .map(|duration| duration.as_secs_f64())
-                    .unwrap_or(0.0),
-                playlist: format!("/vod/{}/index.m3u8", entry.id),
-                dash: format!("/dash-vod/{}/manifest.mpd", entry.id),
-                plays: self.manager.play_count(&entry.id),
-                cached: false,
-                cache_bytes: 0,
-                rtsp: known
-                    .get(&entry.id)
-                    .and_then(|state| state.rtsp_mount.clone()),
-            })
+            .iter()
+            .map(|entry| self.status_of(entry, &known))
             .collect()
     }
 
