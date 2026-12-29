@@ -45,6 +45,7 @@ rtflow-security.workspace = true
 rtflow-srtp = { workspace = true, optional = true }
 rtflow-storage.workspace = true
 
+async-trait.workspace = true
 bytes.workspace = true
 getrandom.workspace = true
 tokio-rustls = { workspace = true, optional = true }

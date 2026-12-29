@@ -54,7 +54,10 @@ pub use options::{
     ServerCapabilities,
 };
 pub use publish::RecordSession;
-pub use reconnect::ReconnectingPlaySession;
+pub use reconnect::{
+    ConnectFailure, ReconnectConnector, ReconnectExit, ReconnectingPlaySession, SessionOutcome,
+    run_reconnect_loop,
+};
 pub use rtsp_client::{IntoRtspUrl, RtspClient};
 pub use session::{ClientQualitySnapshot, PlayRequest, PlaySession};
 

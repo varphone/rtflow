@@ -1,5 +1,7 @@
 use super::options::validate_options;
-use super::reconnect::{ReconnectingPlaySession, jittered_backoff};
+use super::reconnect::{
+    ReconnectingPlaySession, SingleUrlConnector, redirect_allowed, run_reconnect_loop,
+};
 use super::wire::{request, should_fallback_to_tcp, status_error};
 use super::*;
 
@@ -390,6 +392,10 @@ impl RtspClient {
     /// Connect and keep retrying after a media-session disconnect.
     ///
     /// Initial connection failures are still returned to the caller.
+    /// The retry loop is the shared `run_reconnect_loop` driver fed by
+    /// a single-URL connector (see the reconnect module); the
+    /// server proxy drives the same loop with endpoint selection,
+    /// circuit health, and an on-demand lifecycle gate instead.
     pub async fn connect_reconnecting(
         url: impl IntoRtspUrl,
         options: ClientOptions,
@@ -406,141 +412,23 @@ impl RtspClient {
             options.max_output_bytes,
         );
         let cancel = CancellationToken::new();
-        let task_cancel = cancel.clone();
-        let id = next_client_session_id();
         let sink = options.event_sink.clone();
+        let id = next_client_session_id();
         let started = Instant::now();
-        let mut current_url = url;
+        let initial_delay = policy.initial_delay;
+        let mut connector = SingleUrlConnector {
+            current_url: url,
+            options,
+            policy,
+            tx,
+            sink,
+            id,
+            started,
+            cancel: cancel.clone(),
+            delay: initial_delay,
+        };
         let task = tokio::spawn(async move {
-            let mut active = Some(initial);
-            let mut failures = 0u32;
-            let mut delay = policy.initial_delay;
-            loop {
-                let mut session = match active.take() {
-                    Some(session) => session,
-                    None => match Self::connect(current_url.clone(), options.clone()).await {
-                        Ok(session) => {
-                            failures = 0;
-                            delay = policy.initial_delay;
-                            session
-                        }
-                        Err(error) => {
-                            // Permanent failures (bad credentials, invalid
-                            // configuration) never recover by retrying; with
-                            // max_attempts=0 they would otherwise loop forever.
-                            if matches!(error.retry_class(), RetryClass::Never) {
-                                let code = error.code();
-                                tracing::warn!(session_id = %id, error = %error, "RTSP client reconnect aborted by permanent error");
-                                emit_client_event(&sink, ClientEvent::Failed { id, code });
-                                emit_client_event(
-                                    &sink,
-                                    ClientEvent::Closed {
-                                        id,
-                                        elapsed: started.elapsed(),
-                                        error: Some(code),
-                                    },
-                                );
-                                let _ = tx.try_send(Err(error));
-                                return;
-                            }
-                            failures = failures.saturating_add(1);
-                            if policy.max_attempts != 0 && failures >= policy.max_attempts {
-                                let code = error.code();
-                                tracing::warn!(session_id = %id, error = %error, attempts = failures, "RTSP client reconnect attempts exhausted");
-                                emit_client_event(&sink, ClientEvent::Failed { id, code });
-                                emit_client_event(
-                                    &sink,
-                                    ClientEvent::Closed {
-                                        id,
-                                        elapsed: started.elapsed(),
-                                        error: Some(code),
-                                    },
-                                );
-                                let _ = tx.try_send(Err(error));
-                                return;
-                            }
-                            let jittered = jittered_backoff(delay, failures);
-                            tracing::warn!(session_id = %id, error = %error, attempt = failures, delay_ms = jittered.as_millis(), "RTSP client reconnect failed");
-                            emit_client_event(
-                                &sink,
-                                ClientEvent::ReconnectBackoff {
-                                    id,
-                                    attempt: failures,
-                                    delay: jittered,
-                                },
-                            );
-                            tokio::select! {
-                                _ = task_cancel.cancelled() => return,
-                                _ = sleep(jittered) => {}
-                            }
-                            delay = delay.saturating_mul(2).min(policy.max_delay);
-                            continue;
-                        }
-                    },
-                };
-
-                loop {
-                    tokio::select! {
-                        _ = task_cancel.cancelled() => return,
-                        frame = session.next() => match frame {
-                            Some(Ok(unit)) => {
-                                if tx.try_send(Ok(unit)).is_err() {
-                                    return;
-                                }
-                            }
-                            Some(Err(error)) => {
-                                // A server REDIRECT is followed for the next
-                                // reconnect attempt when enabled; it is not a
-                                // media failure.
-                                if let Error::Redirect(location) = &error
-                                    && options.follow_redirects
-                                    && let Ok(next) = url::Url::parse(location)
-                                    && redirect_allowed(&current_url, &next, &options)
-                                {
-                                    emit_client_event(
-                                        &sink,
-                                        ClientEvent::Redirect {
-                                            id,
-                                            location: location.clone(),
-                                        },
-                                    );
-                                    current_url = next;
-                                    break;
-                                }
-                                // Transient errors (keep-alive failures, IO
-                                // hiccups) surface to the consumer and then
-                                // trigger a reconnect; permanent ones end the
-                                // session for good.
-                                let permanent =
-                                    matches!(error.retry_class(), RetryClass::Never);
-                                if tx.try_send(Err(error)).is_err() {
-                                    return;
-                                }
-                                if permanent {
-                                    return;
-                                }
-                                break;
-                            }
-                            None => break,
-                        }
-                    }
-                }
-                tracing::warn!(session_id = %id, "RTSP client session ended; reconnecting");
-                let jittered = jittered_backoff(delay, failures);
-                emit_client_event(
-                    &sink,
-                    ClientEvent::ReconnectBackoff {
-                        id,
-                        attempt: failures,
-                        delay: jittered,
-                    },
-                );
-                tokio::select! {
-                    _ = task_cancel.cancelled() => return,
-                    _ = sleep(jittered) => {}
-                }
-                delay = delay.saturating_mul(2).min(policy.max_delay);
-            }
+            run_reconnect_loop(&mut connector, Some(initial)).await;
         });
         Ok(ReconnectingPlaySession {
             description,
@@ -550,14 +438,6 @@ impl RtspClient {
             task,
         })
     }
-}
-
-#[allow(clippy::large_enum_variant)]
-fn redirect_allowed(current: &url::Url, next: &url::Url, options: &ClientOptions) -> bool {
-    options.allow_cross_origin_redirect
-        || (next.scheme() == current.scheme()
-            && next.host_str() == current.host_str()
-            && next.port_or_known_default() == current.port_or_known_default())
 }
 
 #[allow(clippy::large_enum_variant)]

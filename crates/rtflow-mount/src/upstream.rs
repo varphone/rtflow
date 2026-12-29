@@ -221,21 +221,6 @@ pub enum ProxyState {
     BackingOff { retry_at: Instant, attempts: u32 },
     Stopped,
 }
-fn random_jitter_sample() -> u16 {
-    let mut bytes = [0u8; 2];
-    if getrandom::fill(&mut bytes).is_ok() {
-        u16::from_le_bytes(bytes) % 2_001
-    } else {
-        (std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_millis() as u16)
-            .saturating_mul(2)
-            .checked_rem(2_001)
-            .unwrap_or(0)
-    }
-}
-
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct UpstreamConfig {
@@ -322,19 +307,12 @@ impl UpstreamConfig {
         self.state = Arc::new(Mutex::new(ProxyState::Idle));
     }
     pub fn next_retry(&self, attempts: u32) -> Duration {
-        let ms = (self.reconnect.initial_delay.as_millis() as f32
-            * self
-                .reconnect
-                .multiplier
-                .powi(attempts.saturating_sub(1).min(30) as i32)) as u128;
-        let capped = ms.min(self.reconnect.max_delay.as_millis()) as f32;
-        let ratio = self.reconnect.jitter_ratio.clamp(0.0, 1.0);
-        let sample = random_jitter_sample();
-        let centered = f32::from(sample) / 1_000.0 - 1.0;
-        Duration::from_millis(
-            (capped * (1.0 + centered * ratio))
-                .max(0.0)
-                .min(self.reconnect.max_delay.as_millis() as f32) as u64,
+        rtflow_core::backoff::exponential_backoff(
+            self.reconnect.initial_delay,
+            self.reconnect.multiplier,
+            self.reconnect.max_delay,
+            self.reconnect.jitter_ratio,
+            attempts,
         )
     }
 }

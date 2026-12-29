@@ -1,14 +1,17 @@
 //! On-demand proxy task lifecycle owned by a server mount.
 use rtflow_core::{
-    error::Operation,
+    error::{ErrorCode, Operation},
     observe::{FrameworkEvent, ProxyEvent, emit},
 };
 use rtflow_mount::continuity::{TimelineNormalizer, TrackCompatibility};
 use rtflow_mount::upstream::{
-    PolicySelector, ProxyState, UpstreamConfig, UpstreamHealth, UpstreamSelector,
+    PolicySelector, ProxyState, UpstreamConfig, UpstreamEndpoint, UpstreamHealth, UpstreamSelector,
 };
 use rtflow_mount::{Mount, MountConfig};
-use rtflow_rtsp_client::{ClientOptions, RtspClient};
+use rtflow_rtsp_client::{
+    ClientOptions, ConnectFailure, PlaySession, ReconnectConnector, RtspClient, SessionOutcome,
+    run_reconnect_loop,
+};
 use rtflow_runtime::{TaskSpec, TaskSupervisor};
 
 /// Window during which a freshly started proxy ignores the no-subscriber
@@ -165,99 +168,102 @@ fn spawn_proxy(
     );
 }
 
-async fn run_proxy(
+/// Why a proxy connector run ended on its own (the driver exit alone
+/// cannot distinguish idle-grace expiry from shutdown).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProxyExit {
+    Idle,
+    Stopped,
+}
+
+/// Proxy-specific connector for the shared reconnect driver
+/// (`rtflow_rtsp_client::run_reconnect_loop`). The driver owns attempt
+/// counting, failure dispatch, and backoff waiting; this connector
+/// owns everything that made the hand-rolled proxy loop distinct:
+/// multi-endpoint selection with per-endpoint circuit health, the
+/// on-demand subscriber lifecycle (warmup holdoff + idle grace),
+/// the cached-description fast path plus track-compatibility gate,
+/// cross-reconnect PTS continuity (one TimelineNormalizer and output
+/// PTS high-water mark living across attempts), keyframe-request
+/// forwarding, and the media idle watchdog.
+struct ProxyConnector {
     mount: Arc<Mount>,
     upstream: UpstreamConfig,
     server_cancel: CancellationToken,
+    endpoints: Vec<UpstreamEndpoint>,
+    health: Vec<UpstreamHealth>,
+    selector: PolicySelector,
+    expected_description: Arc<rtflow_media::MediaDescription>,
+    timeline: TimelineNormalizer,
+    last_output_pts: HashMap<u8, Duration>,
     no_subscriber_grace: Duration,
     always: bool,
     clock: Arc<dyn Clock>,
-) -> rtflow_core::error::Result<()> {
-    let _guard = ProxyRunGuard {
-        mount: mount.clone(),
-        upstream: upstream.clone(),
-    };
-    let Some(expected_description) = upstream.cached_description.clone() else {
-        finish_proxy(&mount, &upstream, ProxyState::Stopped);
-        return Ok(());
-    };
-    let mut continuity = upstream.continuity;
-    // PTS continuity across reconnects is handled below with one global shift
-    // so Sender-Report track offsets survive the new epoch.
-    continuity.preserve_presentation_time = false;
-    let Ok(mut timeline) = TimelineNormalizer::new(&expected_description, continuity) else {
-        finish_proxy(&mount, &upstream, ProxyState::Stopped);
-        return Ok(());
-    };
-    let endpoints = upstream.endpoints();
-    let mut health = vec![UpstreamHealth::default(); endpoints.len()];
-    let selector = PolicySelector {
-        strategy: upstream.failover.strategy,
-    };
-    let mut last_output_pts: HashMap<u8, Duration> = HashMap::new();
-    // NOTE(convergence): this loop intentionally does NOT use
-    // `RtspClient::connect_reconnecting`. The client API now emits
-    // ReconnectBackoff/Failed events via its event sink, but it
-    // reconnects a single URL with a fixed policy: it has no
-    // multi-endpoint PolicySelector/circuit-breaker health, no
-    // on-demand subscriber lifecycle (warmup holdoff + idle grace),
-    // and no cross-reconnect PTS continuity (TimelineNormalizer
-    // above). The genuinely shared pieces already live in
-    // rtflow-mount (PolicySelector, UpstreamHealth, next_retry).
-    // Revisit if/when the client API grows endpoint-selection and
-    // lifecycle hooks; until then the loop scaffolding here is the
-    // proxy-specific part and should stay.
-    let mut attempts = 0u32;
-    let mut no_subscriber_since: Option<std::time::Instant> = None;
-    let mut had_subscriber = false;
-    loop {
-        // On-demand lifecycle. The warmup holdoff applies only before the
-        // first subscriber ever appears (SETUP-phase warmup); afterwards
-        // the proxy stops once subscribers stay away for the grace period.
-        if mount.frames.receiver_count() == 0 {
-            let idle_since = *no_subscriber_since.get_or_insert_with(|| {
-                if had_subscriber {
-                    clock.now().into_std()
+    no_subscriber_since: Option<Instant>,
+    had_subscriber: bool,
+    selected: Option<usize>,
+    endpoint: Option<UpstreamEndpoint>,
+    keyframe_cancel: CancellationToken,
+    exit: ProxyExit,
+}
+
+impl ProxyConnector {
+    /// On-demand lifecycle gate, checked before every attempt. The
+    /// warmup holdoff applies only before the first subscriber ever
+    /// appears (SETUP-phase warmup); afterwards the proxy stops once
+    /// subscribers stay away for the grace period.
+    fn lifecycle_gate(&mut self) -> bool {
+        if self.mount.frames.receiver_count() == 0 {
+            if self.no_subscriber_since.is_none() {
+                let now = self.clock.now().into_std();
+                self.no_subscriber_since = Some(if self.had_subscriber {
+                    now
                 } else {
-                    clock
-                        .now()
-                        .into_std()
-                        .checked_add(PROXY_WARMUP_HOLDOFF)
-                        .unwrap_or_else(|| clock.now().into_std())
-                }
-            });
-            if !always && idle_since.elapsed() >= no_subscriber_grace {
-                finish_proxy(&mount, &upstream, ProxyState::Idle);
-                return Ok(());
+                    now.checked_add(PROXY_WARMUP_HOLDOFF).unwrap_or(now)
+                });
+            }
+            let expired = self
+                .no_subscriber_since
+                .is_some_and(|since| since.elapsed() >= self.no_subscriber_grace);
+            if !self.always && expired {
+                self.exit = ProxyExit::Idle;
+                return false;
             }
         } else {
-            had_subscriber = true;
-            no_subscriber_since = None;
+            self.had_subscriber = true;
+            self.no_subscriber_since = None;
         }
+        true
+    }
 
-        upstream.set_state(ProxyState::Connecting);
-        let now = clock.now().into_std();
-        let Some(endpoint_index) = selector.select(&endpoints, &health, attempts, now) else {
-            attempts = attempts.saturating_add(1);
-            let delay = health
+    async fn connect_inner(&mut self, attempts: u32) -> Result<PlaySession, ConnectFailure> {
+        self.upstream.set_state(ProxyState::Connecting);
+        let now = self.clock.now().into_std();
+        let Some(endpoint_index) =
+            self.selector
+                .select(&self.endpoints, &self.health, attempts, now)
+        else {
+            let delay = self
+                .health
                 .iter()
                 .filter_map(|state| state.circuit_open_until)
                 .min()
                 .map(|until| until.saturating_duration_since(now))
-                .unwrap_or_else(|| upstream.next_retry(attempts));
-            if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay, &clock).await {
-                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                return Ok(());
-            }
-            continue;
+                .unwrap_or_else(|| self.upstream.next_retry(attempts.saturating_add(1)));
+            return Err(ConnectFailure::RetryAfter(delay));
         };
-        let Some(endpoint) = endpoints.get(endpoint_index) else {
-            continue;
+        let Some(endpoint) = self.endpoints.get(endpoint_index).cloned() else {
+            return Err(ConnectFailure::RetryAfter(
+                self.upstream.next_retry(attempts.saturating_add(1)),
+            ));
         };
+        self.selected = Some(endpoint_index);
+        self.endpoint = Some(endpoint.clone());
+        self.keyframe_cancel = CancellationToken::new();
         emit(
-            &mount.event_sink,
+            &self.mount.event_sink,
             FrameworkEvent::Proxy(ProxyEvent::Connecting {
-                mount: mount.id.clone(),
+                mount: self.mount.id.clone(),
                 attempt: attempts.saturating_add(1),
             }),
         );
@@ -280,21 +286,21 @@ async fn run_proxy(
         let options = match builder.build() {
             Ok(options) => options,
             Err(_) => {
-                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                return Ok(());
+                self.exit = ProxyExit::Stopped;
+                return Err(ConnectFailure::Stop);
             }
         };
         let connected = tokio::select! {
-            _ = server_cancel.cancelled() => {
-                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                return Ok(());
+            _ = self.server_cancel.cancelled() => {
+                self.exit = ProxyExit::Stopped;
+                return Err(ConnectFailure::Stop);
             }
-            _ = mount.cancel.cancelled() => {
-                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                return Ok(());
+            _ = self.mount.cancel.cancelled() => {
+                self.exit = ProxyExit::Stopped;
+                return Err(ConnectFailure::Stop);
             }
             result = async {
-                if let Some(description) = upstream.cached_description.clone() {
+                if let Some(description) = self.upstream.cached_description.clone() {
                     match RtspClient::connect_with_description(
                         endpoint.url.clone(),
                         (*description).clone(),
@@ -311,233 +317,331 @@ async fn run_proxy(
                 RtspClient::connect(endpoint.url.clone(), options).await
             } => result,
         };
-        let mut failure_code = rtflow_core::error::ErrorCode::UpstreamUnavailable;
-        // Per-attempt token: the keyframe forwarder must stop when this
-        // session ends, not linger until the next reconnect.
-        let keyframe_cancel = CancellationToken::new();
         match connected {
-            Ok(mut session) => {
+            Ok(session) => {
                 let compatibility =
-                    TrackCompatibility::compare(&expected_description, &session.description);
-                if !compatibility.compatible {
-                    failure_code = rtflow_core::error::ErrorCode::InvalidMedia;
-                    emit(
-                        &mount.event_sink,
-                        FrameworkEvent::Proxy(ProxyEvent::Failed {
-                            mount: mount.id.clone(),
-                            code: rtflow_core::error::ErrorCode::InvalidMedia,
-                        }),
-                    );
+                    TrackCompatibility::compare(&self.expected_description, &session.description);
+                if compatibility.compatible {
+                    Ok(session)
                 } else {
-                    if let Some(state) = health.get_mut(endpoint_index) {
-                        state.record_success();
+                    Err(ConnectFailure::Code(ErrorCode::InvalidMedia))
+                }
+            }
+            Err(error) => Err(ConnectFailure::Error(error)),
+        }
+    }
+
+    fn on_connected_inner(&mut self, session: &mut PlaySession) {
+        if let Some(state) = self.selected.and_then(|index| self.health.get_mut(index)) {
+            state.record_success();
+        }
+        self.timeline.begin_epoch();
+        self.upstream.set_state(ProxyState::Streaming);
+        emit(
+            &self.mount.event_sink,
+            FrameworkEvent::Proxy(ProxyEvent::Streaming {
+                mount: self.mount.id.clone(),
+            }),
+        );
+        // Viewers joining this mount (RTSP/HLS/HTTP-FLV/WHEP) ask
+        // for a keyframe through the mount; forward it upstream as
+        // an RTCP PLI so the first frame does not wait a full GOP.
+        if let Some(handle) = session.keyframe_handle() {
+            let cancel = self.keyframe_cancel.clone();
+            let mount_cancel = self.mount.cancel.clone();
+            let server = self.server_cancel.clone();
+            let mut requests = self.mount.keyframe_requests.subscribe();
+            let clock = self.clock.clone();
+            tokio::spawn(async move {
+                let mut last: HashMap<u8, Instant> = HashMap::new();
+                loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = mount_cancel.cancelled() => return,
+                        _ = server.cancelled() => return,
+                        request = requests.recv() => match request {
+                            Ok(track) => {
+                                let now = clock.now().into_std();
+                                if last
+                                    .get(&track)
+                                    .is_some_and(|at| now.duration_since(*at) < KEYFRAME_REQUEST_INTERVAL)
+                                {
+                                    continue;
+                                }
+                                last.insert(track, now);
+                                tracing::debug!(track, "proxy: forwarding keyframe request upstream");
+                                handle.request(track);
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(_) => return,
+                        },
                     }
-                    attempts = 0;
-                    timeline.begin_epoch();
-                    upstream.set_state(ProxyState::Streaming);
-                    emit(
-                        &mount.event_sink,
-                        FrameworkEvent::Proxy(ProxyEvent::Streaming {
-                            mount: mount.id.clone(),
-                        }),
-                    );
-                    // Viewers joining this mount (RTSP/HLS/HTTP-FLV/WHEP) ask
-                    // for a keyframe through the mount; forward it upstream as
-                    // an RTCP PLI so the first frame does not wait a full GOP.
-                    if let Some(handle) = session.keyframe_handle() {
-                        let cancel = keyframe_cancel.clone();
-                        let mount_cancel = mount.cancel.clone();
-                        let server = server_cancel.clone();
-                        let mut requests = mount.keyframe_requests.subscribe();
-                        let clock = clock.clone();
-                        tokio::spawn(async move {
-                            let mut last: HashMap<u8, Instant> = HashMap::new();
-                            loop {
-                                tokio::select! {
-                                    _ = cancel.cancelled() => return,
-                                    _ = mount_cancel.cancelled() => return,
-                                    _ = server.cancelled() => return,
-                                    request = requests.recv() => match request {
-                                        Ok(track) => {
-                                            let now = clock.now().into_std();
-                                            if last
-                                                .get(&track)
-                                                .is_some_and(|at| now.duration_since(*at) < KEYFRAME_REQUEST_INTERVAL)
-                                            {
-                                                continue;
-                                            }
-                                            last.insert(track, now);
-                                            tracing::debug!(track, "proxy: forwarding keyframe request upstream");
-                                            handle.request(track);
-                                        }
-                                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                                        Err(_) => return,
-                                    },
-                                }
-                            }
-                        });
+                }
+            });
+        }
+    }
+    async fn run_session_inner(&mut self, session: &mut PlaySession) -> SessionOutcome {
+        let Some(endpoint) = self.endpoint.clone() else {
+            return SessionOutcome::Stop;
+        };
+        let mut idle_since: Option<Instant> = None;
+        let mut had_subscriber = false;
+        let interval_duration = self
+            .no_subscriber_grace
+            .min(Duration::from_millis(250))
+            .max(Duration::from_millis(10));
+        let mut idle_check = tokio::time::interval(interval_duration);
+        let mut idle_watchdog = tokio::time::interval(Duration::from_secs(1));
+        idle_watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_frame = self.clock.now().into_std();
+        let mut last_sync = self.clock.now().into_std();
+        let mut sync_anchors: SyncAnchors = HashMap::new();
+        let mut sync_epoch: Option<i128> = None;
+        let mut epoch_shift: Option<i128> = None;
+        loop {
+            tokio::select! {
+                _ = self.server_cancel.cancelled() => {
+                    self.keyframe_cancel.cancel();
+                    self.exit = ProxyExit::Stopped;
+                    return SessionOutcome::Stop;
+                }
+                _ = self.mount.cancel.cancelled() => {
+                    self.keyframe_cancel.cancel();
+                    self.exit = ProxyExit::Stopped;
+                    return SessionOutcome::Stop;
+                }
+                _ = idle_check.tick() => {
+                    if self.mount.frames.receiver_count() == 0 {
+                        if idle_since.is_none() {
+                            let now = self.clock.now().into_std();
+                            idle_since = Some(if had_subscriber {
+                                now
+                            } else {
+                                now.checked_add(PROXY_WARMUP_HOLDOFF).unwrap_or(now)
+                            });
+                        }
+                        let expired = idle_since
+                            .is_some_and(|since| since.elapsed() >= self.no_subscriber_grace);
+                        if !self.always && expired {
+                            self.keyframe_cancel.cancel();
+                            self.exit = ProxyExit::Idle;
+                            return SessionOutcome::Stop;
+                        }
+                    } else {
+                        had_subscriber = true;
+                        idle_since = None;
                     }
-                    let mut idle_since = None;
-                    let mut had_subscriber = false;
-                    let interval_duration = no_subscriber_grace
-                        .min(Duration::from_millis(250))
-                        .max(Duration::from_millis(10));
-                    let mut idle_check = tokio::time::interval(interval_duration);
-                    let mut idle_watchdog = tokio::time::interval(Duration::from_secs(1));
-                    idle_watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    let mut last_frame = clock.now().into_std();
-                    let mut last_sync = clock.now().into_std();
-                    let mut sync_anchors: SyncAnchors = HashMap::new();
-                    let mut sync_epoch: Option<i128> = None;
-                    let mut epoch_shift: Option<i128> = None;
-                    loop {
-                        tokio::select! {
-                            _ = server_cancel.cancelled() => {
-                                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                                return Ok(());
-                            }
-                            _ = mount.cancel.cancelled() => {
-                                finish_proxy(&mount, &upstream, ProxyState::Stopped);
-                                return Ok(());
-                            }
-                            _ = idle_check.tick() => {
-                                if mount.frames.receiver_count() == 0 {
-                                    let since = idle_since.get_or_insert_with(|| {
-                                        if had_subscriber {
-                                            clock.now().into_std()
-                                        } else {
-                                            clock.now().into_std().checked_add(PROXY_WARMUP_HOLDOFF).unwrap_or_else(|| clock.now().into_std())
-                                        }
-                                    });
-                                    if !always && since.elapsed() >= no_subscriber_grace {
-                                        finish_proxy(&mount, &upstream, ProxyState::Idle);
-                                        return Ok(());
-                                    }
-                                } else {
-                                    had_subscriber = true;
-                                    idle_since = None;
-                                }
-                            }
-                            // A half-open upstream (peer died without FIN)
-                            // leaves `session.next()` pending forever; a
-                            // media idle watchdog turns that into a stream
-                            // failure so the retry/failover path runs.
-                            _ = idle_watchdog.tick() => {
-                                if last_frame.elapsed() >= endpoint.media_idle_timeout {
-                                    failure_code = rtflow_core::error::ErrorCode::UpstreamUnavailable;
-                                    emit(
-                                        &mount.event_sink,
-                                        FrameworkEvent::Proxy(ProxyEvent::Failed {
-                                            mount: mount.id.clone(),
-                                            code: rtflow_core::error::ErrorCode::UpstreamUnavailable,
-                                        }),
-                                    );
-                                    break;
-                                }
-                            }
-                            frame = session.next() => match frame {
-                                Some(Ok(mut frame)) => {
-                                    last_frame = clock.now().into_std();
-                                    if last_sync.elapsed() >= Duration::from_secs(1) {
-                                        let snapshot = session.quality_snapshot().await;
-                                        (sync_anchors, sync_epoch) = sender_sync_anchors(
-                                            &snapshot,
-                                            &expected_description,
-                                        );
-                                        last_sync = clock.now().into_std();
-                                    }
-                                    if let (Some(anchor), Some(epoch)) =
-                                        (sync_anchors.get(&frame.track_id), sync_epoch)
-                                    {
-                                        let (_, _, clock) = *anchor;
-                                        if let Some(pts) = synced_pts(
-                                            *anchor,
-                                            epoch,
-                                            frame.rtp_timestamp,
-                                        ) {
-                                            let dts_delta = frame
-                                                .dts
-                                                .map(|dts| dts.saturating_sub(frame.pts));
-                                            frame.pts = pts;
-                                            frame.dts =
-                                                Some(frame.pts.checked_add(dts_delta.unwrap_or_default()).unwrap_or(frame.pts));
-                                            frame.rtp_timestamp = (i128::try_from(pts.as_micros()).unwrap_or(0).saturating_mul(i128::from(clock)).checked_div(1_000_000).unwrap_or(0)) as u32;
-                                        }
-                                    }
-                                    let shift = *epoch_shift.get_or_insert_with(|| {
-                                        let base = last_output_pts
-                                            .values()
-                                            .max()
-                                            .copied()
-                                            .unwrap_or(Duration::ZERO);
-                                        let desired = if last_output_pts.is_empty() {
-                                            frame.pts
-                                        } else {
-                                            base.checked_add(Duration::from_millis(1)).unwrap_or(base)
-                                        };
-                                        i128::try_from(desired.as_micros()).unwrap_or(i128::MAX)
-                                            .saturating_sub(i128::try_from(frame.pts.as_micros()).unwrap_or(i128::MAX))
-                                    });
-                                    if shift != 0 {
-                                        frame.pts = shift_duration(frame.pts, shift);
-                                        if let Some(dts) = frame.dts {
-                                            frame.dts = Some(shift_duration(dts, shift));
-                                        }
-                                    }
-                                    if timeline.normalize(&mut frame).is_err() {
-                                        mount.stats.add_dropped(1);
-                                        break;
-                                    }
-                                    last_output_pts.insert(frame.track_id, frame.pts);
-                                    if mount.publish_cached(frame).is_ok() {
-                                        mount.stats.add_accepted(1);
-                                    } else {
-                                        mount.stats.add_dropped(1);
-                                    }
-                                }
-                                Some(Err(error)) => {
-                                    failure_code = error.code();
-                                    emit(
-                                        &mount.event_sink,
-                                        FrameworkEvent::Proxy(ProxyEvent::Failed {
-                                            mount: mount.id.clone(),
-                                            code: error.code(),
-                                        }),
-                                    );
-                                    break;
-                                }
-                                None => break,
+                }
+                // A half-open upstream (peer died without FIN)
+                // leaves `session.next()` pending forever; a
+                // media idle watchdog turns that into a stream
+                // failure so the retry/failover path runs.
+                _ = idle_watchdog.tick() => {
+                    if last_frame.elapsed() >= endpoint.media_idle_timeout {
+                        return SessionOutcome::Ended {
+                            code: ErrorCode::UpstreamUnavailable,
+                            count_failure: true,
+                            report: true,
+                        };
+                    }
+                }
+                frame = session.next() => match frame {
+                    Some(Ok(mut frame)) => {
+                        last_frame = self.clock.now().into_std();
+                        if last_sync.elapsed() >= Duration::from_secs(1) {
+                            let snapshot = session.quality_snapshot().await;
+                            (sync_anchors, sync_epoch) = sender_sync_anchors(
+                                &snapshot,
+                                &self.expected_description,
+                            );
+                            last_sync = self.clock.now().into_std();
+                        }
+                        if let (Some(anchor), Some(epoch)) =
+                            (sync_anchors.get(&frame.track_id), sync_epoch)
+                        {
+                            let (_, _, clock) = *anchor;
+                            if let Some(pts) = synced_pts(
+                                *anchor,
+                                epoch,
+                                frame.rtp_timestamp,
+                            ) {
+                                let dts_delta = frame
+                                    .dts
+                                    .map(|dts| dts.saturating_sub(frame.pts));
+                                frame.pts = pts;
+                                frame.dts =
+                                    Some(frame.pts.checked_add(dts_delta.unwrap_or_default()).unwrap_or(frame.pts));
+                                frame.rtp_timestamp = (i128::try_from(pts.as_micros()).unwrap_or(0).saturating_mul(i128::from(clock)).checked_div(1_000_000).unwrap_or(0)) as u32;
                             }
                         }
+                        let shift = *epoch_shift.get_or_insert_with(|| {
+                            let base = self
+                                .last_output_pts
+                                .values()
+                                .max()
+                                .copied()
+                                .unwrap_or(Duration::ZERO);
+                            let desired = if self.last_output_pts.is_empty() {
+                                frame.pts
+                            } else {
+                                base.checked_add(Duration::from_millis(1)).unwrap_or(base)
+                            };
+                            i128::try_from(desired.as_micros()).unwrap_or(i128::MAX)
+                                .saturating_sub(i128::try_from(frame.pts.as_micros()).unwrap_or(i128::MAX))
+                        });
+                        if shift != 0 {
+                            frame.pts = shift_duration(frame.pts, shift);
+                            if let Some(dts) = frame.dts {
+                                frame.dts = Some(shift_duration(dts, shift));
+                            }
+                        }
+                        if self.timeline.normalize(&mut frame).is_err() {
+                            self.mount.stats.add_dropped(1);
+                            return SessionOutcome::Ended {
+                                code: ErrorCode::UpstreamUnavailable,
+                                count_failure: true,
+                                report: false,
+                            };
+                        }
+                        self.last_output_pts.insert(frame.track_id, frame.pts);
+                        if self.mount.publish_cached(frame).is_ok() {
+                            self.mount.stats.add_accepted(1);
+                        } else {
+                            self.mount.stats.add_dropped(1);
+                        }
+                    }
+                    Some(Err(error)) => {
+                        return SessionOutcome::Ended {
+                            code: error.code(),
+                            count_failure: true,
+                            report: true,
+                        };
+                    }
+                    None => {
+                        return SessionOutcome::Ended {
+                            code: ErrorCode::UpstreamUnavailable,
+                            count_failure: true,
+                            report: false,
+                        };
                     }
                 }
             }
-            Err(error) => {
-                failure_code = error.code();
-                emit(
-                    &mount.event_sink,
-                    FrameworkEvent::Proxy(ProxyEvent::Failed {
-                        mount: mount.id.clone(),
-                        code: failure_code,
-                    }),
-                );
-            }
         }
-        keyframe_cancel.cancel();
-        if let Some(state) = health.get_mut(endpoint_index) {
-            state.record_failure(failure_code, &upstream.failover, clock.now().into_std());
-            if endpoints.len() == 1 {
+    }
+}
+
+#[async_trait::async_trait]
+impl ReconnectConnector for ProxyConnector {
+    type Session = PlaySession;
+
+    async fn connect(&mut self, attempts: u32) -> Result<Self::Session, ConnectFailure> {
+        self.connect_inner(attempts).await
+    }
+
+    async fn run_session(&mut self, session: &mut Self::Session) -> SessionOutcome {
+        self.run_session_inner(session).await
+    }
+
+    fn before_attempt(&mut self) -> bool {
+        self.lifecycle_gate()
+    }
+
+    fn on_connected(&mut self, session: &mut Self::Session) {
+        self.on_connected_inner(session);
+    }
+
+    fn on_failure(&mut self, code: ErrorCode, report: bool) {
+        // Per-attempt token: the keyframe forwarder must stop when this
+        // session ends, not linger until the next reconnect.
+        self.keyframe_cancel.cancel();
+        if report {
+            emit(
+                &self.mount.event_sink,
+                FrameworkEvent::Proxy(ProxyEvent::Failed {
+                    mount: self.mount.id.clone(),
+                    code,
+                }),
+            );
+        }
+        if let Some(state) = self.selected.and_then(|index| self.health.get_mut(index)) {
+            state.record_failure(code, &self.upstream.failover, self.clock.now().into_std());
+            if self.endpoints.len() == 1 {
                 state.circuit_open_until = None;
             }
         }
-
-        attempts = attempts.saturating_add(1);
-        let delay = upstream.next_retry(attempts);
-        if proxy_backoff(&mount, &upstream, &server_cancel, attempts, delay, &clock).await {
-            finish_proxy(&mount, &upstream, ProxyState::Stopped);
-            return Ok(());
-        }
     }
+
+    fn delay_for(&mut self, attempts: u32) -> Duration {
+        self.upstream.next_retry(attempts)
+    }
+
+    async fn wait_backoff(&mut self, attempts: u32, delay: Duration) -> bool {
+        proxy_backoff(
+            &self.mount,
+            &self.upstream,
+            &self.server_cancel,
+            attempts,
+            delay,
+            &self.clock,
+        )
+        .await
+    }
+}
+
+async fn run_proxy(
+    mount: Arc<Mount>,
+    upstream: UpstreamConfig,
+    server_cancel: CancellationToken,
+    no_subscriber_grace: Duration,
+    always: bool,
+    clock: Arc<dyn Clock>,
+) -> rtflow_core::error::Result<()> {
+    let _guard = ProxyRunGuard {
+        mount: mount.clone(),
+        upstream: upstream.clone(),
+    };
+    let Some(expected_description) = upstream.cached_description.clone() else {
+        finish_proxy(&mount, &upstream, ProxyState::Stopped);
+        return Ok(());
+    };
+    let mut continuity = upstream.continuity;
+    // PTS continuity across reconnects is handled below with one global shift
+    // so Sender-Report track offsets survive the new epoch.
+    continuity.preserve_presentation_time = false;
+    let Ok(timeline) = TimelineNormalizer::new(&expected_description, continuity) else {
+        finish_proxy(&mount, &upstream, ProxyState::Stopped);
+        return Ok(());
+    };
+    let endpoints = upstream.endpoints();
+    let mut connector = ProxyConnector {
+        mount: mount.clone(),
+        upstream: upstream.clone(),
+        server_cancel,
+        health: vec![UpstreamHealth::default(); endpoints.len()],
+        selector: PolicySelector {
+            strategy: upstream.failover.strategy,
+        },
+        endpoints,
+        expected_description,
+        timeline,
+        last_output_pts: HashMap::new(),
+        no_subscriber_grace,
+        always,
+        clock,
+        no_subscriber_since: None,
+        had_subscriber: false,
+        selected: None,
+        endpoint: None,
+        keyframe_cancel: CancellationToken::new(),
+        exit: ProxyExit::Stopped,
+    };
+    run_reconnect_loop(&mut connector, None).await;
+    let final_state = match connector.exit {
+        ProxyExit::Idle => ProxyState::Idle,
+        ProxyExit::Stopped => ProxyState::Stopped,
+    };
+    finish_proxy(&mount, &upstream, final_state);
+    Ok(())
 }
 
 fn synced_pts(anchor: (i128, u32, u32), epoch: i128, rtp_timestamp: u32) -> Option<Duration> {
