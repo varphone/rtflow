@@ -7,6 +7,8 @@
 
 ### Added
 
+- API 收敛到单一 v1 命名空间（发布前清理，无兼容保留）：删除 admin crate 的旧版重复端点（/admin/api/paths|keys|proxies|recordings|vods 及流 DELETE kick）与 proxies 模块，ControlPlane trait 瘦身为仅 audit/testing、本机 ControlBridge 同步删除对应字段与方法；前端全部改走 /admin/api/v1/*（vod 列表补 cached/cache_bytes 并新增单条 POST /vods/{id}/refresh、recordings start/stop 改查询参数、kick 改 POST /kick）；admin 剩余端点（login/logout/session/overview/streams/system/testing/audit）改注册到 v1 前缀。带 feature 的 admin 集成测试与 control_plane 测试路径同步迁移。
+- 部署审查修复：Helm 补 pod fsGroup 10001 与 runAsNonRoot（此前 PVC 根目录 root 属主会让非 root 容器写不进状态目录）、Dockerfile 固定 rtflow uid/gid 为 10001、补 ws 18088 容器端口；/proxies/config 对 URL 内嵌密码做服务端脱敏；HA 启用未配 heartbeat_token 时启动警告。
 - SRT 端点唯一性与 WebRTC 预览跨 NAT：存储层拒绝同方向重名/重复 mount 的 SRT 端点（空名不判重、跨方向放行），补回归测试；内置 TURN 配置可路由地址时经 AdminConfig 下发 stun+turn ICE 条目到 streams 视图，管理台 WebRTC 预览不再固定空 iceServers（此前仅局域网直连可用）。
 - 大列表分页与配置结构浏览器：直播流（50/页）、点播（24/页）、录制（50/页）改为客户端分页，只渲染当前页切片（此前全量 innerHTML 重建，条目多时搜索/轮询卡顿），页码进 URL、筛选与排序回第一页、选择跨页保留并剪掉已消失项、导出仍是全部筛选结果；系统页新增配置结构浏览器，列出 /config/schema 的各段字段、类型与默认值并支持搜索（只读参考，TOML 仍是唯一编辑面）。
 - 管理界面共享组件与配置安全链重构：弹窗改为分层 modal 栈（抽屉内确认不再销毁抽屉、confirmDialog 在 ESC/背景/X 关闭时兑现不再挂起、关层还原焦点、命令面板补 listbox aria 与 Tab 陷阱、toast 补图标与可达关闭、secretDialog 复制失败保留对话框不丢密钥）；paths/proxies/srt 编辑与删除全面带 If-Match 乐观并发（412 冲突不再静默覆盖）；Proxy 表单补 enabled 开关/description_refresh/outputs.read/每上游超时且后端按 URL 保留 jitter 与默认超时、空串密码表示显式清除（URL 变更未填密码时表单告警并节流找回逻辑）；Path 来源徽章与写操作门禁（配置只读/动态/拉流托管不可编删）、tenant 支持显式清空、表单补 labels/metadata/ttl、断开操作补确认；SRT 校验（IP 字面量、push mount 必填、passphrase 字节长度、克隆不带孤儿 pbkeylen、详情以 encrypted 为准、排序绑定改委托修复 paint 后失效）；密钥协议改枚举勾选并保留自定义值、角色空选拦截、续签确认旧密钥仍有效；只读模式 api 层拦截全部写请求且各页隐藏写入口；系统页保存加确认/脱敏行预检/防重、接入此前零调用的 /config/schema 与 /config/reloads 呈现真实热重载结果、复制下载取当前编辑文本、诊断信息按点击时值生成。
