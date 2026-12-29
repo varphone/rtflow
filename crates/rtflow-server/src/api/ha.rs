@@ -28,6 +28,9 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
                                 "rtsp_port": node.status.rtsp_port,
                                 "sessions_active": node.status.sessions_active,
                                 "version": node.status.version,
+                                "term": node.status.term,
+                                "epoch": node.status.epoch,
+                                "last_seen_secs_ago": node.last_seen.elapsed().as_secs(),
                                 "mounts": node.status.mounts,
                             })
                         })

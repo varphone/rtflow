@@ -7,14 +7,14 @@ let status = "all";
 let sort = { field: "path", dir: 1 };
 let all = [];
 
-function row(item) {
+function row(item, readonly = false) {
   return `<tr data-recording="${esc(item.path)}">
     <td><button class="link-cell mono" data-action="detail" data-path="${esc(item.path)}">${esc(item.path)}</button></td>
     <td data-cell="status">${item.active ? '<span class="badge ok">录制中</span>' : '<span class="badge">已停止</span>'}</td>
     <td class="mono" data-cell="segments">${num(item.segments)}</td>
     <td class="mono" data-cell="bytes">${bytes(item.bytes)}</td>
     <td class="cell-sub" data-cell="error">${esc(item.last_error || "—")}</td>
-    <td><div class="row-actions"><button class="btn small ghost" data-action="vod" data-path="${esc(item.path)}">点播</button><button class="btn small" data-action="${item.active ? "stop" : "start"}" data-path="${esc(item.path)}" data-cell="action">${item.active ? "停止" : "开始"}</button></div></td>
+    <td><div class="row-actions"><button class="btn small ghost" data-action="vod" data-path="${esc(item.path)}" aria-label="查看 ${esc(item.path)} 点播">点播</button>${readonly ? "" : `<button class="btn small" data-action="${item.active ? "stop" : "start"}" data-path="${esc(item.path)}" data-cell="action" aria-label="${item.active ? "停止" : "开始"} ${esc(item.path)} 录制">${item.active ? "停止" : "开始"}</button>`}</div></td>
   </tr>`;
 }
 
@@ -32,16 +32,16 @@ function view() {
   });
 }
 
-function table(items) {
+function table(items, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data recordings-table"><caption class="sr-only">共 ${items.length} 条录制任务</caption>
     <thead><tr><th><button class="sort-btn" data-sort="path">路径${arrow("path")}</button></th><th>状态</th>
       <th><button class="sort-btn" data-sort="segments">分段${arrow("segments")}</button></th>
       <th><button class="sort-btn" data-sort="bytes">大小${arrow("bytes")}</button></th><th>错误</th><th></th></tr></thead>
-    <tbody id="recording-rows">${items.length ? items.map(row).join("") : `<tr><td colspan="6" class="empty-cell">没有匹配的录制任务</td></tr>`}</tbody></table></div>`;
+    <tbody id="recording-rows">${items.length ? items.map((item) => row(item, readonly)).join("") : `<tr><td colspan="6" class="empty-cell">没有匹配的录制任务</td></tr>`}</tbody></table></div>`;
 }
 
-export async function render(params) {
+export async function render(params, ctx) {
   query = params?.get("q") || "";
   const linkedStatus = params?.get("status");
   status = ["all", "active", "inactive"].includes(linkedStatus) ? linkedStatus : "all";
@@ -60,44 +60,57 @@ export async function render(params) {
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-rec-search aria-label="搜索录制任务" value="${esc(query)}" placeholder="搜索录制路径"></div>
       <div class="seg"><button data-rec-status="all" class="${status === "all" ? "active" : ""}">全部</button><button data-rec-status="active" class="${status === "active" ? "active" : ""}">录制中</button><button data-rec-status="inactive" class="${status === "inactive" ? "active" : ""}">已停止</button></div>
       <span class="meta" data-rec-count>${initial.length} 条 · ${initial.filter((item) => item.active).length} 录制中</span><span class="meta" data-rec-updated style="margin-left:0"></span><button class="btn small ghost" data-rec-reset ${query.trim() || status !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel">${initial.length ? table(initial) : empty("暂无录制任务", "在路径中开启录制，或等待发布者上线", "record", `<a class="btn small" href="#/config/paths">前往路径配置</a>`)}</section>`,
+      <section class="panel">${initial.length ? table(initial, ctx.readonly) : empty("暂无录制任务", "在路径中开启录制，或等待发布者上线", "record", `<a class="btn small" href="#/config/paths">前往路径配置</a>`)}</section>`,
     mount(root, ctx) {
       const search = root.querySelector("[data-rec-search]");
       const reset = root.querySelector("[data-rec-reset]");
       syncSortAria(root.querySelector(".panel"), sort);
       const count = root.querySelector("[data-rec-count]");
       const updatedLabel = root.querySelector("[data-rec-updated]");
-      const markUpdated = () => { if (updatedLabel) updatedLabel.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`; };
+      const markUpdated = (degraded = false) => { if (updatedLabel) updatedLabel.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}${degraded ? " · 刷新失败" : ""}`; };
       markUpdated();
       const panel = root.querySelector("section.panel");
       let visible = initial;
       let hovered = false;
-      const sync = () => root.querySelectorAll("[data-rec-status]").forEach((button) => button.classList.toggle("active", button.dataset.recStatus === status));
+      let focused = false;
+      const sync = () => root.querySelectorAll("[data-rec-status]").forEach((button) => { button.classList.toggle("active", button.dataset.recStatus === status); button.setAttribute("aria-pressed", String(button.dataset.recStatus === status)); });
       const paint = () => {
         visible = view();
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
         reset.hidden = !(query.trim() || status !== "all");
-        panel.innerHTML = visible.length ? table(visible) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record", (!query && status === "all") ? `<a class="btn small" href="#/config/paths">前往路径配置</a>` : "");
+        panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record", (!query && status === "all") ? `<a class="btn small" href="#/config/paths">前往路径配置</a>` : "");
         markUpdated();
         syncSortAria(panel, sort);
         sync();
       };
+      let refreshing = false;
+      let failStreak = 0;
       const refresh = async () => {
-        try { all = await api("/recordings"); } catch (error) { toast(error.message, "bad"); return; }
-        const tbody = panel.querySelector("#recording-rows");
-        const next = view();
-        const existing = tbody ? [...tbody.querySelectorAll("tr[data-recording]")].map((item) => item.dataset.recording) : [];
-        const nextPaths = next.map((item) => item.path);
-        if (!tbody || existing.length !== nextPaths.length || existing.some((path, index) => path !== nextPaths[index])) {
-          visible = next;
-          count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
-        reset.hidden = !(query.trim() || status !== "all");
-          panel.innerHTML = visible.length ? table(visible) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record");
-          syncSortAria(panel, sort);
-          sync();
-          markUpdated();
-          return;
-        }
+        if (refreshing) return;
+        refreshing = true;
+        try {
+          try { all = await api("/recordings"); failStreak = 0; } catch (error) {
+            failStreak += 1;
+            markUpdated(true);
+            if (failStreak === 1) toast("录制状态刷新失败，将自动重试：" + error.message, "bad");
+            return;
+          }
+          const tbody = panel.querySelector("#recording-rows");
+          const next = view();
+          const existing = tbody ? [...tbody.querySelectorAll("tr[data-recording]")].map((item) => item.dataset.recording) : [];
+          const nextPaths = next.map((item) => item.path);
+          if (!tbody || existing.length !== nextPaths.length || existing.some((path, index) => path !== nextPaths[index])) {
+            visible = next;
+            count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
+            reset.hidden = !(query.trim() || status !== "all");
+            if (!panel.contains(document.activeElement)) {
+              panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record");
+              syncSortAria(panel, sort);
+              sync();
+            }
+            markUpdated();
+            return;
+          }
         for (const item of next) {
           const row = tbody.querySelector(`tr[data-recording="${CSS.escape(item.path)}"]`);
           if (!row) continue;
@@ -109,8 +122,14 @@ export async function render(params) {
           action.dataset.action = item.active ? "stop" : "start";
           action.textContent = item.active ? "停止" : "开始";
         }
-        visible = next;
-        markUpdated();
+          visible = next;
+          count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
+          markUpdated();
+        } finally {
+          refreshing = false;
+          const refreshBtn = root.querySelector("[data-action=refresh]");
+          if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.classList.remove("loading"); }
+        }
       };
       const syncUrl = () => {
         const params = new URLSearchParams();
@@ -123,7 +142,7 @@ export async function render(params) {
       };
       search.oninput = () => { query = search.value; paint(); syncUrl(); };
       reset.onclick = () => {
-        query = ""; status = "all"; search.value = "";
+        query = ""; status = "all"; sort = { field: "path", dir: 1 }; search.value = "";
         sync(); paint(); syncUrl();
       };
       root.querySelectorAll("[data-rec-status]").forEach((button) => button.onclick = () => { status = button.dataset.recStatus; paint(); syncUrl(); });
@@ -153,7 +172,12 @@ export async function render(params) {
         } catch (error) { toast(error.message, "bad"); }
         finally { target.disabled = false; target.classList.remove("loading"); }
       });
-      root.querySelector("[data-action=refresh]").onclick = () => refresh();
+      root.querySelector("[data-action=refresh]").onclick = (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.classList.add("loading");
+        refresh();
+      };
       root.querySelector("[data-rec-export]").onclick = () => {
         exportCsv(`recordings-${new Date().toISOString().slice(0, 10)}.csv`,
           ["path", "active", "started_at", "segments", "bytes", "dropped", "last_error", "directory"],
@@ -162,9 +186,9 @@ export async function render(params) {
       };
       panel.addEventListener("mouseenter", () => { hovered = true; });
       panel.addEventListener("mouseleave", () => { hovered = false; });
-      panel.addEventListener("focusin", () => { hovered = true; });
-      panel.addEventListener("focusout", () => { hovered = false; });
-      const timer = setInterval(() => { if (!document.hidden && !hovered) refresh(); }, 2000);
+      panel.addEventListener("focusin", () => { focused = true; });
+      panel.addEventListener("focusout", (event) => { if (!panel.contains(event.relatedTarget)) focused = false; });
+      const timer = setInterval(() => { if (!document.hidden && !hovered && !focused) refresh(); }, 2000);
       return () => clearInterval(timer);
     },
   };
@@ -180,14 +204,14 @@ function openRecordingDetail(item, ctx) {
     body: `<div class="stack">
       <div class="detail-grid">
         <div class="detail-item"><span>状态</span><strong data-rec-detail="status">${item.active ? "录制中" : "已停止"}</strong></div>
-        <div class="detail-item"><span>开始时间</span><strong>${esc(dateTime(item.started_at))}</strong></div>
+        <div class="detail-item"><span>开始时间</span><strong data-rec-detail="started">${esc(dateTime(item.started_at))}</strong></div>
         <div class="detail-item"><span>分段</span><strong class="mono" data-rec-detail="segments">${num(item.segments)}</strong></div>
         <div class="detail-item"><span>已写入</span><strong class="mono" data-rec-detail="bytes">${bytes(item.bytes)}</strong></div>
         <div class="detail-item"><span>丢弃</span><strong class="mono" data-rec-detail="dropped">${num(item.dropped)}</strong></div>
         <div class="detail-item"><span>错误</span><strong class="cell-sub" data-rec-detail="error">${esc(item.last_error || "—")}</strong></div>
       </div>
       <section class="drawer-section"><div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0">录制目录</h3><button class="btn small ghost" data-rec-copy style="margin-left:auto">复制</button></div><pre class="code wrap">${esc(item.directory || "—")}</pre></section>
-      <div class="actions"><button class="btn small" data-rec-detail-toggle>${item.active ? "停止录制" : "开始录制"}</button>
+      <div class="actions"><button class="btn small" data-rec-detail-toggle ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>${item.active ? "停止录制" : "开始录制"}</button>
         <button class="btn small ghost" data-rec-detail-vod>查看点播</button></div>
     </div>`,
     onClose() { if (timer) clearInterval(timer); },
@@ -201,16 +225,19 @@ function openRecordingDetail(item, ctx) {
         if (!current) {
           set("status", "已结束");
           active = false;
-          root.querySelector("[data-rec-detail-toggle]").textContent = "开始录制";
+          const toggle = root.querySelector("[data-rec-detail-toggle]");
+          if (toggle) toggle.textContent = "开始录制";
           return;
         }
         active = current.active;
         set("status", active ? "录制中" : "已停止");
+        set("started", dateTime(current.started_at));
         set("segments", num(current.segments));
         set("bytes", bytes(current.bytes));
         set("dropped", num(current.dropped));
         set("error", current.last_error || "—");
-        root.querySelector("[data-rec-detail-toggle]").textContent = active ? "停止录制" : "开始录制";
+        const toggle = root.querySelector("[data-rec-detail-toggle]");
+        if (toggle) toggle.textContent = active ? "停止录制" : "开始录制";
       };
       timer = setInterval(update, 2000);
       const close = () => root.querySelector("[data-close-drawer]")?.click();

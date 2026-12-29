@@ -7,7 +7,7 @@ let query = "";
 let status = "all";
 let sort = { field: "name", dir: 1 };
 
-export async function render(params) {
+export async function render(params, ctx) {
   query = params?.get("q") || "";
   const linkedStatus = params?.get("status");
   status = ["all", "live", "idle"].includes(linkedStatus) ? linkedStatus : "all";
@@ -25,10 +25,10 @@ export async function render(params) {
     actions: `<button class="btn small" data-live-export>导出</button><button class="btn small ghost active" data-live-auto>自动刷新：开</button><button class="btn small" data-live-refresh>刷新</button>`,
     html: `<div class="toolbar">
       <div class="search">${iconSvg("search")}<input class="input" type="search" data-live-search aria-label="搜索直播流" value="${esc(query)}" placeholder="搜索名称、路径或编码"></div>
-      <div class="seg"><button data-live-status="all">全部</button><button data-live-status="live">直播中</button><button data-live-status="idle">待机</button></div>
+      <div class="seg"><button data-live-status="all" aria-pressed="true">全部</button><button data-live-status="live" aria-pressed="false">直播中</button><button data-live-status="idle" aria-pressed="false">待机</button></div>
       <span class="meta" data-live-count></span><span class="meta" data-live-updated></span>
       <button class="btn small ghost" data-live-reset ${query.trim() || status !== "all" ? "" : "hidden"}>重置</button>
-      <button class="btn small danger" data-bulk-kick disabled>断开所选</button></div>
+      ${ctx.readonly ? "" : `<button class="btn small danger" data-bulk-kick disabled>断开所选</button>`}</div>
       <section class="panel" data-live-panel></section>`,
     mount(root, ctx) {
       const panel = root.querySelector("[data-live-panel]");
@@ -45,7 +45,7 @@ export async function render(params) {
         bulk.disabled = selected.size === 0;
         bulk.textContent = selected.size ? `断开所选 (${selected.size})` : "断开所选";
       };
-      const syncStatus = () => root.querySelectorAll("[data-live-status]").forEach((button) => button.classList.toggle("active", button.dataset.liveStatus === status));
+      const syncStatus = () => root.querySelectorAll("[data-live-status]").forEach((button) => { button.classList.toggle("active", button.dataset.liveStatus === status); button.setAttribute("aria-pressed", String(button.dataset.liveStatus === status)); });
       const view = () => {
         const q = query.trim().toLowerCase();
         const items = liveStreams.filter((stream) => {
@@ -64,13 +64,13 @@ export async function render(params) {
           return (a < b ? -1 : a > b ? 1 : 0) * sort.dir;
         });
       };
-      const markUpdated = () => { const node = root.querySelector("[data-live-updated]"); if (node) node.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`; };
+      const markUpdated = (degraded = false) => { const node = root.querySelector("[data-live-updated]"); if (node) node.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}${degraded ? " · 刷新失败" : ""}`; };
       const paint = () => {
         visible = view();
         markUpdated();
         count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
         reset.hidden = !(query.trim() || status !== "all");
-        panel.innerHTML = visible.length ? table(visible, selected) : empty("没有匹配的流", "调整筛选条件或等待推流", "live");
+        panel.innerHTML = visible.length ? table(visible, selected, ctx.readonly) : empty("没有匹配的流", "调整筛选条件或等待推流", "live");
         syncSortAria(panel, sort);
         const all = panel.querySelector("[data-select-all]");
         if (all) {
@@ -92,7 +92,7 @@ export async function render(params) {
       search.oninput = () => { query = search.value; paint(); syncUrl(); };
       root.querySelectorAll("[data-live-status]").forEach((button) => button.onclick = () => { status = button.dataset.liveStatus; paint(); syncUrl(); });
       reset.onclick = () => {
-        query = ""; status = "all"; search.value = "";
+        query = ""; status = "all"; sort = { field: "name", dir: 1 }; search.value = "";
         syncStatus(); paint(); syncUrl();
       };
       root.addEventListener("change", (event) => {
@@ -133,17 +133,27 @@ export async function render(params) {
         toast(failed ? `已断开 ${total - failed} 条，${failed} 条失败` : `已断开 ${total} 条流`, failed ? "bad" : "ok");
         ctx.reload();
       };
+      let refreshing = false;
       const refresh = async () => {
-        let next;
-        try { next = (await api("/streams")).items || []; } catch (_) { return; }
-        liveStreams = next;
-        const filtered = view();
-        const existing = [...panel.querySelectorAll("tr[data-stream]")].map((row) => row.dataset.stream);
-        if (existing.length !== filtered.length || existing.some((path, index) => path !== filtered[index].path)) {
-          visible = filtered;
-          paint();
-          return;
-        }
+        if (refreshing) return;
+        refreshing = true;
+        try {
+          let next;
+          try { next = (await api("/streams")).items || []; } catch (_) { markUpdated(true); return; }
+          liveStreams = next;
+          const alivePaths = new Set(next.map((stream) => stream.path));
+          for (const path of [...selected]) {
+            if (!alivePaths.has(path)) selected.delete(path);
+          }
+          syncBulk();
+          const filtered = view();
+          const existing = [...panel.querySelectorAll("tr[data-stream]")].map((row) => row.dataset.stream);
+          if (existing.length !== filtered.length || existing.some((path, index) => path !== filtered[index].path)) {
+            visible = filtered;
+            if (!panel.contains(document.activeElement)) paint();
+            else count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
+            return;
+          }
         for (const stream of filtered) {
           const row = panel.querySelector(`tr[data-stream="${CSS.escape(stream.path)}"]`);
           if (!row) continue;
@@ -153,8 +163,14 @@ export async function render(params) {
           row.querySelector('[data-cell="subscribers"]').textContent = num(stream.subscribers);
           row.querySelector('[data-cell="metrics"]').innerHTML = `<span style="color:var(--ok)">${num(stream.accepted_frames)}</span> / <span style="color:var(--bad)">${num(stream.dropped_frames)}</span>`;
         }
-        visible = filtered;
-        markUpdated();
+          visible = filtered;
+          count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
+          markUpdated();
+        } finally {
+          refreshing = false;
+          const refreshBtn = root.querySelector("[data-live-refresh]");
+          if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.classList.remove("loading"); }
+        }
       };
       const setAuto = (enabled) => {
         automatic = enabled;
@@ -162,6 +178,7 @@ export async function render(params) {
         const button = root.querySelector("[data-live-auto]");
         button.textContent = enabled ? "自动刷新：开" : "自动刷新：关";
         button.classList.toggle("active", enabled);
+        button.setAttribute("aria-pressed", String(enabled));
         if (timer) { clearInterval(timer); timer = null; }
         if (enabled) timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
       };
@@ -172,7 +189,12 @@ export async function render(params) {
         ctx.toast(`已导出 ${visible.length} 条流`, "ok");
       };
       root.querySelector("[data-live-auto]").onclick = () => setAuto(!automatic);
-      root.querySelector("[data-live-refresh]").onclick = () => refresh();
+      root.querySelector("[data-live-refresh]").onclick = (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.classList.add("loading");
+        refresh();
+      };
       root.addEventListener("click", async (event) => {
         const sorter = event.target.closest("[data-sort]");
         if (sorter) {
@@ -200,8 +222,9 @@ export async function render(params) {
           try { await copyText(target.dataset.url); toast("地址已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
         } else if (action === "kick") {
           if (!await confirmDialog({ title: "断开流", message: `断开 ${target.dataset.path} 并关闭全部订阅？`, confirmLabel: "断开", danger: true })) return;
+          target.disabled = true; target.classList.add("loading");
           try { await api("/streams?path=" + encodeURIComponent(target.dataset.path), { method: "DELETE" }); selected.delete(target.dataset.path); toast("流已断开", "ok"); ctx.reload(); }
-          catch (error) { toast(error.message, "bad"); }
+          catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
         }
       });
       paint();
@@ -211,7 +234,7 @@ export async function render(params) {
   };
 }
 
-function table(items, selected) {
+function table(items, selected, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data live-table"><caption class="sr-only">共 ${items.length} 条直播流</caption><thead><tr><th class="select-col"><input type="checkbox" data-select-all aria-label="选择全部"></th>
     <th><button class="sort-btn" data-sort="name">流${arrow("name")}</button></th>
@@ -226,12 +249,12 @@ function table(items, selected) {
       <td class="faint" data-cell="audio">${esc(audioLabel(stream.audio))}</td>
       <td class="mono" data-cell="subscribers">${num(stream.subscribers)}</td>
       <td class="mono" data-cell="metrics"><span style="color:var(--ok)">${num(stream.accepted_frames)}</span> / <span style="color:var(--bad)">${num(stream.dropped_frames)}</span></td>
-      <td><div class="row-actions"><button class="btn small ghost" data-action="detail" data-path="${esc(stream.path)}">详情</button>
-        <button class="btn small" data-action="play" data-path="${esc(stream.path)}">HLS</button>
-        <button class="btn small ghost" data-action="play-ll" data-path="${esc(stream.path)}">LL</button>
-        <button class="btn small ghost" data-action="play-dash" data-path="${esc(stream.path)}">DASH</button>
-        <button class="btn small ghost" data-action="play-webrtc" data-path="${esc(stream.path)}">WebRTC</button>
-        <button class="btn small danger" data-action="kick" data-path="${esc(stream.path)}">断开</button></div></td>
+      <td><div class="row-actions"><button class="btn small ghost" data-action="detail" data-path="${esc(stream.path)}" aria-label="查看 ${esc(stream.name)} 详情">详情</button>
+        <button class="btn small" data-action="play" data-path="${esc(stream.path)}" aria-label="播放 ${esc(stream.name)}（HLS）" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>HLS</button>
+        <button class="btn small ghost" data-action="play-ll" data-path="${esc(stream.path)}" aria-label="播放 ${esc(stream.name)}（LL-HLS）" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>LL</button>
+        <button class="btn small ghost" data-action="play-dash" data-path="${esc(stream.path)}" aria-label="播放 ${esc(stream.name)}（DASH）" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>DASH</button>
+        <button class="btn small ghost" data-action="play-webrtc" data-path="${esc(stream.path)}" aria-label="播放 ${esc(stream.name)}（WebRTC）" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>WebRTC</button>
+        ${readonly ? "" : `<button class="btn small danger" data-action="kick" data-path="${esc(stream.path)}" aria-label="断开 ${esc(stream.name)}" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>断开</button>`}</div></td>
     </tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -253,7 +276,7 @@ function detail(stream) {
       <div class="detail-item"><span>RTP 流量</span><strong class="mono" data-detail="octets">${bytes(stream.rtp_octets)}</strong></div>
     </div></section>
     <section class="drawer-section"><h3>播放地址</h3>${endpoint("HLS", stream.hls_url)}${endpoint("LL-HLS", stream.ll_hls_url)}${endpoint("DASH", stream.dash_url)}${endpoint("LL-DASH", stream.dash_ll_url)}${endpoint("WebRTC", stream.webrtc_url)}${endpoint("RTSP", stream.rtsp_url)}${endpoint("RTMP", stream.rtmp_url)}</section>
-    <div class="actions"><button class="btn small" data-detail-play="hls">预览 HLS</button><button class="btn small" data-detail-play="ll">预览 LL-HLS</button><button class="btn small" data-detail-play="dash">预览 DASH</button><button class="btn small" data-detail-play="dash-ll">预览 LL-DASH</button><button class="btn small" data-detail-play="webrtc">预览 WebRTC</button><button class="btn small ghost" data-detail-copy-all>复制全部地址</button><button class="btn small danger" data-detail-kick>断开此流</button></div>
+    <div class="actions"><button class="btn small" data-detail-play="hls" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>预览 HLS</button><button class="btn small" data-detail-play="ll" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>预览 LL-HLS</button><button class="btn small" data-detail-play="dash" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>预览 DASH</button><button class="btn small" data-detail-play="dash-ll" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>预览 LL-DASH</button><button class="btn small" data-detail-play="webrtc" ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>预览 WebRTC</button><button class="btn small ghost" data-detail-copy-all>复制全部地址</button><button class="btn small danger" data-detail-kick ${stream.publisher ? "" : "disabled title=\"暂无发布者\""}>断开此流</button></div>
   </div>`;
 }
 
@@ -273,16 +296,23 @@ function openDetail(stream, ctx) {
           const payload = await api("/streams");
           current = (payload.items || payload).find((item) => item.path === stream.path);
         } catch (_) { return; }
+        const setPlayable = (enabled) => {
+          root.querySelectorAll("[data-detail-play], [data-detail-kick]").forEach((button) => { button.disabled = !enabled; });
+        };
         if (!current) {
           const status = root.querySelector('[data-detail="status"]');
           if (status) status.textContent = "已离线";
+          setPlayable(false);
           return;
         }
         const set = (name, value) => { const node = root.querySelector(`[data-detail="${name}"]`); if (node) node.textContent = value; };
         set("status", current.publisher ? "发布中" : "待机");
+        setPlayable(Boolean(current.publisher));
         set("subscribers", num(current.subscribers));
         set("accepted", num(current.accepted_frames));
         set("dropped", num(current.dropped_frames));
+        const droppedNode = root.querySelector('[data-detail="dropped"]');
+        if (droppedNode) droppedNode.style.color = current.dropped_frames ? "var(--bad)" : "inherit";
         set("packets", num(current.rtp_packets));
         set("octets", bytes(current.rtp_octets));
       };

@@ -9,19 +9,23 @@ const actionNames = {
   "record.start": "开始录制", "record.stop": "停止录制",
 };
 
-async function load() {
-  const [overview, streamsPayload, proxiesPayload, pulls, pushes, recordings, system, audit] = await Promise.all([
+async function load(prev = null) {
+  const settled = await Promise.allSettled([
     api("/overview"), api("/streams"), apiV1("/proxies"), apiV1("/srt/pulls"), apiV1("/srt/pushes"), api("/recordings"), api("/system"), api("/audit?limit=100"),
   ]);
+  const pick = (index, fallback) => settled[index].status === "fulfilled" ? settled[index].value : fallback;
+  const streamsPayload = pick(1, prev?.streams ? { items: prev.streams } : {});
+  const proxiesPayload = pick(2, prev?.proxies ? { proxies: prev.proxies } : {});
   return {
-    overview,
-    streams: streamsPayload.items || streamsPayload,
+    overview: pick(0, prev?.overview || {}),
+    streams: streamsPayload.items || streamsPayload || [],
     proxies: proxiesPayload.proxies || proxiesPayload || [],
-    pulls: pulls.items || [],
-    pushes: pushes.items || [],
-    recordings,
-    system,
-    audit: audit.events || [],
+    pulls: pick(3, { items: prev?.pulls || [] }).items || [],
+    pushes: pick(4, { items: prev?.pushes || [] }).items || [],
+    recordings: pick(5, prev?.recordings || []),
+    system: pick(6, prev?.system || {}),
+    audit: pick(7, { events: prev?.audit || [] }).events || [],
+    degraded: settled.some((entry) => entry.status === "rejected"),
   };
 }
 
@@ -36,9 +40,11 @@ function derive(data) {
   for (const rec of data.recordings) {
     if (rec.last_error) attention.push({ kind: "录制", name: rec.path, detail: rec.last_error, level: "warn", href: `#/config/recordings?q=${encodeURIComponent(rec.path)}` });
   }
-  const active = data.streams.filter((stream) => stream.publisher).slice(0, 6);
-  const changes = data.audit.filter((event) => !String(event.action).startsWith("auth.")).slice(0, 4);
-  return { attention, active, changes };
+  const activeAll = data.streams.filter((stream) => stream.publisher);
+  const active = activeAll.slice(0, 6);
+  const changesAll = data.audit.filter((event) => !String(event.action).startsWith("auth."));
+  const changes = changesAll.slice(0, 4);
+  return { attention, active, activeTotal: activeAll.length, changes, changesTotal: changesAll.length };
 }
 
 export async function render() {
@@ -62,15 +68,15 @@ export async function render() {
         <a class="quick-action" href="#/system"><span class="kicker">诊断</span><strong>服务与存储</strong><small>TOML、DB schema、版本</small></a>
       </div>
       <section class="panel traffic-panel">
-        <div class="panel-head"><h2 data-trend-title>接收帧速率</h2><div class="seg" style="margin-left:8px"><button data-trend-metric="frames" class="active">帧率</button><button data-trend-metric="subscribers">订阅</button></div>
-        <div class="seg" style="margin-left:4px"><button data-trend-window="120" class="active">2m</button><button data-trend-window="300">5m</button><button data-trend-window="900">15m</button></div>
+        <div class="panel-head"><h2 data-trend-title>接收帧速率</h2><div class="seg" style="margin-left:8px"><button data-trend-metric="frames" class="active" aria-pressed="true">帧率</button><button data-trend-metric="subscribers" aria-pressed="false">订阅</button></div>
+        <div class="seg" style="margin-left:4px"><button data-trend-window="120" class="active" aria-pressed="true">2m</button><button data-trend-window="300" aria-pressed="false">5m</button><button data-trend-window="900" aria-pressed="false">15m</button></div>
         <span class="meta"><span data-trend-rate>—</span> · 近 <span data-trend-window-label>2 分钟</span></span><span class="meta" data-trend-peak style="margin-left:auto"></span></div>
         <div class="traffic-chart"><svg viewBox="0 0 1000 90" preserveAspectRatio="none" aria-hidden="true"><path class="traffic-area" data-trend-area></path><path class="traffic-line" data-trend-line></path></svg><span class="traffic-empty" data-trend-empty>等待流量…</span></div>
         <div class="traffic-axis"><span data-trend-axis-start>2 分钟前</span><span>现在</span></div>
       </section>
       <div class="two-col">
         <section class="panel">
-          <div class="panel-head"><h2>活跃流</h2><span class="sub" data-ov="active-count">${d.active.length} 条</span><div style="margin-left:auto"><a class="btn small ghost" href="#/live">查看全部</a></div></div>
+          <div class="panel-head"><h2>活跃流</h2><span class="sub" data-ov="active-count">${d.activeTotal} 条</span><div style="margin-left:auto"><a class="btn small ghost" href="#/live">查看全部</a></div></div>
           <div data-ov-active>${activeHtml(d.active, data.system)}</div>
         </section>
         <div class="stack">
@@ -82,7 +88,7 @@ export async function render() {
             <dt>点播资源</dt><dd data-ov-vods>${num(data.overview.vods)}</dd><dt>接收帧</dt><dd class="mono" data-ov-frames>${num(data.overview.accepted_frames)}</dd>
             <dt>RTP 包</dt><dd class="mono" data-ov-packets>${num(data.overview.rtp_packets)}</dd></dl>
           </div></section>
-          <section class="panel"><div class="panel-head"><h2>最近变更</h2><span class="sub" data-ov="changes-count">${d.changes.length} 项</span><div style="margin-left:auto"><a class="btn small ghost" href="#/audit">审计</a></div></div>
+          <section class="panel"><div class="panel-head"><h2>最近变更</h2><span class="sub" data-ov="changes-count">${d.changesTotal} 项</span><div style="margin-left:auto"><a class="btn small ghost" href="#/audit">审计</a></div></div>
             <div class="panel-body" data-ov-changes>${changesHtml(d.changes)}</div>
           </section>
         </div>
@@ -139,20 +145,23 @@ export async function render() {
       };
       root.querySelectorAll("[data-trend-window]").forEach((button) => button.onclick = () => {
         windowSeconds = Number(button.dataset.trendWindow);
-        root.querySelectorAll("[data-trend-window]").forEach((item) => item.classList.toggle("active", item === button));
+        root.querySelectorAll("[data-trend-window]").forEach((item) => { item.classList.toggle("active", item === button); item.setAttribute("aria-pressed", String(item === button)); });
         drawTrend();
       });
       root.querySelectorAll("[data-trend-metric]").forEach((button) => button.onclick = () => {
         metric = button.dataset.trendMetric;
-        root.querySelectorAll("[data-trend-metric]").forEach((item) => item.classList.toggle("active", item === button));
+        root.querySelectorAll("[data-trend-metric]").forEach((item) => { item.classList.toggle("active", item === button); item.setAttribute("aria-pressed", String(item === button)); });
         drawTrend();
       });
-      const markUpdated = () => { const node = root.querySelector("[data-ov-updated]"); if (node) node.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`; };
-      markUpdated();
+      const markUpdated = (degraded = false) => { const node = root.querySelector("[data-ov-updated]"); if (node) node.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}${degraded ? " · 部分数据刷新失败" : ""}`; };
+      markUpdated(data.degraded);
       pushSample(data.overview);
+      let refreshing = false;
       const refresh = async () => {
-        let next;
-        try { next = await load(); } catch (_) { return; }
+        if (refreshing) return;
+        refreshing = true;
+        try {
+        const next = await load(current);
         current = next;
         const view = derive(next);
         const set = (key, value) => { const node = root.querySelector(`[data-ov="${key}"]`); if (node) node.textContent = value; };
@@ -167,17 +176,29 @@ export async function render() {
         attentionValue?.classList.toggle("warn", view.attention.length > 0);
         attentionValue?.closest(".stat")?.classList.toggle("attention", view.attention.length > 0);
         set("attention-list-count", `${view.attention.length} 项`);
-        set("runtime", uptime(next.overview.uptime_seconds));
-        set("vods", num(next.overview.vods));
-        set("frames", num(next.overview.accepted_frames));
-        set("packets", num(next.overview.rtp_packets));
-        set("active-count", `${view.active.length} 条`);
-        set("changes-count", `${view.changes.length} 项`);
-        markUpdated();
+        const setRuntime = (key, value) => { const node = root.querySelector(`[data-ov-${key}]`); if (node) node.textContent = value; };
+        setRuntime("runtime", uptime(next.overview.uptime_seconds));
+        setRuntime("vods", num(next.overview.vods));
+        setRuntime("frames", num(next.overview.accepted_frames));
+        setRuntime("packets", num(next.overview.rtp_packets));
+        set("active-count", `${view.activeTotal} 条`);
+        set("changes-count", `${view.changesTotal} 项`);
+        markUpdated(next.degraded);
         pushSample(next.overview);
-        root.querySelector("[data-ov-active]").innerHTML = activeHtml(view.active, next.system);
-        root.querySelector("[data-ov-attention]").innerHTML = attentionHtml(view.attention);
-        root.querySelector("[data-ov-changes]").innerHTML = changesHtml(view.changes);
+        const setSection = (selector, html) => {
+          const node = root.querySelector(selector);
+          if (node && !node.contains(document.activeElement)) node.innerHTML = html;
+        };
+        setSection("[data-ov-active]", activeHtml(view.active, next.system));
+        setSection("[data-ov-attention]", attentionHtml(view.attention));
+        setSection("[data-ov-changes]", changesHtml(view.changes));
+        } catch (_) {
+          markUpdated(true);
+        } finally {
+          refreshing = false;
+          const refreshBtn = root.querySelector("[data-overview-refresh]");
+          if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.classList.remove("loading"); }
+        }
       };
       const setAuto = (enabled) => {
         automatic = enabled;
@@ -185,14 +206,20 @@ export async function render() {
         const button = root.querySelector("[data-overview-auto]");
         button.textContent = enabled ? "自动刷新：开" : "自动刷新：关";
         button.classList.toggle("active", enabled);
+        button.setAttribute("aria-pressed", String(enabled));
         if (timer) { clearInterval(timer); timer = null; }
         if (enabled) timer = setInterval(() => { if (!document.hidden) refresh(); }, 8000);
       };
       root.querySelector("[data-overview-auto]").onclick = () => setAuto(!automatic);
-      root.querySelector("[data-overview-refresh]").onclick = () => refresh();
+      root.querySelector("[data-overview-refresh]").onclick = (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.classList.add("loading");
+        refresh();
+      };
       root.addEventListener("click", async (event) => {
         if (!event.target.closest("[data-copy-push]")) return;
-        const value = `${current.system.rtmp_base || `rtmp://${location.hostname}:1935`}/live/your-stream`;
+        const value = `${current.system?.rtmp_base || `rtmp://${location.hostname}:1935`}/live/your-stream`;
         try { await copyText(value); ctx.toast("推流地址已复制", "ok"); }
         catch (_) { ctx.toast("复制失败", "bad"); }
       });

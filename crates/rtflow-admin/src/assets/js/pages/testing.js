@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { esc, uptime } from "../format.js";
-import { closeDialog, copyText, openDialog, toast } from "../ui.js";
+import { closeDialog, confirmDialog, copyText, openDialog, toast } from "../ui.js";
 
 const KINDS = {
   rtmp: { label: "RTMP 推流", detail: "推送到本机 RTMP 服务", defaultMount: "rtmp" },
@@ -23,10 +23,6 @@ function absolute(path) {
 
 function jobRow(job) {
   const urls = job.urls || {};
-  const hls = absolute(urls.hls);
-  const dash = absolute(urls.dash);
-  const whep = absolute(urls.whep);
-  const live = `#/live?q=${encodeURIComponent(job.mount)}`;
   const stderr = (job.stderr || []).slice(-8).join("\n");
   return `<tr>
     <td class="mono">${esc(job.kind)}<div class="cell-sub mono">${esc(job.mount)}</div></td>
@@ -36,7 +32,7 @@ function jobRow(job) {
     <td><div class="row-actions">
       <button class="btn small" data-test-live="${esc(job.mount)}">打开直播</button>
       <button class="btn small ghost" data-test-copy data-copy="${esc(job.mount)}">复制 mount</button>
-      <button class="btn small ghost" data-test-copy data-copy="${esc(urls.rtsp || "")}">复制 RTSP</button>
+      <button class="btn small ghost" data-test-copy data-copy="${esc(urls.rtsp || "")}" ${urls.rtsp ? "" : "disabled title=\"启动后生成\""}>复制 RTSP</button>
       ${job.state === "running" || job.state === "starting" || job.state === "stopping" ? `<button class="btn small danger" data-test-stop="${esc(String(job.id))}">停止</button>` : ""}
     </div><div class="cell-sub mono">${esc(urls.rtsp || "")}</div>${stderr ? `<details class="cell-sub"><summary>stderr</summary><pre class="code">${esc(stderr)}</pre></details>` : ""}</td>
   </tr>`;
@@ -92,6 +88,7 @@ max_jobs = 2</pre><p class="note">启用后仅管理员可操作，且只允许�
       });
       root.querySelectorAll("[data-test-stop]").forEach((button) => {
         button.onclick = async () => {
+          if (!await confirmDialog({ title: "停止测试推流", message: "停止这路测试推流？", confirmLabel: "停止", danger: true })) return;
           button.disabled = true;
           try {
             await api("/testing/stop", { method: "POST", body: { id: Number(button.dataset.testStop) } });
@@ -113,14 +110,18 @@ max_jobs = 2</pre><p class="note">启用后仅管理员可操作，且只允许�
       });
       root.querySelector("[data-test-refresh]")?.addEventListener("click", () => ctx.reload());
       if (jobs.some((job) => ["starting", "running", "stopping"].includes(job.state))) {
-        timer = setInterval(() => ctx.reload({ silent: true }), 2000);
+        timer = setInterval(() => {
+          // Reloading would collapse an expanded stderr <details>.
+          if (root.querySelector("details[open]")) return;
+          ctx.reload({ silent: true });
+        }, 2000);
       }
       return () => { if (timer) clearInterval(timer); };
     },
   };
 }
 
-function openStart(kind, ctx, defaultDuration = 60, maxDuration = 31536000) {
+function openStart(kind, ctx, defaultDuration = 60, maxDuration = 3600) {
   const info = KINDS[kind];
   openDialog({
     title: info.label,
@@ -133,7 +134,7 @@ function openStart(kind, ctx, defaultDuration = 60, maxDuration = 31536000) {
       </div></div>
       <div class="field"><label for="test-fps">帧率</label><input class="input" id="test-fps" name="fps" type="number" min="1" max="60" value="30" required></div>
       <div class="field"><label for="test-bitrate">视频码率 (kbps)</label><input class="input" id="test-bitrate" name="bitrate" type="number" min="64" max="12000" value="2500" required></div>
-      <div class="field"><label for="test-duration">时长（秒）</label><input class="input" id="test-duration" name="duration" type="number" min="1" max="${esc(String(maxDuration || 31536000))}" value="${esc(String(defaultDuration || 60))}" required></div>
+      <div class="field"><label for="test-duration">时长（秒）</label><input class="input" id="test-duration" name="duration" type="number" min="1" max="${esc(String(maxDuration || 3600))}" value="${esc(String(defaultDuration || 60))}" required></div>
       <label class="check"><input type="checkbox" name="audio" checked> 包含 AAC 音频</label>
       <div class="form-error" data-test-error hidden></div>
     </form>`,
@@ -142,6 +143,7 @@ function openStart(kind, ctx, defaultDuration = 60, maxDuration = 31536000) {
       const form = root.querySelector("#test-start-form");
       const error = root.querySelector("[data-test-error]");
       const submit = root.querySelector("[data-test-submit]");
+      form.addEventListener("submit", (event) => { event.preventDefault(); submit.click(); });
       submit.onclick = async () => {
         error.hidden = true;
         if (!form.reportValidity()) return;

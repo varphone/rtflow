@@ -3,6 +3,7 @@ import { dateTime, empty, esc, iconSvg } from "../format.js";
 import { copyText, openDrawer, toast } from "../ui.js";
 
 const PAGE_SIZE = 25;
+const AUDIT_LIMIT = 1000;
 const labels = {
   "path.create": "创建路径", "path.update": "更新路径", "path.delete": "删除路径", "path.kick": "断开路径",
   "key.issue": "签发密钥", "key.revoke": "吊销密钥",
@@ -10,6 +11,7 @@ const labels = {
   "srt.upsert": "保存 SRT", "srt.delete": "删除 SRT",
   "vod.refresh": "刷新点播缓存",
   "record.start": "开始录制", "record.stop": "停止录制",
+  "config.write": "保存配置", "ha.promote": "提升本机", "ha.demote": "降级本机", "testing.stop": "停止测试推流",
   "auth.deny": "认证拒绝", "auth.allow": "认证通过",
 };
 const detail = (value) => value == null || value === "" ? "—" : String(value);
@@ -19,7 +21,7 @@ const resultBadge = (result) => {
 };
 
 export async function render(params) {
-  const payload = await api("/audit?limit=300");
+  const payload = await api(`/audit?limit=${AUDIT_LIMIT}`);
   const events = payload.events || [];
   const initialQuery = params?.get("q") || "";
   const initialKind = ["all", "change", "auth"].includes(params?.get("kind")) ? params.get("kind") : "all";
@@ -30,9 +32,9 @@ export async function render(params) {
     subtitle: "谁在何时改了什么；配置变更、流控制与认证拒绝。",
     actions: `<button class="btn small ghost" data-audit-auto>自动刷新：开</button><button class="btn small" data-audit-export>导出 CSV</button><button class="btn small" data-audit-refresh>刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-audit-search aria-label="搜索审计事件" value="${esc(initialQuery)}" placeholder="搜索动作、路径、操作者或详情"></div>
-      <div class="seg"><button data-audit-kind="all" class="${initialKind === "all" ? "active" : ""}">全部</button><button data-audit-kind="change" class="${initialKind === "change" ? "active" : ""}">变更</button><button data-audit-kind="auth" class="${initialKind === "auth" ? "active" : ""}">认证</button></div>
+      <div class="seg"><button data-audit-kind="all" aria-pressed="${initialKind === "all"}" class="${initialKind === "all" ? "active" : ""}">全部</button><button data-audit-kind="change" aria-pressed="${initialKind === "change"}" class="${initialKind === "change" ? "active" : ""}">变更</button><button data-audit-kind="auth" aria-pressed="${initialKind === "auth"}" class="${initialKind === "auth" ? "active" : ""}">认证</button></div>
       <select class="input" data-audit-category aria-label="事件类型" style="width:auto"><option value="all" ${initialCategory === "all" ? "selected" : ""}>全部类型</option><option value="path" ${initialCategory === "path" ? "selected" : ""}>路径</option><option value="key" ${initialCategory === "key" ? "selected" : ""}>密钥</option><option value="proxy" ${initialCategory === "proxy" ? "selected" : ""}>代理</option><option value="srt" ${initialCategory === "srt" ? "selected" : ""}>SRT</option><option value="record" ${initialCategory === "record" ? "selected" : ""}>录制</option><option value="auth" ${initialCategory === "auth" ? "selected" : ""}>认证</option></select>
-      <span class="meta" data-audit-count>${events.length} 条</span><span class="meta" data-audit-updated style="margin-left:0"></span>
+      <span class="meta" data-audit-count>${events.length} 条</span><span class="meta" data-audit-updated style="margin-left:0"></span><span class="meta" data-audit-truncated ${events.length >= AUDIT_LIMIT ? "" : "hidden"}>仅加载最近 ${AUDIT_LIMIT} 条，更早的记录不在检索/导出范围内</span>
       <button class="btn small ghost" data-audit-reset ${initialQuery.trim() || initialKind !== "all" || initialCategory !== "all" ? "" : "hidden"}>重置</button>
       <button class="btn small ghost" data-audit-new hidden></button></div>
       ${payload.enabled === false ? `<div class="error-banner">审计日志未启用：在服务配置中设置审计路径后重启。</div>` : ""}
@@ -63,7 +65,8 @@ export async function render(params) {
       let hovered = false;
       const auditPanel = root.querySelector(".panel");
       let timer = null;
-      const signature = (event) => `${event.ts}|${event.action}|${event.path || ""}|${event.key_id || ""}|${event.peer || ""}`;
+      const truncatedNode = root.querySelector("[data-audit-truncated]");
+      const signature = (event) => `${event.ts}|${event.action}|${event.path || ""}|${event.key_id || ""}|${event.peer || ""}|${event.detail || ""}|${event.result || ""}`;
       const filtered = () => {
         const q = search.value.trim().toLowerCase();
         return current.filter((event) => {
@@ -95,30 +98,41 @@ export async function render(params) {
         newButton.hidden = newCount === 0;
         newButton.textContent = `${newCount} 条新事件`;
       };
+      let refreshing = false;
       const refresh = async () => {
-        let next;
-        try { next = (await api("/audit?limit=300")).events || []; } catch (_) { return; }
-        if (page > 1) {
-          const known = new Set(current.map(signature));
-          newCount += next.filter((event) => !known.has(signature(event))).length;
-          pending = next;
-          markUpdated();
+        if (refreshing) return;
+        refreshing = true;
+        try {
+          let next;
+          try { next = (await api(`/audit?limit=${AUDIT_LIMIT}`)).events || []; } catch (_) { return; }
+          if (truncatedNode) truncatedNode.hidden = next.length < AUDIT_LIMIT;
+          if (page > 1) {
+            // Events are newest-first: new arrivals are the prefix
+            // before the first signature already on screen.
+            const known = new Set(current.map(signature));
+            const firstKnown = next.findIndex((event) => known.has(signature(event)));
+            newCount += firstKnown === -1 ? next.length : firstKnown;
+            pending = next;
+            showNew();
+            return;
+          }
+          current = next;
+          newCount = 0;
+          pending = null;
           showNew();
-          return;
+          paint();
+        } finally {
+          refreshing = false;
         }
-        current = next;
-        newCount = 0;
-        pending = null;
-        showNew();
-        paint();
       };
       const setAuto = (enabled) => {
         automatic = enabled;
         localStorage.setItem("rtflow-auto-audit", enabled ? "on" : "off");
         auto.textContent = enabled ? "自动刷新：开" : "自动刷新：关";
         auto.classList.toggle("active", enabled);
+        auto.setAttribute("aria-pressed", String(enabled));
         if (timer) { clearInterval(timer); timer = null; }
-        if (enabled) timer = setInterval(() => { if (!document.hidden && !hovered) refresh(); }, 5000);
+        if (enabled) timer = setInterval(() => { if (!document.hidden && !hovered && !focused) refresh(); }, 5000);
       };
       newButton.onclick = () => {
         if (pending) current = pending;
@@ -141,21 +155,25 @@ export async function render(params) {
       search.oninput = () => { page = 1; paint(); syncUrl(); };
       categorySelect.onchange = (event) => {
         category = event.target.value;
+        // kind=auth combined with a non-auth category can only
+        // produce an empty set; reset the kind instead.
+        if (kind === "auth" && category !== "all" && category !== "auth") kind = "all";
         page = 1;
         paint();
         syncUrl();
       };
       root.querySelectorAll("[data-audit-kind]").forEach((button) => button.onclick = () => {
         kind = button.dataset.auditKind;
+        if (kind === "auth" && category !== "all" && category !== "auth") { category = "all"; categorySelect.value = "all"; }
         page = 1;
-        root.querySelectorAll("[data-audit-kind]").forEach((item) => item.classList.toggle("active", item === button));
+        root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item === button); item.setAttribute("aria-pressed", String(item === button)); });
         paint();
         syncUrl();
       });
       reset.onclick = () => {
         search.value = ""; kind = "all"; category = "all"; page = 1;
         categorySelect.value = "all";
-        root.querySelectorAll("[data-audit-kind]").forEach((item) => item.classList.toggle("active", item.dataset.auditKind === "all"));
+        root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item.dataset.auditKind === "all"); item.setAttribute("aria-pressed", String(item.dataset.auditKind === "all")); });
         paint(); syncUrl();
       };
       prev.onclick = () => { page -= 1; paint(); syncUrl(); };
@@ -163,10 +181,11 @@ export async function render(params) {
       auto.onclick = () => setAuto(!automatic);
       root.querySelector("[data-audit-refresh]").onclick = () => refresh();
       root.querySelector("[data-audit-export]").onclick = () => exportCsv(filtered());
+      let focused = false;
       auditPanel.addEventListener("mouseenter", () => { hovered = true; });
       auditPanel.addEventListener("mouseleave", () => { hovered = false; });
-      auditPanel.addEventListener("focusin", () => { hovered = true; });
-      auditPanel.addEventListener("focusout", () => { hovered = false; });
+      auditPanel.addEventListener("focusin", () => { focused = true; });
+      auditPanel.addEventListener("focusout", (event) => { if (!auditPanel.contains(event.relatedTarget)) focused = false; });
       paint();
       setAuto(automatic);
       return () => { if (timer) clearInterval(timer); };
@@ -236,7 +255,7 @@ function openAuditEvent(event) {
 
 
 function exportCsv(events) {
-  if (!events.length) return;
+  if (!events.length) { toast("没有可导出的审计事件", "bad"); return; }
   const quote = (value) => {
     let text = String(value ?? "");
     if (typeof value === "string" && /^[=+\-@]/.test(text)) text = `'${text}`;

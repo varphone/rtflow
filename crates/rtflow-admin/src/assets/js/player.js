@@ -8,11 +8,12 @@ function loadHls() {
   if (hlsLoading) return hlsLoading;
   hlsLoading = new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const timer = setTimeout(() => reject(new Error("加载 HLS 播放器超时，请重试")), 15000);
     script.src = (window.__ADMIN_BASE__ || "/admin") + "/assets/hls.min.js";
-    script.onload = () => resolve(window.Hls);
-    script.onerror = () => reject(new Error("无法加载 HLS 播放器"));
+    script.onload = () => { clearTimeout(timer); resolve(window.Hls); };
+    script.onerror = () => { clearTimeout(timer); reject(new Error("无法加载 HLS 播放器")); };
     document.head.appendChild(script);
-  });
+  }).catch((error) => { hlsLoading = undefined; throw error; });
   return hlsLoading;
 }
 
@@ -21,11 +22,12 @@ function loadDash() {
   if (dashLoading) return dashLoading;
   dashLoading = new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const timer = setTimeout(() => reject(new Error("加载 DASH 播放器超时，请重试")), 15000);
     script.src = (window.__ADMIN_BASE__ || "/admin") + "/assets/dash.all.min.js";
-    script.onload = () => resolve(window.dashjs);
-    script.onerror = () => reject(new Error("无法加载 DASH 播放器"));
+    script.onload = () => { clearTimeout(timer); resolve(window.dashjs); };
+    script.onerror = () => { clearTimeout(timer); reject(new Error("无法加载 DASH 播放器")); };
     document.head.appendChild(script);
-  });
+  }).catch((error) => { dashLoading = undefined; throw error; });
   return dashLoading;
 }
 
@@ -36,6 +38,7 @@ export function playUrl(url, title, options = {}) {
   let whepSession = null;
   let video = null;
   let closed = false;
+  let generation = 0;
   const isDash = options.dash === true || /\.mpd(?:$|\?)/i.test(url);
   const isWebRtc = options.webrtc === true || /\/whep\//i.test(url);
   openDialog({
@@ -53,6 +56,7 @@ export function playUrl(url, title, options = {}) {
       }
       if (window.__rtflowHls === hls) window.__rtflowHls = null;
       if (window.__rtflowDash === dashPlayer) window.__rtflowDash = null;
+      if (window.__rtflowWhep === whepPc) window.__rtflowWhep = null;
       if (video) {
         video.pause();
         video.removeAttribute("src");
@@ -64,8 +68,12 @@ export function playUrl(url, title, options = {}) {
   video = document.getElementById("admin-video");
   const status = document.getElementById("player-status");
   const retry = document.getElementById("player-retry");
+  video?.addEventListener("playing", () => {
+    if (!closed) { status.textContent = "正在播放"; retry.hidden = true; }
+  });
   const start = () => {
     if (closed) return;
+    const gen = ++generation;
     hls?.destroy?.();
     hls = null;
     dashPlayer?.reset?.();
@@ -79,12 +87,12 @@ export function playUrl(url, title, options = {}) {
     status.textContent = "正在加载…";
     retry.hidden = true;
     if (isWebRtc) {
-      startWebRtc();
+      startWebRtc(gen);
       return;
     }
     if (isDash) {
       loadDash().then((dashjs) => {
-        if (closed) return;
+        if (closed || gen !== generation) return;
         dashPlayer = dashjs.MediaPlayer().create();
         dashPlayer.updateSettings({
           streaming: {
@@ -95,20 +103,20 @@ export function playUrl(url, title, options = {}) {
           },
         });
         dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (event) => {
+          if (closed || gen !== generation) return;
           status.textContent = "播放失败：" + (event?.error?.message || event?.error || "未知错误");
           retry.hidden = false;
         });
         dashPlayer.initialize(video, url, true);
-        status.textContent = "正在播放";
         status.title = "dash.js";
         window.__rtflowDash?.reset?.();
         window.__rtflowDash = dashPlayer;
         video.play().catch(() => {});
-      }).catch((error) => { status.textContent = error.message; retry.hidden = false; });
+      }).catch((error) => { if (!closed && gen === generation) { status.textContent = error.message; retry.hidden = false; } });
       return;
     }
     loadHls().then((Hls) => {
-      if (closed) return;
+      if (closed || gen !== generation) return;
       if (Hls && Hls.isSupported()) {
         const vod = options.vod === true;
         hls = new Hls({
@@ -119,6 +127,7 @@ export function playUrl(url, title, options = {}) {
           startPosition: vod ? 0 : -1,
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (closed || gen !== generation) return;
           if (data.fatal) {
             status.textContent = "播放失败：" + (data.details || "未知错误") + (data.reason ? " (" + data.reason + ")" : "");
             retry.hidden = false;
@@ -126,19 +135,17 @@ export function playUrl(url, title, options = {}) {
         });
         hls.loadSource(url);
         hls.attachMedia(video);
-        status.textContent = "正在播放";
         status.title = "hls.js";
         window.__rtflowHls?.destroy?.();
         window.__rtflowHls = hls;
       } else {
         video.src = url;
-        status.textContent = "正在播放";
         status.title = "浏览器原生 HLS";
       }
       video.play().catch(() => {});
-    }).catch((error) => { status.textContent = error.message; retry.hidden = false; });
+    }).catch((error) => { if (!closed && gen === generation) { status.textContent = error.message; retry.hidden = false; } });
   };
-  const startWebRtc = () => {
+  const startWebRtc = (gen) => {
     const pc = new RTCPeerConnection({ iceServers: [] });
     whepPc = pc;
     const stream = new MediaStream();
@@ -161,6 +168,7 @@ export function playUrl(url, title, options = {}) {
         try {
           const cue = JSON.parse(msg.data);
           if (!cue.text || seenCues.has(cue.start_ms)) return;
+          if (seenCues.size > 1000) seenCues.clear();
           seenCues.add(cue.start_ms);
           if (!track) {
             track = video.addTextTrack("subtitles", "Subtitles", "und");
@@ -195,16 +203,28 @@ export function playUrl(url, title, options = {}) {
           }
         });
       });
+      if (closed || gen !== generation) { pc.close(); return; }
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/sdp" },
         body: pc.localDescription.sdp,
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(15000) : undefined,
       });
+      if (closed || gen !== generation) {
+        const location = response.headers.get("Location");
+        if (location) fetch(location, { method: "DELETE" }).catch(() => {});
+        pc.close();
+        return;
+      }
       if (!response.ok) throw new Error("WHEP " + response.status);
       whepSession = response.headers.get("Location");
       const answer = await response.text();
+      if (closed || gen !== generation) {
+        if (whepSession) { fetch(whepSession, { method: "DELETE" }).catch(() => {}); whepSession = null; }
+        pc.close();
+        return;
+      }
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
-      status.textContent = "正在播放";
       status.title = "WebRTC";
       window.__rtflowWhep = pc;
       // Best-effort low-latency hints (Chrome ignores unknown properties).
@@ -212,8 +232,10 @@ export function playUrl(url, title, options = {}) {
       if ("jitterBufferTarget" in video) video.jitterBufferTarget = 0;
       video.play().catch(() => {});
     })().catch((error) => {
-      status.textContent = "播放失败：" + error.message;
-      retry.hidden = false;
+      if (!closed && gen === generation) {
+        status.textContent = "播放失败：" + error.message;
+        retry.hidden = false;
+      }
     });
   };
   retry.onclick = start;

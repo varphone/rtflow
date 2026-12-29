@@ -9,7 +9,7 @@
   --line-soft: #1c222c;
   --text: #eef1f6;
   --muted: #9aa4b5;
-  --faint: #6b7688;
+  --faint: #8b96a8;
   --accent: #6d8dff;
   --accent-strong: #4f74f0;
   --ok: #3ddc97;
@@ -31,10 +31,10 @@
   --line-soft: #e8ecf1;
   --text: #171b23;
   --muted: #5e6878;
-  --faint: #8a94a5;
+  --faint: #66727f;
   --accent: #315efb;
   --accent-strong: #244bd4;
-  --ok: #0f9d63;
+  --ok: #0a7c46;
   --warn: #a86a00;
   --bad: #d92d4a;
   --shadow: 0 16px 40px rgba(23, 27, 35, .14);
@@ -106,6 +106,7 @@ textarea.input { resize: vertical; height: auto; min-height: 80px; padding: 8px 
 .switch input { position: absolute; opacity: 0; }
 .switch .track { width: 34px; height: 20px; border-radius: 20px; background: var(--surface-3); border: 1px solid var(--line); transition: .15s; }
 .switch .track::after { content: ""; display: block; width: 14px; height: 14px; margin: 2px; border-radius: 50%; background: var(--muted); transition: .15s; }
+.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch input:checked + .track { background: var(--accent-strong); border-color: var(--accent-strong); }
 .switch input:checked + .track::after { transform: translateX(14px); background: #fff; }
 
@@ -391,14 +392,7 @@ body.modal-open { overflow: hidden; }
 .command-input { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); color: var(--faint); }
 .command-input .input { border: 0; background: transparent; padding-left: 0; font-size: 15px; }
 .command-input input[type="search"] { appearance: none; }
-input[type="search"]::-webkit-search-cancel-button {
-  -webkit-appearance: none; width: 13px; height: 13px; cursor: pointer;
-  background: var(--faint);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-input[type="search"]::-webkit-search-cancel-button:hover { background: var(--text); }
-.input:focus { box-shadow: none; }
+.command-input .input:focus { box-shadow: none; }
 .command-list { max-height: 380px; overflow: auto; padding: 6px; }
 .command-group { color: var(--faint); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; padding: 10px 10px 4px; }
 .command-item { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; color: var(--text); text-align: left; padding: 9px 10px; border-radius: 7px; cursor: pointer; }
@@ -559,33 +553,26 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--tex
   .traffic-panel .panel-head .seg { margin-left: 0 !important; }
   .traffic-panel .panel-head .meta { margin-left: 0 !important; }
   .field-row { grid-template-columns: 1fr; }
-  table.data th:nth-child(n+3):not(:last-child),
-  table.data td:nth-child(n+3):not(:last-child) { display: none; }
-  table.data th:last-child, table.data td:last-child { display: table-cell; }
-  table.data { min-width: 0; }
-  table.data.live-table th:nth-child(3), table.data.live-table td:nth-child(3) { display: table-cell; }
-  table.data.audit-table th:nth-child(3), table.data.audit-table td:nth-child(3) { display: table-cell; }
-  table.data.live-table .row-actions [data-action="detail"], table.data.live-table .row-actions [data-action="play-ll"] { display: none; }
-  .quick-actions { grid-template-columns: 1fr 1fr; }
-  .security-grid { grid-template-columns: 1fr; }
-  .traffic-panel .panel-head { flex-wrap: wrap; row-gap: 7px; }
-  .traffic-panel .panel-head h2 { flex-basis: 100%; }
-  .traffic-panel .panel-head .seg { margin-left: 0 !important; }
-  .traffic-panel .panel-head .meta { margin-left: 0 !important; }
+  /* Keep every column reachable on small screens via horizontal
+     scroll inside .table-wrap instead of hiding data columns
+     (the HA role column and most audit columns were hidden). */
+  table.data { min-width: 560px; }
+  .table-wrap { -webkit-overflow-scrolling: touch; }
   .row-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
   table.data td:last-child { min-width: 92px; }
   .drawer { width: 100%; }
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
+  }
+  /* Loading spinners must keep signalling progress. */
+  .btn.loading::after, .btn .spinner {
+    animation-duration: 1.4s !important;
+    animation-iteration-count: infinite !important;
   }
 }
 
@@ -601,12 +588,13 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--tex
     display: block; color: #666; font-size: 10.5px; border-bottom: 1px solid #ddd;
     padding-bottom: 8px; margin-bottom: 14px;
   }
-  :root { --bg: #fff; --surface-1: #fff; --surface-2: #fff; --surface-3: #f5f5f5; --text: #111; --muted: #444; --faint: #666; --line: #ccc; --line-soft: #ddd; }
+  :root { --bg: #fff; --surface-1: #fff; --surface-2: #fff; --surface-3: #f5f5f5; --text: #111; --muted: #444; --faint: #666; --line: #ccc; --line-soft: #ddd; --ok: #0a7c46; --warn: #a86a00; --bad: #d92d4a; --accent: #315efb; --accent-strong: #244bd4; }
   html, body { background: #fff !important; color: #111 !important; }
   .sidebar, .topbar, .toolbar, .page-head .actions, .row-actions, .pager-buttons, .toast-root, #modal-root { display: none !important; }
   .layout { display: block; }
   .content { padding: 0; max-width: none; }
-  .panel { border-color: #ccc; box-shadow: none; break-inside: avoid; }
+  .panel { border-color: #ccc; box-shadow: none; }
+  .table-wrap, .audit-table { overflow: visible !important; max-height: none !important; }
   .stat, .quick-action, .vod-card { break-inside: avoid; }
   table.data { font-size: 11px; }
   table.data thead { display: table-header-group; }
