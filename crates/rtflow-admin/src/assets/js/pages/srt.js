@@ -24,10 +24,10 @@ export async function render(params, ctx) {
   return {
     title: "SRT",
     subtitle: "SRT 拉流与推流端点，保存后单端点热更新。",
-    actions: `<button class="btn small" data-srt-export>导出</button><button class="btn small primary" data-action="create">${tab === "push" ? "新增推流" : "新增拉流"}</button><button class="btn small" data-action="refresh">刷新</button>`,
+    actions: `<button class="btn small" data-srt-export>导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">${tab === "push" ? "新增推流" : "新增拉流"}</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="tabs"><button class="tab ${tab === "pull" ? "active" : ""}" data-srt-tab="pull">拉流</button><button class="tab ${tab === "push" ? "active" : ""}" data-srt-tab="push">推流</button></div>
       <div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-srt-search aria-label="搜索 SRT 端点" value="${esc(query)}" placeholder="搜索名称、ID 或远端地址"></div><div class="seg"><button data-srt-conn="all" class="${connection === "all" ? "active" : ""}">全部</button><button data-srt-conn="connected" class="${connection === "connected" ? "active" : ""}">已连接</button><button data-srt-conn="offline" class="${connection === "offline" ? "active" : ""}">未连接</button></div><span class="meta" data-srt-count>${initial.length} 条 · ${initial.filter((item) => item.connected).length} 已连接</span><button class="btn small ghost" data-srt-reset ${query.trim() || connection !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel" data-srt-panel>${initial.length ? table(initial) : empty(`暂无 SRT ${tab === "push" ? "推流" : "拉流"}`, "创建第一个端点开始推流或拉流", "srt", `<a class="btn small" href="#/config/srt?new=1&tab=${tab}">新增${tab === "push" ? "推流" : "拉流"}</a>`)}</section>`,
+      <section class="panel" data-srt-panel>${initial.length ? table(initial, ctx.readonly) : empty(`暂无 SRT ${tab === "push" ? "推流" : "拉流"}`, "创建第一个端点开始推流或拉流", "srt", `<a class="btn small" href="#/config/srt?new=1&tab=${tab}">新增${tab === "push" ? "推流" : "拉流"}</a>`)}</section>`,
     mount(root, ctx2) {
       const panel = root.querySelector("[data-srt-panel]");
       const count = root.querySelector("[data-srt-count]");
@@ -40,7 +40,7 @@ export async function render(params, ctx) {
         visible = view(all);
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.connected).length} 已连接`;
         reset.hidden = !(query.trim() || connection !== "all");
-        panel.innerHTML = visible.length ? table(visible) : empty("没有匹配的 SRT 端点", "调整搜索条件或切换推拉流", "srt", `<a class="btn small" href="#/config/srt?new=1&tab=${tab}">新增${tab === "push" ? "推流" : "拉流"}</a>`);
+        panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的 SRT 端点", "调整搜索条件或切换推拉流", "srt", `<a class="btn small" href="#/config/srt?new=1&tab=${tab}">新增${tab === "push" ? "推流" : "拉流"}</a>`);
         syncSortAria(panel, sort);
         root.querySelectorAll("[data-srt-tab]").forEach((button) => button.classList.toggle("active", button.dataset.srtTab === tab));
         create.textContent = tab === "push" ? "新增推流" : "新增拉流";
@@ -56,11 +56,8 @@ export async function render(params, ctx) {
         history.replaceState(null, "", `#/config/srt${qs ? `?${qs}` : ""}`);
       };
       search.oninput = () => { query = search.value; paint(); syncUrl(); };
-      root.querySelectorAll("[data-sort]").forEach((button) => button.onclick = () => {
-        const field = button.dataset.sort;
-        sort = { field, dir: sort.field === field ? -sort.dir : 1 };
-        paint(); syncUrl();
-      });
+      // Sort headers are handled by the delegated click listener
+      // below so they keep working after paint() rebuilds the table.
       reset.onclick = () => {
         query = ""; connection = "all"; search.value = "";
         root.querySelectorAll("[data-srt-conn]").forEach((item) => item.classList.toggle("active", item.dataset.srtConn === "all"));
@@ -85,6 +82,13 @@ export async function render(params, ctx) {
         openSrtDrawer(tab, null, () => ctx2.reload());
       }
       root.addEventListener("click", async (event) => {
+        const sorter = event.target.closest("[data-sort]");
+        if (sorter) {
+          const field = sorter.dataset.sort;
+          sort = { field, dir: sort.field === field ? -sort.dir : 1 };
+          paint(); syncUrl();
+          return;
+        }
         const target = event.target.closest("[data-action]");
         if (!target || target === create) return;
         const item = visible.find((entry) => entry.id === target.dataset.id);
@@ -95,12 +99,12 @@ export async function render(params, ctx) {
           const body = { name: item.name, enabled: !item.enabled, remote: item.remote, stream_id: item.stream_id || null,
             mount: item.mount || null, pbkeylen: item.pbkeylen || 0, latency_ms: item.latency_ms || null };
           target.disabled = true; target.classList.add("loading");
-          try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "PATCH", body }); toast("状态已更新", "ok"); ctx2.reload(); }
+          try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "PATCH", body, headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("状态已更新", "ok"); ctx2.reload(); }
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
         }
         if (target.dataset.action === "delete") {
           if (!await confirmDialog({ title: "删除 SRT 端点", message: `删除 ${item.id}？`, confirmLabel: "删除", danger: true })) return;
-          try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "DELETE" }); toast("已删除", "ok"); ctx2.reload(); }
+          try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "DELETE", headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("已删除", "ok"); ctx2.reload(); }
           catch (error) { toast(error.message, "bad"); }
         }
       });
@@ -127,16 +131,13 @@ function view(all) {
   });
 }
 
-function table(items) {
+function table(items, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data srt-table"><caption class="sr-only">共 ${items.length} 个 SRT 端点</caption><thead><tr><th><button class="sort-btn" data-sort="name">名称${arrow("name")}</button></th><th>状态</th><th><button class="sort-btn" data-sort="remote">远端${arrow("remote")}</button></th><th>Mount</th><th><button class="sort-btn" data-sort="connected">连接${arrow("connected")}</button></th><th><button class="sort-btn" data-sort="bytes">流量${arrow("bytes")}</button></th><th>错误</th><th></th></tr></thead><tbody>
     ${items.map((item) => `<tr><td><button class="link-cell" data-action="detail" data-id="${esc(item.id)}">${esc(item.name || item.id)}</button><div class="cell-sub mono">${esc(item.id)}</div></td>
       <td>${item.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge">停用</span>'}</td><td class="mono">${esc(item.remote)}</td>
       <td class="mono">${esc(item.mount || "—")}</td><td>${item.connected ? '<span class="badge ok">已连接</span>' : "—"}</td><td class="mono">${bytes(item.bytes || 0)}</td>
-      <td class="cell-sub">${esc(item.last_error || "—")}</td><td><div class="row-actions">
-        <button class="btn small" data-action="edit" data-id="${esc(item.id)}">编辑</button>
-        <button class="btn small ghost" data-action="toggle" data-id="${esc(item.id)}">${item.enabled ? "停用" : "启用"}</button>
-        <button class="btn small danger" data-action="delete" data-id="${esc(item.id)}">删除</button></div></td></tr>`).join("")}
+      <td class="cell-sub">${esc(item.last_error || "—")}</td><td><div class="row-actions">${readonly ? "" : `<button class="btn small" data-action="edit" data-id="${esc(item.id)}">编辑</button><button class="btn small ghost" data-action="toggle" data-id="${esc(item.id)}">${item.enabled ? "停用" : "启用"}</button><button class="btn small danger" data-action="delete" data-id="${esc(item.id)}">删除</button>`}</div></td></tr>`).join("")}
   </tbody></table></div>`;
 }
 
@@ -158,11 +159,11 @@ function openSrtDetail(item, tab, ctx, taken = [], takenMounts = []) {
         <div class="detail-item"><span>Stream ID</span><strong class="mono">${esc(item.stream_id || "—")}</strong></div>
         <div class="detail-item"><span>已传输</span><strong class="mono" data-srt-detail="bytes">${bytes(item.bytes || 0)}</strong></div>
         <div class="detail-item"><span>延迟</span><strong class="mono">${item.latency_ms ? `${num(item.latency_ms)} ms` : "默认"}</strong></div>
-        <div class="detail-item"><span>加密</span><strong>${item.pbkeylen ? `AES-${item.pbkeylen * 8}` : "未启用"}</strong></div>
+        <div class="detail-item"><span>加密</span><strong data-srt-detail="encrypted">${item.encrypted ? `AES-${(item.pbkeylen || 16) * 8}` : "未启用"}</strong></div>
       </div>
       <div data-srt-error>${item.last_error ? `<div class="error-banner">${esc(item.last_error)}</div>` : ""}</div>
-      <div class="actions"><button class="btn small" data-srt-edit>编辑</button><button class="btn small ghost" data-srt-toggle>${item.enabled ? "停用" : "启用"}</button>
-        <button class="btn small ghost" data-srt-clone>复制端点</button><button class="btn small ghost" data-srt-copy>复制远端</button>${item.mount ? `<button class="btn small ghost" data-srt-live>查看 Mount</button>` : ""}<button class="btn small danger" data-srt-delete>删除</button></div>
+      <div class="actions"><button class="btn small" data-srt-edit ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>编辑</button><button class="btn small ghost" data-srt-toggle ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>${item.enabled ? "停用" : "启用"}</button>
+        <button class="btn small ghost" data-srt-clone ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>复制端点</button><button class="btn small ghost" data-srt-copy>复制远端</button>${item.mount ? `<button class="btn small ghost" data-srt-live>查看 Mount</button>` : ""}<button class="btn small danger" data-srt-delete ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>删除</button></div>
     </div>`,
     onClose() { if (timer) clearInterval(timer); },
     onMount(root) {
@@ -198,14 +199,14 @@ function openSrtDetail(item, tab, ctx, taken = [], takenMounts = []) {
         const body = { name: item.name, enabled: !enabled, remote: item.remote, stream_id: item.stream_id || null,
           mount: item.mount || null, pbkeylen: item.pbkeylen || 0, latency_ms: item.latency_ms || null };
         button.disabled = true; button.classList.add("loading");
-        try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "PATCH", body }); toast("状态已更新", "ok"); close(); ctx.reload(); }
+        try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "PATCH", body, headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("状态已更新", "ok"); close(); ctx.reload(); }
         catch (error) { toast(error.message, "bad"); button.disabled = false; button.classList.remove("loading"); }
       };
       root.querySelector("[data-srt-delete]").onclick = async (event) => {
         if (!await confirmDialog({ title: "删除 SRT 端点", message: `删除 ${item.id}？`, confirmLabel: "删除", danger: true })) return;
         const button = event.currentTarget;
         button.disabled = true; button.classList.add("loading");
-        try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "DELETE" }); toast("已删除", "ok"); close(); ctx.reload(); }
+        try { await apiV1(`/srt/${tab === "push" ? "pushes" : "pulls"}/${encodeURIComponent(item.id)}`, { method: "DELETE", headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("已删除", "ok"); close(); ctx.reload(); }
         catch (error) { toast(error.message, "bad"); button.disabled = false; button.classList.remove("loading"); }
       };
     },

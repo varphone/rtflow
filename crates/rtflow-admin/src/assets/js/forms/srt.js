@@ -4,7 +4,7 @@ import { apiV1 } from "../api.js";
 
 export function openSrtDrawer(direction, existing, onSaved, options = {}) {
   const clone = options.clone === true && Boolean(existing);
-  const source = existing || { name: "", enabled: true, remote: "", stream_id: "", mount: direction === "push" ? "/live/cam" : "", pbkeylen: 0, latency_ms: null };
+  const source = existing || { name: "", enabled: true, remote: "", stream_id: "", mount: "", pbkeylen: 0, latency_ms: null };
   const item = clone ? {
     ...source,
     name: uniqueName(`${source.name || ""}-copy`, options.taken || []),
@@ -19,9 +19,9 @@ export function openSrtDrawer(direction, existing, onSaved, options = {}) {
       <div class="form-section">
         <h3>连接</h3>
         ${field("名称", textInput("name", item.name || "", "placeholder=\"可选\""))}
-        ${field("远端 host:port", textInput("remote", item.remote || "", `required placeholder="192.0.2.20:9000"`))}
+        ${field("远端地址", textInput("remote", item.remote || "", `required placeholder="192.0.2.20:9000"`), { hint: "必须是 IP 字面量:端口（不支持域名）。" })}
         ${field("Stream ID", textInput("stream_id", item.stream_id || ""))}
-        ${field(direction === "push" ? "源 mount" : "目标 mount", textInput("mount", item.mount || "", `placeholder="${direction === "push" ? "/live/cam" : "默认由 Stream ID 推导"}"`))}
+        ${field(direction === "push" ? "源 mount" : "目标 mount", textInput("mount", item.mount || "", `${direction === "push" ? "required" : ""} placeholder="${direction === "push" ? "/live/cam" : "默认由 Stream ID 推导"}"`), { hint: direction === "push" ? "必填，以 / 开头，不能为根路径。" : "" })}
       </div>
       <div class="form-section">
         <h3>加密与选项</h3>
@@ -37,19 +37,28 @@ export function openSrtDrawer(direction, existing, onSaved, options = {}) {
       </div>`,
     submitLabel: editing ? "保存修改" : (clone ? "创建副本" : "创建端点"),
     async onSubmit(data, { close }) {
+      const passphrase = data.get("passphrase");
+      if (passphrase) {
+        const bytes = new TextEncoder().encode(passphrase).length;
+        if (bytes < 10 || bytes > 80) throw new Error("Passphrase 长度必须在 10..80 字节之间");
+      }
+      if (direction === "push" && !String(data.get("mount") || "").trim()) {
+        throw new Error("推流必须指定源 mount");
+      }
       const body = {
         name: data.get("name") || "",
         enabled: data.get("enabled") === "on",
         remote: data.get("remote"),
         stream_id: data.get("stream_id") || null,
         mount: data.get("mount") || null,
-        pbkeylen: Number(data.get("pbkeylen") || 0),
+        // A clone never inherits the passphrase; do not carry the
+        // source pbkeylen into a plaintext clone either.
+        pbkeylen: clone && !passphrase ? 0 : Number(data.get("pbkeylen") || 0),
         latency_ms: Number(data.get("latency_ms") || 0) || null,
       };
-      const passphrase = data.get("passphrase");
       if (passphrase || !editing) body.passphrase = passphrase || null;
       await apiV1("/srt/" + route + (editing ? "/" + encodeURIComponent(item.id) : ""),
-        { method: editing ? "PATCH" : "POST", body });
+        { method: editing ? "PATCH" : "POST", body, headers: editing && item.revision ? { "If-Match": String(item.revision) } : {} });
       close();
       toast(editing ? "SRT 端点已保存" : "SRT 端点已创建", "ok");
       onSaved();

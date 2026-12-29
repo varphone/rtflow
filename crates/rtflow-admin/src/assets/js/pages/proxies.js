@@ -10,7 +10,7 @@ let sort = { field: "path", dir: 1 };
 export async function render(params, ctx) {
   query = params?.get("q") || "";
   const linkedState = params?.get("state");
-  filter = ["all", "streaming", "idle", "backoff", "describing", "scheduled"].includes(linkedState) ? linkedState : "all";
+  filter = ["all", "streaming", "idle", "backoff", "describing", "scheduled", "disabled"].includes(linkedState) ? linkedState : "all";
   const field = params?.get("sort");
   if (["path", "state", "attempts"].includes(field)) {
     sort = { field, dir: params?.get("dir") === "-1" ? -1 : 1 };
@@ -23,15 +23,23 @@ export async function render(params, ctx) {
   const statuses = status.proxies || [];
   const configs = config.mounts || [];
   const all = statuses.map((entry) => Object.assign({}, configs.find((mount) => mount.path === entry.path) || {}, entry));
+  // Config mounts without a runtime status (disabled mounts, or
+  // registration not yet attempted) must stay visible/editable.
+  const knownPaths = new Set(all.map((entry) => entry.path));
+  for (const mount of configs) {
+    if (!knownPaths.has(mount.path)) {
+      all.push(Object.assign({}, mount, { state: mount.enabled ? "idle" : "disabled" }));
+    }
+  }
   const initial = view(all);
   return {
     title: "RTSP 拉流",
     subtitle: "主动拉取第三方 RTSP 设备，支持直播、录制与点播。",
-    actions: `${onvif ? '<button class="btn small" data-onvif-discover>发现设备</button>' : ""}<button class="btn small" data-proxy-export>导出</button><button class="btn small primary" data-action="create">新增拉流</button><button class="btn small" data-action="refresh">刷新</button>`,
+    actions: `${onvif ? '<button class="btn small" data-onvif-discover>发现设备</button>' : ""}<button class="btn small" data-proxy-export>导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">新增拉流</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-proxy-search aria-label="搜索 RTSP 拉流" value="${esc(query)}" placeholder="搜索路径或上游"></div>
-      <div class="seg">${["all", "streaming", "idle", "backoff", "describing", "scheduled"].map((state) => `<button data-proxy-filter="${state}" class="${filter === state ? "active" : ""}">${state === "all" ? "全部" : state}</button>`).join("")}</div>
+      <div class="seg">${["all", "streaming", "idle", "backoff", "describing", "scheduled", "disabled"].map((state) => `<button data-proxy-filter="${state}" aria-pressed="${filter === state}" class="${filter === state ? "active" : ""}">${state === "all" ? "全部" : state}</button>`).join("")}</div>
       <span class="meta" data-proxy-count>${initial.length} 条 · ${initial.filter((item) => item.state === "streaming").length} streaming · ${initial.filter((item) => item.recording?.active).length} 录制中</span><button class="btn small ghost" data-proxy-reset ${query.trim() || filter !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel" data-proxy-panel>${initial.length ? table(initial) : empty("暂无拉流源", "新增一个 RTSP 上游开始主动拉流", "proxy", `<a class="btn small" href="#/config/proxies?new=1">新增拉流</a>`)}</section>`,
+      <section class="panel" data-proxy-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂无拉流源", "新增一个 RTSP 上游开始主动拉流", "proxy", `<a class="btn small" href="#/config/proxies?new=1">新增拉流</a>`)}</section>`,
     mount(root) {
       const panel = root.querySelector("[data-proxy-panel]");
       const count = root.querySelector("[data-proxy-count]");
@@ -44,7 +52,7 @@ export async function render(params, ctx) {
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.state === "streaming").length} streaming · ${visible.filter((item) => item.recording?.active).length} 录制中`;
         reset.hidden = !(query.trim() || filter !== "all");
         root.querySelectorAll("[data-proxy-filter]").forEach((button) => button.classList.toggle("active", button.dataset.proxyFilter === filter));
-        panel.innerHTML = visible.length ? table(visible) : empty("没有匹配的拉流源", "调整搜索或状态筛选", "proxy");
+        panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的拉流源", "调整搜索或状态筛选", "proxy");
         syncSortAria(panel, sort);
       };
       const syncUrl = () => {
@@ -66,7 +74,7 @@ export async function render(params, ctx) {
       root.querySelector("[data-proxy-export]").onclick = () => {
         exportCsv(`proxies-${new Date().toISOString().slice(0, 10)}.csv`,
           ["path", "state", "mode", "outputs", "schedule", "recording", "upstreams", "subscribers", "tracks", "attempts", "bytes", "last_error"],
-          visible.map((item) => [item.path, item.state || "", item.mode || "", outputsSummary(item.outputs), item.schedule ? scheduleSummary(item.schedule) : "", item.recording?.active ? "recording" : "", (item.upstreams || []).map((upstream) => upstream.url).join(" "), item.subscribers || 0, item.tracks || 0, item.attempts || 0, item.bytes || 0, item.last_error || ""]));
+          visible.map((item) => [item.path, item.state || "", item.mode || "", outputsSummary(item.outputs), item.schedule ? scheduleSummary(item.schedule) : "", item.recording?.active ? "recording" : "", (item.upstreams || []).map((upstream) => maskUrl(upstream.url)).join(" "), item.subscribers || 0, item.tracks || 0, item.attempts || 0, item.bytes || 0, item.last_error || ""]));
         toast(`已导出 ${visible.length} 条拉流源`, "ok");
       };
       root.querySelector("[data-action=create]").onclick = () => openProxyDrawer(null, () => ctx.reload());
@@ -103,7 +111,7 @@ export async function render(params, ctx) {
           await probeProxy(path);
         } else if (target.dataset.action === "delete") {
           if (!await confirmDialog({ title: "删除拉流源", message: `删除 ${path}？同时停止拉流并移除受管输出策略。`, confirmLabel: "删除", danger: true })) return;
-          try { await apiV1("/proxies?path=" + encodeURIComponent(path), { method: "DELETE" }); toast("拉流源已删除", "ok"); ctx.reload(); }
+          try { await apiV1("/proxies?path=" + encodeURIComponent(path), { method: "DELETE", headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("拉流源已删除", "ok"); ctx.reload(); }
           catch (error) { toast(error.message, "bad"); }
         }
       });
@@ -114,7 +122,7 @@ export async function render(params, ctx) {
 function view(all) {
   const q = query.trim().toLowerCase();
   const items = all.filter((item) => {
-    const match = !q || item.path.toLowerCase().includes(q) || (item.upstream || "").toLowerCase().includes(q);
+    const match = !q || item.path.toLowerCase().includes(q) || maskUrl(item.upstream || "").toLowerCase().includes(q);
     return match && (filter === "all" || item.state === filter);
   });
   const value = (item) => sort.field === "state" ? String(item.state || "") : sort.field === "attempts" ? Number(item.attempts || 0) : String(item.path || "");
@@ -162,18 +170,25 @@ function recordingLabel(item) {
   return "关闭";
 }
 
-function table(items) {
+function maskUrl(url) {
+  const value = String(url || "");
+  const match = value.match(/^([a-z][a-z0-9+.-]*:\/\/)([^\/@]*)@/i);
+  if (!match || !match[2].includes(":")) return value;
+  return `${match[1]}${match[2].split(":")[0]}:***@${value.slice(match[0].length)}`;
+}
+
+function table(items, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data proxies-table"><caption class="sr-only">共 ${items.length} 条拉流源</caption><thead><tr>
     <th><button class="sort-btn" data-sort="path">路径${arrow("path")}</button></th>
     <th><button class="sort-btn" data-sort="state">状态${arrow("state")}</button></th><th>上游</th><th>订阅</th><th>轨道</th>
     <th><button class="sort-btn" data-sort="attempts">重试${arrow("attempts")}</button></th><th>错误</th><th></th></tr></thead><tbody>
-    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-path="${esc(item.path)}">${esc(item.path)}</button><div class="cell-sub">${esc(outputsSummary(item.outputs))}${item.recording?.active ? ' <span class="badge ok">录制中</span>' : ""}${item.schedule ? ` <span class="badge" title="${esc(scheduleSummary(item.schedule))}">定时</span>` : ""}</div></td><td>${stateBadge(item.state)}</td><td class="mono">${esc(item.upstream || "—")}</td>
+    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-path="${esc(item.path)}">${esc(item.path)}</button><div class="cell-sub">${esc(outputsSummary(item.outputs))}${item.recording?.active ? ' <span class="badge ok">录制中</span>' : ""}${item.schedule ? ` <span class="badge" title="${esc(scheduleSummary(item.schedule))}">定时</span>` : ""}</div></td><td>${stateBadge(item.state)}</td><td class="mono">${esc(maskUrl(item.upstream || "—"))}</td>
       <td class="mono">${num(item.subscribers)}</td><td class="mono">${num(item.tracks)}</td><td class="mono">${num(item.attempts)}</td><td class="cell-sub">${esc(item.last_error || "—")}</td>
-      <td><div class="row-actions"><button class="btn small" data-action="edit" data-path="${esc(item.path)}">编辑</button>
+      <td><div class="row-actions">${readonly ? "" : `<button class="btn small" data-action="edit" data-path="${esc(item.path)}">编辑</button>
         <button class="btn small ghost" data-action="restart" data-path="${esc(item.path)}" ${item.state === "scheduled" ? "disabled" : ""}>重启</button>
         <button class="btn small ghost" data-action="probe" data-path="${esc(item.path)}">探测</button>
-        <button class="btn small danger" data-action="delete" data-path="${esc(item.path)}">删除</button></div></td></tr>`).join("")}
+        <button class="btn small danger" data-action="delete" data-path="${esc(item.path)}">删除</button>`}</div></td></tr>`).join("")}
   </tbody></table></div>`;
 }
 
@@ -330,10 +345,10 @@ function openProxyDetail(item, ctx, taken = []) {
         ${item.schedule ? `<div class="detail-grid"><div class="detail-item"><span>窗口</span><strong>${esc(scheduleSummary(item.schedule))}</strong></div><div class="detail-item"><span>执行</span><strong>按服务器本地时间</strong></div></div>` : `<div class="note">未启用定时拉流，保持配置中的按需/常连模式。</div>`}
       </section>
       <section class="drawer-section"><h3>上游列表</h3>${upstreams.length ? upstreams.map((upstream, index) => `
-        <div class="endpoint"><span class="endpoint-label">#${index + 1}</span><code>${esc(upstream.url || "—")}</code><span class="cell-sub">${esc(upstream.transport || "auto")}</span></div>`).join("") : `<div class="note">未配置上游。</div>`}
+        <div class="endpoint"><span class="endpoint-label">#${index + 1}</span><code>${esc(maskUrl(upstream.url || "—"))}</code><span class="cell-sub">${esc(upstream.transport || "auto")}</span></div>`).join("") : `<div class="note">未配置上游。</div>`}
         ${upstreams.length ? `<div class="actions" style="margin-top:8px"><button class="btn small ghost" data-proxy-copy-all>复制上游列表</button></div>` : ""}</section>
       <div data-proxy-error>${item.last_error ? `<div class="error-banner">${esc(item.last_error)}</div>` : ""}</div>
-      <div class="actions"><button class="btn small" data-pd-edit>编辑</button><button class="btn small ghost" data-pd-clone>复制拉流</button><button class="btn small ghost" data-pd-restart ${item.state === "scheduled" ? "disabled" : ""}>重启</button><button class="btn small ghost" data-pd-probe>探测上游</button><button class="btn small ghost" data-pd-live>查看直播</button><button class="btn small ghost" data-pd-vod>查看点播</button><button class="btn small danger" data-pd-delete>删除</button></div>
+      <div class="actions"><button class="btn small" data-pd-edit ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>编辑</button><button class="btn small ghost" data-pd-clone ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>复制拉流</button><button class="btn small ghost" data-pd-restart ${item.state === "scheduled" || ctx.readonly ? "disabled" : ""}>重启</button><button class="btn small ghost" data-pd-probe ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>探测上游</button><button class="btn small ghost" data-pd-live>查看直播</button><button class="btn small ghost" data-pd-vod>查看点播</button><button class="btn small danger" data-pd-delete ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>删除</button></div>
     </div>`,
     onClose() { if (timer) clearInterval(timer); },
     onMount(root) {
@@ -363,7 +378,7 @@ function openProxyDetail(item, ctx, taken = []) {
       };
       timer = setInterval(update, 2000);
       root.querySelector("[data-proxy-copy-all]")?.addEventListener("click", async () => {
-        try { await copyText(upstreams.map((upstream) => upstream.url || "").filter(Boolean).join("\n")); toast("上游列表已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
+        try { await copyText(upstreams.map((upstream) => maskUrl(upstream.url || "")).filter(Boolean).join("\n")); toast("上游列表已复制（密码已脱敏）", "ok"); } catch (_) { toast("复制失败", "bad"); }
       });
       root.querySelector("[data-pd-edit]").onclick = () => { close(); openProxyDrawer(item, () => ctx.reload()); };
       root.querySelector("[data-pd-clone]").onclick = () => { close(); openProxyDrawer(item, () => ctx.reload(), { clone: true, taken }); };

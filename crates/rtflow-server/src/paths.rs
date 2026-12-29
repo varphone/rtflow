@@ -74,7 +74,9 @@ pub struct PathPatch {
     pub flv: Option<bool>,
     pub webrtc: Option<bool>,
     pub max_readers: Option<usize>,
-    pub tenant: Option<String>,
+    // Double option: absent keeps the current tenant, explicit
+    // null clears it, a string sets it.
+    pub tenant: Option<Option<String>>,
     pub labels: Option<BTreeMap<String, String>>,
     pub metadata: Option<serde_json::Value>,
 }
@@ -452,7 +454,7 @@ impl PathStore {
             record.max_readers = value;
         }
         if let Some(value) = patch.tenant {
-            record.tenant = Some(value);
+            record.tenant = value;
         }
         if let Some(value) = patch.labels {
             record.labels = value;

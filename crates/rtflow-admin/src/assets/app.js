@@ -1,4 +1,4 @@
-import { api, apiV1, setCsrf } from "./js/api.js";
+import { api, apiV1, setCsrf, setReadonly } from "./js/api.js";
 import { icon } from "./js/icons.js";
 import { esc } from "./js/format.js";
 import { closeDialog, confirmDialog, copyText, openCommandPalette, openDialog, toast, trapFocus } from "./js/ui.js";
@@ -121,6 +121,7 @@ async function boot() {
     const session = await api("/session");
     if (!session.authenticated) return renderLogin();
     state.session = session;
+    setReadonly(session.readonly);
     setCsrf(session.csrf);
     renderShell();
     await navigate();
@@ -131,6 +132,7 @@ async function boot() {
 }
 
 function renderLogin(message = "") {
+  setReadonly(false);
   document.title = `登录 · ${state.session?.title || "rtflow"}`;
   app.innerHTML = `<main class="login-wrap"><div class="login-shell">
     <section class="login-aside">
@@ -331,6 +333,7 @@ async function navigate(options = {}) {
     reload: (opts = {}) => navigate(Object.assign({ keepFocus: true, silent: true }, opts)),
     signal: pageController.signal,
     toast,
+    readonly: Boolean(state.session?.readonly),
   };
   try {
     const view = await routes[route].page.render(new URLSearchParams((location.hash.split("?")[1] || "")), ctx);

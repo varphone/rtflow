@@ -23,9 +23,9 @@ export async function render(params, ctx) {
   return {
     title: "路径",
     subtitle: "路径策略、发布/观看开关与录制。",
-    actions: `<button class="btn small" data-action="export">导出</button><button class="btn small primary" data-action="create">新建路径</button><button class="btn small" data-action="refresh">刷新</button>`,
+    actions: `<button class="btn small" data-action="export">导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">新建路径</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-path-search aria-label="搜索路径" value="${esc(query)}" placeholder="搜索路径"></div><div class="seg"><button data-path-state="all" class="${stateFilter === "all" ? "active" : ""}">全部</button><button data-path-state="enabled" class="${stateFilter === "enabled" ? "active" : ""}">启用</button><button data-path-state="disabled" class="${stateFilter === "disabled" ? "active" : ""}">停用</button></div><span class="meta" data-path-count>${initial.length} 条 · ${initial.filter((item) => item.enabled).length} 启用</span><button class="btn small ghost" data-path-reset ${query.trim() || stateFilter !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel" data-path-panel>${initial.length ? table(initial) : empty("暂无路径记录", "新建路径或通过配置提供 glob 规则", "paths", `<a class="btn small" href="#/config/paths?new=1">新建路径</a>`)}</section>`,
+      <section class="panel" data-path-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂无路径记录", "新建路径或通过配置提供 glob 规则", "paths", `<a class="btn small" href="#/config/paths?new=1">新建路径</a>`)}</section>`,
     mount(root) {
       const panel = root.querySelector("[data-path-panel]");
       const count = root.querySelector("[data-path-count]");
@@ -37,7 +37,7 @@ export async function render(params, ctx) {
         visible = view(all);
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.enabled).length} 启用`;
         reset.hidden = !(query.trim() || stateFilter !== "all");
-        panel.innerHTML = visible.length ? table(visible) : empty("没有匹配的路径", "调整搜索条件或新建路径", "paths");
+        panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的路径", "调整搜索条件或新建路径", "paths");
         syncSortAria(panel, sort);
       };
       const syncUrl = () => {
@@ -89,11 +89,12 @@ export async function render(params, ctx) {
         if (target.dataset.action === "edit") return openPathDrawer(item, () => ctx.reload());
         if (target.dataset.action === "toggle") {
           target.disabled = true; target.classList.add("loading");
-          try { await apiV1("/paths/" + encodeURIComponent(item.name), { method: "PATCH", body: { enabled: !item.enabled } }); toast(item.enabled ? "路径已停用" : "路径已启用", "ok"); ctx.reload(); }
+          try { await apiV1("/paths/" + encodeURIComponent(item.name), { method: "PATCH", body: { enabled: !item.enabled }, headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast(item.enabled ? "路径已停用" : "路径已启用", "ok"); ctx.reload(); }
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
           return;
         }
         if (target.dataset.action === "kick") {
+          if (!await confirmDialog({ title: "断开连接", message: `断开路径 ${item.name} 的全部发布者与观看者？`, confirmLabel: "断开", danger: true })) return;
           target.disabled = true; target.classList.add("loading");
           try { await apiV1("/kick?path=" + encodeURIComponent(item.name), { method: "POST" }); toast("已断开", "ok"); ctx.reload(); }
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
@@ -101,7 +102,7 @@ export async function render(params, ctx) {
         if (target.dataset.action === "delete") {
           if (!await confirmDialog({ title: "删除路径", message: `删除 ${item.name}？`, confirmLabel: "删除", danger: true })) return;
           target.disabled = true; target.classList.add("loading");
-          try { await apiV1("/paths/" + encodeURIComponent(item.name), { method: "DELETE" }); toast("路径已删除", "ok"); ctx.reload(); }
+          try { await apiV1("/paths/" + encodeURIComponent(item.name), { method: "DELETE", headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("路径已删除", "ok"); ctx.reload(); }
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
         }
       });
@@ -128,7 +129,17 @@ function view(all) {
   });
 }
 
-function table(items) {
+function sourceLabel(item) {
+  if (item.source === "config") return "配置（只读）";
+  if (item.source === "dynamic") return "动态";
+  return item.source || "—";
+}
+
+function pathWritable(item) {
+  return item.source !== "config" && item.metadata?.managed_by !== "rtsp-pull";
+}
+
+function table(items, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data paths-table"><caption>共 ${items.length} 条路径</caption><thead><tr>
     <th><button class="sort-btn" data-sort="name">路径${arrow("name")}</button></th>
@@ -137,12 +148,9 @@ function table(items) {
     <th><button class="sort-btn" data-sort="max_readers">最大读者${arrow("max_readers")}</button></th>
     <th><button class="sort-btn" data-sort="updated_at">更新时间${arrow("updated_at")}</button></th><th></th></tr></thead><tbody>
     ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-name="${esc(item.name)}">/${esc(item.name)}</button><div class="cell-sub">${item.enabled ? "启用" : "停用"}</div></td>
-      <td><span class="badge">${esc(item.source)}</span>${item.metadata?.managed_by === "rtsp-pull" ? '<span class="badge codec" style="margin-left:4px">拉流</span>' : ""}</td><td>${item.publish ? '<span class="badge ok">发布</span>' : ""} ${item.read ? '<span class="badge ok">观看</span>' : '<span class="badge bad">不可读</span>'}</td>
+      <td><span class="badge">${esc(sourceLabel(item))}</span>${item.metadata?.managed_by === "rtsp-pull" ? '<span class="badge codec" style="margin-left:4px">拉流托管</span>' : ""}</td><td>${item.publish ? '<span class="badge ok">发布</span>' : ""} ${item.read ? '<span class="badge ok">观看</span>' : '<span class="badge bad">不可读</span>'}</td>
       <td>${item.record ? '<span class="badge ok">开启</span>' : "—"}</td><td class="mono">${item.max_readers || "∞"}</td><td>${dateTime(item.updated_at)}</td>
-      <td><div class="row-actions"><button class="btn small" data-action="edit" data-name="${esc(item.name)}">编辑</button>
-        <button class="btn small ghost" data-action="toggle" data-name="${esc(item.name)}">${item.enabled ? "停用" : "启用"}</button>
-        <button class="btn small ghost" data-action="kick" data-name="${esc(item.name)}">断开</button>
-        <button class="btn small danger" data-action="delete" data-name="${esc(item.name)}">删除</button></div></td></tr>`).join("")}
+      <td><div class="row-actions">${!readonly && pathWritable(item) ? `<button class="btn small" data-action="edit" data-name="${esc(item.name)}">编辑</button><button class="btn small ghost" data-action="toggle" data-name="${esc(item.name)}">${item.enabled ? "停用" : "启用"}</button>` : ""}${readonly ? "" : `<button class="btn small ghost" data-action="kick" data-name="${esc(item.name)}">断开</button>`}${!readonly && pathWritable(item) ? `<button class="btn small danger" data-action="delete" data-name="${esc(item.name)}">删除</button>` : ""}</div></td></tr>`).join("")}
   </tbody></table></div>`;
 }
 
@@ -162,7 +170,7 @@ function openPathDetail(item, system, ctx, taken = []) {
     body: `<div class="stack">
       <div class="detail-grid">
         <div class="detail-item"><span>状态</span><strong>${item.enabled ? "启用" : "停用"}</strong></div>
-        <div class="detail-item"><span>来源</span><strong>${esc(item.source)}</strong></div>
+        <div class="detail-item"><span>来源</span><strong>${esc(sourceLabel(item))}${item.metadata?.managed_by === "rtsp-pull" ? " · 拉流托管" : ""}</strong></div>
         <div class="detail-item"><span>允许操作</span><strong>${esc(flags)}</strong></div>
         <div class="detail-item"><span>最大读者</span><strong class="mono">${item.max_readers || "∞"}</strong></div>
         <div class="detail-item"><span>租户</span><strong>${esc(item.tenant || "—")}</strong></div>
@@ -173,13 +181,18 @@ function openPathDetail(item, system, ctx, taken = []) {
         <div class="detail-item"><span>创建</span><strong>${esc(dateTime(item.created_at))}</strong></div>
         <div class="detail-item"><span>更新</span><strong>${esc(dateTime(item.updated_at))}</strong></div>
       </div></section>
+      <section class="drawer-section"><h3>标签与有效期</h3><div class="detail-grid">
+        <div class="detail-item"><span>标签</span><strong class="mono">${esc(Object.entries(item.labels || {}).map(([key, value]) => `${key}=${value}`).join(" · ") || "—")}</strong></div>
+        <div class="detail-item"><span>元数据</span><strong class="mono">${esc(item.metadata == null ? "—" : JSON.stringify(item.metadata))}</strong></div>
+        <div class="detail-item"><span>过期时间</span><strong>${item.expires_at ? esc(dateTime(item.expires_at)) : "不过期"}</strong></div>
+      </div></section>
       <section class="drawer-section"><h3>访问地址</h3>${endpoint("HLS", hls)}${item.dash ? endpoint("DASH", dash) : ""}${endpoint("RTSP", `${rtsp}/${item.name}`)}${endpoint("RTMP", `${base}/${item.name}`)}</section>
       <section class="drawer-section"><h3>关联资源</h3><div class="actions">
         <button class="btn small" data-goto="#/live?q=${encodeURIComponent(item.name)}">查看直播</button>
         <button class="btn small" data-goto="#/vod?q=${encodeURIComponent(item.name)}">查看点播</button>
         <button class="btn small" data-goto="#/config/recordings?q=${encodeURIComponent(item.name)}">查看录制</button>
       </div></section>
-      <div class="actions"><button class="btn small" data-detail-edit>编辑策略</button><button class="btn small ghost" data-detail-clone>复制路径</button><button class="btn small danger" data-detail-kick>断开该路径</button></div>
+      <div class="actions"><button class="btn small" data-detail-edit ${!pathWritable(item) || ctx.readonly ? "disabled title=\"只读\u200b来源不可写\"" : ""}>编辑策略</button><button class="btn small ghost" data-detail-clone ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>复制路径</button><button class="btn small danger" data-detail-kick ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>断开该路径</button></div>
     </div>`,
     onMount(root) {
       root.querySelectorAll("[data-copy]").forEach((button) => button.onclick = async () => {
@@ -198,6 +211,7 @@ function openPathDetail(item, system, ctx, taken = []) {
         openPathDrawer(item, () => ctx.reload(), { clone: true, taken });
       };
       root.querySelector("[data-detail-kick]").onclick = async (event) => {
+        if (!await confirmDialog({ title: "断开连接", message: `断开路径 ${item.name} 的全部发布者与观看者？`, confirmLabel: "断开", danger: true })) return;
         const button = event.currentTarget;
         button.disabled = true; button.classList.add("loading");
         try { await apiV1("/kick?path=" + encodeURIComponent(item.name), { method: "POST" }); toast("已断开", "ok"); root.querySelector("[data-close-drawer]")?.click(); ctx.reload(); }

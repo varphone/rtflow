@@ -23,9 +23,9 @@ export async function render(params, ctx) {
   return {
     title: "推流密钥",
     subtitle: "签发一次性 secret，可限定角色、协议与路径。",
-    actions: `<button class="btn small" data-action="export">导出</button><button class="btn small primary" data-action="issue">签发密钥</button><button class="btn small" data-action="refresh">刷新</button>`,
+    actions: `<button class="btn small" data-action="export">导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="issue">签发密钥</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-key-search aria-label="搜索推流密钥" value="${esc(query)}" placeholder="搜索 Key ID 或名称"></div><div class="seg"><button data-key-state="all" class="${stateFilter === "all" ? "active" : ""}">全部</button><button data-key-state="valid" class="${stateFilter === "valid" ? "active" : ""}">有效</button><button data-key-state="soon" class="${stateFilter === "soon" ? "active" : ""}">将过期</button><button data-key-state="expired" class="${stateFilter === "expired" ? "active" : ""}">过期</button><button data-key-state="revoked" class="${stateFilter === "revoked" ? "active" : ""}">吊销</button></div><span class="meta" data-key-count>${initial.length} 条 · ${initial.filter((item) => item.enabled && !isExpired(item)).length} 有效</span><button class="btn small ghost" data-key-reset ${query.trim() || stateFilter !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel" data-key-panel>${initial.length ? table(initial) : empty("暂未签发密钥", "点击“签发密钥”创建第一条", "keys", `<a class="btn small" href="#/config/keys?new=1">签发密钥</a>`)}</section>`,
+      <section class="panel" data-key-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂未签发密钥", "点击“签发密钥”创建第一条", "keys", `<a class="btn small" href="#/config/keys?new=1">签发密钥</a>`)}</section>`,
     mount(root) {
       const panel = root.querySelector("[data-key-panel]");
       const count = root.querySelector("[data-key-count]");
@@ -37,7 +37,7 @@ export async function render(params, ctx) {
         visible = view(all);
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.enabled && !isExpired(item)).length} 有效`;
         reset.hidden = !(query.trim() || stateFilter !== "all");
-        panel.innerHTML = visible.length ? table(visible) : empty("没有匹配的密钥", "调整搜索条件", "keys");
+        panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的密钥", "调整搜索条件", "keys");
         syncSortAria(panel, sort);
       };
       const syncUrl = () => {
@@ -114,7 +114,7 @@ function view(all) {
   });
 }
 
-function table(items) {
+function table(items, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data keys-table"><caption class="sr-only">共 ${items.length} 条推流密钥</caption><thead><tr>
     <th><button class="sort-btn" data-sort="kid">Key ID${arrow("kid")}</button></th>
@@ -123,7 +123,7 @@ function table(items) {
     ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-kid="${esc(item.kid)}">${esc(item.kid)}</button></td><td>${esc(item.name)}</td><td>${esc((item.roles || []).join(", "))}</td>
       <td>${esc((item.protocols || []).join(", ") || "全部")}</td><td class="mono">${esc((item.paths || []).join(", ") || "全部")}</td>
       <td>${dateTime(item.expires_at)}</td><td>${keyStatus(item)}</td>
-      <td><div class="row-actions"><button class="btn small ghost" data-action="copy" data-kid="${esc(item.kid)}">复制</button><button class="btn small danger" data-action="revoke" data-kid="${esc(item.kid)}" ${item.enabled ? "" : "disabled"}>吊销</button></div></td></tr>`).join("")}
+      <td><div class="row-actions"><button class="btn small ghost" data-action="copy" data-kid="${esc(item.kid)}">复制</button>${readonly ? "" : `<button class="btn small danger" data-action="revoke" data-kid="${esc(item.kid)}" ${item.enabled ? "" : "disabled"}>吊销</button>`}</div></td></tr>`).join("")}
   </tbody></table></div>`;
 }
 
@@ -165,11 +165,12 @@ function openKeyDetail(item, ctx) {
         <div class="detail-item"><span>创建</span><strong>${esc(dateTime(item.created_at))}</strong></div>
         <div class="detail-item"><span>过期</span><strong>${esc(dateTime(item.expires_at))}</strong></div>
       </div>
-      <div class="actions"><button class="btn small ghost" data-key-copy>复制 Key ID</button><button class="btn small ghost" data-key-renew>重新签发</button><button class="btn small danger" data-key-revoke ${item.enabled ? "" : "disabled"}>吊销</button></div>
+      <div class="actions"><button class="btn small ghost" data-key-copy>复制 Key ID</button><button class="btn small ghost" data-key-renew ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>重新签发</button><button class="btn small danger" data-key-revoke ${item.enabled && !ctx.readonly ? "" : "disabled"}>吊销</button></div>
     </div>`,
     onMount(root) {
       const close = () => root.querySelector("[data-close-drawer]")?.click();
-      root.querySelector("[data-key-renew]").onclick = () => {
+      root.querySelector("[data-key-renew]").onclick = async () => {
+        if (!await confirmDialog({ title: "重新签发", message: `重新签发将创建一条新密钥，旧密钥 ${item.kid} 在到期前仍保持有效（不会自动吊销）。`, confirmLabel: "继续签发" })) return;
         close();
         openKeyDrawer((result) => { secretDialog("推流密钥（只显示一次）", result.secret); ctx.reload(); }, item);
       };

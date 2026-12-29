@@ -1,7 +1,13 @@
 export const BASE = window.__ADMIN_BASE__ || "/admin";
 let csrf = "";
+let readonly = false;
 
 export function setCsrf(value) { csrf = value || ""; }
+
+// Read-only sessions must not even attempt mutations: fail fast
+// locally instead of letting the user fill a form the server will
+// reject. Pages additionally hide write actions in this mode.
+export function setReadonly(value) { readonly = Boolean(value); }
 
 export class ApiError extends Error {
   constructor(message, status, body) {
@@ -12,6 +18,9 @@ export class ApiError extends Error {
 }
 
 async function request(path, { method = "GET", body, headers = {}, v1 = false } = {}) {
+  if (readonly && method !== "GET" && method !== "HEAD") {
+    throw new ApiError("只读模式下禁止修改", 403, {});
+  }
   const merged = Object.assign({ Accept: "application/json" }, headers);
   if (body !== undefined) merged["Content-Type"] = "application/json";
   if (method !== "GET" && csrf) merged["X-CSRF-Token"] = csrf;

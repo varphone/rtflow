@@ -292,13 +292,27 @@ fn proxy_upsert(
     }
     if let Some(previous) = &previous {
         for upstream in &mut mount.upstreams {
-            if upstream.password.is_none()
-                && let Some(old) = previous
-                    .upstreams
-                    .iter()
-                    .find(|old| old.url == upstream.url)
-            {
-                upstream.password = old.password.clone();
+            // An empty-string password is an explicit clear from the
+            // admin form: drop the secret and skip the fallback to
+            // the stored one below.
+            let cleared = upstream.password.as_deref() == Some("");
+            if cleared {
+                upstream.password = None;
+            }
+            if let Some(old) = previous.upstreams.iter().find(|old| old.url == upstream.url) {
+                if !cleared && upstream.password.is_none() {
+                    upstream.password = old.password.clone();
+                }
+                // Tuning the form may not carry is preserved per
+                // upstream: jitter always, timeouts when the client
+                // sent the serde defaults (5s/15s).
+                upstream.jitter = old.jitter;
+                if upstream.request_timeout == std::time::Duration::from_secs(5) {
+                    upstream.request_timeout = old.request_timeout;
+                }
+                if upstream.media_idle_timeout == std::time::Duration::from_secs(15) {
+                    upstream.media_idle_timeout = old.media_idle_timeout;
+                }
             }
         }
     }
@@ -317,6 +331,12 @@ fn proxy_upsert(
     // management is a separate, explicit operation (not exposed yet).
     if mount.outputs.is_none() {
         mount.outputs = previous.as_ref().and_then(|mount| mount.outputs);
+    }
+    // Same preservation for the description refresh interval: a
+    // PATCH that omits it keeps the stored value.
+    if mount.description_refresh.is_none() {
+        mount.description_refresh =
+            previous.as_ref().and_then(|mount| mount.description_refresh);
     }
     mount.upstream_config().map_err(|error| (400, error))?;
     if let Some(outputs) = mount.outputs {

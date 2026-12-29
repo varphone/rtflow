@@ -1,9 +1,13 @@
 import { api, apiV1 } from "../api.js";
 import { bytes, esc, uptime } from "../format.js";
-import { copyText, toast } from "../ui.js";
+import { confirmDialog, copyText, toast } from "../ui.js";
 
-export async function render() {
+export async function render(params, ctx) {
   const [system, config, storage] = await Promise.all([api("/system"), apiV1("/config"), apiV1("/storage")]);
+  let schema = null;
+  try { schema = await apiV1("/config/schema"); } catch (_) { /* schema is auxiliary */ }
+  const schemaSections = schema?.sections || [];
+  const schemaFieldCount = schemaSections.reduce((total, section) => total + (section.fields?.length || 0), 0);
   const featureInfo = {
     admin: ["管理控制台", "内置管理 API 与 SPA 控制台"],
     hls: ["HLS", "HLS / LL-HLS 切片与播放"],
@@ -28,9 +32,12 @@ export async function render() {
     actions: `<button class="btn small" data-download-diagnostic>下载诊断</button><button class="btn small" data-copy-diagnostic>复制诊断信息</button>`,
     html: `<div class="stack">
       <div class="two-col">
-        <section class="panel"><div class="panel-head"><h2>服务配置</h2><span class="sub">TOML · 可编辑</span><div class="actions" style="margin-left:auto"><button class="btn small" data-save-config>保存并重载</button><button class="btn small ghost" data-copy-config>复制</button><button class="btn small ghost" data-download-config>下载</button></div></div>
+        <section class="panel"><div class="panel-head"><h2>服务配置</h2><span class="sub">TOML · 可编辑${schemaFieldCount ? ` · ${schemaSections.length} 段/${schemaFieldCount} 字段` : ""}</span><div class="actions" style="margin-left:auto">${ctx.readonly ? "" : `<button class="btn small" data-save-config>保存并重载</button>`}<button class="btn small ghost" data-copy-config>复制</button><button class="btn small ghost" data-download-config>下载</button></div></div>
           <div class="panel-body"><p class="note">编辑后点「保存并重载」写回 <code>rtflow.toml</code> 并触发 SIGHUP（路径/录制/点播目录等热生效；监听、TLS、日志与鉴权变更需重启，见重载报告）。脱敏字段（<redacted>）保存前需补回真实值。</p>
-          <textarea id="config-toml" class="code" style="width:100%;height:420px;box-sizing:border-box" spellcheck="false">${esc(config.toml || "")}</textarea></div></section>
+          <label class="sr-only" for="config-toml">服务配置 TOML</label>
+          <textarea id="config-toml" class="code" style="width:100%;height:420px;box-sizing:border-box" spellcheck="false" aria-label="服务配置 TOML" ${ctx.readonly ? "disabled" : ""}>${esc(config.toml || "")}</textarea>
+          <div class="form-error" data-config-error role="alert" hidden></div>
+          <div class="note" data-reload-report>最近重载：读取中…</div></div></section>
         <div class="stack">
           <section class="panel"><div class="panel-head"><h2>运行</h2></div><div class="panel-body"><dl class="kv">
             <dt>版本</dt><dd class="mono">${esc(system.version || "—")}</dd><dt>运行时长</dt><dd data-system-uptime>${esc(uptime(system.uptime_seconds))}</dd>
@@ -43,6 +50,7 @@ export async function render() {
             <dt>备份</dt><dd class="mono" style="overflow-wrap:anywhere">${esc(backupCommand)}</dd>
             <dt>校验</dt><dd class="mono base-value wrap"><span title="${esc(verifyCommand)}">${esc(verifyCommand)}</span><button class="copy-inline" data-copy-value="${esc(verifyCommand)}" aria-label="复制校验命令" title="复制">⧉</button></dd></dl>
             <div class="actions" style="margin-top:10px"><button class="btn small ghost" data-copy-backup>复制备份命令</button></div>
+            <p class="note" data-system-stale hidden>状态更新失败，以下显示的是上次成功获取的数据。</p>
             <p class="note" style="margin:10px 0 0">备份包含路径、密钥、代理、SRT 与录制索引，不包含录制媒体文件；建议在低峰期执行。</p></div></section>
           <section class="panel"><div class="panel-head"><h2>构建特性</h2></div><div class="panel-body"><div class="feature-list">${features || '<span class="faint">无</span>'}</div></div></section>
         </div>
@@ -58,19 +66,21 @@ export async function render() {
       </div></section>
     </div>`,
     mount(root) {
-      const configText = config.toml || "";
-      const diagnostic = [
-        `rtflow ${system.version || ""}`,
+      const ta = root.querySelector("#config-toml");
+      let latestSystem = system;
+      let latestStorage = storage;
+      const buildDiagnostic = () => [
+        `rtflow ${latestSystem.version || ""}`,
         `time: ${new Date().toISOString()}`,
         `url: ${location.href}`,
-        `uptime: ${uptime(system.uptime_seconds)}`,
-        `mounts: ${Number(system.mounts || 0)}`,
-        `schema: v${Number(storage.schema_version || 0)}`,
-        `database: ${bytes(storage.bytes)}`,
-        `features: ${(system.features || []).join(", ")}`,
-        `hls: ${system.hls_prefix || "/hls"}`,
-        `rtsp: ${system.rtsp_base || "-"}`,
-        `rtmp: ${system.rtmp_base || "-"}`,
+        `uptime: ${uptime(latestSystem.uptime_seconds)}`,
+        `mounts: ${Number(latestSystem.mounts || 0)}`,
+        `schema: v${Number(latestStorage.schema_version || 0)}`,
+        `database: ${bytes(latestStorage.bytes)}`,
+        `features: ${(latestSystem.features || []).join(", ")}`,
+        `hls: ${latestSystem.hls_prefix || "/hls"}`,
+        `rtsp: ${latestSystem.rtsp_base || "-"}`,
+        `rtmp: ${latestSystem.rtmp_base || "-"}`,
         `user-agent: ${navigator.userAgent}`,
       ].join("\n");
       const uptimeNode = root.querySelector("[data-system-uptime]");
@@ -89,18 +99,27 @@ export async function render() {
           const [latest, latestStorage] = await Promise.all([api("/system"), apiV1("/storage")]);
           if (mountsNode) mountsNode.textContent = String(Number(latest.mounts || 0));
           if (storageNode) storageNode.textContent = bytes(latestStorage.bytes);
+          latestSystem = latest;
+          latestStorage = latestStorage;
+          const staleNode = root.querySelector("[data-system-stale]");
+          if (staleNode) staleNode.hidden = true;
           if (latest.uptime_seconds !== undefined) {
             baseUptime = Number(latest.uptime_seconds || 0);
             startedAt = Date.now();
           }
-        } catch (_) { /* keep last values */ }
+        } catch (_) {
+          const staleNode = root.querySelector("[data-system-stale]");
+          if (staleNode) staleNode.hidden = false;
+        }
       }, 15000);
-      root.querySelector("[data-copy-diagnostic]").onclick = async () => {
-        try { await copyText(diagnostic); toast("诊断信息已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
+      const copyDiagBtn = root.querySelector("[data-copy-diagnostic]");
+      if (copyDiagBtn) copyDiagBtn.onclick = async () => {
+        try { await copyText(buildDiagnostic()); toast("诊断信息已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
       };
-      root.querySelector("[data-download-diagnostic]").onclick = () => {
+      const downloadDiagBtn = root.querySelector("[data-download-diagnostic]");
+      if (downloadDiagBtn) downloadDiagBtn.onclick = () => {
         const now = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        const url = URL.createObjectURL(new Blob([diagnostic], { type: "text/plain;charset=utf-8" }));
+        const url = URL.createObjectURL(new Blob([buildDiagnostic()], { type: "text/plain;charset=utf-8" }));
         const link = document.createElement("a");
         link.href = url;
         link.download = `rtflow-diagnostic-${now}.txt`;
@@ -108,8 +127,9 @@ export async function render() {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         toast("诊断信息已下载", "ok");
       };
-      root.querySelector("[data-copy-config]").onclick = async () => {
-        try { await copyText(configText); toast("配置已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
+      const copyConfigBtn = root.querySelector("[data-copy-config]");
+      if (copyConfigBtn) copyConfigBtn.onclick = async () => {
+        try { await copyText(ta?.value || ""); toast("配置已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
       };
       root.querySelectorAll("[data-copy-base]").forEach((button) => button.onclick = async () => {
         try { await copyText(button.dataset.copyBase); toast("地址已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
@@ -120,8 +140,9 @@ export async function render() {
       root.querySelector("[data-copy-backup]").onclick = async () => {
         try { await copyText(backupCommand); toast("命令已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
       };
-      root.querySelector("[data-download-config]").onclick = () => {
-        const url = URL.createObjectURL(new Blob([configText], { type: "text/plain;charset=utf-8" }));
+      const downloadConfigBtn = root.querySelector("[data-download-config]");
+      if (downloadConfigBtn) downloadConfigBtn.onclick = () => {
+        const url = URL.createObjectURL(new Blob([ta?.value || ""], { type: "text/plain;charset=utf-8" }));
         const link = document.createElement("a");
         link.href = url;
         link.download = "rtflow.toml";
@@ -131,12 +152,63 @@ export async function render() {
         URL.revokeObjectURL(url);
         toast("配置已下载", "ok");
       };
-      root.querySelector("[data-save-config]").onclick = async () => {
-        const ta = root.querySelector("#config-toml");
+      const reportNode = root.querySelector("[data-reload-report]");
+      let lastFinished = 0;
+      const renderReport = (report) => {
+        if (!reportNode || !report) return;
+        const applied = report.applied || [];
+        const restart = report.restart_required || [];
+        const when = report.finished_at_unix_ms ? new Date(report.finished_at_unix_ms).toLocaleString() : "尚未发生";
+        reportNode.textContent = "最近重载（" + when + "）：已生效 " + applied.length + " 项" + (restart.length ? "，需重启 " + restart.length + " 项（" + restart.join("、") + "）" : "") + (report.error ? "；重载错误：" + report.error : "");
+        if (typeof report.finished_at_unix_ms === "number") lastFinished = report.finished_at_unix_ms;
+      };
+      const loadReport = async () => {
+        try { renderReport(await apiV1("/config/reloads")); } catch (_) { /* keep placeholder */ }
+      };
+      loadReport();
+      const saveBtn = root.querySelector("[data-save-config]");
+      if (saveBtn) saveBtn.onclick = async () => {
+        const text = ta?.value || "";
+        const errorBox = root.querySelector("[data-config-error]");
+        const showError = (message) => {
+          if (errorBox) { errorBox.hidden = false; errorBox.textContent = message; }
+        };
+        if (errorBox) errorBox.hidden = true;
+        const redactedLines = text.split("\n").map((line, index) => [index + 1, line]).filter(([, line]) => line.includes("<redacted>")).map(([line]) => line);
+        if (redactedLines.length) {
+          showError("配置仍含脱敏占位 <redacted>（行 " + redactedLines.join("、") + "），请补回真实值后再保存，服务端也会拒绝保存。");
+          toast("配置含脱敏字段，已阻止保存", "bad");
+          return;
+        }
+        if (!await confirmDialog({ title: "保存配置", message: "将写回 rtflow.toml 并触发热重载。监听、TLS、日志与鉴权等变更需重启后生效（结果见下方重载报告）。确认保存？", confirmLabel: "保存并重载" })) return;
+        const beforeFinished = lastFinished;
+        saveBtn.disabled = true;
+        saveBtn.classList.add("loading");
+        saveBtn.setAttribute("aria-busy", "true");
         try {
-          const res = await apiV1("/config", { method: "PUT", body: { toml: ta.value } });
+          const res = await apiV1("/config", { method: "PUT", body: { toml: text } });
           toast(res.reload_signalled ? "配置已保存并已触发重载" : "配置已保存；当前平台需手动重启或发送 SIGHUP", "ok");
-        } catch (e) { toast(`保存失败: ${e.message || e}`, "bad"); }
+          const deadline = Date.now() + 6000;
+          while (Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            try {
+              const report = await apiV1("/config/reloads");
+              renderReport(report);
+              if (report?.finished_at_unix_ms > beforeFinished) {
+                if (report.error) toast("重载失败：" + report.error, "bad");
+                else toast("重载完成：已生效 " + (report.applied || []).length + " 项" + ((report.restart_required || []).length ? "，" + report.restart_required.length + " 项需重启" : ""), "ok");
+                break;
+              }
+            } catch (_) { /* retry until deadline */ }
+          }
+        } catch (e) {
+          showError("保存失败：" + (e.message || e));
+          toast("保存失败: " + (e.message || e), "bad");
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.classList.remove("loading");
+          saveBtn.removeAttribute("aria-busy");
+        }
       };
       return () => clearInterval(timer);
     },
