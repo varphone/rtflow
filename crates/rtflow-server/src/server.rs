@@ -217,6 +217,17 @@ impl ServerApp {
         } else {
             None
         };
+        if config.ha.enabled
+            && config
+                .ha
+                .heartbeat_token
+                .as_deref()
+                .is_none_or(|token| token.is_empty())
+        {
+            tracing::warn!(
+                "HA enabled without heartbeat_token: cluster control endpoints are unauthenticated and encrypted proxy sync is disabled; set [ha] heartbeat_token on all nodes"
+            );
+        }
         let ha_term = if config.ha.enabled {
             Some(Arc::new(std::sync::atomic::AtomicU64::new(
                 rtflow::ha::persisted_term(&config.server.state_dir),

@@ -95,7 +95,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
                             .or_else(|| crate::pull_policy::outputs(&state.paths, &mount.path)),
                         "managed": crate::pull_policy::managed(&state.paths, &mount.path),
                         "upstreams": mount.upstreams.iter().map(|upstream| serde_json::json!({
-                            "url": upstream.url,
+                            "url": mask_url_password(&upstream.url),
                             "transport": upstream.transport,
                             "username": upstream.username,
                             "password": if upstream.password.is_some() { "<redacted>" } else { "" },
@@ -250,6 +250,22 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
         }),
     )
     .await;
+}
+
+/// Mask the password in a URL userinfo segment (scheme://user:***@host)
+/// so config views never carry embedded credentials in cleartext.
+fn mask_url_password(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let Some(at) = rest.rfind('@') else {
+        return url.to_string();
+    };
+    let (userinfo, host) = rest.split_at(at);
+    match userinfo.split_once(':') {
+        Some((user, _)) => format!("{scheme}://{user}:***@{host}"),
+        None => url.to_string(),
+    }
 }
 
 fn upstream_display(mount: &crate::config::ProxyMount) -> String {

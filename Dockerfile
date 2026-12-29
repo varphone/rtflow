@@ -15,8 +15,8 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && groupadd -r rtflow \
- && useradd -r -g rtflow -d /work rtflow \
+ && groupadd -r -g 10001 rtflow \
+ && useradd -r -u 10001 -g rtflow -d /work rtflow \
  && mkdir -p /work/state \
  && chown -R rtflow:rtflow /work
 COPY --from=build /src/target/release/rtflow-server /usr/local/bin/rtflow-server
