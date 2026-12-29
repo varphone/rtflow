@@ -2035,18 +2035,23 @@ mod tests {
         // The peer always rejects at term 41. Without adoption the
         // local vote term would creep 1, 2, 3...; with adoption the
         // next attempt jumps past 41 (and still never promotes).
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(!mounts.publish_active());
-        {
-            let record = record
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            assert!(
-                record.term >= 41,
-                "seen ballot term not adopted: {:?}",
-                record.term
-            );
+        // Poll with a deadline instead of one fixed sleep: under
+        // full-suite load a single vote cycle can exceed 200ms.
+        let mut adopted = false;
+        for _ in 0..200 {
+            {
+                let record = record
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                adopted = record.term >= 41;
+            }
+            if adopted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        assert!(!mounts.publish_active());
+        assert!(adopted, "seen ballot term not adopted within deadline");
         handle.abort();
     }
 
