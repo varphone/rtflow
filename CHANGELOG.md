@@ -7,6 +7,7 @@
 
 ### Added
 
+- 结构化配置编辑（表单视图）：新增 GET/PUT /admin/api/v1/config-json——GET 返回脱敏的结构化配置（secret 字段空白化为 null），PUT 在服务端把空白 secret 按磁盘配置逐路径恢复后经 to_toml 写出并触发同一重载流程（补 blank/restore 单元测试）；系统页新增表单/TOML 双视图，表单按 schema 段渲染字段控件（bool/number/string/密码/JSON 文本域），秘密字段留空保持不变，保存后回拉服务端规范化结果重建表单，TOML 源码视图保持不变。
 - API 收敛到单一 v1 命名空间（发布前清理，无兼容保留）：删除 admin crate 的旧版重复端点（/admin/api/paths|keys|proxies|recordings|vods 及流 DELETE kick）与 proxies 模块，ControlPlane trait 瘦身为仅 audit/testing、本机 ControlBridge 同步删除对应字段与方法；前端全部改走 /admin/api/v1/*（vod 列表补 cached/cache_bytes 并新增单条 POST /vods/{id}/refresh、recordings start/stop 改查询参数、kick 改 POST /kick）；admin 剩余端点（login/logout/session/overview/streams/system/testing/audit）改注册到 v1 前缀。带 feature 的 admin 集成测试与 control_plane 测试路径同步迁移。
 - 部署审查修复：Helm 补 pod fsGroup 10001 与 runAsNonRoot（此前 PVC 根目录 root 属主会让非 root 容器写不进状态目录）、Dockerfile 固定 rtflow uid/gid 为 10001、补 ws 18088 容器端口；/proxies/config 对 URL 内嵌密码做服务端脱敏；HA 启用未配 heartbeat_token 时启动警告。
 - SRT 端点唯一性与 WebRTC 预览跨 NAT：存储层拒绝同方向重名/重复 mount 的 SRT 端点（空名不判重、跨方向放行），补回归测试；内置 TURN 配置可路由地址时经 AdminConfig 下发 stun+turn ICE 条目到 streams 视图，管理台 WebRTC 预览不再固定空 iceServers（此前仅局域网直连可用）。
