@@ -495,8 +495,7 @@ pub(crate) async fn register_api_routes(
         Method::Get,
         "/admin/api/v1/config-json",
         api_json(state.clone(), |state, _req| async move {
-            let mut value =
-                serde_json::to_value(state.config.redacted()).unwrap_or_default();
+            let mut value = serde_json::to_value(state.config.redacted()).unwrap_or_default();
             blank_redacted_secrets(&mut value);
             Ok(json!({"config": value}))
         }),
