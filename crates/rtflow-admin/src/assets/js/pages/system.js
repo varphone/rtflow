@@ -8,6 +8,24 @@ export async function render(params, ctx) {
   try { schema = await apiV1("/config/schema"); } catch (_) { /* schema is auxiliary */ }
   const schemaSections = schema?.sections || [];
   const schemaFieldCount = schemaSections.reduce((total, section) => total + (section.fields?.length || 0), 0);
+  let configJson = null;
+  try { configJson = (await apiV1("/config-json")).config || null; } catch (_) { /* fall back to TOML view */ }
+  const secretField = (name) => /password|secret|token/i.test(name);
+  const fieldWidget = (sectionName, fieldName, value) => {
+    const path = `${sectionName}.${fieldName}`;
+    const id = `cfg-${path}`;
+    const secret = secretField(fieldName);
+    if (typeof value === "boolean") return `<input type="checkbox" id="${esc(id)}" data-cfg-path="${esc(path)}" ${value ? "checked" : ""}>`;
+    if (typeof value === "number") return `<input class="input" type="number" step="any" id="${esc(id)}" data-cfg-path="${esc(path)}" value="${value}">`;
+    if (typeof value === "string") return `<input class="input" type="${secret ? "password" : "text"}" id="${esc(id)}" data-cfg-path="${esc(path)}" value="${esc(value)}" ${secret ? 'autocomplete="new-password"' : ""}>`;
+    if (value === null || value === undefined) return `<input class="input" type="${secret ? "password" : "text"}" id="${esc(id)}" data-cfg-path="${esc(path)}" value="" placeholder="${secret ? "留空保持当前值" : "（空）"}" ${secret ? 'autocomplete="new-password"' : ""}>`;
+    return `<textarea class="input" rows="3" spellcheck="false" id="${esc(id)}" data-cfg-path="${esc(path)}" data-cfg-json="1">${esc(JSON.stringify(value))}</textarea>`;
+  };
+  const buildFormHtml = (cfg) => schemaSections.map((section) => {
+    const sectionValue = cfg?.[section.name];
+    if (!sectionValue || typeof sectionValue !== "object" || Array.isArray(sectionValue)) return "";
+    return `<div class="form-section"><h3>${esc(section.name)}</h3><div class="field-row">${(section.fields || []).map((field) => `<div class="field"><label for="cfg-${esc(section.name)}.${esc(field.name)}">${esc(field.name)}</label>${fieldWidget(section.name, field.name, sectionValue[field.name])}</div>`).join("")}</div></div>`;
+  }).join("");
   const defaultText = (value) => {
     if (value === null || value === undefined) return "—";
     const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -37,10 +55,13 @@ export async function render(params, ctx) {
     actions: `<button class="btn small" data-download-diagnostic>下载诊断</button><button class="btn small" data-copy-diagnostic>复制诊断信息</button>`,
     html: `<div class="stack">
       <div class="two-col">
-        <section class="panel"><div class="panel-head"><h2>服务配置</h2><span class="sub">TOML · 可编辑${schemaFieldCount ? ` · ${schemaSections.length} 段/${schemaFieldCount} 字段` : ""}</span><div class="actions" style="margin-left:auto">${ctx.readonly ? "" : `<button class="btn small" data-save-config>保存并重载</button>`}<button class="btn small ghost" data-copy-config>复制</button><button class="btn small ghost" data-download-config>下载</button></div></div>
+        <section class="panel"><div class="panel-head"><h2>服务配置</h2><span class="sub">TOML · 可编辑${schemaFieldCount ? ` · ${schemaSections.length} 段/${schemaFieldCount} 字段` : ""}</span><div class="seg" style="margin-left:auto"><button data-config-view="form" aria-pressed="${configJson ? "true" : "false"}" class="${configJson ? "active" : ""}">表单</button><button data-config-view="toml" aria-pressed="${configJson ? "false" : "true"}" class="${configJson ? "" : "active"}">TOML 源码</button></div><div class="actions">${ctx.readonly ? "" : `<button class="btn small" data-save-config>保存并重载</button>`}<button class="btn small ghost" data-copy-config ${configJson ? "hidden" : ""}>复制</button><button class="btn small ghost" data-download-config ${configJson ? "hidden" : ""}>下载</button></div></div>
           <div class="panel-body"><p class="note">编辑后点「保存并重载」写回 <code>rtflow.toml</code> 并触发 SIGHUP（路径/录制/点播目录等热生效；监听、TLS、日志与鉴权变更需重启，见重载报告）。脱敏字段（<redacted>）保存前需补回真实值。</p>
+          <div data-config-form-view ${configJson ? "" : "hidden"}>${configJson ? buildFormHtml(configJson) : ""}</div>
+          <div data-config-toml-view ${configJson ? "hidden" : ""}>
           <label class="sr-only" for="config-toml">服务配置 TOML</label>
           <textarea id="config-toml" class="code" style="width:100%;height:420px;box-sizing:border-box" spellcheck="false" aria-label="服务配置 TOML" ${ctx.readonly ? "disabled" : ""}>${esc(config.toml || "")}</textarea>
+          </div>
           <div class="form-error" data-config-error role="alert" hidden></div>
           <div class="note" data-reload-report>最近重载：读取中…</div></div></section>
         <div class="stack">
@@ -186,18 +207,75 @@ export async function render(params, ctx) {
         try { renderReport(await apiV1("/config/reloads")); } catch (_) { /* keep placeholder */ }
       };
       loadReport();
+      let configView = configJson ? "form" : "toml";
+      let currentConfigJson = configJson ? JSON.parse(JSON.stringify(configJson)) : null;
+      const setConfigView = (mode) => {
+        configView = mode;
+        const formView = root.querySelector("[data-config-form-view]");
+        const tomlView = root.querySelector("[data-config-toml-view]");
+        if (formView) formView.hidden = mode !== "form";
+        if (tomlView) tomlView.hidden = mode !== "toml";
+        root.querySelectorAll("[data-config-view]").forEach((button) => {
+          const active = button.dataset.configView === mode;
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-pressed", String(active));
+        });
+        root.querySelector("[data-copy-config]")?.toggleAttribute("hidden", mode === "form");
+        root.querySelector("[data-download-config]")?.toggleAttribute("hidden", mode === "form");
+      };
+      root.querySelectorAll("[data-config-view]").forEach((button) => {
+        button.onclick = () => setConfigView(button.dataset.configView);
+      });
+      const collectForm = () => {
+        const out = JSON.parse(JSON.stringify(currentConfigJson));
+        const formView = root.querySelector("[data-config-form-view]");
+        for (const input of formView.querySelectorAll("[data-cfg-path]")) {
+          const [section, field] = input.dataset.cfgPath.split(".");
+          if (!out[section] || typeof out[section] !== "object") out[section] = {};
+          if (input.type === "checkbox") {
+            out[section][field] = input.checked;
+          } else if (input.dataset.cfgJson) {
+            const raw = input.value.trim();
+            if (!raw) out[section][field] = null;
+            else {
+              try { out[section][field] = JSON.parse(raw); }
+              catch (_) { throw new Error("字段 " + input.dataset.cfgPath + " 不是合法 JSON"); }
+            }
+          } else if (input.type === "number") {
+            if (input.value.trim() === "") throw new Error("字段 " + input.dataset.cfgPath + " 不能为空");
+            out[section][field] = Number(input.value);
+          } else if (secretField(field)) {
+            out[section][field] = input.value === "" ? null : input.value;
+          } else {
+            out[section][field] = input.value === "" && out[section][field] == null ? null : input.value;
+          }
+        }
+        return out;
+      };
       const saveBtn = root.querySelector("[data-save-config]");
       if (saveBtn) saveBtn.onclick = async () => {
-        const text = ta?.value || "";
         const errorBox = root.querySelector("[data-config-error]");
         const showError = (message) => {
           if (errorBox) { errorBox.hidden = false; errorBox.textContent = message; }
         };
         if (errorBox) errorBox.hidden = true;
-        const redactedLines = text.split("\n").map((line, index) => [index + 1, line]).filter(([, line]) => line.includes("<redacted>")).map(([line]) => line);
-        if (redactedLines.length) {
-          showError("配置仍含脱敏占位 <redacted>（行 " + redactedLines.join("、") + "），请补回真实值后再保存，服务端也会拒绝保存。");
-          toast("配置含脱敏字段，已阻止保存", "bad");
+        let request;
+        try {
+          if (configView === "form") {
+            request = { url: "/config-json", body: collectForm() };
+          } else {
+            const text = ta?.value || "";
+            const redactedLines = text.split("\n").map((line, index) => [index + 1, line]).filter(([, line]) => line.includes("<redacted>")).map(([line]) => line);
+            if (redactedLines.length) {
+              showError("配置仍含脱敏占位 <redacted>（行 " + redactedLines.join("、") + "），请补回真实值后再保存，服务端也会拒绝保存。");
+              toast("配置含脱敏字段，已阻止保存", "bad");
+              return;
+            }
+            request = { url: "/config", body: { toml: text } };
+          }
+        } catch (e) {
+          showError(e.message || String(e));
+          toast(e.message || String(e), "bad");
           return;
         }
         if (!await confirmDialog({ title: "保存配置", message: "将写回 rtflow.toml 并触发热重载。监听、TLS、日志与鉴权等变更需重启后生效（结果见下方重载报告）。确认保存？", confirmLabel: "保存并重载" })) return;
@@ -206,8 +284,18 @@ export async function render(params, ctx) {
         saveBtn.classList.add("loading");
         saveBtn.setAttribute("aria-busy", "true");
         try {
-          const res = await apiV1("/config", { method: "PUT", body: { toml: text } });
+          const res = await apiV1(request.url, { method: "PUT", body: request.body });
           toast(res.reload_signalled ? "配置已保存并已触发重载" : "配置已保存；当前平台需手动重启或发送 SIGHUP", "ok");
+          if (configView === "form") {
+            try {
+              const fresh = (await apiV1("/config-json")).config;
+              if (fresh) {
+                currentConfigJson = fresh;
+                const formView = root.querySelector("[data-config-form-view]");
+                if (formView) formView.innerHTML = buildFormHtml(fresh);
+              }
+            } catch (_) { /* keep current form state */ }
+          }
           const deadline = Date.now() + 6000;
           while (Date.now() < deadline) {
             await new Promise((resolve) => setTimeout(resolve, 600));

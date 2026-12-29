@@ -493,6 +493,51 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
+        "/admin/api/v1/config-json",
+        api_json(state.clone(), |state, _req| async move {
+            let mut value =
+                serde_json::to_value(state.config.redacted()).unwrap_or_default();
+            blank_redacted_secrets(&mut value);
+            Ok(json!({"config": value}))
+        }),
+    )
+    .await;
+    http.add_route(
+        Method::Put,
+        "/admin/api/v1/config-json",
+        api_write(state.clone(), |state, req| async move {
+            let Some(config_path) = state.config_path.clone() else {
+                return Err((409, "no config file configured for this server".to_string()));
+            };
+            let mut incoming: serde_json::Value = serde_json::from_slice(&req.body)
+                .map_err(|error| (400, format!("invalid config payload: {error}")))?;
+            // Secrets arrive blanked (null) from the form view; restore
+            // them from the on-disk config so editing other fields
+            // can never erase or placeholder-out credentials.
+            let on_disk = std::fs::read_to_string(&config_path)
+                .map_err(|error| (500, format!("cannot read current config: {error}")))?;
+            let base = Config::from_toml(&on_disk).map_err(|error| (400, error.to_string()))?;
+            let base_value = serde_json::to_value(&base).unwrap_or_default();
+            let redacted_value = serde_json::to_value(base.redacted()).unwrap_or_default();
+            restore_redacted_secrets(&mut incoming, &base_value, &redacted_value);
+            let new_config: Config = serde_json::from_value(incoming)
+                .map_err(|error| (400, format!("invalid config payload: {error}")))?;
+            new_config.validate().map_err(|error| (400, error.to_string()))?;
+            let toml = new_config
+                .to_toml()
+                .map_err(|error| (400, error.to_string()))?;
+            write_config_atomic(&config_path, &toml)?;
+            audit(
+                &state,
+                AuditEvent::new("config.write", "ok").detail(format!("path={}", config_path.display())),
+            );
+            let signalled = signal_self_reload();
+            Ok(json!({"written": true, "reload_signalled": signalled, "config_path": config_path.display().to_string()}))
+        }),
+    )
+    .await;
+    http.add_route(
+        Method::Get,
         "/admin/api/v1/config/schema",
         api_json(state.clone(), |_state, _req| async move {
             Ok(config_schema_json())
@@ -726,6 +771,72 @@ fn json_value_type(value: &serde_json::Value) -> &'static str {
 /// section/field names with JSON types and default values (durations render
 /// via their humantime serde form). Generated on demand for the admin API;
 /// no per-field hand-written table to drift out of sync.
+/// Replace every `<redacted>` marker string with null so the form
+/// view can render secret fields as empty inputs.
+fn blank_redacted_secrets(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) if text == "<redacted>" => {
+            *value = serde_json::Value::Null;
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                blank_redacted_secrets(item);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values_mut() {
+                blank_redacted_secrets(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Inverse of blank_redacted_secrets for form saves: wherever the
+/// redacted base carries the marker and the incoming value is
+/// null, put the on-disk secret back.
+fn restore_redacted_secrets(
+    incoming: &mut serde_json::Value,
+    base: &serde_json::Value,
+    redacted: &serde_json::Value,
+) {
+    if redacted.as_str() == Some("<redacted>") {
+        if incoming.is_null() {
+            *incoming = base.clone();
+        }
+        return;
+    }
+    match (incoming, base, redacted) {
+        (
+            serde_json::Value::Object(incoming_map),
+            serde_json::Value::Object(base_map),
+            serde_json::Value::Object(redacted_map),
+        ) => {
+            for (key, incoming_value) in incoming_map.iter_mut() {
+                if let (Some(base_value), Some(redacted_value)) =
+                    (base_map.get(key), redacted_map.get(key))
+                {
+                    restore_redacted_secrets(incoming_value, base_value, redacted_value);
+                }
+            }
+        }
+        (
+            serde_json::Value::Array(incoming_items),
+            serde_json::Value::Array(base_items),
+            serde_json::Value::Array(redacted_items),
+        ) => {
+            for ((incoming_item, base_item), redacted_item) in incoming_items
+                .iter_mut()
+                .zip(base_items.iter())
+                .zip(redacted_items.iter())
+            {
+                restore_redacted_secrets(incoming_item, base_item, redacted_item);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn config_schema_json() -> serde_json::Value {
     let default = serde_json::to_value(Config::default()).unwrap_or(serde_json::Value::Null);
     let sections: Vec<serde_json::Value> = default
@@ -789,5 +900,43 @@ fn signal_self_reload() -> bool {
     #[cfg(not(unix))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod config_json_tests {
+    use super::{blank_redacted_secrets, restore_redacted_secrets};
+    use serde_json::json;
+
+    #[test]
+    fn blank_and_restore_secrets_round_trip() {
+        let base = json!({
+            "a": {"password": "s3cret"},
+            "list": [{"token": "t1"}, {"token": "t2"}],
+            "keep_null": null,
+        });
+        let redacted = json!({
+            "a": {"password": "<redacted>"},
+            "list": [{"token": "<redacted>"}, {"token": "<redacted>"}],
+            "keep_null": null,
+        });
+        let mut incoming = json!({
+            "a": {"password": null},
+            "list": [{"token": null}, {"token": "new"}],
+            "keep_null": null,
+        });
+        restore_redacted_secrets(&mut incoming, &base, &redacted);
+        assert_eq!(
+            incoming,
+            json!({
+                "a": {"password": "s3cret"},
+                "list": [{"token": "t1"}, {"token": "new"}],
+                "keep_null": null,
+            })
+        );
+        let mut marked = redacted;
+        blank_redacted_secrets(&mut marked);
+        assert_eq!(marked["a"]["password"], serde_json::Value::Null);
+        assert_eq!(marked["list"][1]["token"], serde_json::Value::Null);
     }
 }
