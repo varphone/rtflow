@@ -45,12 +45,13 @@ export async function render(params, ctx) {
         '<div class="detail-item"><span>本机角色</span><strong>' + esc(status.ha_role || "—") + "</strong></div>" +
         '<div class="detail-item"><span>发布门禁</span><strong>' + (status.publish_active ? "开启（active）" : "关闭（standby）") + "</strong></div>" +
         '<div class="detail-item"><span>quorum</span><strong>' + esc(quorumText) + "</strong></div>" +
+        '<div class="detail-item"><span>部署模式</span><strong>' + esc(status.mode || "—") + "</strong></div>" +
         '<div class="detail-item"><span>心跳协议版本</span><strong>' + esc(status.heartbeat_version ?? "—") + "</strong></div>" +
         '<div class="detail-item"><span>已知成员</span><strong>' + members.length + " 个对端</strong></div>" +
         "</div>" +
         '<div class="actions" style="margin-top:12px">' +
         '<button class="btn small" data-ha-promote' + (status.publish_active || ctx.readonly ? " disabled" : "") + ">提升本机</button>" +
-        '<button class="btn small danger" data-ha-demote' + (status.publish_active && !ctx.readonly ? "" : " disabled") + ">降级本机</button>" +
+        '<button class="btn small danger" data-ha-demote' + (status.publish_active && !ctx.readonly && status.mode !== "sharded" ? "" : " disabled") + ">降级本机</button>" +
         "</div>" +
         '<p class="meta" style="margin-top:8px">提升本机前先降级旧主：若更高序对端仍 active，接口会以 409 拒绝越级提升。降级将关闭发布门禁并在 10 秒后排空本机发布者。成员经心跳 gossip 自动学习（种子配置见各节点 [ha]）。</p>' +
         "</section>" +

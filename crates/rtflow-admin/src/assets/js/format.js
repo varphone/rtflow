@@ -85,7 +85,7 @@ export function iconSvg(name) {
 export function exportCsv(filename, header, rows) {
   const quote = (value) => {
     let text = String(value ?? "");
-    if (typeof value === "string" && /^[=+\-@]/.test(text)) text = `'${text}`;
+    if (typeof value === "string" && /^[=+\-@|]/.test(text.replace(/^[\t\r\n ]+/, ""))) text = `'${text}`;
     return `"${text.replace(/"/g, '""')}"`;
   };
   const lines = [header.map(quote).join(","), ...rows.map((row) => row.map(quote).join(","))];

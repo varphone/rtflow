@@ -38,13 +38,13 @@ function jobRow(job) {
   </tr>`;
 }
 
-export async function render() {
+export async function render(params, ctx) {
   const data = await apiV1("/testing");
   const enabled = data.enabled === true;
   const ffmpeg = data.ffmpeg || {};
   const jobs = data.jobs || [];
   const active = jobs.filter((job) => ["starting", "running", "stopping"].includes(job.state)).length;
-  const cards = Object.entries(KINDS).map(([kind, info]) => `<button class="panel test-card" data-test-kind="${kind}" ${enabled ? "" : "disabled"}>
+  const cards = Object.entries(KINDS).map(([kind, info]) => `<button class="panel test-card" data-test-kind="${kind}" ${enabled && !ctx.readonly ? "" : "disabled"}>
       <span class="badge">${esc(info.label)}</span>
       <b>${esc(info.detail)}</b>
       <span class="note">testsrc2 · H.264 · AAC</span>

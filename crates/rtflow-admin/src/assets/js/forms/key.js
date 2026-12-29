@@ -1,4 +1,5 @@
 import { openDrawer, field, textInput, toast } from "../ui.js";
+import { esc } from "../format.js";
 import { apiV1 } from "../api.js";
 
 const KNOWN_PROTOCOLS = [

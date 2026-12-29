@@ -35,7 +35,7 @@ export async function render(params, ctx) {
   return {
     title: "RTSP 拉流",
     subtitle: "主动拉取第三方 RTSP 设备，支持直播、录制与点播。",
-    actions: `${onvif ? '<button class="btn small" data-onvif-discover>发现设备</button>' : ""}<button class="btn small" data-proxy-export>导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">新增拉流</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
+    actions: `${onvif && !ctx.readonly ? '<button class="btn small" data-onvif-discover>发现设备</button>' : ""}<button class="btn small" data-proxy-export>导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">新增拉流</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-proxy-search aria-label="搜索 RTSP 拉流" value="${esc(query)}" placeholder="搜索路径或上游"></div>
       <div class="seg">${["all", "streaming", "idle", "backoff", "describing", "scheduled", "disabled"].map((state) => `<button data-proxy-filter="${state}" aria-pressed="${filter === state}" class="${filter === state ? "active" : ""}">${state === "all" ? "全部" : state}</button>`).join("")}</div>
       <span class="meta" data-proxy-count>${initial.length} 条 · ${initial.filter((item) => item.state === "streaming").length} streaming · ${initial.filter((item) => item.recording?.active).length} 录制中</span><button class="btn small ghost" data-proxy-reset ${query.trim() || filter !== "all" ? "" : "hidden"}>重置</button></div>
@@ -77,9 +77,9 @@ export async function render(params, ctx) {
           visible.map((item) => [item.path, item.state || "", item.mode || "", outputsSummary(item.outputs), item.schedule ? scheduleSummary(item.schedule) : "", item.recording?.active ? "recording" : "", (item.upstreams || []).map((upstream) => maskUrl(upstream.url)).join(" "), item.subscribers || 0, item.tracks || 0, item.attempts || 0, item.bytes || 0, item.last_error || ""]));
         toast(`已导出 ${visible.length} 条拉流源`, "ok");
       };
-      root.querySelector("[data-action=create]").onclick = () => openProxyDrawer(null, () => ctx.reload());
-      if (onvif) root.querySelector("[data-onvif-discover]").onclick = () => openOnvifDiscovery(ctx, all.map((item) => item.path));
-      if (params?.get("new") === "1") {
+      root.querySelector("[data-action=create]")?.addEventListener("click", () => openProxyDrawer(null, () => ctx.reload()));
+      if (onvif && !ctx.readonly) root.querySelector("[data-onvif-discover]")?.addEventListener("click", () => openOnvifDiscovery(ctx, all.map((item) => item.path)));
+      if (!ctx.readonly && params?.get("new") === "1") {
         history.replaceState(null, "", "#/config/proxies");
         openProxyDrawer(null, () => ctx.reload());
       }
@@ -402,7 +402,7 @@ function openProxyDetail(item, ctx, taken = []) {
       root.querySelector("[data-pd-vod]").onclick = () => { close(); location.hash = `#/vod?q=${encodeURIComponent(item.path.replace(/^\//, ""))}`; };
       root.querySelector("[data-pd-delete]").onclick = async () => {
         if (!await confirmDialog({ title: "删除拉流源", message: `删除 ${item.path}？同时停止拉流并移除受管输出策略。`, confirmLabel: "删除", danger: true })) return;
-        try { await apiV1("/proxies?path=" + encodeURIComponent(item.path), { method: "DELETE" }); toast("拉流源已删除", "ok"); close(); ctx.reload(); }
+        try { await apiV1("/proxies?path=" + encodeURIComponent(item.path), { method: "DELETE", headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("拉流源已删除", "ok"); close(); ctx.reload(); }
         catch (error) { toast(error.message, "bad"); }
       };
     },

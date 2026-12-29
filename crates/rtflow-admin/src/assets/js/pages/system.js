@@ -3,7 +3,13 @@ import { bytes, esc, uptime } from "../format.js";
 import { confirmDialog, copyText, toast } from "../ui.js";
 
 export async function render(params, ctx) {
-  const [system, config, storage] = await Promise.all([apiV1("/system"), apiV1("/config"), apiV1("/storage")]);
+  const settled = await Promise.allSettled([apiV1("/system"), apiV1("/config"), apiV1("/storage")]);
+  if (settled[0].status === "rejected") throw settled[0].reason;
+  const system = settled[0].value;
+  const config = settled[1].status === "fulfilled" ? settled[1].value : { toml: "" };
+  const storage = settled[2].status === "fulfilled" ? settled[2].value : {};
+  if (settled[1].status === "rejected") ctx.toast("服务配置加载失败，TOML 视图显示为空（请勿直接保存空配置）", "bad");
+  if (settled[2].status === "rejected") ctx.toast("存储信息加载失败", "bad");
   let schema = null;
   try { schema = await apiV1("/config/schema"); } catch (_) { /* schema is auxiliary */ }
   const schemaSections = schema?.sections || [];
@@ -94,6 +100,7 @@ export async function render(params, ctx) {
     </div>`,
     mount(root) {
       const ta = root.querySelector("#config-toml");
+      if (ctx.readonly) root.querySelectorAll("[data-cfg-path]").forEach((input) => { input.disabled = true; });
       let latestSystem = system;
       let latestStorage = storage;
       const buildDiagnostic = () => [
@@ -297,18 +304,21 @@ export async function render(params, ctx) {
             } catch (_) { /* keep current form state */ }
           }
           const deadline = Date.now() + 6000;
+          let reportSeen = false;
           while (Date.now() < deadline) {
             await new Promise((resolve) => setTimeout(resolve, 600));
             try {
               const report = await apiV1("/config/reloads");
               renderReport(report);
               if (report?.finished_at_unix_ms > beforeFinished) {
+                reportSeen = true;
                 if (report.error) toast("重载失败：" + report.error, "bad");
                 else toast("重载完成：已生效 " + (report.applied || []).length + " 项" + ((report.restart_required || []).length ? "，" + report.restart_required.length + " 项需重启" : ""), "ok");
                 break;
               }
             } catch (_) { /* retry until deadline */ }
           }
+          if (!reportSeen) toast("配置已保存，暂未收到重载报告，请稍后刷新页面查看", "");
         } catch (e) {
           showError("保存失败：" + (e.message || e));
           toast("保存失败: " + (e.message || e), "bad");

@@ -67,8 +67,8 @@ export async function render(params, ctx) {
           visible.map((item) => [item.kid, item.name, (item.roles || []).join(" "), (item.protocols || []).join(" "), (item.paths || []).join(" "), item.max_connections || 0, isoTime(item.created_at), isoTime(item.expires_at), isExpired(item) ? "expired" : item.enabled ? "active" : "revoked"]));
         toast(`已导出 ${visible.length} 条密钥`, "ok");
       };
-      root.querySelector("[data-action=issue]").onclick = () => openKeyDrawer((result) => { secretDialog("推流密钥（只显示一次）", result.secret); ctx.reload(); });
-      if (params?.get("new") === "1") {
+      root.querySelector("[data-action=issue]")?.addEventListener("click", () => openKeyDrawer((result) => { secretDialog("推流密钥（只显示一次）", result.secret); ctx.reload(); }));
+      if (!ctx.readonly && params?.get("new") === "1") {
         history.replaceState(null, "", "#/config/keys");
         openKeyDrawer((result) => { secretDialog("推流密钥（只显示一次）", result.secret); ctx.reload(); });
       }

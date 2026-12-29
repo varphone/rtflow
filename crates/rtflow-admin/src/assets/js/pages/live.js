@@ -52,6 +52,7 @@ export async function render(params, ctx) {
       let automatic = localStorage.getItem("rtflow-auto-live") !== "off";
       let timer = null;
       const syncBulk = () => {
+        if (!bulk) return;
         bulk.disabled = selected.size === 0;
         bulk.textContent = selected.size ? `断开所选 (${selected.size})` : "断开所选";
       };
@@ -156,7 +157,7 @@ export async function render(params, ctx) {
           syncBulk();
         }
       });
-      bulk.onclick = async () => {
+      if (bulk) bulk.onclick = async () => {
         if (!selected.size) return;
         if (!await confirmDialog({ title: "批量断开", message: `断开所选 ${selected.size} 条流并关闭全部订阅？`, confirmLabel: "全部断开", danger: true })) return;
         bulk.disabled = true; bulk.classList.add("loading");
@@ -345,7 +346,7 @@ function openDetail(stream, ctx) {
           current = (payload.items || []).find((item) => item.path === stream.path);
         } catch (_) { return; }
         const setPlayable = (enabled) => {
-          root.querySelectorAll("[data-detail-play], [data-detail-kick]").forEach((button) => { button.disabled = !enabled; });
+          root.querySelectorAll("[data-detail-play], [data-detail-kick]").forEach((button) => { button.disabled = !enabled || ctx.readonly; });
         };
         if (!current) {
           const status = root.querySelector('[data-detail="status"]');
@@ -365,6 +366,7 @@ function openDetail(stream, ctx) {
         set("octets", bytes(current.rtp_octets));
       };
       timer = setInterval(update, 3000);
+      if (ctx.readonly) { const kick = root.querySelector("[data-detail-kick]"); if (kick) kick.disabled = true; }
       root.querySelectorAll("[data-copy]").forEach((button) => button.onclick = async () => {
         try { await copyText(button.dataset.copy); toast("地址已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
       });

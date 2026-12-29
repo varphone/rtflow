@@ -95,6 +95,7 @@ struct SessionView {
     username: String,
     csrf: String,
     readonly: bool,
+    version: &'static str,
     features: Vec<&'static str>,
 }
 
@@ -118,6 +119,7 @@ fn session_view(state: &AdminState, auth: Option<&Auth>) -> SessionView {
         },
         csrf: auth.map(|auth| auth.csrf.clone()).unwrap_or_default(),
         readonly: state.config.readonly,
+        version: env!("CARGO_PKG_VERSION"),
         features: features(),
     }
 }

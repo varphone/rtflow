@@ -43,7 +43,7 @@ export async function render(params, ctx) {
         panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的 SRT 端点", "调整搜索条件或切换推拉流", "srt", `<a class="btn small" href="#/config/srt?new=1&tab=${tab}">新增${tab === "push" ? "推流" : "拉流"}</a>`);
         syncSortAria(panel, sort);
         root.querySelectorAll("[data-srt-tab]").forEach((button) => button.classList.toggle("active", button.dataset.srtTab === tab));
-        create.textContent = tab === "push" ? "新增推流" : "新增拉流";
+        if (create) create.textContent = tab === "push" ? "新增推流" : "新增拉流";
       };
       const syncUrl = () => {
         const params = new URLSearchParams();
@@ -76,8 +76,8 @@ export async function render(params, ctx) {
           visible.map((item) => [tab, item.id, item.name || "", item.enabled, item.connected, item.remote || "", item.mount || "", item.stream_id || "", item.latency_ms || "", item.pbkeylen || 0, item.bytes || 0, item.last_error || ""]));
         toast(`已导出 ${visible.length} 个 SRT 端点`, "ok");
       };
-      create.onclick = () => openSrtDrawer(tab, null, () => ctx2.reload());
-      if (params?.get("new") === "1") {
+      if (create) create.onclick = () => openSrtDrawer(tab, null, () => ctx2.reload());
+      if (!ctx2.readonly && params?.get("new") === "1") {
         history.replaceState(null, "", `#/config/srt${tab === "pull" ? "" : "?tab=push"}`);
         openSrtDrawer(tab, null, () => ctx2.reload());
       }

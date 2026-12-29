@@ -1,7 +1,7 @@
 import { apiV1, setCsrf, setReadonly } from "./js/api.js";
 import { icon } from "./js/icons.js";
 import { esc } from "./js/format.js";
-import { closeDialog, confirmDialog, copyText, openCommandPalette, openDialog, toast, trapFocus } from "./js/ui.js";
+import { closeAllLayers, closeDialog, confirmDialog, copyText, openCommandPalette, openDialog, toast, trapFocus } from "./js/ui.js";
 import * as overview from "./js/pages/overview.js";
 import * as live from "./js/pages/live.js";
 import * as vod from "./js/pages/vod.js";
@@ -131,8 +131,11 @@ async function boot() {
   }
 }
 
-function renderLogin(message = "") {
+function renderLogin(message = "", username = "") {
   setReadonly(false);
+  if (pageCleanup) { try { pageCleanup(); } catch (_) {} pageCleanup = null; }
+  pageController?.abort();
+  closeAllLayers();
   document.title = `登录 · ${state.session?.title || "rtflow"}`;
   app.innerHTML = `<main class="login-wrap"><div class="login-shell">
     <section class="login-aside">
@@ -152,7 +155,7 @@ function renderLogin(message = "") {
       <h1>登录</h1><p class="sub">使用管理员账号进入控制台。</p>
       <form id="login-form" class="stack">
         ${message ? `<div class="form-error">${esc(message)}</div>` : ""}
-        <div class="field"><label for="login-user">用户名</label><input class="input" id="login-user" name="username" autocomplete="username" required autofocus></div>
+        <div class="field"><label for="login-user">用户名</label><input class="input" id="login-user" name="username" autocomplete="username" required autofocus value="${esc(username)}"></div>
         <div class="field"><label for="login-pass">密码</label><div class="password-field"><input class="input" id="login-pass" name="password" type="password" autocomplete="current-password" required><button type="button" class="password-toggle" data-toggle-password aria-label="显示密码">${icon("eye")}</button></div></div>
         <button class="btn primary block" type="submit">登录</button>
       </form>
@@ -180,7 +183,7 @@ function renderLogin(message = "") {
       await apiV1("/login", { method: "POST", body: { username: form.username.value, password: form.password.value } });
       await boot();
     } catch (error) {
-      renderLogin(error.message);
+      renderLogin(error.message, form.username.value);
     }
   });
 }
@@ -190,6 +193,32 @@ function navCount(route) {
   if (route === "config/proxies") return `<span class="count" data-nav-count="proxies">${state.counts.proxies || ""}</span>`;
   if (route === "config/srt") return `<span class="count" data-nav-count="srt">${state.counts.srt || ""}</span>`;
   return "";
+}
+
+let shellListenersInstalled = false;
+function ensureShellListeners() {
+  if (shellListenersInstalled) return;
+  shellListenersInstalled = true;
+  const closeSidebarMobile = (restoreFocus) => {
+    const sidebar = document.getElementById("sidebar");
+    if (!sidebar?.classList.contains("open")) return;
+    sidebar.classList.remove("open");
+    document.body.classList.remove("nav-open");
+    syncSidebarToggle();
+    if (restoreFocus && sidebar.contains(document.activeElement)) document.querySelector("[data-menu]")?.focus();
+  };
+  const closeUserMenu = (restoreFocus) => {
+    const popover = document.querySelector("[data-user-popover]");
+    const userButton = document.querySelector("[data-user-menu]");
+    if (!popover || popover.hidden) return;
+    popover.hidden = true;
+    userButton?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) userButton?.focus();
+  };
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeSidebarMobile(true); });
+  window.matchMedia("(max-width: 820px)").addEventListener("change", () => { closeSidebarMobile(false); syncSidebarToggle(); });
+  document.addEventListener("click", () => closeUserMenu(false));
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeUserMenu(true); });
 }
 
 function renderShell() {
@@ -243,13 +272,9 @@ function renderShell() {
   };
   app.querySelector("[data-sidebar-backdrop]").onclick = () => setSidebar(false, true);
   sidebar.addEventListener("keydown", (event) => trapFocus(sidebar, event));
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && sidebar.classList.contains("open")) setSidebar(false, true); });
+  ensureShellListeners();
   app.querySelector("[data-command-open]").onclick = () => openPalette();
   syncSidebarToggle();
-  window.matchMedia("(max-width: 820px)").addEventListener("change", () => {
-    setSidebar(false);
-    syncSidebarToggle();
-  });
   const popover = app.querySelector("[data-user-popover]");
   const userButton = app.querySelector("[data-user-menu]");
   const syncMenu = () => {
@@ -274,8 +299,6 @@ function renderShell() {
     if (!popover.hidden) requestAnimationFrame(() => popover.querySelector('[role="menuitem"]')?.focus());
   };
   popover.onclick = (event) => event.stopPropagation();
-  document.addEventListener("click", () => closeMenu());
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(true); });
   app.querySelector("[data-user-theme]").onclick = () => {
     const current = theme();
     applyTheme(current === "dark" ? "light" : current === "light" ? "system" : "dark");
@@ -356,6 +379,7 @@ async function navigate(options = {}) {
       if (input) { input.focus(); try { input.setSelectionRange(focus.start, focus.start); } catch (_) {} }
     }
   } catch (error) {
+    if (sequence !== navSeq) return;
     contentNode?.setAttribute("aria-busy", "false");
     previous.innerHTML = `<div class="error-banner" role="alert">${esc(error.message)}<button class="btn small" data-retry>重试</button></div>`;
     previous.querySelector("[data-retry]").onclick = () => navigate();
@@ -486,6 +510,7 @@ function importViewsFile() {
 }
 
 function manageViews() {
+  closeDialog();
   const views = savedViews();
   const rows = views.map((view, index) => `<div class="view-row">
       <div><button class="link-cell" data-open-view="${index}" title="打开视图">${esc(view.name)}</button><button class="cell-sub mono view-hash" data-copy-view="${index}" title="复制链接">${esc(view.hash)}</button></div>

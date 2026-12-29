@@ -67,8 +67,8 @@ export async function render(params, ctx) {
           visible.map((item) => [item.name, item.source, item.enabled, item.publish, item.read, item.record, item.max_readers || 0, item.tenant || "", isoTime(item.updated_at)]));
         toast(`已导出 ${visible.length} 条路径`, "ok");
       };
-      root.querySelector("[data-action=create]").onclick = () => openPathDrawer(null, () => ctx.reload());
-      if (params?.get("new") === "1") {
+      root.querySelector("[data-action=create]")?.addEventListener("click", () => openPathDrawer(null, () => ctx.reload()));
+      if (!ctx.readonly && params?.get("new") === "1") {
         history.replaceState(null, "", "#/config/paths");
         openPathDrawer(null, () => ctx.reload());
       }

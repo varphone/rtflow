@@ -155,6 +155,19 @@ export function closeDialog() {
   }
 }
 
+/// Force-close every open layer (used when the session ends:
+/// logout or expiry must not leave drawers/dialogs floating over
+/// the login screen, and dirty-check confirms must not trap the
+/// user there). Drawers register their forceClose on the layer.
+export function closeAllLayers() {
+  while (layerStack.length) {
+    const top = layerStack[layerStack.length - 1];
+    if (top.forceClose) top.forceClose();
+    else top.onEscape?.();
+    if (layerStack[layerStack.length - 1] === top) break;
+  }
+}
+
 export function confirmDialog({ title, message, confirmLabel = "确认", danger = false }) {
   return new Promise((resolve) => {
     let settled = false;
@@ -171,7 +184,7 @@ export function confirmDialog({ title, message, confirmLabel = "确认", danger 
       onClose: () => settle(false),
       onMount(root) {
         root.querySelector("[data-cancel]").onclick = () => { close(); settle(false); };
-        root.querySelector("[data-confirm]").onclick = () => { close(); settle(true); };
+        root.querySelector("[data-confirm]").onclick = () => { settle(true); close(); };
       },
     });
   });
@@ -295,6 +308,7 @@ export function openDrawer({ title, description = "", body, submitLabel = "保�
     forceClose();
   };
   layer = pushLayer(el, "drawer", () => { close(); });
+  layer.forceClose = forceClose;
   const root = el;
   const form = root.querySelector("#drawer-form");
   form.addEventListener("input", () => { dirty = true; });
