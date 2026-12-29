@@ -260,4 +260,12 @@ impl Admin {
     pub fn is_authenticated(&self, request: &rtflow_http::HttpRequest) -> bool {
         api::session_valid(&self.state, request)
     }
+
+    /// CSRF token bound to the caller's session cookie, when the
+    /// request carries a valid admin session. Server-side write
+    /// handlers use this to require the token on cookie-
+    /// authenticated mutations.
+    pub fn csrf_for_request(&self, request: &rtflow_http::HttpRequest) -> Option<String> {
+        api::session_csrf(&self.state, request)
+    }
 }

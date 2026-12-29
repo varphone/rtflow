@@ -29,6 +29,10 @@ pub(super) fn session_valid(state: &AdminState, req: &HttpRequest) -> bool {
     auth(state, req).is_some()
 }
 
+pub(super) fn session_csrf(state: &AdminState, req: &HttpRequest) -> Option<String> {
+    auth(state, req).map(|auth| auth.csrf)
+}
+
 fn auth(state: &AdminState, req: &HttpRequest) -> Option<Auth> {
     let token = session_cookie(req, COOKIE)?;
     let csrf = state.sessions.get(&token)?;

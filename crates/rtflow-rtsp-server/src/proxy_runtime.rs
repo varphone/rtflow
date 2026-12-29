@@ -195,9 +195,18 @@ async fn run_proxy(
         strategy: upstream.failover.strategy,
     };
     let mut last_output_pts: HashMap<u8, Duration> = HashMap::new();
-    // TODO(client-roadmap M3): this hand-rolled backoff/failover duplicates
-    // `RtspClient::connect_reconnecting`; once the client emits connect/
-    // backoff events, evaluate converging on the shared reconnect API.
+    // NOTE(convergence): this loop intentionally does NOT use
+    // `RtspClient::connect_reconnecting`. The client API now emits
+    // ReconnectBackoff/Failed events via its event sink, but it
+    // reconnects a single URL with a fixed policy: it has no
+    // multi-endpoint PolicySelector/circuit-breaker health, no
+    // on-demand subscriber lifecycle (warmup holdoff + idle grace),
+    // and no cross-reconnect PTS continuity (TimelineNormalizer
+    // above). The genuinely shared pieces already live in
+    // rtflow-mount (PolicySelector, UpstreamHealth, next_retry).
+    // Revisit if/when the client API grows endpoint-selection and
+    // lifecycle hooks; until then the loop scaffolding here is the
+    // proxy-specific part and should stay.
     let mut attempts = 0u32;
     let mut no_subscriber_since: Option<std::time::Instant> = None;
     let mut had_subscriber = false;

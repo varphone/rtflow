@@ -106,6 +106,25 @@ where
             if !api_authorized(&state, &req) {
                 return write_api_error(writer, 401, "unauthorized").await;
             }
+            // CSRF: cookie-session authentication is ambient, so
+            // mutating requests carrying the admin session cookie
+            // must present the per-session token. Bearer/basic/API
+            // token callers are not ambient credentials and skip
+            // this (SameSite=Strict remains as a second layer).
+            if !matches!(req.method, Method::Get | Method::Head)
+                && let Some(admin) = &state.admin
+                && admin.is_authenticated(&req)
+            {
+                let csrf_ok = admin
+                    .csrf_for_request(&req)
+                    .zip(req.header("x-csrf-token"))
+                    .is_some_and(|(expected, provided)| {
+                        provided.as_bytes().ct_eq(expected.as_bytes()).into()
+                    });
+                if !csrf_ok {
+                    return write_api_error(writer, 403, "CSRF 校验失败").await;
+                }
+            }
             // Idempotent retries: a POST with the same Idempotency-Key returns
             // the first response instead of creating a second resource.
             let key = req
