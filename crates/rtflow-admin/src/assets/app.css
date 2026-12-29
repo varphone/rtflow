@@ -312,6 +312,14 @@ pre.code { background: var(--surface-2); border: 1px solid var(--line); border-r
 .toast { cursor: pointer; background: var(--surface-1); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); padding: 9px 12px; min-width: 220px; max-width: 420px; box-shadow: var(--shadow); font-size: 12.5px; animation: toast-in .15s ease; }
 .toast.ok { border-left-color: var(--ok); }
 .toast.bad { border-left-color: var(--bad); }
+.toast { display: flex; align-items: flex-start; gap: 8px; }
+.toast-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-icon { flex: none; font-weight: 700; line-height: 1.4; }
+.toast.ok .toast-icon { color: var(--ok); }
+.toast.bad .toast-icon { color: var(--bad); }
+.toast-close { flex: none; border: 0; background: transparent; color: var(--muted); font-size: 15px; line-height: 1.2; padding: 0 2px; cursor: pointer; }
+.toast-close:hover { color: var(--text); }
+body.modal-open { overflow: hidden; }
 @keyframes toast-in { from { transform: translateY(5px); opacity: 0; } }
 
 .data .select-col { width: 30px; padding-right: 0; }

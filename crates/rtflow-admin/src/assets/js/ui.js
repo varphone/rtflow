@@ -9,14 +9,22 @@ export function toast(message, kind = "") {
   el.className = `toast ${kind}`;
   el.setAttribute("role", "status");
   el.setAttribute("aria-live", "polite");
-  el.textContent = message;
+  el.innerHTML = `<span class="toast-icon" aria-hidden="true">${kind === "bad" ? "✕" : kind === "ok" ? "✓" : "ℹ"}</span><span class="toast-msg"></span><button type="button" class="toast-close" aria-label="关闭通知">×</button>`;
+  el.querySelector(".toast-msg").textContent = message;
   const root = toastRoot();
   while (root.children.length >= 3) root.firstElementChild.remove();
   root.appendChild(el);
-  let timer = setTimeout(() => el.remove(), 3600);
-  el.addEventListener("mouseenter", () => clearTimeout(timer));
-  el.addEventListener("mouseleave", () => { timer = setTimeout(() => el.remove(), 1200); });
-  el.addEventListener("click", () => el.remove());
+  const dismiss = () => el.remove();
+  let timer = setTimeout(dismiss, 3600);
+  const pause = () => clearTimeout(timer);
+  const resume = () => { clearTimeout(timer); timer = setTimeout(dismiss, 2000); };
+  el.addEventListener("mouseenter", pause);
+  el.addEventListener("focusin", pause);
+  el.addEventListener("mouseleave", resume);
+  el.addEventListener("focusout", (event) => {
+    if (!el.contains(event.relatedTarget)) resume();
+  });
+  el.addEventListener("click", dismiss);
 }
 
 export async function copyText(text) {
@@ -51,93 +59,193 @@ function focusFirst(root) {
   }
 }
 
-let dialogEscape = null;
-let dialogOnClose = null;
-export function openDialog({ title, body, footer = "", onMount, onClose }) {
-  closeDialog();
-  dialogOnClose = onClose || null;
-  modalRoot().innerHTML = `<div class="modal-backdrop" data-dialog-backdrop>
+// Layered modal stack: dialogs, drawers and the command palette
+// are appended as sibling layers over #modal-root instead of
+// replacing each other, so a confirm dialog opened from a drawer
+// no longer destroys the drawer underneath. A single global
+// Escape dispatcher routes Escape to the topmost layer only.
+const layerStack = [];
+let escDispatcherInstalled = false;
+
+function ensureEscDispatcher() {
+  if (escDispatcherInstalled) return;
+  escDispatcherInstalled = true;
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !layerStack.length) return;
+    const top = layerStack[layerStack.length - 1];
+    event.preventDefault();
+    top.onEscape?.();
+  });
+}
+
+function pushLayer(el, kind, onEscape) {
+  const layer = {
+    el,
+    kind,
+    onEscape,
+    closed: false,
+    restoreFocus:
+      document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  };
+  layerStack.push(layer);
+  modalRoot().appendChild(el);
+  if (layerStack.length === 1) document.body.classList.add("modal-open");
+  return layer;
+}
+
+function removeLayer(layer) {
+  const index = layerStack.indexOf(layer);
+  if (index >= 0) layerStack.splice(index, 1);
+  if (layer.closed) return;
+  layer.closed = true;
+  layer.el.remove();
+  if (!layerStack.length) document.body.classList.remove("modal-open");
+  if (layer.restoreFocus?.isConnected) layer.restoreFocus.focus();
+}
+
+function isTopLayer(layer) {
+  return layerStack[layerStack.length - 1] === layer;
+}
+
+function trapOnTab(layer, event) {
+  if (isTopLayer(layer)) trapFocus(layer.el, event);
+}
+
+function mountAndFocus(el, onMount) {
+  const before = document.activeElement;
+  onMount?.(el);
+  if (document.activeElement === before) focusFirst(el);
+}
+
+function openDialogLayer({ title, body, footer = "", onMount, onClose }) {
+  ensureEscDispatcher();
+  const el = document.createElement("div");
+  el.innerHTML = `<div class="modal-backdrop" data-dialog-backdrop>
     <div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="modal-head"><h2>${esc(title)}</h2><button class="btn ghost small" data-close-dialog aria-label="关闭">${icon("close")}</button></div>
       <div class="modal-body">${body}</div>
       ${footer ? `<div class="modal-foot">${footer}</div>` : ""}
     </div></div>`;
-  const root = modalRoot();
-  root.querySelectorAll("[data-close-dialog]").forEach((button) => button.addEventListener("click", closeDialog));
-  root.querySelector("[data-dialog-backdrop]")?.addEventListener("click", (event) => {
-    if (event.target.dataset.dialogBackdrop !== undefined) closeDialog();
+  let layer;
+  const close = () => {
+    if (layer.closed) return;
+    removeLayer(layer);
+    try { onClose?.(); } catch (_) {}
+  };
+  layer = pushLayer(el, "dialog", () => close());
+  el.querySelectorAll("[data-close-dialog]").forEach((button) => button.addEventListener("click", close));
+  el.querySelector("[data-dialog-backdrop]")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) close();
   });
-  dialogEscape = (event) => { if (event.key === "Escape") { event.preventDefault(); closeDialog(); } };
-  document.addEventListener("keydown", dialogEscape);
-  root.addEventListener("keydown", (event) => trapFocus(root, event));
-  focusFirst(root);
-  onMount?.(root);
+  el.addEventListener("keydown", (event) => trapOnTab(layer, event));
+  mountAndFocus(el, onMount);
+  return { el, close, layer };
+}
+
+export function openDialog(options) {
+  openDialogLayer(options);
 }
 
 export function closeDialog() {
-  if (dialogEscape) { document.removeEventListener("keydown", dialogEscape); dialogEscape = null; }
-  if (dialogOnClose) { try { dialogOnClose(); } catch (_) {} dialogOnClose = null; }
-  modalRoot().innerHTML = "";
+  for (let i = layerStack.length - 1; i >= 0; i--) {
+    if (layerStack[i].kind === "dialog") {
+      layerStack[i].onEscape?.();
+      return;
+    }
+  }
 }
 
 export function confirmDialog({ title, message, confirmLabel = "确认", danger = false }) {
   return new Promise((resolve) => {
-    openDialog({
+    let settled = false;
+    const settle = (value) => {
+      if (!settled) {
+        settled = true;
+        resolve(value);
+      }
+    };
+    const { close } = openDialogLayer({
       title,
       body: `<p class="note">${esc(message)}</p>`,
       footer: `<button class="btn" data-cancel autofocus>取消</button><button class="btn ${danger ? "danger" : "primary"}" data-confirm>${esc(confirmLabel)}</button>`,
+      onClose: () => settle(false),
       onMount(root) {
-        root.querySelector("[data-cancel]").onclick = () => { closeDialog(); resolve(false); };
-        root.querySelector("[data-confirm]").onclick = () => { closeDialog(); resolve(true); };
+        root.querySelector("[data-cancel]").onclick = () => { close(); settle(false); };
+        root.querySelector("[data-confirm]").onclick = () => { close(); settle(true); };
       },
     });
   });
 }
-
 export function secretDialog(title, secret) {
   openDialog({
     title,
-    body: `<p class="note">请立即保存，关闭后无法再次查看。</p><pre class="code" id="secret-value">${esc(secret)}</pre>`,
-    footer: `<button class="btn primary" data-copy-secret>复制并关闭</button>`,
+    body: `<p class="note">请立即保存，关闭后无法再次查看。</p><pre class="code" id="secret-value">${esc(secret)}</pre><p class="form-error" data-secret-error role="alert" hidden>自动复制失败，密钥不会被丢弃：请手动选中上方文本复制，或点“我已保存”再关闭。</p>`,
+    footer: `<button class="btn" data-secret-keep>我已保存，关闭</button><button class="btn primary" data-copy-secret>复制并关闭</button>`,
     onMount(root) {
       root.querySelector("[data-copy-secret]").onclick = async () => {
-        try { await navigator.clipboard.writeText(secret); } catch (_) {}
-        closeDialog();
+        try {
+          await copyText(secret);
+          toast("密钥已复制，请妥善保存", "ok");
+          closeDialog();
+        } catch (_) {
+          const error = root.querySelector("[data-secret-error]");
+          if (error) error.hidden = false;
+          const pre = root.querySelector("#secret-value");
+          if (pre) {
+            const range = document.createRange();
+            range.selectNodeContents(pre);
+            const selection = window.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+          }
+        }
       };
+      root.querySelector("[data-secret-keep]").onclick = () => closeDialog();
     },
   });
 }
 
 export function openCommandPalette(commands) {
-  const root = modalRoot();
-  root.innerHTML = `<div class="modal-backdrop" data-palette-backdrop>
+  ensureEscDispatcher();
+  const el = document.createElement("div");
+  el.innerHTML = `<div class="modal-backdrop" data-palette-backdrop>
     <div class="command-palette" role="dialog" aria-modal="true" aria-label="命令面板">
       <div class="command-input"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
-        <input id="command-search" class="input" placeholder="搜索页面、流、点播或路径…" autocomplete="off" spellcheck="false"></div>
-      <div class="command-list" id="command-list"></div>
+        <input id="command-search" class="input" placeholder="搜索页面、流、点播或路径…" autocomplete="off" spellcheck="false" aria-label="搜索命令" aria-expanded="true" aria-controls="command-list"></div>
+      <div class="command-list" id="command-list" role="listbox" aria-label="命令"></div>
       <div class="command-foot"><span>↑↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span></div>
     </div></div>`;
+  let layer;
+  const close = () => {
+    if (layer.closed) return;
+    removeLayer(layer);
+  };
+  layer = pushLayer(el, "palette", () => close());
+  const root = el;
   const input = root.querySelector("#command-search");
   const list = root.querySelector("#command-list");
   let all = commands;
   let filtered = commands;
   let selected = 0;
-  let closed = false;
-  const close = () => { closed = true; root.innerHTML = ""; };
   const run = (command) => { close(); command.run?.(); };
   const paint = () => {
-    if (!filtered.length) { list.innerHTML = `<div class="command-empty">没有匹配项</div>`; return; }
+    if (!filtered.length) {
+      list.innerHTML = `<div class="command-empty">没有匹配项</div>`;
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
     selected = Math.max(0, Math.min(selected, filtered.length - 1));
     let group = "";
     list.innerHTML = filtered.map((command, index) => {
       const heading = command.group && command.group !== group ? `<div class="command-group">${esc(command.group)}</div>` : "";
       group = command.group || group;
-      return `${heading}<button class="command-item ${index === selected ? "active" : ""}" data-command="${index}">
+      return `${heading}<button type="button" role="option" id="command-item-${index}" aria-selected="${index === selected}" tabindex="-1" class="command-item ${index === selected ? "active" : ""}" data-command="${index}">
         <span class="command-icon">${command.icon || "›"}</span>
         <span><strong>${esc(command.label)}</strong>${command.hint ? `<small>${esc(command.hint)}</small>` : ""}</span>
         ${command.shortcut ? `<span class="command-shortcut">${esc(command.shortcut)}</span>` : ""}
       </button>`;
     }).join("");
+    input.setAttribute("aria-activedescendant", `command-item-${selected}`);
     list.querySelectorAll("[data-command]").forEach((button) => {
       button.onmouseenter = () => { selected = Number(button.dataset.command); paint(); };
       button.onclick = () => run(filtered[Number(button.dataset.command)]);
@@ -154,18 +262,18 @@ export function openCommandPalette(commands) {
     if (event.key === "ArrowDown") { event.preventDefault(); selected = Math.min(selected + 1, filtered.length - 1); paint(); }
     else if (event.key === "ArrowUp") { event.preventDefault(); selected = Math.max(selected - 1, 0); paint(); }
     else if (event.key === "Enter" && filtered[selected]) { event.preventDefault(); run(filtered[selected]); }
-    else if (event.key === "Escape") { event.preventDefault(); close(); }
   };
+  el.addEventListener("keydown", (event) => trapOnTab(layer, event));
   root.querySelector("[data-palette-backdrop]").addEventListener("click", (event) => {
-    if (event.target.dataset.paletteBackdrop !== undefined) close();
+    if (event.target === event.currentTarget) close();
   });
   filter(); input.focus();
-  return { setCommands(next) { if (closed) return; all = next; filter(); } };
+  return { setCommands(next) { if (layer.closed) return; all = next; filter(); } };
 }
-
 export function openDrawer({ title, description = "", body, submitLabel = "保存", onSubmit, onMount, onClose, showSubmit = true }) {
-  const root = modalRoot();
-  root.innerHTML = `<div class="drawer-backdrop" data-drawer-backdrop>
+  ensureEscDispatcher();
+  const el = document.createElement("div");
+  el.innerHTML = `<div class="drawer-backdrop" data-drawer-backdrop>
     <aside class="drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="drawer-head"><div><h2>${esc(title)}</h2>${description ? `<p>${esc(description)}</p>` : ""}</div>
         <button class="btn ghost small" data-close-drawer aria-label="关闭" style="margin-left:auto">${icon("close")}</button></div>
@@ -175,22 +283,24 @@ export function openDrawer({ title, description = "", body, submitLabel = "保�
       </form>
     </aside></div>`;
   let dirty = false;
-  let closed = false;
+  let layer;
   const forceClose = () => {
-    if (closed) return;
-    closed = true;
+    if (layer.closed) return;
+    removeLayer(layer);
     onClose?.();
-    root.innerHTML = "";
   };
-  const close = () => {
-    if (dirty && !window.confirm("有未保存的修改，确定放弃？")) return;
+  const close = async () => {
+    if (layer.closed) return;
+    if (dirty && !(await confirmDialog({ title: "放弃修改？", message: "有未保存的修改，确定放弃？", confirmLabel: "放弃", danger: true }))) return;
     forceClose();
   };
+  layer = pushLayer(el, "drawer", () => { close(); });
+  const root = el;
   const form = root.querySelector("#drawer-form");
-  form.addEventListener("input", () => { dirty = true; }, { once: false });
-  root.querySelectorAll("[data-close-drawer]").forEach((button) => button.onclick = close);
+  form.addEventListener("input", () => { dirty = true; });
+  root.querySelectorAll("[data-close-drawer]").forEach((button) => button.onclick = () => { close(); });
   root.querySelector("[data-drawer-backdrop]").addEventListener("click", (event) => {
-    if (event.target.dataset.drawerBackdrop !== undefined) close();
+    if (event.target === event.currentTarget) close();
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -210,19 +320,14 @@ export function openDrawer({ title, description = "", body, submitLabel = "保�
       button.removeAttribute("aria-busy");
     }
   });
-  onMount?.(root);
-  root.addEventListener("keydown", (event) => trapFocus(root, event));
-  focusFirst(root);
-  document.addEventListener("keydown", function esc(event) {
-    if (event.key === "Escape") { close(); document.removeEventListener("keydown", esc); }
-  });
+  el.addEventListener("keydown", (event) => trapOnTab(layer, event));
+  mountAndFocus(el, onMount);
   return { close };
 }
-
 export function trapFocus(root, event) {
   if (event.key !== "Tab") return;
   const nodes = [...root.querySelectorAll("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])")]
-    .filter((node) => node.offsetParent !== null);
+    .filter((node) => node.offsetParent !== null || node.getClientRects().length > 0);
   if (!nodes.length) return;
   const first = nodes[0], last = nodes[nodes.length - 1];
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -243,8 +348,9 @@ export function syncSortAria(root, sort) {
 let fieldSequence = 0;
 export function field(label, input, { hint = "", className = "" } = {}) {
   const id = `field-${++fieldSequence}`;
-  const tagged = input.replace(/^<(input|select|textarea)\b/, `<$1 id="${id}"`);
-  return `<div class="field ${className}"><label for="${id}">${esc(label)}</label>${tagged}${hint ? `<span class="hint">${esc(hint)}</span>` : ""}</div>`;
+  const hintId = hint ? `${id}-hint` : "";
+  const tagged = input.replace(/^<(input|select|textarea)\b/, `<$1 id="${id}"${hintId ? ` aria-describedby="${hintId}"` : ""}`);
+  return `<div class="field ${className}"><label for="${id}">${esc(label)}</label>${tagged}${hint ? `<span class="hint" id="${hintId}">${esc(hint)}</span>` : ""}</div>`;
 }
 
 export const checkbox = (name, label, checked = false) =>
