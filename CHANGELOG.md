@@ -7,6 +7,7 @@
 
 ### Added
 
+- 审计服务端过滤与分页：AuditLog 新增 query(limit, offset, filter)，自新向旧流式扫描轮转文件且只物化请求窗口（此前每次请求全量读取并解析整个审计历史再截断到 1000）；管理 API 改为 audit_query 支持 q/kind/type/limit/offset 并回匹配总数。前端审计页改为服务端分页：翻页只取当前窗口、搜索防抖走服务端过滤、kind/type 互斥自动解冲突、导出循环分页拉全筛选集，自动刷新在第 1 页原地换窗、翻页时只累计新事件数不打扰阅读，消除此前 300 条硬截断导致的不可搜漏检。补 query 过滤/分页单元测试。
 - 结构化配置编辑（表单视图）：新增 GET/PUT /admin/api/v1/config-json——GET 返回脱敏的结构化配置（secret 字段空白化为 null），PUT 在服务端把空白 secret 按磁盘配置逐路径恢复后经 to_toml 写出并触发同一重载流程（补 blank/restore 单元测试）；系统页新增表单/TOML 双视图，表单按 schema 段渲染字段控件（bool/number/string/密码/JSON 文本域），秘密字段留空保持不变，保存后回拉服务端规范化结果重建表单，TOML 源码视图保持不变。
 - API 收敛到单一 v1 命名空间（发布前清理，无兼容保留）：删除 admin crate 的旧版重复端点（/admin/api/paths|keys|proxies|recordings|vods 及流 DELETE kick）与 proxies 模块，ControlPlane trait 瘦身为仅 audit/testing、本机 ControlBridge 同步删除对应字段与方法；前端全部改走 /admin/api/v1/*（vod 列表补 cached/cache_bytes 并新增单条 POST /vods/{id}/refresh、recordings start/stop 改查询参数、kick 改 POST /kick）；admin 剩余端点（login/logout/session/overview/streams/system/testing/audit）改注册到 v1 前缀。带 feature 的 admin 集成测试与 control_plane 测试路径同步迁移。
 - 部署审查修复：Helm 补 pod fsGroup 10001 与 runAsNonRoot（此前 PVC 根目录 root 属主会让非 root 容器写不进状态目录）、Dockerfile 固定 rtflow uid/gid 为 10001、补 ws 18088 容器端口；/proxies/config 对 URL 内嵌密码做服务端脱敏；HA 启用未配 heartbeat_token 时启动警告。
