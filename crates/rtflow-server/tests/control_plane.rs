@@ -51,7 +51,7 @@ async fn control_plane_round_trip() {
         .unwrap();
     assert_eq!(basic.status(), 200);
     let login = client
-        .post(format!("{base}/admin/api/login"))
+        .post(format!("{base}/admin/api/v1/login"))
         .json(&json!({"username": "admin", "password": "testpass"}))
         .send()
         .await
