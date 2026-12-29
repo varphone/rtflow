@@ -1,4 +1,4 @@
-import { api, apiV1 } from "../api.js";
+import { apiV1 } from "../api.js";
 import { bytes, dateTime, esc, iconSvg, num, uptime } from "../format.js";
 import { copyText } from "../ui.js";
 
@@ -11,7 +11,7 @@ const actionNames = {
 
 async function load(prev = null) {
   const settled = await Promise.allSettled([
-    api("/overview"), api("/streams"), apiV1("/proxies"), apiV1("/srt/pulls"), apiV1("/srt/pushes"), api("/recordings"), api("/system"), api("/audit?limit=100"),
+    apiV1("/overview"), apiV1("/streams"), apiV1("/proxies"), apiV1("/srt/pulls"), apiV1("/srt/pushes"), apiV1("/recordings"), apiV1("/system"), apiV1("/audit?limit=100"),
   ]);
   const pick = (index, fallback) => settled[index].status === "fulfilled" ? settled[index].value : fallback;
   const streamsPayload = pick(1, prev?.streams ? { items: prev.streams } : {});

@@ -1,4 +1,4 @@
-import { api } from "../api.js";
+import { apiV1 } from "../api.js";
 import { audioLabel, bytes, empty, esc, exportCsv, fps, iconSvg, num, resolution, statusBadge } from "../format.js";
 import { confirmDialog, copyText, openDrawer, syncSortAria, toast } from "../ui.js";
 import { playUrl } from "../player.js";
@@ -19,7 +19,7 @@ export async function render(params, ctx) {
   } else {
     sort = { field: "name", dir: 1 };
   }
-  const payload = await api("/streams");
+  const payload = await apiV1("/streams");
   const streams = payload.items || payload;
   return {
     title: "直播流",
@@ -143,7 +143,7 @@ export async function render(params, ctx) {
         bulk.disabled = true; bulk.classList.add("loading");
         let failed = 0;
         for (const path of [...selected]) {
-          try { await api("/streams?path=" + encodeURIComponent(path), { method: "DELETE" }); }
+          try { await apiV1("/kick?path=" + encodeURIComponent(path), { method: "POST" }); }
           catch (_) { failed += 1; }
         }
         const total = selected.size;
@@ -157,7 +157,7 @@ export async function render(params, ctx) {
         refreshing = true;
         try {
           let next;
-          try { next = (await api("/streams")).items || []; } catch (_) { markUpdated(true); return; }
+          try { next = (await apiV1("/streams")).items || []; } catch (_) { markUpdated(true); return; }
           liveStreams = next;
           const alivePaths = new Set(next.map((stream) => stream.path));
           for (const path of [...selected]) {
@@ -243,7 +243,7 @@ export async function render(params, ctx) {
         } else if (action === "kick") {
           if (!await confirmDialog({ title: "断开流", message: `断开 ${target.dataset.path} 并关闭全部订阅？`, confirmLabel: "断开", danger: true })) return;
           target.disabled = true; target.classList.add("loading");
-          try { await api("/streams?path=" + encodeURIComponent(target.dataset.path), { method: "DELETE" }); selected.delete(target.dataset.path); toast("流已断开", "ok"); ctx.reload(); }
+          try { await apiV1("/kick?path=" + encodeURIComponent(target.dataset.path), { method: "POST" }); selected.delete(target.dataset.path); toast("流已断开", "ok"); ctx.reload(); }
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
         }
       });
@@ -313,7 +313,7 @@ function openDetail(stream, ctx) {
         if (document.hidden) return;
         let current;
         try {
-          const payload = await api("/streams");
+          const payload = await apiV1("/streams");
           current = (payload.items || payload).find((item) => item.path === stream.path);
         } catch (_) { return; }
         const setPlayable = (enabled) => {
@@ -352,7 +352,7 @@ function openDetail(stream, ctx) {
       root.querySelector("[data-detail-kick]").onclick = async () => {
         if (!await confirmDialog({ title: "断开流", message: `断开 ${stream.path} 并关闭全部订阅？`, confirmLabel: "断开", danger: true })) return;
         try {
-          await api("/streams?path=" + encodeURIComponent(stream.path), { method: "DELETE" });
+          await apiV1("/kick?path=" + encodeURIComponent(stream.path), { method: "POST" });
           toast("流已断开", "ok");
           root.querySelector("[data-close-drawer]")?.click();
           ctx.reload();

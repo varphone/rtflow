@@ -1133,12 +1133,6 @@ impl ServerApp {
                     .with_ice_servers(admin_ice_servers)
                     .with_vod(vod_manager.clone())
                     .with_control(Arc::new(crate::control::ControlBridge {
-                        discovery: discovery.clone(),
-                        paths: paths.clone(),
-                        keys: keys.clone(),
-                        recording: recording.clone(),
-                        mounts: mounts.clone(),
-                        proxies: proxies.clone(),
                         audit: audit.clone(),
                         testing: testing.clone(),
                     }));

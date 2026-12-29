@@ -26,6 +26,11 @@ pub struct VodStatus {
     pub dash: String,
     /// HLS playlist requests served for this entry since registration.
     pub plays: u64,
+    /// Whether generated cache files exist for this entry. Only
+    /// populated by list_with_cache (admin views); the plain list
+    /// keeps this false to avoid filesystem walks on hot paths.
+    pub cached: bool,
+    pub cache_bytes: u64,
     /// RTSP mount path for file-backed entries (`/media/sub/movie.mp4`);
     /// recording-directory entries are HLS/DASH-only and carry `None`.
     pub rtsp: Option<String>,
@@ -148,6 +153,25 @@ impl VodCatalog {
             .filter(|auth_path| !auth_path.is_empty())
     }
 
+    /// Drop one entry's generated cache so the next play regenerates
+    /// it (admin per-entry refresh).
+    pub fn invalidate(&self, id: &str) -> rtflow::core::error::Result<bool> {
+        self.manager.invalidate(id)
+    }
+
+    /// list() plus per-entry generated-cache sizes. cache_size walks
+    /// the cache directory, so callers on async runtimes should run
+    /// this on a blocking thread.
+    pub fn list_with_cache(&self) -> Vec<VodStatus> {
+        let mut list = self.list();
+        for entry in &mut list {
+            let size = self.manager.cache_size(&entry.id).unwrap_or(0);
+            entry.cache_bytes = size;
+            entry.cached = size > 0;
+        }
+        list
+    }
+
     pub fn list(&self) -> Vec<VodStatus> {
         let known = self
             .known
@@ -167,6 +191,8 @@ impl VodCatalog {
                 playlist: format!("/vod/{}/index.m3u8", entry.id),
                 dash: format!("/dash-vod/{}/manifest.mpd", entry.id),
                 plays: self.manager.play_count(&entry.id),
+                cached: false,
+                cache_bytes: 0,
                 rtsp: known
                     .get(&entry.id)
                     .and_then(|state| state.rtsp_mount.clone()),

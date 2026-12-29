@@ -56,17 +56,17 @@ async fn admin_requires_login_and_accepts_csrf_protected_actions() {
     let addr = http.local_addr();
     tokio::spawn(async move { http.run().await });
 
-    let (status, _, body) = request(addr, "GET", "/admin/api/session", "", &[]).await;
+    let (status, _, body) = request(addr, "GET", "/admin/api/v1/session", "", &[]).await;
     assert_eq!(status, 200);
     assert!(body.contains("\"authenticated\":false"), "{body}");
 
-    let (status, _, body) = request(addr, "GET", "/admin/api/streams", "", &[]).await;
+    let (status, _, body) = request(addr, "GET", "/admin/api/v1/streams", "", &[]).await;
     assert_eq!(status, 401, "{body}");
 
     let (status, headers, body) = request(
         addr,
         "POST",
-        "/admin/api/login",
+        "/admin/api/v1/login",
         r#"{"username":"admin","password":"secret"}"#,
         &[("Content-Type", "application/json")],
     )
@@ -92,7 +92,7 @@ async fn admin_requires_login_and_accepts_csrf_protected_actions() {
     let (status, _, body) = request(
         addr,
         "GET",
-        "/admin/api/streams",
+        "/admin/api/v1/streams",
         "",
         &[("Cookie", &cookie)],
     )
@@ -100,21 +100,32 @@ async fn admin_requires_login_and_accepts_csrf_protected_actions() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"items\""), "{body}");
 
+    // CSRF: a write with a wrong token is forbidden; with the
+    // session token it passes CSRF and reaches the handler (here
+    // the control plane is absent, so 404 control_disabled).
     let (status, _, _) = request(
         addr,
-        "DELETE",
-        "/admin/api/streams?path=%2Flive%2Fmissing",
-        "",
-        &[("Cookie", &cookie), ("X-CSRF-Token", "wrong")],
+        "POST",
+        "/admin/api/v1/testing/stop",
+        r#"{"id":"1"}"#,
+        &[
+            ("Cookie", &cookie),
+            ("Content-Type", "application/json"),
+            ("X-CSRF-Token", "wrong"),
+        ],
     )
     .await;
     assert_eq!(status, 403);
     let (status, _, _) = request(
         addr,
-        "DELETE",
-        "/admin/api/streams?path=%2Flive%2Fmissing",
-        "",
-        &[("Cookie", &cookie), ("X-CSRF-Token", &csrf)],
+        "POST",
+        "/admin/api/v1/testing/stop",
+        r#"{"id":"1"}"#,
+        &[
+            ("Cookie", &cookie),
+            ("Content-Type", "application/json"),
+            ("X-CSRF-Token", &csrf),
+        ],
     )
     .await;
     assert_eq!(status, 404);

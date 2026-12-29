@@ -1,5 +1,4 @@
 //! JSON API, authentication and SPA asset handlers.
-mod proxies;
 mod testing;
 mod views;
 
@@ -8,7 +7,6 @@ use super::{
     auth::{clear_cookie, constant_time_eq, session_cookie},
 };
 use login::login_handler;
-use proxies::control_proxies_handler;
 use rtflow_http::{Handler, HttpRequest, HttpServer, Method, ResponseWriter};
 use serde::Serialize;
 use serde_json::json;
@@ -220,25 +218,6 @@ fn overview_handler(state: Arc<AdminState>) -> Handler {
     })
 }
 
-fn vods_handler(state: Arc<AdminState>) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            if auth(&state, &req).is_none() {
-                return unauthorized(writer).await;
-            }
-            let items = vods(&state).await;
-            respond_json(
-                writer,
-                200,
-                &json!({"items":items,"total":items.len()}),
-                None,
-            )
-            .await
-        })
-    })
-}
-
 fn system_handler(state: Arc<AdminState>) -> Handler {
     Arc::new(move |req, writer: ResponseWriter<_>| {
         let state = state.clone();
@@ -267,257 +246,12 @@ fn control(state: &AdminState) -> Option<&Arc<dyn super::ControlPlane>> {
     state.config.control.as_ref()
 }
 
-fn control_paths_handler(state: Arc<AdminState>) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            if auth(&state, &req).is_none() {
-                return unauthorized(writer).await;
-            }
-            let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
-            };
-            respond_json(writer, 200, &control.paths(), None).await
-        })
-    })
-}
-
-fn control_paths_write_handler(state: Arc<AdminState>, action: &'static str) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            let Some(auth) = auth(&state, &req) else {
-                return unauthorized(writer).await;
-            };
-            if !csrf_allows(&state, &req, &auth) {
-                return forbidden(writer, "CSRF 校验失败").await;
-            }
-            let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
-            };
-            let body = match serde_json::from_slice::<serde_json::Value>(&req.body) {
-                Ok(body) => body,
-                Err(_) => {
-                    return respond_json(writer, 400, &json!({"error":"bad_json"}), None).await;
-                }
-            };
-            let result = match action {
-                "create" => control.create_path(body).map(|_| json!({"ok":true})),
-                "update" => {
-                    let name = body
-                        .get("name")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    control.update_path(&name, body).map(|_| json!({"ok":true}))
-                }
-                "delete" => body
-                    .get("name")
-                    .and_then(|value| value.as_str())
-                    .ok_or_else(|| "missing name".to_owned())
-                    .and_then(|name| control.delete_path(name))
-                    .map(|_| json!({"ok":true})),
-                _ => body
-                    .get("name")
-                    .and_then(|value| value.as_str())
-                    .ok_or_else(|| "missing name".to_owned())
-                    .and_then(|name| control.kick(name))
-                    .map(|_| json!({"ok":true})),
-            };
-            match result {
-                Ok(value) => respond_json(writer, 200, &value, None).await,
-                Err(message) => {
-                    respond_json(
-                        writer,
-                        409,
-                        &json!({"error":"rejected","message":message}),
-                        None,
-                    )
-                    .await
-                }
-            }
-        })
-    })
-}
-
-fn control_keys_handler(state: Arc<AdminState>) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            if auth(&state, &req).is_none() {
-                return unauthorized(writer).await;
-            }
-            let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
-            };
-            respond_json(writer, 200, &control.keys(), None).await
-        })
-    })
-}
-
-fn control_keys_write_handler(state: Arc<AdminState>, action: &'static str) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            let Some(auth) = auth(&state, &req) else {
-                return unauthorized(writer).await;
-            };
-            if !csrf_allows(&state, &req, &auth) {
-                return forbidden(writer, "CSRF 校验失败").await;
-            }
-            let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
-            };
-            let body = serde_json::from_slice::<serde_json::Value>(&req.body).unwrap_or_default();
-            let result = if action == "issue" {
-                control.issue_key(body)
-            } else {
-                body.get("kid")
-                    .and_then(|value| value.as_str())
-                    .ok_or_else(|| "missing kid".to_owned())
-                    .and_then(|kid| control.revoke_key(kid))
-                    .map(|_| json!({"ok":true}))
-            };
-            match result {
-                Ok(value) => respond_json(writer, 200, &value, None).await,
-                Err(message) => {
-                    respond_json(
-                        writer,
-                        409,
-                        &json!({"error":"rejected","message":message}),
-                        None,
-                    )
-                    .await
-                }
-            }
-        })
-    })
-}
-
-fn control_recordings_handler(state: Arc<AdminState>) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            if auth(&state, &req).is_none() {
-                return unauthorized(writer).await;
-            }
-            let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
-            };
-            respond_json(writer, 200, &control.recordings(), None).await
-        })
-    })
-}
-
-fn control_recording_action_handler(state: Arc<AdminState>, start: bool) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            let Some(auth) = auth(&state, &req) else {
-                return unauthorized(writer).await;
-            };
-            if !csrf_allows(&state, &req, &auth) {
-                return forbidden(writer, "CSRF 校验失败").await;
-            }
-            let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
-            };
-            let body = serde_json::from_slice::<serde_json::Value>(&req.body).unwrap_or_default();
-            let Some(path) = body.get("path").and_then(|value| value.as_str()) else {
-                return respond_json(writer, 400, &json!({"error":"missing_path"}), None).await;
-            };
-            let result = if start {
-                control.start_recording(path).await
-            } else {
-                control.stop_recording(path).await
-            };
-            match result {
-                Ok(()) => respond_json(writer, 200, &json!({"ok":true}), None).await,
-                Err(message) => {
-                    respond_json(
-                        writer,
-                        409,
-                        &json!({"error":"rejected","message":message}),
-                        None,
-                    )
-                    .await
-                }
-            }
-        })
-    })
-}
-
 fn csrf_allows(state: &AdminState, req: &HttpRequest, auth: &Auth) -> bool {
     if state.config.readonly {
         return false;
     }
     req.header("x-csrf-token")
         .is_some_and(|value| constant_time_eq(value, &auth.csrf))
-}
-
-fn kick_handler(state: Arc<AdminState>) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            let Some(auth) = auth(&state, &req) else {
-                return unauthorized(writer).await;
-            };
-            if !csrf_allows(&state, &req, &auth) {
-                return forbidden(
-                    writer,
-                    if state.config.readonly {
-                        "只读模式"
-                    } else {
-                        "CSRF 校验失败"
-                    },
-                )
-                .await;
-            }
-            let Some(path) = req.query.get("path") else {
-                return respond_json(writer, 400, &json!({"error":"missing_path"}), None).await;
-            };
-            let Some(mount) = state.mounts.unregister(path) else {
-                return respond_json(writer, 404, &json!({"error":"not_found"}), None).await;
-            };
-            mount.mount().cancel.cancel();
-            respond_json(writer, 200, &json!({"ok":true}), None).await
-        })
-    })
-}
-fn vods_refresh_handler(state: Arc<AdminState>) -> Handler {
-    Arc::new(move |req, writer: ResponseWriter<_>| {
-        let state = state.clone();
-        Box::pin(async move {
-            let Some(auth) = auth(&state, &req) else {
-                return unauthorized(writer).await;
-            };
-            if !csrf_allows(&state, &req, &auth) {
-                return forbidden(
-                    writer,
-                    if state.config.readonly {
-                        "只读模式"
-                    } else {
-                        "CSRF 校验失败"
-                    },
-                )
-                .await;
-            }
-            let Some(id) = req.path_params.first() else {
-                return respond_json(writer, 400, &json!({"error":"missing_id"}), None).await;
-            };
-            let Some(vod) = state.config.vod.as_ref() else {
-                return respond_json(writer, 404, &json!({"error":"vod_disabled"}), None).await;
-            };
-            match vod.invalidate(id) {
-                Ok(true) => respond_json(writer, 200, &json!({"ok":true}), None).await,
-                Ok(false) => respond_json(writer, 404, &json!({"error":"not_found"}), None).await,
-                Err(error) => {
-                    tracing::warn!(%error, %id, "admin VOD refresh failed");
-                    respond_json(writer, 500, &json!({"error":"io"}), None).await
-                }
-            }
-        })
-    })
 }
 
 pub(super) async fn register(http: &HttpServer, state: Arc<AdminState>) {
@@ -537,151 +271,61 @@ pub(super) async fn register(http: &HttpServer, state: Arc<AdminState>) {
     }
     http.add_route(
         Method::Post,
-        &format!("{base}/api/login"),
+        &format!("{base}/api/v1/login"),
         login_handler(state.clone()),
     )
     .await;
     http.add_route(
         Method::Post,
-        &format!("{base}/api/logout"),
+        &format!("{base}/api/v1/logout"),
         logout_handler(state.clone()),
     )
     .await;
     http.add_route(
         Method::Get,
-        &format!("{base}/api/session"),
+        &format!("{base}/api/v1/session"),
         session_handler(state.clone()),
     )
     .await;
     http.add_route(
         Method::Get,
-        &format!("{base}/api/overview"),
+        &format!("{base}/api/v1/overview"),
         overview_handler(state.clone()),
     )
     .await;
     http.add_route(
         Method::Get,
-        &format!("{base}/api/streams"),
+        &format!("{base}/api/v1/streams"),
         streams_handler(state.clone()),
     )
     .await;
     http.add_route(
-        Method::Delete,
-        &format!("{base}/api/streams"),
-        kick_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
         Method::Get,
-        &format!("{base}/api/vods"),
-        vods_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/paths"),
-        control_paths_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/paths"),
-        control_paths_write_handler(state.clone(), "create"),
-    )
-    .await;
-    http.add_route(
-        Method::Put,
-        &format!("{base}/api/paths"),
-        control_paths_write_handler(state.clone(), "update"),
-    )
-    .await;
-    http.add_route(
-        Method::Delete,
-        &format!("{base}/api/paths"),
-        control_paths_write_handler(state.clone(), "delete"),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/paths/kick"),
-        control_paths_write_handler(state.clone(), "kick"),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/keys"),
-        control_keys_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/keys"),
-        control_keys_write_handler(state.clone(), "issue"),
-    )
-    .await;
-    http.add_route(
-        Method::Delete,
-        &format!("{base}/api/keys"),
-        control_keys_write_handler(state.clone(), "revoke"),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/proxies"),
-        control_proxies_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/recordings"),
-        control_recordings_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/recordings/start"),
-        control_recording_action_handler(state.clone(), true),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/recordings/stop"),
-        control_recording_action_handler(state.clone(), false),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/system"),
+        &format!("{base}/api/v1/system"),
         system_handler(state.clone()),
     )
     .await;
     http.add_route(
         Method::Get,
-        &format!("{base}/api/testing"),
+        &format!("{base}/api/v1/testing"),
         testing_handler(state.clone()),
     )
     .await;
     http.add_route(
         Method::Post,
-        &format!("{base}/api/testing/start"),
+        &format!("{base}/api/v1/testing/start"),
         testing_start_handler(state.clone()),
     )
     .await;
     http.add_route(
         Method::Post,
-        &format!("{base}/api/testing/stop"),
+        &format!("{base}/api/v1/testing/stop"),
         testing_stop_handler(state.clone()),
     )
     .await;
     http.add_route(
-        Method::Post,
-        &format!("{base}/api/vods/{{id}}/refresh"),
-        vods_refresh_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
         Method::Get,
-        &format!("{base}/api/audit"),
+        &format!("{base}/api/v1/audit"),
         audit::audit_handler(state.clone()),
     )
     .await;

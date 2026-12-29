@@ -397,7 +397,40 @@ pub(crate) async fn register_api_routes(
         Method::Get,
         "/admin/api/v1/vods",
         api_json(state.clone(), |state, _req| async move {
-            Ok(serde_json::to_value(state.vod.list()).unwrap_or_default())
+            // cache_size walks generated cache directories; keep it
+            // off the async runtime workers.
+            let vod = state.vod.clone();
+            let list = tokio::task::spawn_blocking(move || vod.list_with_cache())
+                .await
+                .unwrap_or_default();
+            Ok(serde_json::to_value(list).unwrap_or_default())
+        }),
+    )
+    .await;
+    http.add_route(
+        Method::Post,
+        "/admin/api/v1/vods/{id}/refresh",
+        api_write(state.clone(), |state, req| async move {
+            let Some(id) = req.path_params.first() else {
+                return Err((400, "missing id".to_string()));
+            };
+            let id = id.clone();
+            let vod = state.vod.clone();
+            let task_id = id.clone();
+            let invalidated = tokio::task::spawn_blocking(move || vod.invalidate(&task_id))
+                .await
+                .map_err(|error| (500, error.to_string()))?;
+            match invalidated {
+                Ok(true) => {
+                    audit(
+                        &state,
+                        AuditEvent::new("vod.refresh", "ok").detail(format!("id={id}")),
+                    );
+                    Ok(json!({"ok": true}))
+                }
+                Ok(false) => Err((404, "vod not found".to_string())),
+                Err(error) => Err((500, error.to_string())),
+            }
         }),
     )
     .await;

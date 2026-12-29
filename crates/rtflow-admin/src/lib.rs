@@ -12,7 +12,6 @@ mod api;
 mod auth;
 
 use auth::{PasswordDigest, Sessions};
-use futures::future::BoxFuture;
 use rtflow_mount::MountRegistry;
 use std::{
     sync::Arc,
@@ -59,33 +58,19 @@ pub struct IceServer {
     pub credential: Option<String>,
 }
 
-/// Optional control plane exposed by the admin console: path registration,
-/// stream keys and recording control.
+/// Optional control plane exposed by the admin console: audit
+/// history and synthetic test-source jobs.
 ///
-/// The console renders the data and forwards operator intent; the application
-/// (`rtflow-server`) owns persistence, policy and audit. Values are JSON so
-/// this crate does not depend on the application's types.
+/// The console renders the data and forwards operator intent; the
+/// application (`rtflow-server`) owns persistence, policy and
+/// audit. Values are JSON so this crate does not depend on the
+/// application types. Path/key/proxy/recording management lives
+/// in the server crate own /admin/api/v1 handlers, not here.
 pub trait ControlPlane: Send + Sync + 'static {
-    fn paths(&self) -> serde_json::Value;
-    fn create_path(&self, body: serde_json::Value) -> Result<serde_json::Value, String>;
-    fn update_path(&self, name: &str, body: serde_json::Value)
-    -> Result<serde_json::Value, String>;
-    fn delete_path(&self, name: &str) -> Result<(), String>;
-    fn kick(&self, name: &str) -> Result<(), String>;
-    fn keys(&self) -> serde_json::Value;
-    fn issue_key(&self, body: serde_json::Value) -> Result<serde_json::Value, String>;
-    fn revoke_key(&self, kid: &str) -> Result<(), String>;
-    fn recordings(&self) -> serde_json::Value;
     /// Recent control-plane/auth audit events, newest first.
     fn audit_events(&self, _limit: usize) -> serde_json::Value {
         serde_json::json!({ "events": [] })
     }
-    /// RTSP proxy mounts (read-only snapshot for the console).
-    fn proxies(&self) -> serde_json::Value {
-        serde_json::json!({ "proxies": [] })
-    }
-    fn start_recording<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<(), String>>;
-    fn stop_recording<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<(), String>>;
 
     /// Synthetic test-source status. Implementations that do not support
     /// testing return the disabled view.

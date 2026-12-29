@@ -1,4 +1,4 @@
-import { api, apiV1, setCsrf, setReadonly } from "./js/api.js";
+import { apiV1, setCsrf, setReadonly } from "./js/api.js";
 import { icon } from "./js/icons.js";
 import { esc } from "./js/format.js";
 import { closeDialog, confirmDialog, copyText, openCommandPalette, openDialog, toast, trapFocus } from "./js/ui.js";
@@ -47,7 +47,7 @@ const navIcons = { overview: "overview", live: "live", vod: "vod", "config/paths
 async function refreshCounts() {
   try {
     const [overview, proxies, pulls, pushes] = await Promise.all([
-      api("/overview"), apiV1("/proxies"), apiV1("/srt/pulls"), apiV1("/srt/pushes"),
+      apiV1("/overview"), apiV1("/proxies"), apiV1("/srt/pulls"), apiV1("/srt/pushes"),
     ]);
     state.counts = {
       live: Number(overview.mounts || 0),
@@ -118,7 +118,7 @@ applySidebar(sidebarCollapsed());
 
 async function boot() {
   try {
-    const session = await api("/session");
+    const session = await apiV1("/session");
     if (!session.authenticated) return renderLogin();
     state.session = session;
     setReadonly(session.readonly);
@@ -177,7 +177,7 @@ function renderLogin(message = "") {
     button.textContent = "登录中…";
     button.setAttribute("aria-busy", "true");
     try {
-      await api("/login", { method: "POST", body: { username: form.username.value, password: form.password.value } });
+      await apiV1("/login", { method: "POST", body: { username: form.username.value, password: form.password.value } });
       await boot();
     } catch (error) {
       renderLogin(error.message);
@@ -287,7 +287,7 @@ function renderShell() {
   app.querySelector("[data-user-manage-views]").onclick = () => { closeMenu(); manageViews(); };
   app.querySelector("[data-user-shortcuts]").onclick = () => { closeMenu(); openShortcuts(); };
   app.querySelector("[data-user-logout]").onclick = async () => {
-    try { await api("/logout", { method: "POST" }); } catch (_) {}
+    try { await apiV1("/logout", { method: "POST" }); } catch (_) {}
     state.session = null;
     renderLogin();
   };
@@ -636,7 +636,7 @@ function openPalette() {
       try { await copyText(location.href); toast("链接已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
     } },
     { label: "退出登录", hint: "结束当前管理员会话", icon: "⏻", group: "操作", run: async () => {
-      try { await api("/logout", { method: "POST" }); } catch (_) {}
+      try { await apiV1("/logout", { method: "POST" }); } catch (_) {}
       state.session = null; renderLogin();
     } },
   ];
@@ -645,8 +645,8 @@ function openPalette() {
     let streams = [], vods = [], paths = [];
     try {
       [streams, vods, paths] = await Promise.all([
-        api("/streams").then((payload) => payload.items || payload || []),
-        api("/vods").then((payload) => payload.items || payload || []),
+        apiV1("/streams").then((payload) => payload.items || payload || []),
+        apiV1("/vods").then((payload) => payload.items || payload || []),
         apiV1("/paths/config").then((payload) => Array.isArray(payload) ? payload : payload.items || []),
       ]);
     } catch (_) { return; }

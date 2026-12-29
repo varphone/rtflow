@@ -1,4 +1,4 @@
-import { api } from "../api.js";
+import { apiV1 } from "../api.js";
 import { esc, uptime } from "../format.js";
 import { closeDialog, confirmDialog, copyText, openDialog, toast } from "../ui.js";
 
@@ -39,7 +39,7 @@ function jobRow(job) {
 }
 
 export async function render() {
-  const data = await api("/testing");
+  const data = await apiV1("/testing");
   const enabled = data.enabled === true;
   const ffmpeg = data.ffmpeg || {};
   const jobs = data.jobs || [];
@@ -91,7 +91,7 @@ max_jobs = 2</pre><p class="note">启用后仅管理员可操作，且只允许�
           if (!await confirmDialog({ title: "停止测试推流", message: "停止这路测试推流？", confirmLabel: "停止", danger: true })) return;
           button.disabled = true;
           try {
-            await api("/testing/stop", { method: "POST", body: { id: Number(button.dataset.testStop) } });
+            await apiV1("/testing/stop", { method: "POST", body: { id: Number(button.dataset.testStop) } });
             toast("已发送停止请求", "ok");
             ctx.reload();
           } catch (error) {
@@ -159,7 +159,7 @@ function openStart(kind, ctx, defaultDuration = 60, maxDuration = 3600) {
             audio: form.audio.checked,
             duration_secs: Number(form.duration.value),
           };
-          await api("/testing/start", { method: "POST", body });
+          await apiV1("/testing/start", { method: "POST", body });
           closeDialog();
           toast("测试推流已启动", "ok");
           ctx.reload();

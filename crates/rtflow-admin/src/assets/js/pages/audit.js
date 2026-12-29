@@ -1,4 +1,4 @@
-import { api } from "../api.js";
+import { apiV1 } from "../api.js";
 import { dateTime, empty, esc, iconSvg } from "../format.js";
 import { copyText, openDrawer, toast } from "../ui.js";
 
@@ -21,7 +21,7 @@ const resultBadge = (result) => {
 };
 
 export async function render(params) {
-  const payload = await api(`/audit?limit=${AUDIT_LIMIT}`);
+  const payload = await apiV1(`/audit?limit=${AUDIT_LIMIT}`);
   const events = payload.events || [];
   const initialQuery = params?.get("q") || "";
   const initialKind = ["all", "change", "auth"].includes(params?.get("kind")) ? params.get("kind") : "all";
@@ -104,7 +104,7 @@ export async function render(params) {
         refreshing = true;
         try {
           let next;
-          try { next = (await api(`/audit?limit=${AUDIT_LIMIT}`)).events || []; } catch (_) { return; }
+          try { next = (await apiV1(`/audit?limit=${AUDIT_LIMIT}`)).events || []; } catch (_) { return; }
           if (truncatedNode) truncatedNode.hidden = next.length < AUDIT_LIMIT;
           if (page > 1) {
             // Events are newest-first: new arrivals are the prefix

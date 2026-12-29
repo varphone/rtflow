@@ -1,9 +1,9 @@
-import { api, apiV1 } from "../api.js";
+import { apiV1 } from "../api.js";
 import { bytes, esc, uptime } from "../format.js";
 import { confirmDialog, copyText, toast } from "../ui.js";
 
 export async function render(params, ctx) {
-  const [system, config, storage] = await Promise.all([api("/system"), apiV1("/config"), apiV1("/storage")]);
+  const [system, config, storage] = await Promise.all([apiV1("/system"), apiV1("/config"), apiV1("/storage")]);
   let schema = null;
   try { schema = await apiV1("/config/schema"); } catch (_) { /* schema is auxiliary */ }
   const schemaSections = schema?.sections || [];
@@ -102,7 +102,7 @@ export async function render(params, ctx) {
         tick();
         if (document.hidden) return;
         try {
-          const [latest, latestStorage] = await Promise.all([api("/system"), apiV1("/storage")]);
+          const [latest, latestStorage] = await Promise.all([apiV1("/system"), apiV1("/storage")]);
           if (mountsNode) mountsNode.textContent = String(Number(latest.mounts || 0));
           if (storageNode) storageNode.textContent = bytes(latestStorage.bytes);
           latestSystem = latest;

@@ -1,4 +1,4 @@
-import { api, apiV1 } from "../api.js";
+import { apiV1 } from "../api.js";
 import { dateTime, empty, esc, exportCsv, iconSvg, isoTime } from "../format.js";
 import { confirmDialog, copyText, openDrawer, syncSortAria, toast } from "../ui.js";
 import { openPathDrawer } from "../forms/path.js";
@@ -17,7 +17,7 @@ export async function render(params, ctx) {
   } else {
     sort = { field: "name", dir: 1 };
   }
-  const [paths, system] = await Promise.all([apiV1("/paths/config"), api("/system")]);
+  const [paths, system] = await Promise.all([apiV1("/paths/config"), apiV1("/system")]);
   const all = Array.isArray(paths) ? paths : paths.items || [];
   const initial = view(all);
   return {

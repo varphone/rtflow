@@ -1,4 +1,4 @@
-import { api } from "../api.js";
+import { apiV1 } from "../api.js";
 import { bytes, dateTime, empty, esc, exportCsv, iconSvg, isoTime, num } from "../format.js";
 import { copyText, openDrawer, syncSortAria, toast } from "../ui.js";
 
@@ -53,7 +53,7 @@ export async function render(params, ctx) {
   } else {
     sort = { field: "path", dir: 1 };
   }
-  all = await api("/recordings");
+  all = await apiV1("/recordings");
   const initial = view();
   return {
     title: "录制",
@@ -104,7 +104,7 @@ export async function render(params, ctx) {
         if (refreshing) return;
         refreshing = true;
         try {
-          try { all = await api("/recordings"); failStreak = 0; } catch (error) {
+          try { all = await apiV1("/recordings"); failStreak = 0; } catch (error) {
             failStreak += 1;
             markUpdated(true);
             if (failStreak === 1) toast("录制状态刷新失败，将自动重试：" + error.message, "bad");
@@ -186,7 +186,7 @@ export async function render(params, ctx) {
         if (!["start", "stop"].includes(target.dataset.action)) return;
         target.disabled = true; target.classList.add("loading");
         try {
-          await api(`/recordings/${target.dataset.action}`, { method: "POST", body: { path: target.dataset.path } });
+          await apiV1(`/recordings/${target.dataset.action}?path=${encodeURIComponent(target.dataset.path)}`, { method: "POST" });
           toast("操作已提交", "ok");
           await refresh();
         } catch (error) { toast(error.message, "bad"); }
@@ -240,7 +240,7 @@ function openRecordingDetail(item, ctx) {
       const update = async () => {
         if (document.hidden) return;
         let current;
-        try { current = (await api("/recordings")).find((entry) => entry.path === item.path); } catch (_) { return; }
+        try { current = (await apiV1("/recordings")).find((entry) => entry.path === item.path); } catch (_) { return; }
         const set = (name, value) => { const node = root.querySelector(`[data-rec-detail="${name}"]`); if (node) node.textContent = value; };
         if (!current) {
           set("status", "已结束");
@@ -268,7 +268,7 @@ function openRecordingDetail(item, ctx) {
         const button = event.currentTarget;
         const action = active ? "stop" : "start";
         button.disabled = true; button.classList.add("loading");
-        try { await api(`/recordings/${action}`, { method: "POST", body: { path: item.path } }); toast("操作已提交", "ok"); close(); ctx.reload(); }
+        try { await apiV1(`/recordings/${action}?path=${encodeURIComponent(item.path)}`, { method: "POST" }); toast("操作已提交", "ok"); close(); ctx.reload(); }
         catch (error) { toast(error.message, "bad"); button.disabled = false; button.classList.remove("loading"); }
       };
       root.querySelector("[data-rec-detail-vod]").onclick = () => {

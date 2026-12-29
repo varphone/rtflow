@@ -1,8 +1,12 @@
-import { api } from "../api.js";
+import { apiV1 } from "../api.js";
 import { bytes, dateTime, duration, empty, esc, exportCsv, iconSvg } from "../format.js";
 import { openDrawer } from "../ui.js";
 import { confirmDialog, copyText, toast } from "../ui.js";
 import { playUrl } from "../player.js";
+
+function normalizeVods(items) {
+  return (items || []).map((item) => ({ ...item, duration_ms: Math.round((item.duration_seconds || 0) * 1000) }));
+}
 
 let query = "";
 let sort = "recent";
@@ -16,8 +20,8 @@ export async function render(params, ctx) {
   let page = Math.max(1, Number(params?.get("page") || 1) || 1);
   const linkedCache = params?.get("cache");
   cacheFilter = ["cached", "uncached"].includes(linkedCache) ? linkedCache : "all";
-  const payload = await api("/vods");
-  const vods = payload.items || payload;
+  const payload = await apiV1("/vods");
+  const vods = normalizeVods(payload.items || payload);
   const initial = filter(vods, query);
   return {
     title: "点播",
@@ -109,7 +113,7 @@ export async function render(params, ctx) {
         copyBulk.disabled = true;
         let failed = 0;
         for (const id of [...selected]) {
-          try { await api(`/vods/${encodeURIComponent(id)}/refresh`, { method: "POST" }); }
+          try { await apiV1(`/vods/${encodeURIComponent(id)}/refresh`, { method: "POST" }); }
           catch (_) { failed += 1; }
         }
         toast(failed ? `已刷新 ${selected.size - failed} 个，${failed} 个失败` : `已刷新 ${selected.size} 个缓存`, failed ? "bad" : "ok");
@@ -157,7 +161,7 @@ export async function render(params, ctx) {
           try { await copyText(target.dataset.url); toast("地址已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
         } else if (target.dataset.action === "refresh-vod" && vod) {
           target.disabled = true; target.classList.add("loading");
-          try { await api(`/vods/${encodeURIComponent(vod.id)}/refresh`, { method: "POST" }); toast("缓存已清除，下次播放重新生成", "ok"); ctx.reload(); }
+          try { await apiV1(`/vods/${encodeURIComponent(vod.id)}/refresh`, { method: "POST" }); toast("缓存已清除，下次播放重新生成", "ok"); ctx.reload(); }
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
         }
       });
@@ -167,7 +171,7 @@ export async function render(params, ctx) {
         cacheRefreshing = true;
         try {
           let next;
-          try { next = (await api("/vods")).items || []; } catch (_) { return; }
+          try { next = normalizeVods((await apiV1("/vods")).items || []); } catch (_) { return; }
           const before = allVods.map((item) => item.id).join("|");
           const after = next.map((item) => item.id).join("|");
           allVods = next;
@@ -271,7 +275,7 @@ function openVodDetail(vod, ctx) {
       root.querySelector("[data-vod-refresh]").onclick = async (event) => {
         const button = event.currentTarget;
         button.disabled = true; button.classList.add("loading");
-        try { await api(`/vods/${encodeURIComponent(vod.id)}/refresh`, { method: "POST" }); toast("缓存已清除，下次播放重新生成", "ok"); close(); ctx.reload(); }
+        try { await apiV1(`/vods/${encodeURIComponent(vod.id)}/refresh`, { method: "POST" }); toast("缓存已清除，下次播放重新生成", "ok"); close(); ctx.reload(); }
         catch (error) { toast(error.message, "bad"); button.disabled = false; button.classList.remove("loading"); }
       };
       root.querySelector("[data-vod-recording]").onclick = () => {
