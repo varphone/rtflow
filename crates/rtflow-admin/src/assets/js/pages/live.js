@@ -19,8 +19,13 @@ export async function render(params, ctx) {
   } else {
     sort = { field: "name", dir: 1 };
   }
-  const payload = await apiV1("/streams");
-  const streams = payload.items || payload;
+  const initialQs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE), sort: sort.field, dir: String(sort.dir) });
+  if (query.trim()) initialQs.set("q", query.trim());
+  if (status !== "all") initialQs.set("status", status);
+  const payload = await apiV1(`/streams?${initialQs}`);
+  const streams = payload.items || [];
+  const initialTotal = payload.total ?? streams.length;
+  const initialLiveTotal = payload.live_total ?? streams.filter((stream) => stream.publisher).length;
   return {
     title: "直播流",
     subtitle: "实时发布状态、播放与流控制。",
@@ -40,7 +45,9 @@ export async function render(params, ctx) {
       const search = root.querySelector("[data-live-search]");
       const reset = root.querySelector("[data-live-reset]");
       const selected = new Set();
-      let liveStreams = streams;
+      let windowItems = streams;
+      let totalStreams = initialTotal;
+      let liveTotal = initialLiveTotal;
       let visible = [];
       let automatic = localStorage.getItem("rtflow-auto-live") !== "off";
       let timer = null;
@@ -49,39 +56,24 @@ export async function render(params, ctx) {
         bulk.textContent = selected.size ? `断开所选 (${selected.size})` : "断开所选";
       };
       const syncStatus = () => root.querySelectorAll("[data-live-status]").forEach((button) => { button.classList.toggle("active", button.dataset.liveStatus === status); button.setAttribute("aria-pressed", String(button.dataset.liveStatus === status)); });
-      const view = () => {
-        const q = query.trim().toLowerCase();
-        const items = liveStreams.filter((stream) => {
-          const match = !q || stream.path.toLowerCase().includes(q) || stream.name.toLowerCase().includes(q) || (stream.video?.codec || "").toLowerCase().includes(q);
-          const state = status === "all" || (status === "live" ? stream.publisher : !stream.publisher);
-          return match && state;
-        });
-        const value = (stream) => {
-          if (sort.field === "status") return stream.publisher ? 0 : 1;
-          if (sort.field === "subscribers") return Number(stream.subscribers || 0);
-          if (sort.field === "frames") return Number(stream.accepted_frames || 0);
-          return stream.name.toLowerCase();
-        };
-        return items.sort((left, right) => {
-          const a = value(left), b = value(right);
-          return (a < b ? -1 : a > b ? 1 : 0) * sort.dir;
-        });
+      const fetchWindow = async () => {
+        const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE), sort: sort.field, dir: String(sort.dir) });
+        const q = search.value.trim();
+        if (q) qs.set("q", q);
+        if (status !== "all") qs.set("status", status);
+        const result = await apiV1(`/streams?${qs}`);
+        return { items: result.items || [], total: result.total ?? (result.items || []).length, liveTotal: result.live_total ?? 0 };
       };
-      const markUpdated = (degraded = false) => { const node = root.querySelector("[data-live-updated]"); if (node) node.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}${degraded ? " · 刷新失败" : ""}`; };
-      const range = root.querySelector("[data-live-range]");
-      const pageLabel = root.querySelector("[data-live-page]");
-      const prevBtn = root.querySelector("[data-live-prev]");
-      const nextBtn = root.querySelector("[data-live-next]");
       const paint = () => {
-        visible = view();
-        const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+        visible = windowItems;
+        const pages = Math.max(1, Math.ceil(totalStreams / PAGE_SIZE));
         page = Math.min(Math.max(1, page), pages);
         const start = (page - 1) * PAGE_SIZE;
-        const slice = visible.slice(start, start + PAGE_SIZE);
+        const slice = visible;
         markUpdated();
-        count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
+        count.textContent = `${totalStreams} 条 · ${liveTotal} 直播中`;
         reset.hidden = !(query.trim() || status !== "all");
-        if (range) range.textContent = visible.length ? `${start + 1}–${start + slice.length} / ${visible.length}` : "0 条";
+        if (range) range.textContent = totalStreams ? `${start + 1}–${start + slice.length} / ${totalStreams}` : "0 条";
         if (pageLabel) pageLabel.textContent = `${page} / ${pages}`;
         if (prevBtn) prevBtn.disabled = page <= 1;
         if (nextBtn) nextBtn.disabled = page >= pages;
@@ -95,6 +87,15 @@ export async function render(params, ctx) {
         }
         syncStatus();
       };
+      const reloadWindow = async () => {
+        try {
+          const result = await fetchWindow();
+          windowItems = result.items;
+          totalStreams = result.total;
+          liveTotal = result.liveTotal;
+          paint();
+        } catch (_) { /* keep current window */ }
+      };
       const syncUrl = () => {
         const params = new URLSearchParams();
         if (query.trim()) params.set("q", query.trim());
@@ -105,13 +106,31 @@ export async function render(params, ctx) {
         const qs = params.toString();
         history.replaceState(null, "", `#/live${qs ? `?${qs}` : ""}`);
       };
-      search.oninput = () => { query = search.value; page = 1; paint(); syncUrl(); };
-      root.querySelectorAll("[data-live-status]").forEach((button) => button.onclick = () => { status = button.dataset.liveStatus; page = 1; paint(); syncUrl(); });
-      prevBtn?.addEventListener("click", () => { page -= 1; paint(); syncUrl(); });
-      nextBtn?.addEventListener("click", () => { page += 1; paint(); syncUrl(); });
+      let searchTimer = null;
+      search.oninput = () => {
+        query = search.value;
+        syncUrl();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { page = 1; reloadWindow(); }, 250);
+      };
+      root.querySelectorAll("[data-live-status]").forEach((button) => button.onclick = () => { status = button.dataset.liveStatus; page = 1; reloadWindow(); syncUrl(); });
+      const gotoPage = async (delta) => {
+        const before = page;
+        page += delta;
+        try {
+          const result = await fetchWindow();
+          windowItems = result.items;
+          totalStreams = result.total;
+          liveTotal = result.liveTotal;
+          paint();
+          syncUrl();
+        } catch (_) { page = before; }
+      };
+      prevBtn?.addEventListener("click", () => gotoPage(-1));
+      nextBtn?.addEventListener("click", () => gotoPage(1));
       reset.onclick = () => {
         query = ""; status = "all"; sort = { field: "name", dir: 1 }; page = 1; search.value = "";
-        syncStatus(); paint(); syncUrl();
+        syncStatus(); reloadWindow(); syncUrl();
       };
       root.addEventListener("change", (event) => {
         const rowSelect = event.target.closest("[data-select]");
@@ -130,7 +149,7 @@ export async function render(params, ctx) {
         }
         const all = event.target.closest("[data-select-all]");
         if (all) {
-          for (const stream of visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)) {
+          for (const stream of visible) {
             if (all.checked) selected.add(stream.path); else selected.delete(stream.path);
           }
           paint();
@@ -156,34 +175,29 @@ export async function render(params, ctx) {
         if (refreshing) return;
         refreshing = true;
         try {
-          let next;
-          try { next = (await apiV1("/streams")).items || []; } catch (_) { markUpdated(true); return; }
-          liveStreams = next;
-          const alivePaths = new Set(next.map((stream) => stream.path));
-          for (const path of [...selected]) {
-            if (!alivePaths.has(path)) selected.delete(path);
-          }
-          syncBulk();
-          const filtered = view();
-          const pageSlice = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-          const existing = [...panel.querySelectorAll("tr[data-stream]")].map((row) => row.dataset.stream);
-          if (existing.length !== pageSlice.length || existing.some((path, index) => path !== pageSlice[index].path)) {
-            visible = filtered;
+          let result;
+          try { result = await fetchWindow(); } catch (_) { markUpdated(true); return; }
+          const sameIds = result.items.length === windowItems.length && result.items.every((stream, index) => stream.path === windowItems[index].path);
+          totalStreams = result.total;
+          liveTotal = result.liveTotal;
+          if (!sameIds) {
+            windowItems = result.items;
             if (!panel.contains(document.activeElement)) paint();
-            else count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
+            else { visible = windowItems; count.textContent = `${totalStreams} 条 · ${liveTotal} 直播中`; markUpdated(); }
             return;
           }
-        for (const stream of filtered) {
-          const row = panel.querySelector(`tr[data-stream="${CSS.escape(stream.path)}"]`);
-          if (!row) continue;
-          row.querySelector('[data-cell="status"]').innerHTML = statusBadge(stream);
-          row.querySelector('[data-cell="video"]').innerHTML = `<span class="badge codec">${esc(stream.video?.codec || "—")}</span><div class="cell-sub">${esc(resolution(stream.video))} ${esc(fps(stream.video))}</div>`;
-          row.querySelector('[data-cell="audio"]').textContent = audioLabel(stream.audio);
-          row.querySelector('[data-cell="subscribers"]').textContent = num(stream.subscribers);
-          row.querySelector('[data-cell="metrics"]').innerHTML = `<span style="color:var(--ok)">${num(stream.accepted_frames)}</span> / <span style="color:var(--bad)">${num(stream.dropped_frames)}</span>`;
-        }
-          visible = filtered;
-          count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
+          windowItems = result.items;
+          for (const stream of result.items) {
+            const row = panel.querySelector(`tr[data-stream="${CSS.escape(stream.path)}"]`);
+            if (!row) continue;
+            row.querySelector('[data-cell="status"]').innerHTML = statusBadge(stream);
+            row.querySelector('[data-cell="video"]').innerHTML = `<span class="badge codec">${esc(stream.video?.codec || "—")}</span><div class="cell-sub">${esc(resolution(stream.video))} ${esc(fps(stream.video))}</div>`;
+            row.querySelector('[data-cell="audio"]').textContent = audioLabel(stream.audio);
+            row.querySelector('[data-cell="subscribers"]').textContent = num(stream.subscribers);
+            row.querySelector('[data-cell="metrics"]').innerHTML = `<span style="color:var(--ok)">${num(stream.accepted_frames)}</span> / <span style="color:var(--bad)">${num(stream.dropped_frames)}</span>`;
+          }
+          visible = result.items;
+          count.textContent = `${totalStreams} 条 · ${liveTotal} 直播中`;
           markUpdated();
         } finally {
           refreshing = false;
@@ -201,11 +215,25 @@ export async function render(params, ctx) {
         if (timer) { clearInterval(timer); timer = null; }
         if (enabled) timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
       };
-      root.querySelector("[data-live-export]").onclick = () => {
+      root.querySelector("[data-live-export]").onclick = async () => {
+        const collected = [];
+        let total = Number.POSITIVE_INFINITY;
+        while (collected.length < total) {
+          const qs = new URLSearchParams({ limit: "1000", offset: String(collected.length), sort: sort.field, dir: String(sort.dir) });
+          const q = search.value.trim();
+          if (q) qs.set("q", q);
+          if (status !== "all") qs.set("status", status);
+          let payload;
+          try { payload = await apiV1(`/streams?${qs}`); } catch (error) { ctx.toast("导出失败：" + error.message, "bad"); return; }
+          const batch = payload.items || [];
+          total = payload.total ?? batch.length;
+          collected.push(...batch);
+          if (!batch.length) break;
+        }
         exportCsv(`streams-${new Date().toISOString().slice(0, 10)}.csv`,
           ["path", "name", "publisher", "subscribers", "video_codec", "audio_codec", "accepted_frames", "dropped_frames", "hls", "dash", "dash_ll", "webrtc", "rtsp", "rtmp"],
-          visible.map((item) => [item.path, item.name, item.publisher, item.subscribers, item.video?.codec || "", item.audio?.codec || "", item.accepted_frames, item.dropped_frames, item.hls_url, item.dash_url, item.dash_ll_url, item.webrtc_url, item.rtsp_url, item.rtmp_url]));
-        ctx.toast(`已导出 ${visible.length} 条流`, "ok");
+          collected.map((item) => [item.path, item.name, item.publisher, item.subscribers, item.video?.codec || "", item.audio?.codec || "", item.accepted_frames, item.dropped_frames, item.hls_url, item.dash_url, item.dash_ll_url, item.webrtc_url, item.rtsp_url, item.rtmp_url]));
+        ctx.toast(`已导出 ${collected.length} 条流`, "ok");
       };
       root.querySelector("[data-live-auto]").onclick = () => setAuto(!automatic);
       root.querySelector("[data-live-refresh]").onclick = (event) => {
@@ -220,7 +248,7 @@ export async function render(params, ctx) {
           const field = sorter.dataset.sort;
           sort = { field, dir: sort.field === field ? -sort.dir : 1 };
           page = 1;
-          paint();
+          reloadWindow();
           syncUrl();
           return;
         }
@@ -313,8 +341,8 @@ function openDetail(stream, ctx) {
         if (document.hidden) return;
         let current;
         try {
-          const payload = await apiV1("/streams");
-          current = (payload.items || payload).find((item) => item.path === stream.path);
+          const payload = await apiV1(`/streams?path=${encodeURIComponent(stream.path)}&limit=1`);
+          current = (payload.items || []).find((item) => item.path === stream.path);
         } catch (_) { return; }
         const setPlayable = (enabled) => {
           root.querySelectorAll("[data-detail-play], [data-detail-kick]").forEach((button) => { button.disabled = !enabled; });

@@ -191,9 +191,63 @@ fn streams_handler(state: Arc<AdminState>) -> Handler {
             if auth(&state, &req).is_none() {
                 return unauthorized(writer).await;
             }
-            let items = streams(&state);
+            let mut items = streams(&state);
+            if let Some(path) = req.query.get("path") {
+                items.retain(|item| &item.path == path);
+            }
+            if let Some(q) = req.query.get("q").filter(|q| !q.is_empty()) {
+                let needle = q.to_lowercase();
+                items.retain(|item| {
+                    item.name.to_lowercase().contains(&needle)
+                        || item.path.to_lowercase().contains(&needle)
+                        || item
+                            .video
+                            .as_ref()
+                            .is_some_and(|video| video.codec.to_lowercase().contains(&needle))
+                });
+            }
+            match req.query.get("status").map(String::as_str) {
+                Some("live") => items.retain(|item| item.publisher),
+                Some("idle") => items.retain(|item| !item.publisher),
+                _ => {}
+            }
+            match req.query.get("sort").map(String::as_str) {
+                Some("status") => items.sort_by_key(|item| !item.publisher),
+                Some("subscribers") => items.sort_by_key(|item| item.subscribers),
+                Some("frames") => items.sort_by_key(|item| item.accepted_frames),
+                _ => items.sort_by(|left, right| {
+                    left.name.to_lowercase().cmp(&right.name.to_lowercase())
+                }),
+            }
+            if req.query.get("dir").is_some_and(|dir| dir == "-1") {
+                items.reverse();
+            }
+            let live_total = items.iter().filter(|item| item.publisher).count();
             let total = items.len();
-            respond_json(writer, 200, &json!({"items":items,"total":total}), None).await
+            if let Some(raw_limit) = req.query.get("limit") {
+                let limit = raw_limit.parse::<usize>().unwrap_or(50).clamp(1, 1000);
+                let offset = req
+                    .query
+                    .get("offset")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let window: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
+                respond_json(
+                    writer,
+                    200,
+                    &json!({"items":window,"total":total,"live_total":live_total,"limit":limit,"offset":offset}),
+                    None,
+                )
+                .await
+            } else {
+                respond_json(
+                    writer,
+                    200,
+                    &json!({"items":items,"total":total,"live_total":live_total}),
+                    None,
+                )
+                .await
+            }
         })
     })
 }

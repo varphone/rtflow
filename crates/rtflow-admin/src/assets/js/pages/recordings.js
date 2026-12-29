@@ -19,20 +19,6 @@ function row(item, readonly = false) {
   </tr>`;
 }
 
-function view() {
-  const q = query.trim().toLowerCase();
-  const filtered = all.filter((item) => {
-    if (status === "active" && !item.active) return false;
-    if (status === "inactive" && item.active) return false;
-    return !q || item.path.toLowerCase().includes(q);
-  });
-  const value = (item) => sort.field === "segments" ? Number(item.segments || 0) : sort.field === "bytes" ? Number(item.bytes || 0) : String(item.path || "");
-  return filtered.sort((left, right) => {
-    const a = value(left), b = value(right);
-    return (a < b ? -1 : a > b ? 1 : 0) * sort.dir;
-  });
-}
-
 function table(items, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data recordings-table"><caption class="sr-only">共 ${items.length} 条录制任务</caption>
@@ -53,16 +39,21 @@ export async function render(params, ctx) {
   } else {
     sort = { field: "path", dir: 1 };
   }
-  all = await apiV1("/recordings");
-  const initial = view();
+  const initialQs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE), sort: sort.field, dir: String(sort.dir) });
+  if (query.trim()) initialQs.set("q", query.trim());
+  if (status !== "all") initialQs.set("status", status);
+  const payload = await apiV1(`/recordings?${initialQs}`);
+  const initial = payload.items || [];
+  const initialTotal = payload.total ?? initial.length;
+  all = initial;
   return {
     title: "录制",
     subtitle: "当前录制任务，数据每 2 秒原地刷新；按路径的录制开关在“路径”中设置。",
     actions: `<button class="btn small" data-rec-export>导出</button><button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-rec-search aria-label="搜索录制任务" value="${esc(query)}" placeholder="搜索录制路径"></div>
       <div class="seg"><button data-rec-status="all" class="${status === "all" ? "active" : ""}">全部</button><button data-rec-status="active" class="${status === "active" ? "active" : ""}">录制中</button><button data-rec-status="inactive" class="${status === "inactive" ? "active" : ""}">已停止</button></div>
-      <span class="meta" data-rec-count>${initial.length} 条 · ${initial.filter((item) => item.active).length} 录制中</span><span class="meta" data-rec-updated style="margin-left:0"></span><button class="btn small ghost" data-rec-reset ${query.trim() || status !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel">${initial.length ? table(initial.slice(0, PAGE_SIZE), ctx.readonly) : empty("暂无录制任务", "在路径中开启录制，或等待发布者上线", "record", `<a class="btn small" href="#/config/paths">前往路径配置</a>`)}</section>
+      <span class="meta" data-rec-count>${initialTotal} 条</span><span class="meta" data-rec-updated style="margin-left:0"></span><button class="btn small ghost" data-rec-reset ${query.trim() || status !== "all" ? "" : "hidden"}>重置</button></div>
+      <section class="panel">${initial.length ? table(initial, ctx.readonly) : empty("暂无录制任务", "在路径中开启录制，或等待发布者上线", "record", `<a class="btn small" href="#/config/paths">前往路径配置</a>`)}</section>
       <div class="pager"><span class="meta" data-rec-range></span><div class="pager-buttons"><button class="btn small ghost" data-rec-prev>上一页</button><span class="meta" data-rec-page></span><button class="btn small ghost" data-rec-next>下一页</button></div></div>`,
     mount(root, ctx) {
       const search = root.querySelector("[data-rec-search]");
@@ -74,6 +65,7 @@ export async function render(params, ctx) {
       markUpdated();
       const panel = root.querySelector("section.panel");
       let visible = initial;
+      let totalRecs = initialTotal;
       let hovered = false;
       let focused = false;
       const sync = () => root.querySelectorAll("[data-rec-status]").forEach((button) => { button.classList.toggle("active", button.dataset.recStatus === status); button.setAttribute("aria-pressed", String(button.dataset.recStatus === status)); });
@@ -81,15 +73,31 @@ export async function render(params, ctx) {
       const pageLabel = root.querySelector("[data-rec-page]");
       const prevBtn = root.querySelector("[data-rec-prev]");
       const nextBtn = root.querySelector("[data-rec-next]");
+      const fetchWindow = async () => {
+        const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE), sort: sort.field, dir: String(sort.dir) });
+        const q = search.value.trim();
+        if (q) qs.set("q", q);
+        if (status !== "all") qs.set("status", status);
+        const result = await apiV1(`/recordings?${qs}`);
+        return { items: result.items || [], total: result.total ?? (result.items || []).length };
+      };
+      const reloadWindow = async () => {
+        try {
+          const result = await fetchWindow();
+          all = result.items;
+          totalRecs = result.total;
+          paint();
+        } catch (_) { /* keep current window */ }
+      };
       const paint = () => {
-        visible = view();
-        const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+        visible = all;
+        const pages = Math.max(1, Math.ceil(totalRecs / PAGE_SIZE));
         page = Math.min(Math.max(1, page), pages);
         const start = (page - 1) * PAGE_SIZE;
-        const slice = visible.slice(start, start + PAGE_SIZE);
-        count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
+        const slice = visible;
+        count.textContent = `${totalRecs} 条`;
         reset.hidden = !(query.trim() || status !== "all");
-        if (range) range.textContent = visible.length ? `${start + 1}–${start + slice.length} / ${visible.length}` : "0 条";
+        if (range) range.textContent = totalRecs ? `${start + 1}–${start + slice.length} / ${totalRecs}` : "0 条";
         if (pageLabel) pageLabel.textContent = `${page} / ${pages}`;
         if (prevBtn) prevBtn.disabled = page <= 1;
         if (nextBtn) nextBtn.disabled = page >= pages;
@@ -104,23 +112,24 @@ export async function render(params, ctx) {
         if (refreshing) return;
         refreshing = true;
         try {
-          try { all = await apiV1("/recordings"); failStreak = 0; } catch (error) {
+          let windowResult;
+          try { windowResult = await fetchWindow(); all = windowResult.items; totalRecs = windowResult.total; failStreak = 0; } catch (error) {
             failStreak += 1;
             markUpdated(true);
             if (failStreak === 1) toast("录制状态刷新失败，将自动重试：" + error.message, "bad");
             return;
           }
           const tbody = panel.querySelector("#recording-rows");
-          const next = view();
-          const pageSlice = next.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+          const next = all;
+          const pageSlice = next;
           const existing = tbody ? [...tbody.querySelectorAll("tr[data-recording]")].map((item) => item.dataset.recording) : [];
           const nextPaths = pageSlice.map((item) => item.path);
           if (!tbody || existing.length !== nextPaths.length || existing.some((path, index) => path !== nextPaths[index])) {
             visible = next;
-            count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
+            count.textContent = `${totalRecs} 条`;
             reset.hidden = !(query.trim() || status !== "all");
             if (!panel.contains(document.activeElement)) {
-              panel.innerHTML = visible.length ? table(visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record");
+              panel.innerHTML = visible.length ? table(pageSlice, ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record");
               syncSortAria(panel, sort);
               sync();
             }
@@ -139,7 +148,7 @@ export async function render(params, ctx) {
           action.textContent = item.active ? "停止" : "开始";
         }
           visible = next;
-          count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
+          count.textContent = `${totalRecs} 条`;
           markUpdated();
         } finally {
           refreshing = false;
@@ -157,21 +166,38 @@ export async function render(params, ctx) {
         const qs = params.toString();
         history.replaceState(null, "", `#/config/recordings${qs ? `?${qs}` : ""}`);
       };
-      search.oninput = () => { query = search.value; page = 1; paint(); syncUrl(); };
-      prevBtn?.addEventListener("click", () => { page -= 1; paint(); syncUrl(); });
-      nextBtn?.addEventListener("click", () => { page += 1; paint(); syncUrl(); });
+      let searchTimer = null;
+      search.oninput = () => {
+        query = search.value;
+        syncUrl();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { page = 1; reloadWindow(); }, 250);
+      };
+      const gotoPage = async (delta) => {
+        const before = page;
+        page += delta;
+        try {
+          const result = await fetchWindow();
+          all = result.items;
+          totalRecs = result.total;
+          paint();
+          syncUrl();
+        } catch (_) { page = before; }
+      };
+      prevBtn?.addEventListener("click", () => gotoPage(-1));
+      nextBtn?.addEventListener("click", () => gotoPage(1));
       reset.onclick = () => {
         query = ""; status = "all"; sort = { field: "path", dir: 1 }; page = 1; search.value = "";
-        sync(); paint(); syncUrl();
+        sync(); reloadWindow(); syncUrl();
       };
-      root.querySelectorAll("[data-rec-status]").forEach((button) => button.onclick = () => { status = button.dataset.recStatus; page = 1; paint(); syncUrl(); });
+      root.querySelectorAll("[data-rec-status]").forEach((button) => button.onclick = () => { status = button.dataset.recStatus; page = 1; reloadWindow(); syncUrl(); });
       root.addEventListener("click", async (event) => {
         const sorter = event.target.closest("[data-sort]");
         if (sorter) {
           const field = sorter.dataset.sort;
-          sort = { field, dir: sort.field === field ? -sort.dir : 1 };
+sort = { field, dir: sort.field === field ? -sort.dir : 1 };
           page = 1;
-          paint();
+          reloadWindow();
           syncUrl();
           return;
         }
@@ -198,11 +224,25 @@ export async function render(params, ctx) {
         button.classList.add("loading");
         refresh();
       };
-      root.querySelector("[data-rec-export]").onclick = () => {
+      root.querySelector("[data-rec-export]").onclick = async () => {
+        const collected = [];
+        let total = Number.POSITIVE_INFINITY;
+        while (collected.length < total) {
+          const qs = new URLSearchParams({ limit: "1000", offset: String(collected.length), sort: sort.field, dir: String(sort.dir) });
+          const q = search.value.trim();
+          if (q) qs.set("q", q);
+          if (status !== "all") qs.set("status", status);
+          let payload;
+          try { payload = await apiV1(`/recordings?${qs}`); } catch (error) { toast("导出失败：" + error.message, "bad"); return; }
+          const batch = payload.items || [];
+          total = payload.total ?? batch.length;
+          collected.push(...batch);
+          if (!batch.length) break;
+        }
         exportCsv(`recordings-${new Date().toISOString().slice(0, 10)}.csv`,
           ["path", "active", "started_at", "segments", "bytes", "dropped", "last_error", "directory"],
-          visible.map((item) => [item.path, item.active, isoTime(item.started_at), item.segments, item.bytes, item.dropped, item.last_error || "", item.directory || ""]));
-        toast(`已导出 ${visible.length} 条录制任务`, "ok");
+          collected.map((item) => [item.path, item.active, isoTime(item.started_at), item.segments, item.bytes, item.dropped, item.last_error || "", item.directory || ""]));
+        toast(`已导出 ${collected.length} 条录制任务`, "ok");
       };
       panel.addEventListener("mouseenter", () => { hovered = true; });
       panel.addEventListener("mouseleave", () => { hovered = false; });
@@ -240,7 +280,7 @@ function openRecordingDetail(item, ctx) {
       const update = async () => {
         if (document.hidden) return;
         let current;
-        try { current = (await apiV1("/recordings")).find((entry) => entry.path === item.path); } catch (_) { return; }
+        try { current = ((await apiV1(`/recordings?path=${encodeURIComponent(item.path)}&limit=1`)).items || []).find((entry) => entry.path === item.path); } catch (_) { return; }
         const set = (name, value) => { const node = root.querySelector(`[data-rec-detail="${name}"]`); if (node) node.textContent = value; };
         if (!current) {
           set("status", "已结束");

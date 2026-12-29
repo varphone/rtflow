@@ -5,13 +5,13 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub(super) struct TrackView {
-    kind: &'static str,
-    codec: String,
-    width: Option<u32>,
-    height: Option<u32>,
-    frame_rate: Option<String>,
-    channels: Option<u8>,
-    sample_rate: u32,
+    pub kind: &'static str,
+    pub codec: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub frame_rate: Option<String>,
+    pub channels: Option<u8>,
+    pub sample_rate: u32,
 }
 
 #[derive(Serialize)]

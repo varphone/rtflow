@@ -619,8 +619,45 @@ pub(crate) async fn register_api_routes(
     http.add_route(
         Method::Get,
         "/admin/api/v1/recordings",
-        api_json(state.clone(), |state, _req| async move {
-            Ok(serde_json::to_value(state.recording.status()).unwrap_or_default())
+        api_json(state.clone(), |state, req| async move {
+            let mut items = state.recording.status();
+            if let Some(path) = req.query.get("path") {
+                items.retain(|item| &item.path == path);
+            }
+            if let Some(q) = req.query.get("q").filter(|q| !q.is_empty()) {
+                let needle = q.to_lowercase();
+                items.retain(|item| item.path.to_lowercase().contains(&needle));
+            }
+            match req.query.get("status").map(String::as_str) {
+                Some("active") => items.retain(|item| item.active),
+                Some("inactive") => items.retain(|item| !item.active),
+                _ => {}
+            }
+            match req.query.get("sort").map(String::as_str) {
+                Some("segments") => items.sort_by_key(|item| item.segments),
+                Some("bytes") => items.sort_by_key(|item| item.bytes),
+                _ => items.sort_by(|left, right| left.path.cmp(&right.path)),
+            }
+            if req.query.get("dir").is_some_and(|dir| dir == "-1") {
+                items.reverse();
+            }
+            if let Some(raw_limit) = req.query.get("limit") {
+                let limit = raw_limit.parse::<usize>().unwrap_or(50).clamp(1, 1000);
+                let offset = req
+                    .query
+                    .get("offset")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let total = items.len();
+                let window: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
+                return Ok(json!({
+                    "items": window,
+                    "total": total,
+                    "limit": limit,
+                    "offset": offset,
+                }));
+            }
+            Ok(serde_json::to_value(items).unwrap_or_default())
         }),
     )
     .await;
