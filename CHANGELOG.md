@@ -7,6 +7,7 @@
 
 ### Added
 
+- proxy 与客户端重连循环收敛：两套手写循环统一为 rtflow-rtsp-client 的 `run_reconnect_loop` 驱动 + `ReconnectConnector` trait（async-trait），driver 持有尝试计数、失败分发、终止判定与可取消退避等待；单 URL 客户端为 `SingleUrlConnector`（重定向跟随、队列转发、固定 doubling 策略、max_attempts 与永久错误语义不变），服务端代理为 `ProxyConnector`（多端点选路与熔断健康、按需生命周期门、缓存 SDP 快路径与兼容性门、跨重连 TimelineNormalizer、关键帧转发、媒体空闲看门狗全部保留，ProxyEvent/ProxyState 流转不变）。退避公式统一到 `rtflow-core::backoff::exponential_backoff`，mount 的 next_retry 与 client 的抖动共同委托，删除 mount 自带 jitter 采样副本。纯内部重构，对外 API（connect_reconnecting 签名等）不变。
 - HA 共识机制正式化（ADR-0007）：发布前评审定案，不引入 Raft/etcd，多数派投票（候选任期取本地/见证/票据最大值加一、一任期一票、严格过半、失败采纳高任期）+ 租约（失去多数派一个 failover_timeout 自动降级）+ (term, epoch, node_id) 全序即 rtflow 的共识机制，票据持久化于 ha-state.toml；ADR 记录机制要素、边界（双节点关 quorum 可短暂双主、票据丢失不产生双主但浪费一轮任期、规模上限、控制面同步非共识）与重新评估触发条件，decisions 索引补登记 0006/0007，ops 手册新增共识小节。附带修复：备灾包（--backup-dir）此前不含 ha-state.toml，恢复节点会忘记任期与已投票，现存在时一并打包并登入 MANIFEST（0600），恢复步骤同步更新。
 - 直播与录制服务端窗口分页：streams 端点新增 path 精确匹配、q（名称/路径/编码）、status、sort（name/status/subscribers/frames + dir）与 limit/offset 窗口并下发 live_total 供计数；recordings v1 同理支持 path/q/status/sort(path/segments/bytes) 窗口（无 limit 时保持原数组形状）。前端直播页与录制页改走服务端窗口（初始页/防抖搜索/状态/排序/翻页/导出循环拉全集/详情按 path 精确取数），轮询只刷当前页。附带投票采纳测试改轮询截止等待，消除全量负载下的假红。
 - VOD 服务端窗口分页：VodCatalog 新增 list_with_cache_window，文本/缓存过滤与 recent/duration/cached 排序在服务端完成，cache_size 目录遍历只对返回窗口计算（cached 排序或缓存过滤时除外），list() 抽 status_of 助手共用；admin v1 GET /vods 支持 limit/offset/sort/cache/q 并回 {items,total}（无参数保留原数组形状）。前端点播页改走服务端窗口：初始页/搜索（防抖）/排序/缓存筛选/翻页/导出（循环拉全集）与 10 秒轮询只刷当前页，删除客户端全量 filter 路径。
