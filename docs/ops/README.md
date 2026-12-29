@@ -62,6 +62,10 @@ ClusterTable 提供 select_for_mount（TTL 内广告了该挂载的存活节点�
 
 Kubernetes 部署见 deploy/helm/rtflow-ha/：StatefulSet 三副本（0 号 primary）、无头服务按 Pod DNS 互探、peer_file 名单由副本数自动生成、各自独立 PVC；对外仍需在端口前放 LB/Ingress。values.storage.sharedRecordings=true 时录制目录改用 ReadWriteMany 共享卷（需支持 RWX 的存储类），各节点 VOD 扫描可达彼此录制文件（录制索引仍以各节点本地 DB 为准）。
 
+### 共识机制（多数派投票 + 租约，不引入外部共识服务）
+
+谁是 active 的决定由 rtflow-ha 内置机制完成（决策记录 ADR-0007）：候选任期取本地 term、确认轮见证 term 与自身投票记录 term 的最大值加一；投票一任期一票，票据（voted_term / voted_for）与 term/epoch 高水位持久化在 state_dir/ha-state.toml（进程内锁串行写、tmp+rename 原子替换）；互异选民严格过半才提升，失败时采纳见证到的更高任期。active 每轮续验多数派可达，持续一个 failover_timeout 失去多数派即自动降级。边界：quorum 关闭的双节点部署在网络分区时可短暂双主、愈合后按 (term, epoch, node_id) 全序收敛为单一 active；票据只存本机磁盘，状态目录整体丢失会忘掉已投票（不产生双主，但浪费一轮任期），恢复节点必须还原 ha-state.toml（备灾包已包含），不要从空状态目录加入集群。控制面同步（keys/paths/proxy 快照）是 revision last-write-wins 复制，不是共识：它允许短时不一致，只负责让新主尽快可验签。完整机制、边界与重新评估触发条件见 [ADR-0007](../architecture/decisions/0007-ha-consensus.md)。
+
 ## 统一入口：VIP/LB 部署
 
 固定推流地址指向 VIP/LB（rtflow 不内置入口网关），现成配置见 deploy/lb/：同网段双机用 keepalived VIP 直绑 rtflow 节点（track_script 读 /readyz 的 publish_active 给持有者动态 +50 权重，VIP 跟随 active 节点，SRT/UDP 也适用）；标准生产用 HAProxy 双机 + keepalived VIP——RTSP/RTMP 前端以响应体门禁只送 active 节点，HTTP 前端任意节点可落（播放靠集群中继），SRT(UDP) 无健康响应协议只能无门禁转发、靠摄像头重连。云 LB/K8s Service 同为四层透传模型，健康检查做不到 publish_active 门禁时靠 RTSP 重定向与摄像头重连兜底。LB 自身必须双实例，否则是新的单点；DNS 轮询对 RTSP 长连接不可靠，不推荐。详见 deploy/lb/README.md。
@@ -106,13 +110,14 @@ Kubernetes 部署见 deploy/helm/rtflow-ha/：StatefulSet 三副本（0 号 prim
 
 - state.sqlite：SQLite 一致性快照（权限 0600）。库内含 stream keys、代理挂载登记、录制索引等控制面状态。
 - 配置文件拷贝（若配置文件存在，权限 0600）：含管理口令与 token secret 等敏感项，须按密级保管、限制分发。
+- ha-state.toml（HA 状态文件存在时）：节点 id、epoch/term 高水位与已投投票记录，是节点共识状态的一部分，须随包还原（见上文共识机制的边界）。
 - MANIFEST.txt：打包时间（Unix 秒）、版本号、HA 是否启用与角色（primary/standby/disabled）、包内文件清单与字节数（0600）。
 
 恢复（单机）：
 
 1. 停掉目标实例，确认无进程占用其 state_dir。
 2. 把包内 state.sqlite 复制到该实例 state_dir 下的数据库路径（默认 rtflow.db；若配置了 storage.database 则以其为准），覆盖前先备份现文件。
-3. 把包内配置文件放回 --config 指向的位置，核对 [ha] 段的 peer_url 指向存活对端。
+3. 把包内配置文件放回 --config 指向的位置，核对 [ha] 段的 peer_url 指向存活对端；包内 ha-state.toml（存在时）一并复制回 state_dir（恢复任期与票据记忆；整机替换无法还原该文件时，节点以新状态加入集群，可能浪费一轮任期，但不产生双主）。
 4. 启动实例并以 /readyz 与 --db-info 核对 schema 版本与库大小，再抽查 stream keys / 录制索引是否在位。
 
 RPO 与 RTO：

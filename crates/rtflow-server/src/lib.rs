@@ -61,9 +61,13 @@ pub fn storage_backup(config: &Config, path: &std::path::Path) -> Result<(), Str
     store.backup(path).map_err(|error| error.to_string())
 }
 /// Disaster-recovery bundle: a consistent SQLite copy, the
-/// configuration file (when one exists) and a MANIFEST.txt
-/// describing the bundle. The directory is created as needed;
-/// state.sqlite keeps the 0600 permissions from the store backup.
+/// configuration file (when one exists), the HA state file
+/// (ha-state.toml, when one exists: node term/epoch high-water
+/// marks and the persisted vote record — losing it makes a
+/// restored node forget its term and cast vote) and a
+/// MANIFEST.txt describing the bundle. The directory is
+/// created as needed; state.sqlite keeps the 0600 permissions
+/// from the store backup.
 pub fn backup_bundle(
     config: &Config,
     config_path: Option<&std::path::Path>,
@@ -80,6 +84,17 @@ pub fn backup_bundle(
         );
         let dest = dir.join(name);
         std::fs::copy(source, &dest).map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+        }
+        files.push(dest);
+    }
+    let ha_state_source = config.server.state_dir.join("ha-state.toml");
+    if ha_state_source.exists() {
+        let dest = dir.join("ha-state.toml");
+        std::fs::copy(&ha_state_source, &dest).map_err(|error| error.to_string())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -131,9 +146,15 @@ mod backup_bundle_tests {
         config.ha.role = "standby".to_string();
         let config_file = root.join("rtflow.toml");
         std::fs::write(&config_file, "[server]\nname = \"bundle-test\"\n").expect("write config");
+        std::fs::create_dir_all(&config.server.state_dir).expect("create state dir");
+        std::fs::write(
+            config.server.state_dir.join("ha-state.toml"),
+            "voted_term = 7\nvoted_for = \"node-a\"\n",
+        )
+        .expect("write ha state");
         let bundle = root.join("bundle");
         let files = backup_bundle(&config, Some(&config_file), &bundle).expect("bundle");
-        assert_eq!(files.len(), 3);
+        assert_eq!(files.len(), 4);
         let db = bundle.join("state.sqlite");
         assert!(std::fs::metadata(&db).expect("db meta").len() > 0);
         assert_eq!(
@@ -144,6 +165,11 @@ mod backup_bundle_tests {
         assert!(manifest.contains("ha_role: standby"), "{manifest}");
         assert!(manifest.contains(env!("CARGO_PKG_VERSION")), "{manifest}");
         assert!(manifest.contains("state.sqlite"), "{manifest}");
+        assert!(manifest.contains("ha-state.toml"), "{manifest}");
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("ha-state.toml")).expect("read bundled ha state"),
+            "voted_term = 7\nvoted_for = \"node-a\"\n"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

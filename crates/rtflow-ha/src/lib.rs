@@ -1,5 +1,10 @@
 //! Two-instance HA (primary/standby): a publish gate on the mount
 //! registry plus a peer heartbeat watchdog.
+//!
+//! Promotion safety is this crate's majority-vote + lease machinery:
+//! a persisted one-vote-per-term record (`ha-state.toml`), strict-
+//! majority ballots, and lease-loss demotion — deliberately no
+//! Raft/etcd (see ADR-0007 in docs/architecture/decisions/).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
