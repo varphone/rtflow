@@ -8,6 +8,11 @@ export async function render(params, ctx) {
   try { schema = await apiV1("/config/schema"); } catch (_) { /* schema is auxiliary */ }
   const schemaSections = schema?.sections || [];
   const schemaFieldCount = schemaSections.reduce((total, section) => total + (section.fields?.length || 0), 0);
+  const defaultText = (value) => {
+    if (value === null || value === undefined) return "—";
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    return text.length > 60 ? text.slice(0, 57) + "…" : text;
+  };
   const featureInfo = {
     admin: ["管理控制台", "内置管理 API 与 SPA 控制台"],
     hls: ["HLS", "HLS / LL-HLS 切片与播放"],
@@ -55,6 +60,7 @@ export async function render(params, ctx) {
           <section class="panel"><div class="panel-head"><h2>构建特性</h2></div><div class="panel-body"><div class="feature-list">${features || '<span class="faint">无</span>'}</div></div></section>
         </div>
       </div>
+      <section class="panel"><div class="panel-head"><h2>配置结构</h2><span class="sub">字段与默认值（只读参考）</span><div class="actions" style="margin-left:auto"><input class="input" type="search" data-schema-search aria-label="搜索配置字段" placeholder="搜索字段或配置段" style="width:220px"></div></div><div class="panel-body"><div data-schema-body style="max-height:420px;overflow:auto">${schemaSections.length ? schemaSections.map((section) => `<div data-schema-section><h3>${esc(section.name)}</h3><dl class="kv">${(section.fields || []).map((field) => `<dt class="mono" data-schema-field="${esc(section.name)}.${esc(field.name)}" title="${esc(field.type || "")}">${esc(field.name)}</dt><dd class="mono">${esc(defaultText(field.default))}</dd>`).join("")}</dl></div>`).join("") : '<p class="note">配置结构不可用。</p>'}</div></div></section>
       <section class="panel"><div class="panel-head"><h2>安全</h2></div><div class="panel-body">
         <div class="security-grid">
           <div><span>会话 Cookie</span><b class="badge ok">HttpOnly · SameSite=Strict</b></div>
@@ -112,6 +118,20 @@ export async function render(params, ctx) {
           if (staleNode) staleNode.hidden = false;
         }
       }, 15000);
+      const schemaSearch = root.querySelector("[data-schema-search]");
+      schemaSearch?.addEventListener("input", () => {
+        const needle = schemaSearch.value.trim().toLowerCase();
+        root.querySelectorAll("[data-schema-section]").forEach((section) => {
+          let any = false;
+          section.querySelectorAll("[data-schema-field]").forEach((node) => {
+            const hit = !needle || node.dataset.schemaField.toLowerCase().includes(needle);
+            node.hidden = !hit;
+            if (node.nextElementSibling) node.nextElementSibling.hidden = !hit;
+            if (hit) any = true;
+          });
+          section.hidden = !any;
+        });
+      });
       const copyDiagBtn = root.querySelector("[data-copy-diagnostic]");
       if (copyDiagBtn) copyDiagBtn.onclick = async () => {
         try { await copyText(buildDiagnostic()); toast("诊断信息已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }

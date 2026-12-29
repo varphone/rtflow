@@ -6,11 +6,13 @@ import { playUrl } from "../player.js";
 let query = "";
 let status = "all";
 let sort = { field: "name", dir: 1 };
+const PAGE_SIZE = 50;
 
 export async function render(params, ctx) {
   query = params?.get("q") || "";
   const linkedStatus = params?.get("status");
   status = ["all", "live", "idle"].includes(linkedStatus) ? linkedStatus : "all";
+  let page = Math.max(1, Number(params?.get("page") || 1) || 1);
   const linkedSort = params?.get("sort");
   if (["name", "status", "subscribers", "frames"].includes(linkedSort)) {
     sort = { field: linkedSort, dir: params?.get("dir") === "-1" ? -1 : 1 };
@@ -29,7 +31,8 @@ export async function render(params, ctx) {
       <span class="meta" data-live-count></span><span class="meta" data-live-updated></span>
       <button class="btn small ghost" data-live-reset ${query.trim() || status !== "all" ? "" : "hidden"}>重置</button>
       ${ctx.readonly ? "" : `<button class="btn small danger" data-bulk-kick disabled>断开所选</button>`}</div>
-      <section class="panel" data-live-panel></section>`,
+      <section class="panel" data-live-panel></section>
+      <div class="pager"><span class="meta" data-live-range></span><div class="pager-buttons"><button class="btn small ghost" data-live-prev>上一页</button><span class="meta" data-live-page></span><button class="btn small ghost" data-live-next>下一页</button></div></div>`,
     mount(root, ctx) {
       const panel = root.querySelector("[data-live-panel]");
       const count = root.querySelector("[data-live-count]");
@@ -65,18 +68,30 @@ export async function render(params, ctx) {
         });
       };
       const markUpdated = (degraded = false) => { const node = root.querySelector("[data-live-updated]"); if (node) node.textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}${degraded ? " · 刷新失败" : ""}`; };
+      const range = root.querySelector("[data-live-range]");
+      const pageLabel = root.querySelector("[data-live-page]");
+      const prevBtn = root.querySelector("[data-live-prev]");
+      const nextBtn = root.querySelector("[data-live-next]");
       const paint = () => {
         visible = view();
+        const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+        page = Math.min(Math.max(1, page), pages);
+        const start = (page - 1) * PAGE_SIZE;
+        const slice = visible.slice(start, start + PAGE_SIZE);
         markUpdated();
         count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
         reset.hidden = !(query.trim() || status !== "all");
-        panel.innerHTML = visible.length ? table(visible, selected, ctx.readonly) : empty("没有匹配的流", "调整筛选条件或等待推流", "live");
+        if (range) range.textContent = visible.length ? `${start + 1}–${start + slice.length} / ${visible.length}` : "0 条";
+        if (pageLabel) pageLabel.textContent = `${page} / ${pages}`;
+        if (prevBtn) prevBtn.disabled = page <= 1;
+        if (nextBtn) nextBtn.disabled = page >= pages;
+        panel.innerHTML = visible.length ? table(slice, selected, ctx.readonly) : empty("没有匹配的流", "调整筛选条件或等待推流", "live");
         syncSortAria(panel, sort);
         const all = panel.querySelector("[data-select-all]");
         if (all) {
-          const picked = visible.filter((stream) => selected.has(stream.path)).length;
-          all.checked = visible.length > 0 && picked === visible.length;
-          all.indeterminate = picked > 0 && picked < visible.length;
+          const picked = slice.filter((stream) => selected.has(stream.path)).length;
+          all.checked = slice.length > 0 && picked === slice.length;
+          all.indeterminate = picked > 0 && picked < slice.length;
         }
         syncStatus();
       };
@@ -86,13 +101,16 @@ export async function render(params, ctx) {
         if (status !== "all") params.set("status", status);
         if (sort.field !== "name" || sort.dir !== 1) params.set("sort", sort.field);
         if (sort.dir === -1) params.set("dir", "-1");
+        if (page > 1) params.set("page", String(page));
         const qs = params.toString();
         history.replaceState(null, "", `#/live${qs ? `?${qs}` : ""}`);
       };
-      search.oninput = () => { query = search.value; paint(); syncUrl(); };
-      root.querySelectorAll("[data-live-status]").forEach((button) => button.onclick = () => { status = button.dataset.liveStatus; paint(); syncUrl(); });
+      search.oninput = () => { query = search.value; page = 1; paint(); syncUrl(); };
+      root.querySelectorAll("[data-live-status]").forEach((button) => button.onclick = () => { status = button.dataset.liveStatus; page = 1; paint(); syncUrl(); });
+      prevBtn?.addEventListener("click", () => { page -= 1; paint(); syncUrl(); });
+      nextBtn?.addEventListener("click", () => { page += 1; paint(); syncUrl(); });
       reset.onclick = () => {
-        query = ""; status = "all"; sort = { field: "name", dir: 1 }; search.value = "";
+        query = ""; status = "all"; sort = { field: "name", dir: 1 }; page = 1; search.value = "";
         syncStatus(); paint(); syncUrl();
       };
       root.addEventListener("change", (event) => {
@@ -112,7 +130,7 @@ export async function render(params, ctx) {
         }
         const all = event.target.closest("[data-select-all]");
         if (all) {
-          for (const stream of visible) {
+          for (const stream of visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)) {
             if (all.checked) selected.add(stream.path); else selected.delete(stream.path);
           }
           paint();
@@ -147,8 +165,9 @@ export async function render(params, ctx) {
           }
           syncBulk();
           const filtered = view();
+          const pageSlice = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
           const existing = [...panel.querySelectorAll("tr[data-stream]")].map((row) => row.dataset.stream);
-          if (existing.length !== filtered.length || existing.some((path, index) => path !== filtered[index].path)) {
+          if (existing.length !== pageSlice.length || existing.some((path, index) => path !== pageSlice[index].path)) {
             visible = filtered;
             if (!panel.contains(document.activeElement)) paint();
             else count.textContent = `${visible.length} 条 · ${visible.filter((stream) => stream.publisher).length} 直播中`;
@@ -200,6 +219,7 @@ export async function render(params, ctx) {
         if (sorter) {
           const field = sorter.dataset.sort;
           sort = { field, dir: sort.field === field ? -sort.dir : 1 };
+          page = 1;
           paint();
           syncUrl();
           return;

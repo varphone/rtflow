@@ -6,6 +6,7 @@ let query = "";
 let status = "all";
 let sort = { field: "path", dir: 1 };
 let all = [];
+const PAGE_SIZE = 50;
 
 function row(item, readonly = false) {
   return `<tr data-recording="${esc(item.path)}">
@@ -42,6 +43,7 @@ function table(items, readonly = false) {
 }
 
 export async function render(params, ctx) {
+  let page = Math.max(1, Number(params?.get("page") || 1) || 1);
   query = params?.get("q") || "";
   const linkedStatus = params?.get("status");
   status = ["all", "active", "inactive"].includes(linkedStatus) ? linkedStatus : "all";
@@ -60,7 +62,8 @@ export async function render(params, ctx) {
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-rec-search aria-label="搜索录制任务" value="${esc(query)}" placeholder="搜索录制路径"></div>
       <div class="seg"><button data-rec-status="all" class="${status === "all" ? "active" : ""}">全部</button><button data-rec-status="active" class="${status === "active" ? "active" : ""}">录制中</button><button data-rec-status="inactive" class="${status === "inactive" ? "active" : ""}">已停止</button></div>
       <span class="meta" data-rec-count>${initial.length} 条 · ${initial.filter((item) => item.active).length} 录制中</span><span class="meta" data-rec-updated style="margin-left:0"></span><button class="btn small ghost" data-rec-reset ${query.trim() || status !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel">${initial.length ? table(initial, ctx.readonly) : empty("暂无录制任务", "在路径中开启录制，或等待发布者上线", "record", `<a class="btn small" href="#/config/paths">前往路径配置</a>`)}</section>`,
+      <section class="panel">${initial.length ? table(initial.slice(0, PAGE_SIZE), ctx.readonly) : empty("暂无录制任务", "在路径中开启录制，或等待发布者上线", "record", `<a class="btn small" href="#/config/paths">前往路径配置</a>`)}</section>
+      <div class="pager"><span class="meta" data-rec-range></span><div class="pager-buttons"><button class="btn small ghost" data-rec-prev>上一页</button><span class="meta" data-rec-page></span><button class="btn small ghost" data-rec-next>下一页</button></div></div>`,
     mount(root, ctx) {
       const search = root.querySelector("[data-rec-search]");
       const reset = root.querySelector("[data-rec-reset]");
@@ -74,11 +77,23 @@ export async function render(params, ctx) {
       let hovered = false;
       let focused = false;
       const sync = () => root.querySelectorAll("[data-rec-status]").forEach((button) => { button.classList.toggle("active", button.dataset.recStatus === status); button.setAttribute("aria-pressed", String(button.dataset.recStatus === status)); });
+      const range = root.querySelector("[data-rec-range]");
+      const pageLabel = root.querySelector("[data-rec-page]");
+      const prevBtn = root.querySelector("[data-rec-prev]");
+      const nextBtn = root.querySelector("[data-rec-next]");
       const paint = () => {
         visible = view();
+        const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+        page = Math.min(Math.max(1, page), pages);
+        const start = (page - 1) * PAGE_SIZE;
+        const slice = visible.slice(start, start + PAGE_SIZE);
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
         reset.hidden = !(query.trim() || status !== "all");
-        panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record", (!query && status === "all") ? `<a class="btn small" href="#/config/paths">前往路径配置</a>` : "");
+        if (range) range.textContent = visible.length ? `${start + 1}–${start + slice.length} / ${visible.length}` : "0 条";
+        if (pageLabel) pageLabel.textContent = `${page} / ${pages}`;
+        if (prevBtn) prevBtn.disabled = page <= 1;
+        if (nextBtn) nextBtn.disabled = page >= pages;
+        panel.innerHTML = visible.length ? table(slice, ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record", (!query && status === "all") ? `<a class="btn small" href="#/config/paths">前往路径配置</a>` : "");
         markUpdated();
         syncSortAria(panel, sort);
         sync();
@@ -97,14 +112,15 @@ export async function render(params, ctx) {
           }
           const tbody = panel.querySelector("#recording-rows");
           const next = view();
+          const pageSlice = next.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
           const existing = tbody ? [...tbody.querySelectorAll("tr[data-recording]")].map((item) => item.dataset.recording) : [];
-          const nextPaths = next.map((item) => item.path);
+          const nextPaths = pageSlice.map((item) => item.path);
           if (!tbody || existing.length !== nextPaths.length || existing.some((path, index) => path !== nextPaths[index])) {
             visible = next;
             count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.active).length} 录制中`;
             reset.hidden = !(query.trim() || status !== "all");
             if (!panel.contains(document.activeElement)) {
-              panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record");
+              panel.innerHTML = visible.length ? table(visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), ctx.readonly) : empty("没有匹配的录制任务", "调整搜索或状态筛选", "record");
               syncSortAria(panel, sort);
               sync();
             }
@@ -137,20 +153,24 @@ export async function render(params, ctx) {
         if (status !== "all") params.set("status", status);
         if (sort.field !== "path" || sort.dir !== 1) params.set("sort", sort.field);
         if (sort.dir === -1) params.set("dir", "-1");
+        if (page > 1) params.set("page", String(page));
         const qs = params.toString();
         history.replaceState(null, "", `#/config/recordings${qs ? `?${qs}` : ""}`);
       };
-      search.oninput = () => { query = search.value; paint(); syncUrl(); };
+      search.oninput = () => { query = search.value; page = 1; paint(); syncUrl(); };
+      prevBtn?.addEventListener("click", () => { page -= 1; paint(); syncUrl(); });
+      nextBtn?.addEventListener("click", () => { page += 1; paint(); syncUrl(); });
       reset.onclick = () => {
-        query = ""; status = "all"; sort = { field: "path", dir: 1 }; search.value = "";
+        query = ""; status = "all"; sort = { field: "path", dir: 1 }; page = 1; search.value = "";
         sync(); paint(); syncUrl();
       };
-      root.querySelectorAll("[data-rec-status]").forEach((button) => button.onclick = () => { status = button.dataset.recStatus; paint(); syncUrl(); });
+      root.querySelectorAll("[data-rec-status]").forEach((button) => button.onclick = () => { status = button.dataset.recStatus; page = 1; paint(); syncUrl(); });
       root.addEventListener("click", async (event) => {
         const sorter = event.target.closest("[data-sort]");
         if (sorter) {
           const field = sorter.dataset.sort;
           sort = { field, dir: sort.field === field ? -sort.dir : 1 };
+          page = 1;
           paint();
           syncUrl();
           return;
