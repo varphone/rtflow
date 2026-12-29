@@ -7,6 +7,7 @@
 
 ### Added
 
+- VOD 服务端窗口分页：VodCatalog 新增 list_with_cache_window，文本/缓存过滤与 recent/duration/cached 排序在服务端完成，cache_size 目录遍历只对返回窗口计算（cached 排序或缓存过滤时除外），list() 抽 status_of 助手共用；admin v1 GET /vods 支持 limit/offset/sort/cache/q 并回 {items,total}（无参数保留原数组形状）。前端点播页改走服务端窗口：初始页/搜索（防抖）/排序/缓存筛选/翻页/导出（循环拉全集）与 10 秒轮询只刷当前页，删除客户端全量 filter 路径。
 - v1 写端点 CSRF 强制校验（发布前冒烟发现）：server 的 api_write 此前只验登录态、不验 X-CSRF-Token，携带会话 Cookie 的写请求（包括 config-json PUT）带任意伪造 token 也能写盘，仅靠 SameSite=Strict 兜底；现携带 admin 会话的非 GET 请求必须呈现与会话绑定的 CSRF token（常量时间比较，失败 403），Bearer/Basic/API token 调用方不受影响。release 冒烟复现并验证修复（错 token 由 200 写盘变为 403，登录/healthz/readyz/config-json/audit/优雅关机正常）。
 - 审计服务端过滤与分页：AuditLog 新增 query(limit, offset, filter)，自新向旧流式扫描轮转文件且只物化请求窗口（此前每次请求全量读取并解析整个审计历史再截断到 1000）；管理 API 改为 audit_query 支持 q/kind/type/limit/offset 并回匹配总数。前端审计页改为服务端分页：翻页只取当前窗口、搜索防抖走服务端过滤、kind/type 互斥自动解冲突、导出循环分页拉全筛选集，自动刷新在第 1 页原地换窗、翻页时只累计新事件数不打扰阅读，消除此前 300 条硬截断导致的不可搜漏检。补 query 过滤/分页单元测试。
 - 结构化配置编辑（表单视图）：新增 GET/PUT /admin/api/v1/config-json——GET 返回脱敏的结构化配置（secret 字段空白化为 null），PUT 在服务端把空白 secret 按磁盘配置逐路径恢复后经 to_toml 写出并触发同一重载流程（补 blank/restore 单元测试）；系统页新增表单/TOML 双视图，表单按 schema 段渲染字段控件（bool/number/string/密码/JSON 文本域），秘密字段留空保持不变，保存后回拉服务端规范化结果重建表单，TOML 源码视图保持不变。
