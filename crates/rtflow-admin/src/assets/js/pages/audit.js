@@ -21,12 +21,17 @@ const resultBadge = (result) => {
 };
 
 export async function render(params) {
-  const payload = await apiV1(`/audit?limit=${AUDIT_LIMIT}`);
-  const events = payload.events || [];
   const initialQuery = params?.get("q") || "";
   const initialKind = ["all", "change", "auth"].includes(params?.get("kind")) ? params.get("kind") : "all";
   const initialCategory = ["all", "path", "key", "proxy", "srt", "record", "auth"].includes(params?.get("type")) ? params.get("type") : "all";
   const initialPage = Math.max(1, Number(params?.get("page") || 1) || 1);
+  const initialQs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((initialPage - 1) * PAGE_SIZE) });
+  if (initialQuery.trim()) initialQs.set("q", initialQuery.trim());
+  if (initialKind !== "all") initialQs.set("kind", initialKind);
+  if (initialCategory !== "all") initialQs.set("type", initialCategory);
+  const payload = await apiV1(`/audit?${initialQs}`);
+  const events = payload.events || [];
+  const initialTotal = payload.total ?? events.length;
   return {
     title: "审计日志",
     subtitle: "谁在何时改了什么；配置变更、流控制与认证拒绝。",
@@ -34,7 +39,7 @@ export async function render(params) {
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-audit-search aria-label="搜索审计事件" value="${esc(initialQuery)}" placeholder="搜索动作、路径、操作者或详情"></div>
       <div class="seg"><button data-audit-kind="all" aria-pressed="${initialKind === "all"}" class="${initialKind === "all" ? "active" : ""}">全部</button><button data-audit-kind="change" aria-pressed="${initialKind === "change"}" class="${initialKind === "change" ? "active" : ""}">变更</button><button data-audit-kind="auth" aria-pressed="${initialKind === "auth"}" class="${initialKind === "auth" ? "active" : ""}">认证</button></div>
       <select class="input" data-audit-category aria-label="事件类型" style="width:auto"><option value="all" ${initialCategory === "all" ? "selected" : ""}>全部类型</option><option value="path" ${initialCategory === "path" ? "selected" : ""}>路径</option><option value="key" ${initialCategory === "key" ? "selected" : ""}>密钥</option><option value="proxy" ${initialCategory === "proxy" ? "selected" : ""}>代理</option><option value="srt" ${initialCategory === "srt" ? "selected" : ""}>SRT</option><option value="record" ${initialCategory === "record" ? "selected" : ""}>录制</option><option value="auth" ${initialCategory === "auth" ? "selected" : ""}>认证</option></select>
-      <span class="meta" data-audit-count>${events.length} 条</span><span class="meta" data-audit-updated style="margin-left:0"></span><span class="meta" data-audit-truncated ${events.length >= AUDIT_LIMIT ? "" : "hidden"}>仅加载最近 ${AUDIT_LIMIT} 条，更早的记录不在检索/导出范围内</span>
+      <span class="meta" data-audit-count>${initialTotal} 条</span><span class="meta" data-audit-updated style="margin-left:0"></span>
       <button class="btn small ghost" data-audit-reset ${initialQuery.trim() || initialKind !== "all" || initialCategory !== "all" ? "" : "hidden"}>重置</button>
       <button class="btn small ghost" data-audit-new hidden></button></div>
       ${payload.enabled === false ? `<div class="error-banner">审计日志未启用：在服务配置中设置审计路径后重启。</div>` : ""}
@@ -56,7 +61,8 @@ export async function render(params) {
       const reset = root.querySelector("[data-audit-reset]");
       const categorySelect = root.querySelector("[data-audit-category]");
       let current = events;
-      let pending = null;
+      let totalEvents = initialTotal;
+      let lastTotal = initialTotal;
       let newCount = 0;
       let kind = initialKind;
       let category = initialCategory;
@@ -65,62 +71,63 @@ export async function render(params) {
       let hovered = false;
       const auditPanel = root.querySelector(".panel");
       let timer = null;
-      const truncatedNode = root.querySelector("[data-audit-truncated]");
-      const signature = (event) => `${event.ts}|${event.action}|${event.path || ""}|${event.key_id || ""}|${event.peer || ""}|${event.detail || ""}|${event.result || ""}`;
-      const filtered = () => {
-        const q = search.value.trim().toLowerCase();
-        return current.filter((event) => {
-          if (kind === "auth" && !String(event.action).startsWith("auth.")) return false;
-          if (kind === "change" && String(event.action).startsWith("auth.")) return false;
-          if (category !== "all" && !String(event.action).startsWith(`${category}.`)) return false;
-          return !q || `${event.action} ${event.path || ""} ${event.user || ""} ${event.detail || ""} ${event.peer || ""}`.toLowerCase().includes(q);
-        });
+      const fetchWindow = async () => {
+        const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE) });
+        const q = search.value.trim();
+        if (q) qs.set("q", q);
+        if (kind !== "all") qs.set("kind", kind);
+        if (category !== "all") qs.set("type", category);
+        const payload = await apiV1(`/audit?${qs}`);
+        return { events: payload.events || [], total: payload.total ?? (payload.events || []).length };
       };
       const paint = () => {
-        const items = filtered();
-        const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+        const pages = Math.max(1, Math.ceil(totalEvents / PAGE_SIZE));
         page = Math.min(Math.max(1, page), pages);
         const start = (page - 1) * PAGE_SIZE;
-        const slice = items.slice(start, start + PAGE_SIZE);
-        count.textContent = `${items.length} 条`;
+        count.textContent = `${totalEvents} 条`;
         markUpdated();
-        range.textContent = items.length ? `${start + 1}–${start + slice.length} / ${items.length}` : "0 条";
+        range.textContent = totalEvents ? `${start + 1}–${Math.min(start + current.length, totalEvents)} / ${totalEvents}` : "0 条";
         pageLabel.textContent = `${page} / ${pages}`;
         reset.hidden = !(search.value.trim() || kind !== "all" || category !== "all" || page > 1);
         prev.disabled = page <= 1;
         next.disabled = page >= pages;
-        tbody.innerHTML = slice.length ? rows(slice) : `<tr><td colspan="7">${empty("没有匹配的审计事件", "调整搜索条件或等待新的操作", "audit")}</td></tr>`;
+        tbody.innerHTML = current.length ? rows(current) : `<tr><td colspan="7">${empty("没有匹配的审计事件", "调整搜索条件或等待新的操作", "audit")}</td></tr>`;
         tbody.querySelectorAll("[data-audit-detail]").forEach((button, index) => {
-          button.onclick = () => openAuditEvent(slice[index]);
+          button.onclick = () => openAuditEvent(current[index]);
         });
       };
       const showNew = () => {
         newButton.hidden = newCount === 0;
         newButton.textContent = `${newCount} 条新事件`;
       };
+      const applyWindow = (result) => {
+        current = result.events;
+        totalEvents = result.total;
+        lastTotal = result.total;
+        newCount = 0;
+        showNew();
+        paint();
+      };
+      const reloadFirstPage = async () => {
+        page = 1;
+        try { applyWindow(await fetchWindow()); } catch (_) { /* keep current window */ }
+      };
       let refreshing = false;
       const refresh = async () => {
         if (refreshing) return;
         refreshing = true;
         try {
-          let next;
-          try { next = (await apiV1(`/audit?limit=${AUDIT_LIMIT}`)).events || []; } catch (_) { return; }
-          if (truncatedNode) truncatedNode.hidden = next.length < AUDIT_LIMIT;
+          let result;
+          try { result = await fetchWindow(); } catch (_) { return; }
           if (page > 1) {
-            // Events are newest-first: new arrivals are the prefix
-            // before the first signature already on screen.
-            const known = new Set(current.map(signature));
-            const firstKnown = next.findIndex((event) => known.has(signature(event)));
-            newCount += firstKnown === -1 ? next.length : firstKnown;
-            pending = next;
+            if (result.total > lastTotal) newCount += result.total - lastTotal;
+            lastTotal = result.total;
+            totalEvents = result.total;
+            count.textContent = `${totalEvents} 条`;
             showNew();
             return;
           }
-          current = next;
-          newCount = 0;
-          pending = null;
-          showNew();
-          paint();
+          applyWindow(result);
         } finally {
           refreshing = false;
         }
@@ -134,15 +141,7 @@ export async function render(params) {
         if (timer) { clearInterval(timer); timer = null; }
         if (enabled) timer = setInterval(() => { if (!document.hidden && !hovered && !focused) refresh(); }, 5000);
       };
-      newButton.onclick = () => {
-        if (pending) current = pending;
-        pending = null;
-        newCount = 0;
-        page = 1;
-        showNew();
-        paint();
-        syncUrl();
-      };
+      newButton.onclick = () => { reloadFirstPage(); syncUrl(); };
       const syncUrl = () => {
         const params = new URLSearchParams();
         if (search.value.trim()) params.set("q", search.value.trim());
@@ -152,35 +151,70 @@ export async function render(params) {
         const query = params.toString();
         history.replaceState(null, "", `#/audit${query ? `?${query}` : ""}`);
       };
-      search.oninput = () => { page = 1; paint(); syncUrl(); };
+      let searchTimer = null;
+      search.oninput = () => {
+        syncUrl();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { reloadFirstPage(); }, 250);
+      };
       categorySelect.onchange = (event) => {
         category = event.target.value;
         // kind=auth combined with a non-auth category can only
         // produce an empty set; reset the kind instead.
-        if (kind === "auth" && category !== "all" && category !== "auth") kind = "all";
-        page = 1;
-        paint();
+        if (kind === "auth" && category !== "all" && category !== "auth") {
+          kind = "all";
+          root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item.dataset.auditKind === "all"); item.setAttribute("aria-pressed", String(item.dataset.auditKind === "all")); });
+        }
+        reloadFirstPage();
         syncUrl();
       };
       root.querySelectorAll("[data-audit-kind]").forEach((button) => button.onclick = () => {
         kind = button.dataset.auditKind;
         if (kind === "auth" && category !== "all" && category !== "auth") { category = "all"; categorySelect.value = "all"; }
-        page = 1;
         root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item === button); item.setAttribute("aria-pressed", String(item === button)); });
-        paint();
+        reloadFirstPage();
         syncUrl();
       });
       reset.onclick = () => {
         search.value = ""; kind = "all"; category = "all"; page = 1;
         categorySelect.value = "all";
         root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item.dataset.auditKind === "all"); item.setAttribute("aria-pressed", String(item.dataset.auditKind === "all")); });
-        paint(); syncUrl();
+        reloadFirstPage(); syncUrl();
       };
-      prev.onclick = () => { page -= 1; paint(); syncUrl(); };
-      next.onclick = () => { page += 1; paint(); syncUrl(); };
+      const gotoPage = async (delta) => {
+        const before = page;
+        page += delta;
+        try {
+          const result = await fetchWindow();
+          current = result.events;
+          totalEvents = result.total;
+          lastTotal = result.total;
+          paint();
+          syncUrl();
+        } catch (_) { page = before; }
+      };
+      prev.onclick = () => gotoPage(-1);
+      next.onclick = () => gotoPage(1);
       auto.onclick = () => setAuto(!automatic);
       root.querySelector("[data-audit-refresh]").onclick = () => refresh();
-      root.querySelector("[data-audit-export]").onclick = () => exportCsv(filtered());
+      root.querySelector("[data-audit-export]").onclick = async () => {
+        const collected = [];
+        let total = Number.POSITIVE_INFINITY;
+        while (collected.length < total) {
+          const qs = new URLSearchParams({ limit: String(AUDIT_LIMIT), offset: String(collected.length) });
+          const q = search.value.trim();
+          if (q) qs.set("q", q);
+          if (kind !== "all") qs.set("kind", kind);
+          if (category !== "all") qs.set("type", category);
+          let payload;
+          try { payload = await apiV1(`/audit?${qs}`); } catch (error) { toast("导出失败：" + error.message, "bad"); return; }
+          const batch = payload.events || [];
+          total = payload.total ?? batch.length;
+          collected.push(...batch);
+          if (!batch.length) break;
+        }
+        exportCsv(collected);
+      };
       let focused = false;
       auditPanel.addEventListener("mouseenter", () => { hovered = true; });
       auditPanel.addEventListener("mouseleave", () => { hovered = false; });

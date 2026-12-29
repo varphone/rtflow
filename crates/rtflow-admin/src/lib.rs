@@ -68,8 +68,15 @@ pub struct IceServer {
 /// in the server crate own /admin/api/v1 handlers, not here.
 pub trait ControlPlane: Send + Sync + 'static {
     /// Recent control-plane/auth audit events, newest first.
-    fn audit_events(&self, _limit: usize) -> serde_json::Value {
-        serde_json::json!({ "events": [] })
+    fn audit_query(
+        &self,
+        limit: usize,
+        offset: usize,
+        _text: Option<&str>,
+        _kind: Option<&str>,
+        _category: Option<&str>,
+    ) -> serde_json::Value {
+        serde_json::json!({ "events": [], "total": 0, "limit": limit, "offset": offset })
     }
 
     /// Synthetic test-source status. Implementations that do not support

@@ -155,27 +155,98 @@ impl AuditLog {
     /// Newest-first audit events, reading rotated files oldest to newest.
     /// Malformed lines are skipped so one partial write cannot hide history.
     pub fn recent(&self, limit: usize) -> Vec<serde_json::Value> {
-        let mut files: Vec<PathBuf> = (1..self.max_files)
-            .rev()
-            .map(|index| rotated_path(&self.file, index))
-            .filter(|path| path.is_file())
-            .collect();
-        files.push(self.file.clone());
-        let mut events = Vec::new();
-        for path in files {
+        self.query(limit.min(1000), 0, &AuditFilter::default()).0
+    }
+
+    /// Filtered, paginated query over the whole retained history.
+    /// Returns the requested newest-first window plus the total
+    /// number of matching events. Iteration is newest-first (current
+    /// file, then rotations in descending age) and only the window
+    /// is materialized, so memory stays bounded by `limit` no
+    /// matter how large the rotated history grows.
+    pub fn query(
+        &self,
+        limit: usize,
+        offset: usize,
+        filter: &AuditFilter<'_>,
+    ) -> (Vec<serde_json::Value>, usize) {
+        let needle = filter.text.map(str::to_lowercase);
+        let mut paths: Vec<PathBuf> = vec![self.file.clone()];
+        paths.extend(
+            (1..self.max_files)
+                .map(|index| rotated_path(&self.file, index))
+                .filter(|path| path.is_file()),
+        );
+        let mut total = 0usize;
+        let mut window: Vec<serde_json::Value> = Vec::new();
+        for path in paths {
             let Ok(text) = fs::read_to_string(path) else {
                 continue;
             };
-            for line in text.lines() {
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
-                    events.push(value);
+            for line in text.lines().rev() {
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                    continue;
+                };
+                if !audit_event_matches(&value, filter, needle.as_deref()) {
+                    continue;
                 }
+                if total >= offset && window.len() < limit {
+                    window.push(value);
+                }
+                total = total.saturating_add(1);
             }
         }
-        events.reverse();
-        events.truncate(limit.min(1000));
-        events
+        (window, total)
     }
+}
+
+/// Server-side filter for audit queries, mirroring the console's
+/// kind/category/text controls.
+#[derive(Default)]
+pub struct AuditFilter<'a> {
+    pub text: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub category: Option<&'a str>,
+}
+
+fn audit_event_matches(
+    event: &serde_json::Value,
+    filter: &AuditFilter<'_>,
+    needle: Option<&str>,
+) -> bool {
+    let action = event
+        .get("action")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match filter.kind {
+        Some("auth") if !action.starts_with("auth.") => return false,
+        Some("change") if action.starts_with("auth.") => return false,
+        _ => {}
+    }
+    if let Some(category) = filter.category.filter(|category| *category != "all")
+        && !action.starts_with(&format!("{category}."))
+    {
+        return false;
+    }
+    if let Some(needle) = needle.filter(|needle| !needle.is_empty()) {
+        let field = |key: &str| {
+            event
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+        };
+        let haystack = format!(
+            "{action}\n{}\n{}\n{}\n{}",
+            field("path"),
+            field("user"),
+            field("detail"),
+            field("peer")
+        );
+        if !haystack.to_lowercase().contains(needle) {
+            return false;
+        }
+    }
+    true
 }
 
 fn rotated_path(file: &Path, index: usize) -> PathBuf {
@@ -207,5 +278,50 @@ mod tests {
         assert_eq!(recent.len(), 5);
         assert!(recent[0]["ts"].as_u64().unwrap() >= recent[4]["ts"].as_u64().unwrap());
         let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn query_filters_and_paginates_newest_first() {
+        let dir = std::env::temp_dir().join(format!("rtflow-audit-query-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let log = AuditLog::new(dir.join("audit.log"), 1 << 20, 3);
+        for index in 0..10 {
+            log.record(
+                &AuditEvent::new("path.create", "ok")
+                    .path(format!("live/cam{index}"))
+                    .user("admin"),
+            );
+        }
+        for _ in 0..3 {
+            log.record(&AuditEvent::new("auth.deny", "denied").path("live/cam1"));
+        }
+        let (page, total) = log.query(2, 0, &AuditFilter::default());
+        assert_eq!(total, 13);
+        assert_eq!(page.len(), 2);
+        let (page2, _) = log.query(2, 2, &AuditFilter::default());
+        assert_eq!(page2.len(), 2);
+        assert_eq!(page[0]["action"], "auth.deny");
+        assert_eq!(page2[1]["path"], "live/cam9");
+        let (auth, auth_total) = log.query(
+            10,
+            0,
+            &AuditFilter {
+                kind: Some("auth"),
+                ..AuditFilter::default()
+            },
+        );
+        assert_eq!(auth_total, 3);
+        assert_eq!(auth.len(), 3);
+        let (found, found_total) = log.query(
+            10,
+            0,
+            &AuditFilter {
+                text: Some("CAM1"),
+                category: Some("path"),
+                ..AuditFilter::default()
+            },
+        );
+        assert_eq!(found_total, 1);
+        assert_eq!(found[0]["path"], "live/cam1");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

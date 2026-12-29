@@ -1,6 +1,6 @@
 //! Admin control-plane bridge and framework event sink.
 use crate::{
-    audit::{AuditEvent, AuditLog},
+    audit::{AuditEvent, AuditFilter, AuditLog},
     hooks::HookClient,
     testing::TestJobManager,
 };
@@ -13,10 +13,27 @@ pub(crate) struct ControlBridge {
 }
 
 impl rtflow::admin::ControlPlane for ControlBridge {
-    fn audit_events(&self, limit: usize) -> serde_json::Value {
+    fn audit_query(
+        &self,
+        limit: usize,
+        offset: usize,
+        text: Option<&str>,
+        kind: Option<&str>,
+        category: Option<&str>,
+    ) -> serde_json::Value {
         match &self.audit {
-            Some(log) => serde_json::json!({ "events": log.recent(limit) }),
-            None => serde_json::json!({ "events": [], "enabled": false }),
+            Some(log) => {
+                let filter = AuditFilter {
+                    text,
+                    kind,
+                    category,
+                };
+                let (events, total) = log.query(limit, offset, &filter);
+                serde_json::json!({ "events": events, "total": total, "limit": limit, "offset": offset, "enabled": true })
+            }
+            None => {
+                serde_json::json!({ "events": [], "total": 0, "limit": limit, "offset": offset, "enabled": false })
+            }
         }
     }
 
