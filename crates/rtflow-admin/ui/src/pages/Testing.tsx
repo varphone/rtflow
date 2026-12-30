@@ -25,7 +25,7 @@ export default function TestingPage() {
   if (!data) return <div className="skeleton" style={{ height: 160 }} />;
   const enabled = data.enabled === true;
   const active = (data.jobs || []).filter((j) => ["starting", "running", "stopping"].includes(j.state)).length;
-  const start = (kind: string) => overlays.dialog({ title: KINDS[kind][0], body: <StartForm kind={kind} data={data} onDone={() => { bumpData(); void reload(); }} /> });
+  const start = (kind: string) => overlays.dialog({ title: KINDS[kind][0], footer: null, body: <StartForm kind={kind} data={data} onDone={() => { bumpData(); void reload(); }} /> });
   return <div className="stack">
     <div className="page-head"><div><h1>测试体验</h1><p>启动合成测试流，验证 RTMP/RTSP/SRT 接入与 HLS/DASH/WebRTC 播放。</p></div>
       <div className="actions">{enabled && <Button onClick={() => void reload()}>刷新</Button>}</div></div>
@@ -84,10 +84,10 @@ function StartForm({ kind, data, onDone }: { kind: string; data: TestingView; on
     finally { setBusy(false); }
   };
   return <div className="stack"><p className="note">{KINDS[kind][1]}；输出为 testsrc2 测试画面 + 1 kHz 音频。</p>
-    <div className="field-row"><div className="field"><label>分辨率</label><div className="inline-fields"><input className="input" type="number" min="320" max="1920" step="2" value={width} onChange={(e) => setWidth(e.target.value)} /><span>×</span><input className="input" type="number" min="180" max="1080" step="2" value={height} onChange={(e) => setHeight(e.target.value)} /></div></div>
-      <div className="field"><label>帧率</label><input className="input" type="number" min="1" max="60" value={fps} onChange={(e) => setFps(e.target.value)} /></div></div>
-    <div className="field-row"><div className="field"><label>视频码率 (kbps)</label><input className="input" type="number" min="64" max="12000" value={bitrate} onChange={(e) => setBitrate(e.target.value)} /></div>
-      <div className="field"><label>时长（秒）</label><input className="input" type="number" min="1" max={data.max_duration_secs || 3600} value={duration} onChange={(e) => setDuration(e.target.value)} /></div></div>
+    <div className="field-row"><div className="field"><label htmlFor="test-width">分辨率</label><div className="inline-fields"><input className="input" id="test-width" type="number" min="320" max="1920" step="2" value={width} onChange={(e) => setWidth(e.target.value)} /><span>×</span><input className="input" id="test-height" aria-label="高度" type="number" min="180" max="1080" step="2" value={height} onChange={(e) => setHeight(e.target.value)} /></div></div>
+      <div className="field"><label htmlFor="test-fps">帧率</label><input className="input" id="test-fps" type="number" min="1" max="60" value={fps} onChange={(e) => setFps(e.target.value)} /></div></div>
+    <div className="field-row"><div className="field"><label htmlFor="test-bitrate">视频码率 (kbps)</label><input className="input" id="test-bitrate" type="number" min="64" max="12000" value={bitrate} onChange={(e) => setBitrate(e.target.value)} /></div>
+      <div className="field"><label htmlFor="test-duration">时长（秒）</label><input className="input" id="test-duration" type="number" min="1" max={data.max_duration_secs || 3600} value={duration} onChange={(e) => setDuration(e.target.value)} /></div></div>
     <label className="check"><input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} /> 包含 AAC 音频</label>
     {error && <div className="form-error" role="alert">{error}</div>}
     <div className="modal-foot" style={{ padding: 0, border: 0 }}><Button size="medium" onClick={closeTop}>取消</Button><Button variant="primary" size="medium" disabled={busy} onClick={() => void submit()}>开始推流</Button></div>

@@ -7,6 +7,7 @@
 
 ### Fixed
 
+- 按需拉流代理挂载在直播页无法播放：StreamView 新增 `proxy`/`playable` 字段，播放按钮改为以 playable 为准（发布中或代理挂载含待拉流），待拉流状态显示「待拉流」徽章，使按需代理可从界面直接触发拉流并播放（真实浏览器验证代理状态由空闲转推流中且播放器正常出流）。
 - 管理界面第二轮真实浏览器 E2E 审查（390×844 手机 + 1440×900 桌面，带测试数据与真实推流）：修复抽屉 Escape 回调只重绑未调用导致所有抽屉无法以 ESC 关闭、导航后弹层残留遮挡页面（改由路由切换统一关闭弹层）、会话过期时弹层残留在登录页、用户菜单设置项点击不收起遮挡页面；4 个表单 opener 非法 Hook 调用（React #321）重构为受控表单组件并修复路径名输入不可编辑；Live/Audit 空状态与空表头重复渲染、RTSP 拉流分段竖排、系统表单复选框居中、测试体验示例 TOML 字面 `\n`、点播无选中时批量按钮占位、副标题孤立分隔符、手机触控目标不足；Live/Vod/Recordings 导出改为循环拉取全量筛选集（原仅当前页 24 条）、系统配置保存重载报告超时与 JSON 字段错误反馈；未编译 ONVIF 与未启用 HA 时状态端点返回 200 禁用态消除 console 404。Vitest 增至 13 项，Playwright 双视口 12 页布局 + 14 项真实交互全绿、零 console 错误（代理探测 502 为预期错误提示）。
 - 桌面版侧栏选中状态不更新、界面按钮样式不统一：HashRouter 下 `location.hash` 恒为空，侧栏 activeRoute 误读 location.hash 永远落在「概览」，改为读取 Router 的 `location.pathname`；激活项增加左侧 accent 指示条、字重提升并同步 `aria-current`。按钮体系收敛：Button/ButtonLink 组件成为唯一入口（variant × small/medium/large/icon 尺寸 + dangerStrong/ghostDanger 高危档，`btnClasses()` 供链接复用），清理全站约 30 处原始 `<button class="btn…">` 与链接 btn 类名混用，补齐 `a.btn`、大尺寸与纯图标尺寸样式。新增侧栏激活态回归测试（Vitest 13 项），桌面与手机真实浏览器均验证导航后选中态正确移动且零 console 错误。
 - 管理界面真实浏览器（390×844 手机与 1440×900 桌面）逐页交互/渲染 E2E 审查修复：层栈弹层的 onEscape 只返回 close 而未调用导致命令面板/抽屉/确认框均无法关闭；4 个表单 opener 在普通函数中调用 useState 触发 React #321，重构为受控表单组件并修复路径名输入不可编辑；用户菜单设置项点击后不自动关闭遮挡页面操作；Live/Audit 空状态与空表头重复且在手机横向表格内被裁切；RTSP 拉流分段文字竖排、系统表单复选框居中、测试体验示例 TOML 字面 \n、点播无选择时批量按钮占位、手机顶栏触控目标偏小与副标题孤立分隔符；未编译 ONVIF 特性与未启用 HA 时端点改为返回 200 禁用状态以消除 console 404。Vitest 增至 12 项（含 Escape 与抽屉回归），Playwright 14 项真实交互 + 12 页双视口布局全部通过、零 console 错误。

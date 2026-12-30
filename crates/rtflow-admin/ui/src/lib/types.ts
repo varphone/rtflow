@@ -34,6 +34,8 @@ export interface StreamView {
   path: string;
   name: string;
   publisher: boolean;
+  proxy?: boolean;
+  playable?: boolean;
   subscribers: number;
   accepted_frames: number;
   dropped_frames: number;

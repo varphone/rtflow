@@ -27,7 +27,7 @@ export function saveCurrentView(route: string, validRoutes: Set<string>) {
   const hash = location.hash || `#/${route}`;
   const suggested = `${validRoutes.has(route) ? (ROUTE_LABELS[route] || route) : route} 视图`;
   const { dialog } = getOverlays();
-  dialog({ title: "保存当前视图", body: <SaveViewBody hash={hash} suggested={suggested} /> });
+  dialog({ title: "保存当前视图", footer: null, body: <SaveViewBody hash={hash} suggested={suggested} /> });
 }
 
 const ROUTE_LABELS: Record<string, string> = {
@@ -60,7 +60,7 @@ function SaveViewBody({ hash, suggested }: { hash: string; suggested: string }) 
 export function manageViews(validRoutes: Set<string>) {
   const { dialog, closeTop } = getOverlays();
   closeTop();
-  dialog({ title: "保存的视图", body: <ViewsBody validRoutes={validRoutes} /> });
+  dialog({ title: "保存的视图", footer: null, body: <ViewsBody validRoutes={validRoutes} /> });
 }
 
 function ViewsBody({ validRoutes }: { validRoutes: Set<string> }) {
@@ -93,7 +93,7 @@ function ViewsBody({ validRoutes }: { validRoutes: Set<string> }) {
   const rename = (index: number) => {
     const current = views[index]; if (!current) return;
     closeTop();
-    dialog({ title: "重命名视图", body: <RenameBody current={current} index={index} /> });
+    dialog({ title: "重命名视图", footer: null, body: <RenameBody current={current} index={index} /> });
   };
   return <div className="stack">
     {views.length ? <div className="view-list">{views.map((view, index) => <div className="view-row" key={`${view.name}-${index}`}>

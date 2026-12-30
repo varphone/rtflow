@@ -21,6 +21,11 @@ pub(super) struct StreamView {
     pub video: Option<TrackView>,
     pub audio: Option<TrackView>,
     pub publisher: bool,
+    /// True when this mount pulls from an upstream proxy (on-demand or always-on).
+    pub proxy: bool,
+    /// True when playback can be attempted: a publisher is connected, the
+    /// proxy is streaming, or an on-demand proxy can still be triggered by playing.
+    pub playable: bool,
     pub subscribers: usize,
     pub accepted_frames: u64,
     pub dropped_frames: u64,
@@ -121,6 +126,8 @@ pub(super) fn stream_view(state: &AdminState, path: &str) -> Option<StreamView> 
         video,
         audio,
         publisher: publishing(&snapshot),
+        proxy: snapshot.proxy_state.is_some(),
+        playable: publishing(&snapshot) || snapshot.proxy_state.is_some(),
         subscribers: snapshot.subscriber_count.max(snapshot.broadcast_receivers),
         accepted_frames: snapshot.stats.accepted_frames,
         dropped_frames: snapshot.stats.dropped_frames,

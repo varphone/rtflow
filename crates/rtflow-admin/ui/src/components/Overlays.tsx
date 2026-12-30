@@ -185,12 +185,12 @@ export function useOverlays(): OverlayApi {
 
 function DialogBox({ title, body, footer, wide, close }: DialogOpts & { close: () => void }) {
   const ref = useLayerShell();
-  const footerNode = footer ?? <Button size="medium" data-close-dialog onClick={close}>关闭</Button>;
+  const footerNode = footer === undefined ? <Button size="medium" data-close-dialog onClick={close}>关闭</Button> : footer;
   return <div ref={ref} className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
     <div className={`modal${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
       <div className="modal-head"><h2>{title}</h2><button className={btnClasses({ variant: "ghost", size: "icon" })} onClick={close} aria-label="关闭"><X size={16} /></button></div>
       <div className="modal-body">{body}</div>
-      <div className="modal-foot">{footerNode}</div>
+      {footerNode && <div className="modal-foot">{footerNode}</div>}
     </div></div>;
 }
 

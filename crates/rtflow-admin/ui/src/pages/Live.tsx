@@ -9,6 +9,7 @@ import { useOverlays } from "../components/Overlays";
 import { Button, DetailGrid, Empty, Endpoint, Panel, Pager, SearchBox, Segmented, SortHeader } from "../components/Primitives";
 
 const PAGE_SIZE = 24;
+const canPlay = (s: StreamView) => s.playable ?? s.publisher;
 const VALID_STATUS = ["all", "live", "idle"];
 const VALID_SORT = ["name", "status", "subscribers", "frames"];
 
@@ -148,15 +149,15 @@ export default function LivePage() {
         <td className="select-col"><input type="checkbox" checked={selected.has(stream.path)} aria-label={`选择 ${stream.name}`} onChange={(e) => togglePath(stream.path, e.target.checked)} /></td>
         <td><button className="link-cell" data-action="detail" onClick={() => openDetail(stream, overlays, readonly, () => void fetchWindow())}>{stream.name}</button>
           <div className="cell-sub mono" title={stream.path}>{stream.path}</div></td>
-        <td><span className={`badge${stream.publisher ? " ok" : ""}`}>{stream.publisher ? "● 直播中" : "待机"}</span></td><td><span className="badge codec">{stream.video?.codec || "—"}</span><div className="cell-sub">{resolution(stream.video)} {fps(stream.video)}</div></td>
+        <td><span className={`badge${stream.publisher ? " ok" : stream.proxy ? " warn" : ""}`}>{stream.publisher ? "● 直播中" : stream.proxy ? "待拉流" : "待机"}</span></td><td><span className="badge codec">{stream.video?.codec || "—"}</span><div className="cell-sub">{resolution(stream.video)} {fps(stream.video)}</div></td>
         <td className="faint">{audioLabel(stream.audio)}</td><td className="mono">{num(stream.subscribers)}</td>
         <td className="mono"><span style={{ color: "var(--ok)" }}>{num(stream.accepted_frames)}</span> / <span style={{ color: "var(--bad)" }}>{num(stream.dropped_frames)}</span></td>
         <td><div className="row-actions"><Button variant="ghost" onClick={() => openDetail(stream, overlays, readonly, () => void fetchWindow())}>详情</Button>
-          <Button disabled={!stream.publisher} onClick={() => playUrl(stream.hls_url, `${stream.name} · HLS`)}>HLS</Button>
-          <Button variant="ghost" disabled={!stream.publisher} onClick={() => playUrl(stream.ll_hls_url, `${stream.name} · LL-HLS`)}>LL</Button>
-          <Button variant="ghost" disabled={!stream.publisher} onClick={() => playUrl(stream.dash_url, `${stream.name} · DASH`, { dash: true })}>DASH</Button>
-          <Button variant="ghost" disabled={!stream.publisher} onClick={() => playUrl(stream.webrtc_url, `${stream.name} · WebRTC`, { webrtc: true, iceServers: stream.ice_servers || [] })}>WebRTC</Button>
-          {!readonly && <Button variant="danger" disabled={!stream.publisher} onClick={async () => {
+          <Button disabled={!canPlay(stream)} onClick={() => playUrl(stream.hls_url, `${stream.name} · HLS`)}>HLS</Button>
+          <Button variant="ghost" disabled={!canPlay(stream)} onClick={() => playUrl(stream.ll_hls_url, `${stream.name} · LL-HLS`)}>LL</Button>
+          <Button variant="ghost" disabled={!canPlay(stream)} onClick={() => playUrl(stream.dash_url, `${stream.name} · DASH`, { dash: true })}>DASH</Button>
+          <Button variant="ghost" disabled={!canPlay(stream)} onClick={() => playUrl(stream.webrtc_url, `${stream.name} · WebRTC`, { webrtc: true, iceServers: stream.ice_servers || [] })}>WebRTC</Button>
+          {!readonly && <Button variant="danger" disabled={!canPlay(stream)} onClick={async () => {
             if (!await overlays.confirm({ title: "断开流", message: `断开 ${stream.path} 并关闭全部订阅？`, confirmLabel: "断开", danger: true })) return;
             try { await apiV1(`/kick?path=${encodeURIComponent(stream.path)}`, { method: "POST" }); toast("流已断开", "ok"); bumpData(); void fetchWindow(); }
             catch (err) { toast(err instanceof Error ? err.message : String(err), "bad"); }
@@ -209,11 +210,11 @@ function DetailBody({ stream, readonly, overlays, reload }: {
       <Endpoint label="WebRTC" url={live.webrtc_url} onCopy={copy} /><Endpoint label="RTSP" url={live.rtsp_url} onCopy={copy} />
       <Endpoint label="RTMP" url={live.rtmp_url} onCopy={copy} /></section>
     <div className="actions">
-      <Button disabled={!live.publisher} onClick={() => playUrl(live.hls_url, `${live.name} · HLS`)}>预览 HLS</Button>
-      <Button disabled={!live.publisher} onClick={() => playUrl(live.dash_url, `${live.name} · DASH`, { dash: true })}>预览 DASH</Button>
-      <Button disabled={!live.publisher} onClick={() => playUrl(live.webrtc_url, `${live.name} · WebRTC`, { webrtc: true, iceServers: live.ice_servers || [] })}>预览 WebRTC</Button>
+      <Button disabled={!canPlay(live)} onClick={() => playUrl(live.hls_url, `${live.name} · HLS`)}>预览 HLS</Button>
+      <Button disabled={!canPlay(live)} onClick={() => playUrl(live.dash_url, `${live.name} · DASH`, { dash: true })}>预览 DASH</Button>
+      <Button disabled={!canPlay(live)} onClick={() => playUrl(live.webrtc_url, `${live.name} · WebRTC`, { webrtc: true, iceServers: live.ice_servers || [] })}>预览 WebRTC</Button>
       <Button variant="ghost" onClick={() => copy([live.hls_url, live.ll_hls_url, live.dash_url, live.dash_ll_url, live.webrtc_url, live.rtsp_url, live.rtmp_url].filter(Boolean).join("\n"))}>复制全部地址</Button>
-      {!readonly && <Button variant="danger" disabled={!live.publisher} onClick={async () => {
+      {!readonly && <Button variant="danger" disabled={!canPlay(live)} onClick={async () => {
         if (!await overlays.confirm({ title: "断开流", message: `断开 ${live.path} 并关闭全部订阅？`, confirmLabel: "断开", danger: true })) return;
         try { await apiV1(`/kick?path=${encodeURIComponent(live.path)}`, { method: "POST" }); overlays.closeTop(); reload(); }
         catch (err) { overlays.dialog({ title: "操作失败", body: <p className="note">{err instanceof Error ? err.message : String(err)}</p> }); }
