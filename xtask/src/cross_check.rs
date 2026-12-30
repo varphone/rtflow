@@ -420,7 +420,8 @@ pub fn run() -> i32 {
     let ffmpeg = common::ffmpeg_bin();
     let mut ctx = Ctx {
         ccdir: root.join("scripts/cross-check"),
-        state: std::env::temp_dir().join("rtflow-cross-check-state"),
+        // The static configs in scripts/cross-check pin this absolute path.
+        state: PathBuf::from("/tmp/rtflow-cross-check-state"),
         certdir: std::env::temp_dir().join("rtflow-cross-check-cert"),
         ffprobe: common::ffprobe_bin(&ffmpeg),
         gst: std::env::var("GST_LAUNCH")
@@ -439,6 +440,8 @@ pub fn run() -> i32 {
         root,
         work,
     };
+    // Fixed shared state path: always start from a clean database.
+    let _ = std::fs::remove_dir_all(&ctx.state);
     let code = run_inner(&mut ctx);
     ctx.cleanup();
     code

@@ -1,6 +1,8 @@
-pub(super) const VERSION: u32 = 4;
+pub(super) const VERSION: u32 = 1;
 
-pub(super) const MIGRATION_V1: &str = r#"
+/// v1 baseline schema (fresh-install DDL). Pre-1.0 databases are
+/// not migrated; start from an empty state directory.
+pub(super) const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -49,6 +51,9 @@ CREATE TABLE IF NOT EXISTS proxy_mounts (
     idle_grace_ms INTEGER,
     description_refresh_ms INTEGER,
     upstreams_enc BLOB NOT NULL,
+    outputs TEXT,
+    schedule TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1
@@ -79,21 +84,4 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idempotency_created ON idempotency_keys(created_at);
-"#;
-
-/// v2: pull-source outputs (live/recording policy projection).
-pub(super) const MIGRATION_V2: &str = r#"
-ALTER TABLE proxy_mounts ADD COLUMN outputs TEXT;
-"#;
-
-/// v3: optional weekly pull window.
-pub(super) const MIGRATION_V3: &str = r#"
-ALTER TABLE proxy_mounts ADD COLUMN schedule TEXT;
-"#;
-
-/// v4: deletion tombstones for cluster proxy-mount sync (rows are
-/// soft-deleted with a bumped revision instead of being removed, so
-/// deletions propagate like stream-key tombstones).
-pub(super) const MIGRATION_V4: &str = r#"
-ALTER TABLE proxy_mounts ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
 "#;

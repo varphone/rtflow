@@ -4,7 +4,7 @@ use super::*;
 fn migrations_and_store_info() {
     let store = Store::open_in_memory().unwrap();
     let info = store.info().unwrap();
-    assert_eq!(info.schema_version, 4);
+    assert_eq!(info.schema_version, 1);
     let columns: i64 = store
         .connection()
         .query_row(
@@ -73,7 +73,7 @@ fn proxy_outputs_roundtrip() {
 }
 
 #[test]
-fn legacy_proxy_row_without_outputs_loads_none() {
+fn proxy_row_with_null_outputs_loads_none() {
     let store = Store::open_in_memory().unwrap();
     store
         .connection()
@@ -211,15 +211,13 @@ fn srt_insert_update_reject_duplicate_name_and_mount() {
 }
 
 #[test]
-fn upgrades_v1_database_and_keeps_legacy_proxy() {
+fn opens_v1_database_and_keeps_proxy_without_outputs() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let database = state.join("rtflow.db");
     {
         let connection = rusqlite::Connection::open(&database).unwrap();
-        connection
-            .execute_batch(super::schema::MIGRATION_V1)
-            .unwrap();
+        connection.execute_batch(super::schema::SCHEMA).unwrap();
         connection
             .execute(
                 "INSERT INTO proxy_mounts (path, enabled, mode, idle_grace_ms,
@@ -232,7 +230,7 @@ fn upgrades_v1_database_and_keeps_legacy_proxy() {
         connection.pragma_update(None, "user_version", 1).unwrap();
     }
     let store = Store::open(&crate::config::StorageSection::default(), state).unwrap();
-    assert_eq!(store.info().unwrap().schema_version, 4);
+    assert_eq!(store.info().unwrap().schema_version, 1);
     let mounts = super::proxies::load_all(&store).unwrap();
     assert_eq!(mounts.len(), 1);
     assert_eq!(mounts[0].path, "/legacy");

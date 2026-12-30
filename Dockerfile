@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # rtflow-server container image (used by deploy/helm/rtflow-ha).
-# Build: docker build -t ghcr.io/varphone/rtflow-server:0.13.0 .
+# Build: docker build -t ghcr.io/varphone/rtflow-server:1.0.0 .
 
 FROM rust:1-bookworm AS build
 WORKDIR /src
