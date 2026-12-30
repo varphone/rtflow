@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../App";
 
 describe("admin shell", () => {
@@ -22,4 +22,31 @@ describe("admin shell", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "概览" })).toBeInTheDocument());
     expect(screen.getByRole("complementary", { name: "主导航" })).toBeInTheDocument();
   });
+
+  it("opens and closes the mobile sidebar and navigates correctly", async () => {
+    window.location.hash = "#/overview";
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("max-width: 820px"), media: query, onchange: null,
+      addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const path = String(input);
+      const data = path.endsWith("/session") ? session : path.includes("/streams") ? { items: [], total: 0, live_total: 0 }
+        : path.includes("/proxies") ? { proxies: [] } : path.includes("/srt/") ? { items: [] }
+        : path.includes("/recordings") ? [] : path.includes("/system") ? {} : path.includes("/audit") ? { events: [], total: 0 } : {};
+      return new Response(JSON.stringify(data), { status: 200 });
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "概览" })).toBeInTheDocument());
+    const menu = screen.getByRole("button", { name: "打开菜单" });
+    fireEvent.click(menu);
+    expect(document.getElementById("sidebar")).toHaveClass("open");
+    expect(document.body).toHaveClass("nav-open");
+    const nav = screen.getByRole("link", { name: /直播流/ });
+    expect(nav.getAttribute("href")).toBe("#/live");
+    fireEvent.click(nav);
+    await waitFor(() => expect(document.getElementById("sidebar")).not.toHaveClass("open"));
+  });
+
 });

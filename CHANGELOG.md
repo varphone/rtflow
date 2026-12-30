@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 管理界面手机端侧栏点不动：移动端遮罩 z-index(45) 高于侧栏(40)，点击菜单项实际落在遮罩上导致立即关闭；现将侧栏提到 z-index 50、遮罩降到 45，导航项触控高度 ≥44px 并同步 body.nav-open 滚动锁。同时修正 HashRouter 下 `<Link to="#/...">` 产生的双重 `#` 路由（改为 `to="/..."`）。补移动端侧栏开关与导航断言回归测试。
+
 ### Added
 
 - 管理界面重构为 Vite + TypeScript + React 现代前端架构（全量 12 页 + 外壳/弹层/播放器/表单）：HashRouter 路由与 useSearchParams 状态同步（离散筛选 pushState 支持后退、搜索防抖 replaceState）、AppProvider 集中管理会话/主题/密度/时间偏好/Toast/层栈与刷新闸门、单一 lucide-react SVG 图标源、TypeScript API 与视图类型契约、层栈弹层/三级高危确认/命令面板/收藏视图/播放器/4 个表单抽屉全部 React 组件化；构建产物输出到 crates/rtflow-admin/src/assets/dist/ 由 include_bytes! 嵌入单二进制，CI/Dockerfile 仍为纯 Rust 构建；新增 Vitest 9 项单测、release 静态资源冒烟与 Chrome 真浏览器渲染验证，并同步更新 admin_ui 集成测试、chrome smoke 资源路径、对比度校验脚本与开发文档。

@@ -94,6 +94,11 @@ export function ShellLayout() {
   }, [app.session, app.setSession]);
 
   useEffect(() => {
+    document.body.classList.toggle("nav-open", sidebarOpen);
+    return () => document.body.classList.remove("nav-open");
+  }, [sidebarOpen]);
+
+  useEffect(() => {
     document.documentElement.dataset.sidebar = collapsed ? "collapsed" : "open";
     localStorage.setItem("rtflow-sidebar", collapsed ? "collapsed" : "open");
   }, [collapsed]);
@@ -197,7 +202,7 @@ export function ShellLayout() {
           const NavIcon = NAV_ICONS[r.icon];
           const countKey = r.route === "live" ? "live" : r.route === "config/proxies" ? "proxies" : r.route === "config/srt" ? "srt" : "";
           const count = countKey ? app.counts[countKey as keyof typeof app.counts] : 0;
-          return <Link key={r.route} to={`#/${r.route}`} className={`nav-item${activeRoute === r.route ? " active" : ""}`}
+          return <Link key={r.route} to={`/${r.route}`} className={`nav-item${activeRoute === r.route ? " active" : ""}`}
             aria-current={activeRoute === r.route ? "page" : undefined} onClick={() => setSidebarOpen(false)}>
             <NavIcon size={17} aria-hidden="true" /><span>{r.label}</span>
             {countKey && <span className="count">{count || ""}</span>}</Link>;

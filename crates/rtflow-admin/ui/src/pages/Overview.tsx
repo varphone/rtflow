@@ -109,10 +109,10 @@ export default function OverviewPage() {
       <div className="stat"><div className="label">代理推流中</div><div className="value">{num(data.proxies.filter((p) => p.state === "streaming").length)}</div><div className="hint">共 {num(data.proxies.length)} 个代理</div></div>
     </div>
     <div className="quick-actions">
-      <Link className="quick-action" to={`#/config/paths${readonly ? "" : "?new=1"}`}><span className="kicker">配置</span><strong>{readonly ? "查看路径" : "新建路径"}</strong><small>注册路径与发布策略</small></Link>
-      <Link className="quick-action" to={`#/config/keys${readonly ? "" : "?new=1"}`}><span className="kicker">安全</span><strong>{readonly ? "查看密钥" : "签发密钥"}</strong><small>一次性 secret 与权限范围</small></Link>
-      <Link className="quick-action" to={`#/config/proxies${readonly ? "" : "?new=1"}`}><span className="kicker">回源</span><strong>{readonly ? "查看拉流" : "新增代理"}</strong><small>拉取 RTSP/RTSPS 上游</small></Link>
-      <Link className="quick-action" to="#/system"><span className="kicker">诊断</span><strong>服务与存储</strong><small>TOML、DB schema、版本</small></Link>
+      <Link className="quick-action" to={`/config/paths${readonly ? "" : "?new=1"}`}><span className="kicker">配置</span><strong>{readonly ? "查看路径" : "新建路径"}</strong><small>注册路径与发布策略</small></Link>
+      <Link className="quick-action" to={`/config/keys${readonly ? "" : "?new=1"}`}><span className="kicker">安全</span><strong>{readonly ? "查看密钥" : "签发密钥"}</strong><small>一次性 secret 与权限范围</small></Link>
+      <Link className="quick-action" to={`/config/proxies${readonly ? "" : "?new=1"}`}><span className="kicker">回源</span><strong>{readonly ? "查看拉流" : "新增代理"}</strong><small>拉取 RTSP/RTSPS 上游</small></Link>
+      <Link className="quick-action" to="/system"><span className="kicker">诊断</span><strong>服务与存储</strong><small>TOML、DB schema、版本</small></Link>
     </div>
     <Panel className="traffic-panel" actions={<div className="panel-head" style={{ padding: 0, border: 0, marginLeft: "auto" }}>
       <h2>{metric === "frames" ? "接收帧速率" : "订阅连接"}</h2>
@@ -127,13 +127,13 @@ export default function OverviewPage() {
       <div className="traffic-axis"><span>{windowSeconds >= 60 ? `${windowSeconds / 60} 分钟前` : `${windowSeconds} 秒前`}</span><span>现在</span></div>
     </Panel>
     <div className="two-col">
-      <Panel title="活跃流" sub={`${d.activeTotal} 条`} actions={<Link className="btn small ghost" to="#/live">查看全部</Link>}>
+      <Panel title="活跃流" sub={`${d.activeTotal} 条`} actions={<Link className="btn small ghost" to="/live">查看全部</Link>}>
         <div className="panel-body">{d.active.length ? <div className="table-wrap"><table className="data"><thead><tr><th>流</th><th>编码</th><th>订阅</th><th>接收 / 丢弃</th></tr></thead><tbody>
-          {d.active.map((s) => <tr key={s.path}><td><Link className="link-cell" to={`#/live?q=${encodeURIComponent(s.path)}`}>{s.name}</Link><div className="cell-sub mono">{s.path}</div></td>
+          {d.active.map((s) => <tr key={s.path}><td><Link className="link-cell" to={`/live?q=${encodeURIComponent(s.path)}`}>{s.name}</Link><div className="cell-sub mono">{s.path}</div></td>
             <td><span className="badge codec">{s.video?.codec || "—"}</span></td><td className="mono">{num(s.subscribers)}</td>
             <td className="mono"><span style={{ color: "var(--ok)" }}>{num(s.accepted_frames)}</span> / <span style={{ color: "var(--bad)" }}>{num(s.dropped_frames)}</span></td></tr>)}
         </tbody></table></div> : <Empty title="暂无直播流" hint="使用 RTMP / RTSP / SRT 推流后出现在这里；也可以先注册一条路径。"
-          action={<>{!readonly && <Link className="btn small" to="#/config/paths?new=1">新建路径</Link>}<Button variant="ghost" onClick={() => void copyText(rtmp).then(() => toast("推流地址已复制", "ok")).catch(() => toast("复制失败", "bad"))}>复制推流地址</Button></>} />}
+          action={<>{!readonly && <Link className="btn small" to="/config/paths?new=1">新建路径</Link>}<Button variant="ghost" onClick={() => void copyText(rtmp).then(() => toast("推流地址已复制", "ok")).catch(() => toast("复制失败", "bad"))}>复制推流地址</Button></>} />}
           {!d.active.length && <pre className="code" style={{ textAlign: "left", maxWidth: 520, margin: "14px auto 0" }}>{rtmp}</pre>}</div>
       </Panel>
       <div className="stack">
@@ -143,7 +143,7 @@ export default function OverviewPage() {
         <Panel title="运行"><div className="panel-body"><dl className="kv"><dt>运行时长</dt><dd>{uptime(data.overview.uptime_seconds)}</dd>
           <dt>点播资源</dt><dd>{num(data.overview.vods)}</dd><dt>接收帧</dt><dd className="mono">{num(data.overview.accepted_frames)}</dd>
           <dt>RTP 包</dt><dd className="mono">{num(data.overview.rtp_packets)}</dd></dl></div></Panel>
-        <Panel title="最近变更" sub={`${d.changesTotal} 项`} actions={<Link className="btn small ghost" to="#/audit">审计</Link>}><div className="panel-body">
+        <Panel title="最近变更" sub={`${d.changesTotal} 项`} actions={<Link className="btn small ghost" to="/audit">审计</Link>}><div className="panel-body">
           {d.changes.length ? <div className="stack" style={{ gap: 6 }}>{d.changes.map((e, i) => <div className="event-row" key={i}><span className="badge">{ACTION_NAMES[e.action] || e.action}</span>
             <div className="event-main"><b>{e.path || e.key_id || e.detail || "—"}</b><span className="cell-sub">{e.user || e.role || "admin"} · {dateTime(e.ts)}</span></div></div>)}</div>
             : <div className="note">暂无管理变更。</div>}</div></Panel>
