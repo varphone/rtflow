@@ -3,6 +3,18 @@
 控制台路径为 `/admin`（默认 HTTP `3000`），使用 `[http] admin_username` 与
 `admin_password`/`RTFLOW_ADMIN_PASSWORD` 登录。
 
+只读模式（适合只读巡检/值班观察场景）：
+
+```toml
+[http]
+readonly = true
+```
+
+启用后前端隐藏全部写操作入口，后端对一切非 GET/HEAD 的管理 API 写请求（
+含会话 Cookie、Basic、Bearer 与静态 API token）统一返回 403「只读模式」；
+登录、列表查询与播放不受影响。`readonly` 在启动时生效，热重载时归入
+`restart_required`（http listen/readonly），改后需重启进程。
+
 登录密码支持显示/隐藏切换；提交时按钮进入“登录中…”加载态并禁止重复提交。登录页为分栏品牌视图：左侧展示协议/可观测/安全能力，右侧为账号表单；移动端收为单卡并保留品牌。
 
 ## 页面
