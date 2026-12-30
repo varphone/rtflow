@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useApp } from "../store/AppContext";
+import { useLocation } from "react-router-dom";
 import { Button, btnClasses } from "./Primitives";
 import { copyText } from "../lib/format";
 
@@ -72,7 +73,7 @@ function useLayerShell(onKeyDown?: (e: KeyboardEvent) => void) {
 }
 
 export function OverlayProvider({ children }: { children: React.ReactNode }) {
-  const { pushLayer, popLayer, toast } = useApp();
+  const { pushLayer, popLayer, toast, session } = useApp();
   const [layers, setLayers] = useState<Layer[]>([]);
   const seq = useRef(0);
   const layersRef = useRef<Layer[]>([]);
@@ -97,6 +98,21 @@ export function OverlayProvider({ children }: { children: React.ReactNode }) {
     return closeFn;
   }, [pushLayer, remove]);
 
+  // Session ended (logout/expiry): every layer must disappear with the shell.
+  useEffect(() => {
+    if (session) return;
+    for (const layer of [...layersRef.current].reverse()) remove(layer.id);
+  }, [session, remove]);
+
+  // Navigation dismisses transient layers (drawers/dialogs belong to the page that opened them).
+  const location = useLocation();
+  const firstRoute = useRef(location.pathname);
+  useEffect(() => {
+    if (firstRoute.current === location.pathname) return;
+    firstRoute.current = location.pathname;
+    for (const layer of [...layersRef.current].reverse()) remove(layer.id);
+  }, [location.pathname, remove]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -119,7 +135,15 @@ export function OverlayProvider({ children }: { children: React.ReactNode }) {
     ), (close) => { settle(false); close(); });
   }), [add]);
 
-  const drawer = useCallback((opts: DrawerOpts) => add("drawer", (close) => <DrawerBox {...opts} close={close} confirm={confirm} />, (close) => { close(); }), [add, confirm]);
+  const drawer = useCallback((opts: DrawerOpts) => {
+    const escapeRef: { fn: () => void } = { fn: () => {} };
+    const close = add("drawer", (closeFn) => (
+      <DrawerBox {...opts} close={closeFn} confirm={confirm}
+        registerEscape={(fn) => { escapeRef.fn = fn; }} />
+    ), () => { escapeRef.fn(); });
+    escapeRef.fn = close;
+    return close;
+  }, [add, confirm]);
 
   const bulkResult = useCallback((title: string, okCount: number, failures: BulkFailure[], retry?: (items: BulkFailure[]) => Promise<void> | void) => {
     add("dialog", (close) => <BulkResultBox title={title} okCount={okCount} failures={failures} retry={retry} close={close} />, (close) => { close(); });
@@ -188,7 +212,7 @@ function ConfirmBox({ opts, onCancel, onConfirm }: { opts: ConfirmOpts; onCancel
     </div></div>;
 }
 
-function DrawerBox({ title, description, body, submitLabel = "保存", showSubmit = true, onSubmit, close, confirm }: DrawerOpts & { close: () => void; confirm: OverlayApi["confirm"] }) {
+function DrawerBox({ title, description, body, submitLabel = "保存", showSubmit = true, onSubmit, close, confirm, registerEscape }: DrawerOpts & { close: () => void; confirm: OverlayApi["confirm"]; registerEscape?: (fn: () => void) => void }) {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -197,6 +221,7 @@ function DrawerBox({ title, description, body, submitLabel = "保存", showSubmi
     if (dirty && !(await confirm({ title: "放弃修改？", message: "有未保存的修改，确定放弃？", confirmLabel: "放弃", danger: true, level: "high" }))) return;
     forceClose();
   }, [dirty, confirm, forceClose]);
+  useEffect(() => { registerEscape?.(() => { void requestClose(); }); }, [registerEscape, requestClose]);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = ref.current;

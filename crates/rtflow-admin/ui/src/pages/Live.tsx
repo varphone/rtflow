@@ -103,17 +103,31 @@ export default function LivePage() {
     else toast(`已断开 ${res.ok} 条流`, "ok");
     bumpData(); void fetchWindow();
   };
+  const exportAll = async () => {
+    const collected: StreamView[] = [];
+    let allTotal = Number.POSITIVE_INFINITY;
+    while (collected.length < allTotal) {
+      const qs = new URLSearchParams({ limit: "1000", offset: String(collected.length), sort: sortField, dir: String(sortDir) });
+      if (q.trim()) qs.set("q", q.trim());
+      if (status !== "all") qs.set("status", status);
+      try { const payload = await apiV1<StreamsWindow>(`/streams?${qs}`);
+        const batch = payload.items || [];
+        allTotal = payload.total ?? batch.length;
+        collected.push(...batch);
+        if (!batch.length) break;
+      } catch (err) { toast("导出失败：" + (err instanceof Error ? err.message : String(err)), "bad"); return; }
+    }
+    exportCsv(`streams-${today()}.csv`,
+      ["path", "name", "publisher", "subscribers", "video_codec", "audio_codec", "accepted_frames", "dropped_frames", "hls", "dash", "dash_ll", "webrtc", "rtsp", "rtmp"],
+      collected.map((s) => [s.path, s.name, s.publisher, s.subscribers, s.video?.codec || "", s.audio?.codec || "", s.accepted_frames, s.dropped_frames, s.hls_url, s.dash_url, s.dash_ll_url, s.webrtc_url, s.rtsp_url, s.rtmp_url]));
+    toast(`已导出 ${collected.length} 条流`, "ok");
+  };
   const togglePath = (path: string, on: boolean) => setSelected((prev) => { const next = new Set(prev); if (on) next.add(path); else next.delete(path); return next; });
   const toggleAll = (on: boolean) => setSelected((prev) => { const next = new Set(prev); for (const item of items) { if (on) next.add(item.path); else next.delete(item.path); } return next; });
 
   return <div className="stack">
     <div className="page-head"><div><h1>直播流</h1><p>实时发布状态、播放与流控制。{updated && <> · <span>{updated}</span></>}</p></div>
-      <div className="actions"><Button data-live-export onClick={() => {
-        exportCsv(`streams-${today()}.csv`,
-          ["path", "name", "publisher", "subscribers", "video_codec", "audio_codec", "accepted_frames", "dropped_frames", "hls", "dash", "dash_ll", "webrtc", "rtsp", "rtmp"],
-          items.map((s) => [s.path, s.name, s.publisher, s.subscribers, s.video?.codec || "", s.audio?.codec || "", s.accepted_frames, s.dropped_frames, s.hls_url, s.dash_url, s.dash_ll_url, s.webrtc_url, s.rtsp_url, s.rtmp_url]));
-        toast(`已导出 ${items.length} 条流`, "ok");
-      }}>导出</Button>
+      <div className="actions"><Button data-live-export onClick={() => void exportAll()}>导出</Button>
       <Button variant="ghost" className={automatic ? "active" : ""} aria-pressed={automatic} onClick={() => setAutomatic(!automatic)}>自动刷新：{automatic ? "开" : "关"}</Button>
       <Button onClick={() => void fetchWindow()}>刷新</Button>
       {!readonly && <><Button variant="ghost" hidden={!selected.size} onClick={() => setSelected(new Set())}>清空选择</Button>

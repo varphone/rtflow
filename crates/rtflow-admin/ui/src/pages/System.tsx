@@ -86,13 +86,16 @@ export default function SystemPage() {
       const res = await apiV1<{ reload_signalled?: boolean }>(url, { method: "PUT", body });
       toast(res.reload_signalled ? "配置已保存并已触发重载" : "配置已保存；当前平台需手动重启或发送 SIGHUP", "ok");
       const before = report?.finished_at_unix_ms || 0;
+      let reportSeen = false;
       for (let i = 0; i < 10; i++) {
         await new Promise((r) => setTimeout(r, 600));
         try { const next = await apiV1<ReloadReport>("/config/reloads"); setReport(next);
           if (next.finished_at_unix_ms > before) {
+            reportSeen = true;
             toast(next.error ? `重载失败：${next.error}` : `重载完成：已生效 ${(next.applied || []).length} 项${(next.restart_required || []).length ? `，${next.restart_required.length} 项需重启` : ""}`, next.error ? "bad" : "ok"); break; }
         } catch { /* retry */ }
       }
+      if (!reportSeen) toast("配置已保存，暂未收到重载报告，请稍后刷新页面查看", "");
       const fresh = await apiV1<ConfigJsonView>("/config-json").catch(() => null);
       if (fresh?.config) { setConfigJson(fresh.config); setForm(JSON.parse(JSON.stringify(fresh.config))); }
     } catch (err) { setError("保存失败：" + (err instanceof Error ? err.message : String(err))); toast("保存失败", "bad"); }
@@ -132,7 +135,7 @@ export default function SystemPage() {
                 : typeof val === "number" ? <input className="input" type="number" step="any" disabled={readonly} value={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: Number(e.target.value) } }))} />
                 : typeof val === "string" ? <input className="input" type={secretField(field.name) ? "password" : "text"} disabled={readonly} value={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.value } }))} />
                 : val == null ? <input className="input" type={secretField(field.name) ? "password" : "text"} disabled={readonly} value="" placeholder={secretField(field.name) ? "留空保持当前值" : "（空）"} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.value || null } }))} />
-                : <textarea className="input" rows={3} disabled={readonly} defaultValue={JSON.stringify(val)} onBlur={(e) => { try { setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: JSON.parse(e.target.value) } })); } catch { /* keep */ } }} />}
+                : <textarea className="input" rows={3} disabled={readonly} defaultValue={JSON.stringify(val)} onBlur={(e) => { try { setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: JSON.parse(e.target.value) } })); } catch { setError(`字段 ${section.name}.${field.name} 不是合法 JSON，保留原值`); } }} />}
               </div>; })}</div></div>; })}</div>
             : <textarea id="config-toml" className="code" style={{ width: "100%", height: 420, boxSizing: "border-box" }} spellCheck={false} disabled={readonly} value={toml} onChange={(e) => setToml(e.target.value)} />}
           <div className="note" data-reload-report>{report ? `最近重载（${report.finished_at_unix_ms ? new Date(report.finished_at_unix_ms).toLocaleString() : "尚未发生"}）：已生效 ${(report.applied || []).length} 项${(report.restart_required || []).length ? `，需重启 ${report.restart_required.length} 项（${report.restart_required.join("、")}）` : ""}${report.error ? `；重载错误：${report.error}` : ""}` : "最近重载：读取中…"}</div>

@@ -50,6 +50,23 @@ export default function VodPage() {
     for (const [key, value] of Object.entries(patch)) { if (value) next.set(key, value); else next.delete(key); }
     if (!("page" in patch)) next.delete("page"); writeParams(next, false);
   };
+  const exportAll = async () => {
+    const collected: VodStatus[] = [];
+    let allTotal = Number.POSITIVE_INFINITY;
+    while (collected.length < allTotal) {
+      const qs = new URLSearchParams({ limit: "1000", offset: String(collected.length), sort, cache: cacheFilter });
+      if (q.trim()) qs.set("q", q.trim());
+      try { const payload = await apiV1<VodsWindow>(`/vods?${qs}`);
+        const batch = payload.items || [];
+        allTotal = payload.total ?? batch.length;
+        collected.push(...batch);
+        if (!batch.length) break;
+      } catch (err) { toast("导出失败：" + (err instanceof Error ? err.message : String(err)), "bad"); return; }
+    }
+    exportCsv(`vod-${today()}.csv`, ["id", "title", "duration_seconds", "plays", "cached", "cache_bytes", "playlist"],
+      collected.map((v) => [v.id, v.title, v.duration_seconds, v.plays, v.cached, v.cache_bytes, v.playlist]));
+    toast(`已导出 ${collected.length} 条点播`, "ok");
+  };
   const toggle = (id: string, on: boolean) => setSelected((prev) => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; });
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const crossPage = selected.size > items.length;
@@ -79,11 +96,7 @@ export default function VodPage() {
 
   return <div className="stack">
     <div className="page-head"><div><h1>点播</h1><p>录制目录与文件 VOD 资源。{updated && <> · <span>{updated}</span></>}</p></div>
-      <div className="actions"><Button data-vod-export onClick={() => {
-        exportCsv(`vod-${today()}.csv`, ["id", "title", "duration_seconds", "plays", "cached", "cache_bytes", "playlist"],
-          items.map((v) => [v.id, v.title, v.duration_seconds, v.plays, v.cached, v.cache_bytes, v.playlist]));
-        toast(`已导出 ${items.length} 条点播`, "ok");
-      }}>导出</Button><Button onClick={() => void fetchWindow()}>刷新</Button></div></div>
+      <div className="actions"><Button data-vod-export onClick={() => void exportAll()}>导出</Button><Button onClick={() => void fetchWindow()}>刷新</Button></div></div>
     <div className="toolbar"><SearchBox attr="data-vod-search" value={search} onChange={setSearch} label="搜索点播" placeholder="搜索标题或 ID" />
       <Segmented items={[{ value: "all", label: "全部" }, { value: "cached", label: "已缓存" }, { value: "uncached", label: "未缓存" }]} value={cacheFilter}
         onChange={(v) => setDiscrete({ cache: v === "all" ? null : v })} />

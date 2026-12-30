@@ -49,6 +49,24 @@ export default function RecordingsPage() {
     if (!("page" in patch)) next.delete("page"); setParams(next);
   };
   const onSort = (field: string) => write({ sort: field, dir: sortField === field && sortDir > 0 ? "-1" : null });
+  const exportAll = async () => {
+    const collected: RecordingStatus[] = [];
+    let allTotal = Number.POSITIVE_INFINITY;
+    while (collected.length < allTotal) {
+      const qs = new URLSearchParams({ limit: "1000", offset: String(collected.length), sort: sortField, dir: String(sortDir) });
+      if (q.trim()) qs.set("q", q.trim());
+      if (status !== "all") qs.set("status", status);
+      try { const payload = await apiV1<{ items?: RecordingStatus[]; total?: number } | RecordingStatus[]>(`/recordings?${qs}`);
+        const batch = Array.isArray(payload) ? payload : payload.items || [];
+        allTotal = Array.isArray(payload) ? batch.length : (payload.total ?? batch.length);
+        collected.push(...batch);
+        if (!batch.length) break;
+      } catch (err) { toast("导出失败：" + (err instanceof Error ? err.message : String(err)), "bad"); return; }
+    }
+    exportCsv(`recordings-${today()}.csv`, ["path", "active", "segments", "bytes", "dropped", "started_at", "last_error"],
+      collected.map((r) => [r.path, r.active, r.segments, r.bytes, r.dropped, dateTime(r.started_at || 0), r.last_error || ""]));
+    toast(`已导出 ${collected.length} 条录制任务`, "ok");
+  };
   const action = async (item: RecordingStatus) => {
     const start = !item.active;
     if (!await overlays.confirm({ title: start ? "开始录制" : "停止录制", message: `${start ? "开始" : "停止"} ${item.path} 的录制？`, confirmLabel: start ? "开始" : "停止", danger: !start })) return;
@@ -59,10 +77,7 @@ export default function RecordingsPage() {
 
   return <div className="stack" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocusCapture={() => setFocused(true)} onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocused(false); }}>
     <div className="page-head"><div><h1>录制</h1><p>当前录制任务，数据每 2 秒原地刷新；按路径的录制开关在“路径”中设置。{updated && <> · <span>{updated}</span></>}</p></div>
-      <div className="actions"><Button data-rec-export onClick={() => {
-        exportCsv(`recordings-${today()}.csv`, ["path", "active", "segments", "bytes", "dropped", "started_at", "last_error"],
-          items.map((r) => [r.path, r.active, r.segments, r.bytes, r.dropped, dateTime(r.started_at || 0), r.last_error || ""]));
-        toast(`已导出 ${items.length} 条录制任务`, "ok"); }}>导出</Button><Button onClick={() => void fetchWindow()}>刷新</Button></div></div>
+      <div className="actions"><Button data-rec-export onClick={() => void exportAll()}>导出</Button><Button onClick={() => void fetchWindow()}>刷新</Button></div></div>
     <div className="toolbar"><SearchBox attr="data-rec-search" value={search} onChange={setSearch} label="搜索录制任务" placeholder="搜索录制路径" />
       <Segmented items={[{ value: "all", label: "全部" }, { value: "active", label: "录制中" }, { value: "inactive", label: "已停止" }]} value={status}
         onChange={(v) => write({ status: v === "all" ? null : v })} />
