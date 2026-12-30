@@ -292,7 +292,7 @@ function table(items, selected, readonly = false) {
     <th><button class="sort-btn" data-sort="frames">接收 / 丢弃${arrow("frames")}</button></th><th></th></tr></thead><tbody>
     ${items.map((stream) => `<tr data-stream="${esc(stream.path)}" class="${selected.has(stream.path) ? "selected" : ""}">
       <td class="select-col"><input type="checkbox" data-select="${esc(stream.path)}" ${selected.has(stream.path) ? "checked" : ""} aria-label="选择 ${esc(stream.name)}"></td>
-      <td><button class="link-cell" data-action="detail" data-path="${esc(stream.path)}">${esc(stream.name)}</button><div class="cell-sub mono">${esc(stream.path)}</div></td>
+      <td><button class="link-cell" data-action="detail" data-path="${esc(stream.path)}" title="${esc(stream.name)} · ${esc(stream.path)}">${esc(stream.name)}</button><div class="cell-sub mono" title="${esc(stream.path)}">${esc(stream.path)}</div></td>
       <td data-cell="status">${statusBadge(stream)}</td>
       <td data-cell="video"><span class="badge codec">${esc(stream.video?.codec || "—")}</span><div class="cell-sub">${esc(resolution(stream.video))} ${esc(fps(stream.video))}</div></td>
       <td class="faint" data-cell="audio">${esc(audioLabel(stream.audio))}</td>

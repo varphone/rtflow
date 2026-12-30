@@ -1,6 +1,6 @@
-import { apiV1 } from "../api.js";
-import { dateTime, empty, esc, iconSvg } from "../format.js";
-import { copyText, openDrawer, toast } from "../ui.js";
+import { errorBanner,  apiV1 } from "../api.js";
+import { errorBanner,  dateTime, empty, esc, iconSvg } from "../format.js";
+import { errorBanner,  copyText, openDrawer, toast } from "../ui.js";
 
 const PAGE_SIZE = 25;
 const AUDIT_LIMIT = 1000;
@@ -42,7 +42,7 @@ export async function render(params) {
       <span class="meta" data-audit-count>${initialTotal} 条</span><span class="meta" data-audit-updated style="margin-left:0"></span>
       <button class="btn small ghost" data-audit-reset ${initialQuery.trim() || initialKind !== "all" || initialCategory !== "all" ? "" : "hidden"}>重置</button>
       <button class="btn small ghost" data-audit-new hidden></button></div>
-      ${payload.enabled === false ? `<div class="error-banner">审计日志未启用：在服务配置中设置审计路径后重启。</div>` : ""}
+      ${payload.enabled === false ? `${errorBanner("审计日志未启用：在服务配置中设置审计路径后重启。")}` : ""}
       <section class="panel"><div class="table-wrap audit-table" tabindex="0" role="region" aria-label="审计数据表，可横向滚动"><table class="data audit-table" aria-label="审计事件列表"><thead><tr><th>时间</th><th>动作</th><th>结果</th><th>对象</th><th>操作者</th><th>详情</th><th></th></tr></thead><tbody data-audit-rows></tbody></table></div>
         <div class="pager"><span class="meta" data-audit-range></span><div class="pager-buttons"><button class="btn small ghost" data-audit-prev>上一页</button><span class="meta" data-audit-page></span><button class="btn small ghost" data-audit-next>下一页</button></div></div>
       </section>`,
@@ -239,9 +239,9 @@ function rows(events) {
     ${timeCell(event.ts)}
     <td><div class="cell-main"><span class="audit-dot ${esc(String(event.action).split(".")[0])}"></span>${esc(labels[event.action] || event.action)}</div><div class="cell-sub mono">${esc(event.action)}</div></td>
     <td>${resultBadge(event.result)}</td>
-    <td><div class="cell-main mono">${esc(detail(event.path || event.key_id || event.detail))}</div><div class="cell-sub">${esc(event.protocol || "")}</div></td>
-    <td><div class="cell-main">${esc(detail(event.user || event.role))}</div><div class="cell-sub mono">${esc(event.peer || "")}</div></td>
-    <td class="cell-sub">${esc(detail(event.detail))}</td>
+    <td title="${esc(event.path || event.key_id || event.detail || "—")}"><div class="cell-main mono">${esc(detail(event.path || event.key_id || event.detail))}</div><div class="cell-sub">${esc(event.protocol || "")}</div></td>
+    <td title="${esc(event.user || event.role || "—")}"><div class="cell-main">${esc(detail(event.user || event.role))}</div><div class="cell-sub mono">${esc(event.peer || "")}</div></td>
+    <td class="cell-sub" title="${esc(event.detail || "—")}">${esc(detail(event.detail))}</td>
     <td><button class="btn small ghost" data-audit-detail>详情</button></td>
   </tr>`).join("");
 }
@@ -292,7 +292,7 @@ function exportCsv(events) {
   if (!events.length) { toast("没有可导出的审计事件", "bad"); return; }
   const quote = (value) => {
     let text = String(value ?? "");
-    if (typeof value === "string" && /^[=+\-@]/.test(text)) text = `'${text}`;
+    if (typeof value === "string" && /^[=+\-@|]/.test(text.replace(/^[\t\r\n ]+/, ""))) text = `'${text}`;
     return `"${text.replace(/"/g, '""')}"`;
   };
   const header = ["time", "action", "result", "user", "role", "protocol", "path", "key_id", "peer", "detail"];

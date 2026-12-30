@@ -1,5 +1,5 @@
 import { apiV1 } from "../api.js";
-import { bytes, dateTime, esc, iconSvg, num, uptime } from "../format.js";
+import { bytes, dateTime, empty, esc, num, uptime } from "../format.js";
 import { copyText } from "../ui.js";
 
 const actionNames = {
@@ -47,7 +47,7 @@ function derive(data) {
   return { attention, active, activeTotal: activeAll.length, changes, changesTotal: changesAll.length };
 }
 
-export async function render() {
+export async function render(params, ctx) {
   const data = await load();
   const d = derive(data);
   return {
@@ -58,13 +58,13 @@ export async function render() {
       <div class="stat-grid">
         <div class="stat"><div class="label">在线流</div><div class="value" data-ov="mounts">${num(data.overview.mounts)}</div><div class="hint"><span data-ov="publishers">${num(data.overview.publishers)}</span> 个发布中</div></div>
         <div class="stat"><div class="label">观看连接</div><div class="value" data-ov="subscribers">${num(data.overview.subscribers)}</div><div class="hint">RTP <span data-ov="rtp">${bytes(data.overview.rtp_octets)}</span></div></div>
-        <div class="stat"><div class="label">代理 streaming</div><div class="value" data-ov="proxy-streaming">${num(data.proxies.filter((item) => item.state === "streaming").length)}</div><div class="hint">共 <span data-ov="proxy-total">${num(data.proxies.length)}</span> 个代理</div></div>
+        <div class="stat"><div class="label">代理推流中</div><div class="value" data-ov="proxy-streaming">${num(data.proxies.filter((item) => item.state === "streaming").length)}</div><div class="hint">共 <span data-ov="proxy-total">${num(data.proxies.length)}</span> 个代理</div></div>
         <div class="stat ${d.attention.length ? "attention" : ""}"><div class="label">需要关注</div><div class="value ${d.attention.length ? "warn" : ""}" data-ov="attention-count">${num(d.attention.length)}</div><div class="hint">代理 / SRT / 录制异常</div></div>
       </div>
       <div class="quick-actions">
-        <a class="quick-action" href="#/config/paths?new=1"><span class="kicker">配置</span><strong>新建路径</strong><small>注册路径与发布策略</small></a>
-        <a class="quick-action" href="#/config/keys?new=1"><span class="kicker">安全</span><strong>签发密钥</strong><small>一次性 secret 与权限范围</small></a>
-        <a class="quick-action" href="#/config/proxies?new=1"><span class="kicker">回源</span><strong>新增代理</strong><small>拉取 RTSP/RTSPS 上游</small></a>
+        <a class="quick-action" href="#/config/paths${ctx.readonly ? "" : "?new=1"}"><span class="kicker">配置</span><strong>${ctx.readonly ? "查看路径" : "新建路径"}</strong><small>注册路径与发布策略</small></a>
+        <a class="quick-action" href="#/config/keys${ctx.readonly ? "" : "?new=1"}"><span class="kicker">安全</span><strong>${ctx.readonly ? "查看密钥" : "签发密钥"}</strong><small>一次性 secret 与权限范围</small></a>
+        <a class="quick-action" href="#/config/proxies${ctx.readonly ? "" : "?new=1"}"><span class="kicker">回源</span><strong>${ctx.readonly ? "查看拉流" : "新增代理"}</strong><small>拉取 RTSP/RTSPS 上游</small></a>
         <a class="quick-action" href="#/system"><span class="kicker">诊断</span><strong>服务与存储</strong><small>TOML、DB schema、版本</small></a>
       </div>
       <section class="panel traffic-panel">
@@ -77,7 +77,7 @@ export async function render() {
       <div class="two-col">
         <section class="panel">
           <div class="panel-head"><h2>活跃流</h2><span class="sub" data-ov="active-count">${d.activeTotal} 条</span><div style="margin-left:auto"><a class="btn small ghost" href="#/live">查看全部</a></div></div>
-          <div data-ov-active>${activeHtml(d.active, data.system)}</div>
+          <div data-ov-active>${activeHtml(d.active, data.system, ctx.readonly)}</div>
         </section>
         <div class="stack">
           <section class="panel"><div class="panel-head"><h2>需要关注</h2><span class="sub" data-ov="attention-list-count">${d.attention.length} 项</span></div>
@@ -189,7 +189,7 @@ export async function render() {
           const node = root.querySelector(selector);
           if (node && !node.contains(document.activeElement)) node.innerHTML = html;
         };
-        setSection("[data-ov-active]", activeHtml(view.active, next.system));
+        setSection("[data-ov-active]", activeHtml(view.active, next.system, ctx.readonly));
         setSection("[data-ov-attention]", attentionHtml(view.attention));
         setSection("[data-ov-changes]", changesHtml(view.changes));
         } catch (_) {
@@ -229,7 +229,7 @@ export async function render() {
   };
 }
 
-function activeHtml(active, system) {
+function activeHtml(active, system, readonly = false) {
   if (active.length) {
     return `<div class="table-wrap"><table class="data"><thead><tr><th>流</th><th>编码</th><th>订阅</th><th>接收 / 丢弃</th></tr></thead><tbody>
       ${active.map((stream) => `<tr><td><a class="link-cell" href="#/live?q=${encodeURIComponent(stream.path)}">${esc(stream.name)}</a><div class="cell-sub mono">${esc(stream.path)}</div></td>
@@ -237,12 +237,10 @@ function activeHtml(active, system) {
         <td class="mono"><span style="color:var(--ok)">${num(stream.accepted_frames)}</span> / <span style="color:var(--bad)">${num(stream.dropped_frames)}</span></td></tr>`).join("")}
     </tbody></table></div>`;
   }
-  return `<div class="empty">${iconSvg("live")}<h3>暂无直播流</h3>
-    <div class="faint">使用 RTMP / RTSP / SRT 推流后出现在这里；也可以先注册一条路径。</div>
-    <div class="actions" style="justify-content:center;margin-top:14px"><a class="btn small" href="#/config/paths?new=1">新建路径</a>
-      <button class="btn small ghost" data-copy-push>复制推流地址</button></div>
-    <pre class="code" style="text-align:left;max-width:520px;margin:14px auto 0">${esc(system.rtmp_base || `rtmp://${location.hostname}:1935`)}/live/your-stream</pre>
-  </div>`;
+  const rtmp = `${system.rtmp_base || `rtmp://${location.hostname}:1935`}/live/your-stream`;
+  return empty("暂无直播流", "使用 RTMP / RTSP / SRT 推流后出现在这里；也可以先注册一条路径。", "live",
+    `${readonly ? "" : `<a class="btn small" href="#/config/paths?new=1">新建路径</a>`}<button class="btn small ghost" data-copy-push>复制推流地址</button>`)
+    + `<pre class="code" style="text-align:left;max-width:520px;margin:14px auto 0">${esc(rtmp)}</pre>`;
 }
 
 function attentionHtml(attention) {

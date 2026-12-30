@@ -1,6 +1,6 @@
 import { apiV1 } from "../api.js";
 import { dateTime, empty, esc, exportCsv, iconSvg, isoTime } from "../format.js";
-import { confirmDialog, copyText, openDrawer, syncSortAria, toast } from "../ui.js";
+import { confirmDialog, copyText, openDrawer, syncSegmented, syncSortAria, toast } from "../ui.js";
 import { openPathDrawer } from "../forms/path.js";
 
 let query = "";
@@ -24,8 +24,8 @@ export async function render(params, ctx) {
     title: "路径",
     subtitle: "路径策略、发布/观看开关与录制。",
     actions: `<button class="btn small" data-action="export">导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">新建路径</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
-    html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-path-search aria-label="搜索路径" value="${esc(query)}" placeholder="搜索路径"></div><div class="seg"><button data-path-state="all" class="${stateFilter === "all" ? "active" : ""}">全部</button><button data-path-state="enabled" class="${stateFilter === "enabled" ? "active" : ""}">启用</button><button data-path-state="disabled" class="${stateFilter === "disabled" ? "active" : ""}">停用</button></div><span class="meta" data-path-count>${initial.length} 条 · ${initial.filter((item) => item.enabled).length} 启用</span><button class="btn small ghost" data-path-reset ${query.trim() || stateFilter !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel" data-path-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂无路径记录", "新建路径或通过配置提供 glob 规则", "paths", `<a class="btn small" href="#/config/paths?new=1">新建路径</a>`)}</section>`,
+    html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-path-search aria-label="搜索路径" value="${esc(query)}" placeholder="搜索路径"></div><div class="seg"><button data-path-state="all" aria-pressed="${stateFilter === "all"}" class="${stateFilter === "all" ? "active" : ""}">全部</button><button data-path-state="enabled" aria-pressed="${stateFilter === "enabled"}" class="${stateFilter === "enabled" ? "active" : ""}">启用</button><button data-path-state="disabled" aria-pressed="${stateFilter === "disabled"}" class="${stateFilter === "disabled" ? "active" : ""}">停用</button></div><span class="meta" data-path-count>${initial.length} 条 · ${initial.filter((item) => item.enabled).length} 启用</span><button class="btn small ghost" data-path-reset ${query.trim() || stateFilter !== "all" ? "" : "hidden"}>重置</button></div>
+      <section class="panel" data-path-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂无路径记录", ctx.readonly ? "当前为只读模式，路径由服务端配置提供" : "新建路径或通过配置提供 glob 规则", "paths", ctx.readonly ? "" : `<a class="btn small" href="#/config/paths?new=1">新建路径</a>`)}</section>`,
     mount(root) {
       const panel = root.querySelector("[data-path-panel]");
       const count = root.querySelector("[data-path-count]");
@@ -33,6 +33,7 @@ export async function render(params, ctx) {
       const reset = root.querySelector("[data-path-reset]");
       syncSortAria(root.querySelector(".panel"), sort);
       let visible = initial;
+      const syncState = () => syncSegmented(root, "[data-key-state]", (item) => item.dataset.keyState === stateFilter);
       const paint = () => {
         visible = view(all);
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.enabled).length} 启用`;
@@ -52,12 +53,12 @@ export async function render(params, ctx) {
       search.oninput = () => { query = search.value; paint(); syncUrl(); };
       reset.onclick = () => {
         query = ""; stateFilter = "all"; search.value = "";
-        root.querySelectorAll("[data-path-state]").forEach((item) => item.classList.toggle("active", item.dataset.pathState === "all"));
+        syncState();
         paint(); syncUrl();
       };
       root.querySelectorAll("[data-path-state]").forEach((button) => button.onclick = () => {
         stateFilter = button.dataset.pathState;
-        root.querySelectorAll("[data-path-state]").forEach((item) => item.classList.toggle("active", item === button));
+        syncState();
         paint(); syncUrl();
       });
       root.querySelector("[data-action=refresh]").onclick = () => ctx.reload();
@@ -141,13 +142,13 @@ function pathWritable(item) {
 
 function table(items, readonly = false) {
   const arrow = (field) => sort.field === field ? (sort.dir > 0 ? " ↑" : " ↓") : " ↕";
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data paths-table"><caption>共 ${items.length} 条路径</caption><thead><tr>
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="数据表，可横向滚动"><table class="data paths-table"><caption class="sr-only">共 ${items.length} 条路径</caption><thead><tr>
     <th><button class="sort-btn" data-sort="name">路径${arrow("name")}</button></th>
     <th><button class="sort-btn" data-sort="source">来源${arrow("source")}</button></th>
     <th>发布 / 观看</th><th>录制</th>
     <th><button class="sort-btn" data-sort="max_readers">最大读者${arrow("max_readers")}</button></th>
     <th><button class="sort-btn" data-sort="updated_at">更新时间${arrow("updated_at")}</button></th><th></th></tr></thead><tbody>
-    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-name="${esc(item.name)}">/${esc(item.name)}</button><div class="cell-sub">${item.enabled ? "启用" : "停用"}</div></td>
+    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-name="${esc(item.name)}" title="/${esc(item.name)}">/${esc(item.name)}</button><div class="cell-sub">${item.enabled ? "启用" : "停用"}</div></td>
       <td><span class="badge">${esc(sourceLabel(item))}</span>${item.metadata?.managed_by === "rtsp-pull" ? '<span class="badge codec" style="margin-left:4px">拉流托管</span>' : ""}</td><td>${item.publish ? '<span class="badge ok">发布</span>' : ""} ${item.read ? '<span class="badge ok">观看</span>' : '<span class="badge bad">不可读</span>'}</td>
       <td>${item.record ? '<span class="badge ok">开启</span>' : "—"}</td><td class="mono">${item.max_readers || "∞"}</td><td>${dateTime(item.updated_at)}</td>
       <td><div class="row-actions">${!readonly && pathWritable(item) ? `<button class="btn small" data-action="edit" data-name="${esc(item.name)}">编辑</button><button class="btn small ghost" data-action="toggle" data-name="${esc(item.name)}">${item.enabled ? "停用" : "启用"}</button>` : ""}${readonly ? "" : `<button class="btn small ghost" data-action="kick" data-name="${esc(item.name)}">断开</button>`}${!readonly && pathWritable(item) ? `<button class="btn small danger" data-action="delete" data-name="${esc(item.name)}">删除</button>` : ""}</div></td></tr>`).join("")}

@@ -10,11 +10,11 @@ const PAGE_SIZE = 50;
 
 function row(item, readonly = false) {
   return `<tr data-recording="${esc(item.path)}">
-    <td><button class="link-cell mono" data-action="detail" data-path="${esc(item.path)}">${esc(item.path)}</button></td>
+    <td><button class="link-cell mono" data-action="detail" data-path="${esc(item.path)}" title="${esc(item.path)}">${esc(item.path)}</button></td>
     <td data-cell="status">${item.active ? '<span class="badge ok">录制中</span>' : '<span class="badge">已停止</span>'}</td>
     <td class="mono" data-cell="segments">${num(item.segments)}</td>
     <td class="mono" data-cell="bytes">${bytes(item.bytes)}</td>
-    <td class="cell-sub" data-cell="error">${esc(item.last_error || "—")}</td>
+    <td class="cell-sub" data-cell="error" title="${esc(item.last_error || "—")}">${esc(item.last_error || "—")}</td>
     <td><div class="row-actions"><button class="btn small ghost" data-action="vod" data-path="${esc(item.path)}" aria-label="查看 ${esc(item.path)} 点播">点播</button>${readonly ? "" : `<button class="btn small" data-action="${item.active ? "stop" : "start"}" data-path="${esc(item.path)}" data-cell="action" aria-label="${item.active ? "停止" : "开始"} ${esc(item.path)} 录制">${item.active ? "停止" : "开始"}</button>`}</div></td>
   </tr>`;
 }

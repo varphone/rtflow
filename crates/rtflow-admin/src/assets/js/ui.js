@@ -7,8 +7,6 @@ const toastRoot = () => document.getElementById("toast-root");
 export function toast(message, kind = "") {
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
-  el.setAttribute("role", "status");
-  el.setAttribute("aria-live", "polite");
   el.innerHTML = `<span class="toast-icon" aria-hidden="true">${kind === "bad" ? "✕" : kind === "ok" ? "✓" : "ℹ"}</span><span class="toast-msg"></span><button type="button" class="toast-close" aria-label="关闭通知">×</button>`;
   el.querySelector(".toast-msg").textContent = message;
   const root = toastRoot();
@@ -67,6 +65,13 @@ function focusFirst(root) {
 const layerStack = [];
 let escDispatcherInstalled = false;
 
+// Compensate for the scrollbar hidden by body.modal-open so opening a
+// dialog does not shift the page content sideways.
+function syncScrollLock() {
+  const gap = layerStack.length ? window.innerWidth - document.documentElement.clientWidth : 0;
+  document.body.style.setProperty("--scrollbar-gap", gap > 0 ? `${gap}px` : "0px");
+}
+
 function ensureEscDispatcher() {
   if (escDispatcherInstalled) return;
   escDispatcherInstalled = true;
@@ -90,6 +95,7 @@ function pushLayer(el, kind, onEscape) {
   layerStack.push(layer);
   modalRoot().appendChild(el);
   if (layerStack.length === 1) document.body.classList.add("modal-open");
+  syncScrollLock();
   return layer;
 }
 
@@ -100,6 +106,7 @@ function removeLayer(layer) {
   layer.closed = true;
   layer.el.remove();
   if (!layerStack.length) document.body.classList.remove("modal-open");
+  syncScrollLock();
   if (layer.restoreFocus?.isConnected) layer.restoreFocus.focus();
 }
 
@@ -346,6 +353,16 @@ export function trapFocus(root, event) {
   const first = nodes[0], last = nodes[nodes.length - 1];
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+
+/// Keep the visual `.active` state and `aria-pressed` of a segmented
+/// control in sync (initial render, filter changes and resets).
+export function syncSegmented(root, selector, predicate) {
+  root.querySelectorAll(selector).forEach((button) => {
+    const active = Boolean(predicate(button));
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
 }
 
 export function syncSortAria(root, sort) {

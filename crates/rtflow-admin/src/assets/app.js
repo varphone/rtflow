@@ -445,11 +445,13 @@ async function refreshHealth() {
     const label = node.querySelector("[data-health-label]");
     if (label) label.textContent = ok ? "运行中" : "异常";
     node.title = ok ? "服务运行正常" : "健康检查失败";
+    node.setAttribute("aria-label", node.title);
   } catch (_) {
     node.querySelector(".dot").className = "dot bad";
     const label = node.querySelector("[data-health-label]");
     if (label) label.textContent = "异常";
     node.title = "无法连接服务";
+    node.setAttribute("aria-label", node.title);
   }
 }
 window.addEventListener("online", () => { refreshHealth(); });
@@ -665,32 +667,42 @@ function openPalette() {
       state.session = null; renderLogin();
     } },
   ];
-  const palette = openCommandPalette([...pages, ...filters, ...sorts, ...paging, ...views, ...actions]);
+  const compose = (resources) => [...pages, ...views, ...(resources || []), ...actions, ...filters, ...sorts, ...paging];
+  const palette = openCommandPalette(compose(paletteResources));
+  if (paletteResources && Date.now() - paletteFetchedAt < PALETTE_TTL_MS) return;
   (async () => {
-    let streams = [], vods = [], paths = [];
     try {
-      [streams, vods, paths] = await Promise.all([
-        apiV1("/streams").then((payload) => payload.items || payload || []),
-        apiV1("/vods").then((payload) => payload.items || payload || []),
-        apiV1("/paths/config").then((payload) => Array.isArray(payload) ? payload : payload.items || []),
-      ]);
-    } catch (_) { return; }
-    const resources = [
-      ...streams.slice(0, 8).map((stream) => ({
-        label: `流 · ${stream.name}`, hint: `${stream.path} · ${stream.video?.codec || "媒体"}`, icon: "▷", group: "直播流", keywords: "live stream",
-        run: () => { location.hash = `#/live?q=${encodeURIComponent(stream.path)}`; },
-      })),
-      ...paths.slice(0, 6).map((path) => ({
-        label: `路径 · /${path.name}`, hint: "配置 / 路径", icon: "⌁", group: "路径", keywords: "path config",
-        run: () => { location.hash = `#/config/paths?q=${encodeURIComponent(path.name)}`; },
-      })),
-      ...vods.slice(0, 6).map((vod) => ({
-        label: `点播 · ${vod.title}`, hint: "运行 / 点播", icon: "▤", group: "点播", keywords: "vod recording",
-        run: () => { location.hash = `#/vod?q=${encodeURIComponent(vod.title)}`; },
-      })),
-    ];
-    palette.setCommands([...pages, ...filters, ...sorts, ...paging, ...views, ...resources, ...actions]);
+      paletteResources = await loadPaletteResources();
+      paletteFetchedAt = Date.now();
+      palette.setCommands(compose(paletteResources));
+    } catch (_) { /* static commands remain available */ }
   })();
+}
+
+const PALETTE_TTL_MS = 10000;
+let paletteResources = null;
+let paletteFetchedAt = 0;
+
+async function loadPaletteResources() {
+  const [streams, vods, paths] = await Promise.all([
+    apiV1("/streams").then((payload) => payload.items || payload || []),
+    apiV1("/vods").then((payload) => payload.items || payload || []),
+    apiV1("/paths/config").then((payload) => Array.isArray(payload) ? payload : payload.items || []),
+  ]);
+  return [
+    ...streams.slice(0, 8).map((stream) => ({
+      label: `流 · ${stream.name}`, hint: `${stream.path} · ${stream.video?.codec || "媒体"}`, icon: "▷", group: "直播流", keywords: "live stream",
+      run: () => { location.hash = `#/live?q=${encodeURIComponent(stream.path)}`; },
+    })),
+    ...paths.slice(0, 6).map((path) => ({
+      label: `路径 · /${path.name}`, hint: "配置 / 路径", icon: "⌁", group: "路径", keywords: "path config",
+      run: () => { location.hash = `#/config/paths?q=${encodeURIComponent(path.name)}`; },
+    })),
+    ...vods.slice(0, 6).map((vod) => ({
+      label: `点播 · ${vod.title}`, hint: "运行 / 点播", icon: "▤", group: "点播", keywords: "vod recording",
+      run: () => { location.hash = `#/vod?q=${encodeURIComponent(vod.title)}`; },
+    })),
+  ];
 }
 window.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {

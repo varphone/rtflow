@@ -1,5 +1,5 @@
 import { apiV1 } from "../api.js";
-import { esc } from "../format.js";
+import { errorBanner, esc } from "../format.js";
 import { confirmDialog, copyText, toast } from "../ui.js";
 
 const badge = (on) =>
@@ -38,7 +38,7 @@ export async function render(params, ctx) {
     subtitle: "主备状态、成员表与手动切换；切换顺序：先在旧主降级，再提升新机。",
     actions: '<span class="meta" data-ha-updated></span><button class="btn small" data-ha-refresh>刷新</button>',
     html: error
-      ? '<div class="error-banner">HA 状态不可用：' + esc(error) + "（确认 [ha] 已启用且管理接口可达）</div>"
+      ? errorBanner('HA 状态不可用：' + error + '（确认 [ha] 已启用且管理接口可达）')
       : '<section class="panel">' +
         '<div class="detail-grid">' +
         '<div class="detail-item"><span>本机 node_id</span><strong>' + esc(status.node_id || "—") + "</strong></div>" +

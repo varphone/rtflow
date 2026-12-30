@@ -48,10 +48,30 @@ export function statusBadge(stream) {
   return stream.publisher ? `<span class="badge ok">● 直播中</span>` : `<span class="badge">待机</span>`;
 }
 
-export function stateBadge(state) {
-  const cls = state === "streaming" ? "ok" : state === "backoff" ? "warn" : state === "scheduled" ? "" : state === "idle" ? "" : "codec";
-  return `<span class="badge ${cls}">${esc(state || "—")}</span>`;
+// Single status dictionary shared by proxy badges, filter segments and
+// detail drawers so wording and semantic colour never drift between pages.
+export const STATUS_META = {
+  streaming: ["推流中", "ok"],
+  connecting: ["连接中", "info"],
+  describing: ["探测中", "info"],
+  backoff: ["重试中", "warn"],
+  idle: ["空闲", ""],
+  scheduled: ["等待窗口", ""],
+  disabled: ["已停用", ""],
+  stopped: ["已停止", "bad"],
+};
+
+export function statusInfo(state) {
+  const found = STATUS_META[state];
+  return found ? { label: found[0], cls: found[1] } : { label: state || "—", cls: "" };
 }
+
+export function stateBadge(state) {
+  const { label, cls } = statusInfo(state);
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+}
+
+export const errorBanner = (message) => `<div class="error-banner" role="alert">${esc(message)}</div>`;
 
 export function empty(title, hint, icon = "inbox", action = "") {
   return `<div class="empty">${iconSvg(icon)}<h3>${esc(title)}</h3><div class="faint">${esc(hint)}</div>${action ? `<div class="actions" style="justify-content:center;margin-top:14px">${action}</div>` : ""}</div>`;

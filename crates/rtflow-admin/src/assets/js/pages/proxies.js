@@ -1,6 +1,6 @@
 import { apiV1 } from "../api.js";
-import { bytes, empty, esc, exportCsv, iconSvg, num, stateBadge } from "../format.js";
-import { closeDialog, confirmDialog, copyText, openDialog, openDrawer, syncSortAria, toast } from "../ui.js";
+import { bytes, empty, esc, exportCsv, iconSvg, num, stateBadge, statusInfo } from "../format.js";
+import { closeDialog, confirmDialog, copyText, openDialog, openDrawer, syncSegmented, syncSortAria, toast } from "../ui.js";
 import { openProxyDrawer } from "../forms/proxy.js";
 
 let query = "";
@@ -37,9 +37,9 @@ export async function render(params, ctx) {
     subtitle: "主动拉取第三方 RTSP 设备，支持直播、录制与点播。",
     actions: `${onvif && !ctx.readonly ? '<button class="btn small" data-onvif-discover>发现设备</button>' : ""}<button class="btn small" data-proxy-export>导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">新增拉流</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-proxy-search aria-label="搜索 RTSP 拉流" value="${esc(query)}" placeholder="搜索路径或上游"></div>
-      <div class="seg">${["all", "streaming", "idle", "backoff", "describing", "scheduled", "disabled"].map((state) => `<button data-proxy-filter="${state}" aria-pressed="${filter === state}" class="${filter === state ? "active" : ""}">${state === "all" ? "全部" : state}</button>`).join("")}</div>
-      <span class="meta" data-proxy-count>${initial.length} 条 · ${initial.filter((item) => item.state === "streaming").length} streaming · ${initial.filter((item) => item.recording?.active).length} 录制中</span><button class="btn small ghost" data-proxy-reset ${query.trim() || filter !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel" data-proxy-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂无拉流源", "新增一个 RTSP 上游开始主动拉流", "proxy", `<a class="btn small" href="#/config/proxies?new=1">新增拉流</a>`)}</section>`,
+      <div class="seg">${["all", "streaming", "idle", "backoff", "describing", "scheduled", "disabled"].map((state) => `<button data-proxy-filter="${state}" aria-pressed="${filter === state}" class="${filter === state ? "active" : ""}">${state === "all" ? "全部" : statusInfo(state).label}</button>`).join("")}</div>
+      <span class="meta" data-proxy-count>${initial.length} 条 · ${initial.filter((item) => item.state === "streaming").length} 推流中 · ${initial.filter((item) => item.recording?.active).length} 录制中</span><button class="btn small ghost" data-proxy-reset ${query.trim() || filter !== "all" ? "" : "hidden"}>重置</button></div>
+      <section class="panel" data-proxy-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂无拉流源", ctx.readonly ? "当前为只读模式" : "新增一个 RTSP 上游开始主动拉流", "proxy", ctx.readonly ? "" : `<a class="btn small" href="#/config/proxies?new=1">新增拉流</a>`)}</section>`,
     mount(root) {
       const panel = root.querySelector("[data-proxy-panel]");
       const count = root.querySelector("[data-proxy-count]");
@@ -49,9 +49,9 @@ export async function render(params, ctx) {
       let visible = initial;
       const paint = () => {
         visible = view(all);
-        count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.state === "streaming").length} streaming · ${visible.filter((item) => item.recording?.active).length} 录制中`;
+        count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.state === "streaming").length} 推流中 · ${visible.filter((item) => item.recording?.active).length} 录制中`;
         reset.hidden = !(query.trim() || filter !== "all");
-        root.querySelectorAll("[data-proxy-filter]").forEach((button) => button.classList.toggle("active", button.dataset.proxyFilter === filter));
+        syncSegmented(root, "[data-proxy-filter]", (button) => button.dataset.proxyFilter === filter);
         panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的拉流源", "调整搜索或状态筛选", "proxy");
         syncSortAria(panel, sort);
       };
@@ -183,8 +183,8 @@ function table(items, readonly = false) {
     <th><button class="sort-btn" data-sort="path">路径${arrow("path")}</button></th>
     <th><button class="sort-btn" data-sort="state">状态${arrow("state")}</button></th><th>上游</th><th>订阅</th><th>轨道</th>
     <th><button class="sort-btn" data-sort="attempts">重试${arrow("attempts")}</button></th><th>错误</th><th></th></tr></thead><tbody>
-    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-path="${esc(item.path)}">${esc(item.path)}</button><div class="cell-sub">${esc(outputsSummary(item.outputs))}${item.recording?.active ? ' <span class="badge ok">录制中</span>' : ""}${item.schedule ? ` <span class="badge" title="${esc(scheduleSummary(item.schedule))}">定时</span>` : ""}</div></td><td>${stateBadge(item.state)}</td><td class="mono">${esc(maskUrl(item.upstream || "—"))}</td>
-      <td class="mono">${num(item.subscribers)}</td><td class="mono">${num(item.tracks)}</td><td class="mono">${num(item.attempts)}</td><td class="cell-sub">${esc(item.last_error || "—")}</td>
+    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-path="${esc(item.path)}" title="${esc(item.path)}">${esc(item.path)}</button><div class="cell-sub" title="${esc(outputsSummary(item.outputs))}">${esc(outputsSummary(item.outputs))}${item.recording?.active ? ' <span class="badge ok">录制中</span>' : ""}${item.schedule ? ` <span class="badge" title="${esc(scheduleSummary(item.schedule))}">定时</span>` : ""}</div></td><td>${stateBadge(item.state)}</td><td class="mono" title="${esc(maskUrl(item.upstream || "—"))}">${esc(maskUrl(item.upstream || "—"))}</td>
+      <td class="mono">${num(item.subscribers)}</td><td class="mono">${num(item.tracks)}</td><td class="mono">${num(item.attempts)}</td><td class="cell-sub" title="${esc(item.last_error || "—")}">${esc(item.last_error || "—")}</td>
       <td><div class="row-actions">${readonly ? "" : `<button class="btn small" data-action="edit" data-path="${esc(item.path)}">编辑</button>
         <button class="btn small ghost" data-action="restart" data-path="${esc(item.path)}" ${item.state === "scheduled" ? "disabled" : ""}>重启</button>
         <button class="btn small ghost" data-action="probe" data-path="${esc(item.path)}">探测</button>
@@ -229,7 +229,7 @@ function openOnvifDiscovery(ctx, taken = []) {
           const payload = await apiV1("/onvif/discover", { method: "POST", body: { timeout_ms: 3000 } });
           const devices = payload.devices || [];
           if (!devices.length) {
-            results.innerHTML = `<div class="empty"><h3>没有发现设备</h3><div class="faint">确认设备与服务器在同一网段，且已启用 ONVIF。</div></div>`;
+            results.innerHTML = empty("没有发现设备", "确认设备与服务器在同一网段，且已启用 ONVIF", "proxy");
             return;
           }
           results.innerHTML = `<div class="stack">${devices.map(deviceCard).join("")}</div>`;
@@ -323,7 +323,7 @@ function openProxyDetail(item, ctx, taken = []) {
     showSubmit: false,
     body: `<div class="stack">
       <div class="detail-grid">
-        <div class="detail-item"><span>状态</span><strong data-proxy-detail="state">${esc(item.state || "—")}</strong></div>
+        <div class="detail-item"><span>状态</span><strong data-proxy-detail="state">${esc(statusInfo(item.state).label)}</strong></div>
         <div class="detail-item"><span>模式</span><strong>${esc(item.mode || "—")}</strong></div>
         <div class="detail-item"><span>订阅连接</span><strong class="mono" data-proxy-detail="subscribers">${num(item.subscribers)}</strong></div>
         <div class="detail-item"><span>轨道</span><strong class="mono" data-proxy-detail="tracks">${num(item.tracks)}</strong></div>
@@ -347,7 +347,7 @@ function openProxyDetail(item, ctx, taken = []) {
       <section class="drawer-section"><h3>上游列表</h3>${upstreams.length ? upstreams.map((upstream, index) => `
         <div class="endpoint"><span class="endpoint-label">#${index + 1}</span><code>${esc(maskUrl(upstream.url || "—"))}</code><span class="cell-sub">${esc(upstream.transport || "auto")}</span></div>`).join("") : `<div class="note">未配置上游。</div>`}
         ${upstreams.length ? `<div class="actions" style="margin-top:8px"><button class="btn small ghost" data-proxy-copy-all>复制上游列表</button></div>` : ""}</section>
-      <div data-proxy-error>${item.last_error ? `<div class="error-banner">${esc(item.last_error)}</div>` : ""}</div>
+      <div data-proxy-error>${item.last_error ? `<div class="error-banner" role="alert">${esc(item.last_error)}</div>` : ""}</div>
       <div class="actions"><button class="btn small" data-pd-edit ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>编辑</button><button class="btn small ghost" data-pd-clone ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>复制拉流</button><button class="btn small ghost" data-pd-restart ${item.state === "scheduled" || ctx.readonly ? "disabled" : ""}>重启</button><button class="btn small ghost" data-pd-probe ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>探测上游</button><button class="btn small ghost" data-pd-live>查看直播</button><button class="btn small ghost" data-pd-vod>查看点播</button><button class="btn small danger" data-pd-delete ${ctx.readonly ? "disabled title=\"只读模式\"" : ""}>删除</button></div>
     </div>`,
     onClose() { if (timer) clearInterval(timer); },
@@ -366,7 +366,7 @@ function openProxyDetail(item, ctx, taken = []) {
           return;
         }
         const set = (name, value) => { const node = root.querySelector(`[data-proxy-detail="${name}"]`); if (node) node.textContent = value; };
-        set("state", current.state || "—");
+        set("state", statusInfo(current.state).label);
         set("subscribers", num(current.subscribers));
         set("tracks", num(current.tracks));
         set("attempts", num(current.attempts));
@@ -374,7 +374,7 @@ function openProxyDetail(item, ctx, taken = []) {
         set("recording", recordingLabel({ recording: current.recording, outputs: item.outputs }));
         set("recording-segments", num(current.recording?.segments || 0));
         set("recording-bytes", bytes(current.recording?.bytes || 0));
-        root.querySelector("[data-proxy-error]").innerHTML = current.last_error ? `<div class="error-banner">${esc(current.last_error)}</div>` : "";
+        root.querySelector("[data-proxy-error]").innerHTML = current.last_error ? `<div class="error-banner" role="alert">${esc(current.last_error)}</div>` : "";
       };
       timer = setInterval(update, 2000);
       root.querySelector("[data-proxy-copy-all]")?.addEventListener("click", async () => {

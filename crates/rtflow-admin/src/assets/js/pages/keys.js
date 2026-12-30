@@ -1,6 +1,6 @@
 import { apiV1 } from "../api.js";
 import { dateTime, empty, esc, exportCsv, iconSvg, isoTime } from "../format.js";
-import { confirmDialog, copyText, openDrawer, secretDialog, syncSortAria, toast } from "../ui.js";
+import { confirmDialog, copyText, openDrawer, secretDialog, syncSegmented, syncSortAria, toast } from "../ui.js";
 import { openKeyDrawer } from "../forms/key.js";
 
 let query = "";
@@ -24,8 +24,8 @@ export async function render(params, ctx) {
     title: "推流密钥",
     subtitle: "签发一次性 secret，可限定角色、协议与路径。",
     actions: `<button class="btn small" data-action="export">导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="issue">签发密钥</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
-    html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-key-search aria-label="搜索推流密钥" value="${esc(query)}" placeholder="搜索 Key ID 或名称"></div><div class="seg"><button data-key-state="all" class="${stateFilter === "all" ? "active" : ""}">全部</button><button data-key-state="valid" class="${stateFilter === "valid" ? "active" : ""}">有效</button><button data-key-state="soon" class="${stateFilter === "soon" ? "active" : ""}">将过期</button><button data-key-state="expired" class="${stateFilter === "expired" ? "active" : ""}">过期</button><button data-key-state="revoked" class="${stateFilter === "revoked" ? "active" : ""}">吊销</button></div><span class="meta" data-key-count>${initial.length} 条 · ${initial.filter((item) => item.enabled && !isExpired(item)).length} 有效</span><button class="btn small ghost" data-key-reset ${query.trim() || stateFilter !== "all" ? "" : "hidden"}>重置</button></div>
-      <section class="panel" data-key-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂未签发密钥", "点击“签发密钥”创建第一条", "keys", `<a class="btn small" href="#/config/keys?new=1">签发密钥</a>`)}</section>`,
+    html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-key-search aria-label="搜索推流密钥" value="${esc(query)}" placeholder="搜索 Key ID 或名称"></div><div class="seg"><button data-key-state="all" aria-pressed="${stateFilter === "all"}" class="${stateFilter === "all" ? "active" : ""}">全部</button><button data-key-state="valid" aria-pressed="${stateFilter === "valid"}" class="${stateFilter === "valid" ? "active" : ""}">有效</button><button data-key-state="soon" aria-pressed="${stateFilter === "soon"}" class="${stateFilter === "soon" ? "active" : ""}">将过期</button><button data-key-state="expired" aria-pressed="${stateFilter === "expired"}" class="${stateFilter === "expired" ? "active" : ""}">过期</button><button data-key-state="revoked" aria-pressed="${stateFilter === "revoked"}" class="${stateFilter === "revoked" ? "active" : ""}">吊销</button></div><span class="meta" data-key-count>${initial.length} 条 · ${initial.filter((item) => item.enabled && !isExpired(item)).length} 有效</span><button class="btn small ghost" data-key-reset ${query.trim() || stateFilter !== "all" ? "" : "hidden"}>重置</button></div>
+      <section class="panel" data-key-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂未签发密钥", ctx.readonly ? "当前为只读模式" : "点击“签发密钥”创建第一条", "keys", ctx.readonly ? "" : `<a class="btn small" href="#/config/keys?new=1">签发密钥</a>`)}</section>`,
     mount(root) {
       const panel = root.querySelector("[data-key-panel]");
       const count = root.querySelector("[data-key-count]");
@@ -33,6 +33,7 @@ export async function render(params, ctx) {
       const reset = root.querySelector("[data-key-reset]");
       syncSortAria(root.querySelector(".panel"), sort);
       let visible = initial;
+      const syncState = () => syncSegmented(root, "[data-key-state]", (item) => item.dataset.keyState === stateFilter);
       const paint = () => {
         visible = view(all);
         count.textContent = `${visible.length} 条 · ${visible.filter((item) => item.enabled && !isExpired(item)).length} 有效`;
@@ -52,12 +53,12 @@ export async function render(params, ctx) {
       search.oninput = () => { query = search.value; paint(); syncUrl(); };
       reset.onclick = () => {
         query = ""; stateFilter = "all"; search.value = "";
-        root.querySelectorAll("[data-key-state]").forEach((item) => item.classList.toggle("active", item.dataset.keyState === "all"));
+        syncState();
         paint(); syncUrl();
       };
       root.querySelectorAll("[data-key-state]").forEach((button) => button.onclick = () => {
         stateFilter = button.dataset.keyState;
-        root.querySelectorAll("[data-key-state]").forEach((item) => item.classList.toggle("active", item === button));
+        syncState();
         paint(); syncUrl();
       });
       root.querySelector("[data-action=refresh]").onclick = () => ctx.reload();
@@ -120,8 +121,8 @@ function table(items, readonly = false) {
     <th><button class="sort-btn" data-sort="kid">Key ID${arrow("kid")}</button></th>
     <th><button class="sort-btn" data-sort="name">名称${arrow("name")}</button></th><th>角色</th><th>协议</th><th>路径范围</th>
     <th><button class="sort-btn" data-sort="expires_at">过期${arrow("expires_at")}</button></th><th>状态</th><th></th></tr></thead><tbody>
-    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-kid="${esc(item.kid)}">${esc(item.kid)}</button></td><td>${esc(item.name)}</td><td>${esc((item.roles || []).join(", "))}</td>
-      <td>${esc((item.protocols || []).join(", ") || "全部")}</td><td class="mono">${esc((item.paths || []).join(", ") || "全部")}</td>
+    ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-kid="${esc(item.kid)}" title="${esc(item.kid)}">${esc(item.kid)}</button></td><td title="${esc(item.name)}">${esc(item.name)}</td><td>${esc((item.roles || []).join(", "))}</td>
+      <td>${esc((item.protocols || []).join(", ") || "全部")}</td><td class="mono" title="${esc((item.paths || []).join(", ") || "全部")}">${esc((item.paths || []).join(", ") || "全部")}</td>
       <td>${dateTime(item.expires_at)}</td><td>${keyStatus(item)}</td>
       <td><div class="row-actions"><button class="btn small ghost" data-action="copy" data-kid="${esc(item.kid)}">复制</button>${readonly ? "" : `<button class="btn small danger" data-action="revoke" data-kid="${esc(item.kid)}" ${item.enabled ? "" : "disabled"}>吊销</button>`}</div></td></tr>`).join("")}
   </tbody></table></div>`;

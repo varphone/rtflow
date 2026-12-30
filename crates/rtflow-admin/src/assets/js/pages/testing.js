@@ -1,5 +1,5 @@
 import { apiV1 } from "../api.js";
-import { esc, uptime } from "../format.js";
+import { empty, esc, uptime } from "../format.js";
 import { closeDialog, confirmDialog, copyText, openDialog, toast } from "../ui.js";
 
 const KINDS = {
@@ -63,7 +63,7 @@ export async function render(params, ctx) {
         </dl><p class="note" style="margin-top:10px">测试推流会占用 CPU 与带宽；这是单路体验工具，不是压测工具。</p></div></section>
       </div>
       <section class="panel"><div class="panel-head"><h2>测试任务</h2><span class="sub">含 stderr 末尾</span></div>
-        <div class="panel-body">${jobs.length ? `<div class="table-wrap"><table class="data"><caption class="sr-only">测试任务</caption><thead><tr><th>类型 / mount</th><th>状态</th><th>PID / 运行</th><th>时长</th><th>操作</th></tr></thead><tbody>${jobs.map(jobRow).join("")}</tbody></table></div>` : `<div class="empty"><b>暂无测试任务</b><span>从上方选择一种推流方式开始。</span></div>`}</div>
+        <div class="panel-body">${jobs.length ? `<div class="table-wrap"><table class="data"><caption class="sr-only">测试任务</caption><thead><tr><th>类型 / mount</th><th>状态</th><th>PID / 运行</th><th>时长</th><th>操作</th></tr></thead><tbody>${jobs.map(jobRow).join("")}</tbody></table></div>` : empty("暂无测试任务", "从上方选择一种推流方式开始", "test")}</div>
       </section>
       <section class="panel"><div class="panel-head"><h2>播放与验证</h2></div><div class="panel-body"><div class="test-links">
         <div><b>RTSP</b><span>测试任务启动后，将行内 RTSP 地址复制到 VLC/ffplay；rtflow 自身即 RTSP 服务端。</span></div>
@@ -136,7 +136,7 @@ function openStart(kind, ctx, defaultDuration = 60, maxDuration = 3600) {
       <div class="field"><label for="test-bitrate">视频码率 (kbps)</label><input class="input" id="test-bitrate" name="bitrate" type="number" min="64" max="12000" value="2500" required></div>
       <div class="field"><label for="test-duration">时长（秒）</label><input class="input" id="test-duration" name="duration" type="number" min="1" max="${esc(String(maxDuration || 3600))}" value="${esc(String(defaultDuration || 60))}" required></div>
       <label class="check"><input type="checkbox" name="audio" checked> 包含 AAC 音频</label>
-      <div class="form-error" data-test-error hidden></div>
+      <div class="form-error" data-test-error role="alert" hidden></div>
     </form>`,
     footer: `<button class="btn" data-close-dialog>取消</button><button class="btn primary" data-test-submit>开始推流</button>`,
     onMount(root) {
