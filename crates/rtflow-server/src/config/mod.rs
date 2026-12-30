@@ -343,6 +343,8 @@ pub struct HttpSection {
     pub admin_username: String,
     /// Empty disables the console (no insecure default password).
     pub admin_password: String,
+    /// Read-only console/API mode: browser sessions can inspect but not mutate.
+    pub readonly: bool,
     /// Static bearer tokens accepted by the control API (`Authorization:
     /// Bearer ...` or `?token=`), in addition to Basic/session.
     pub api_tokens: Vec<String>,
@@ -358,6 +360,7 @@ impl Default for HttpSection {
             health: true,
             admin_username: "admin".into(),
             admin_password: String::new(),
+            readonly: false,
             api_tokens: Vec::new(),
         }
     }
@@ -719,6 +722,22 @@ impl Config {
         }
         if copy.ha.heartbeat_token.is_some() {
             copy.ha.heartbeat_token = Some("<redacted>".into());
+        }
+        if !copy.webrtc.turn_password.is_empty() {
+            copy.webrtc.turn_password = "<redacted>".into();
+        }
+        if copy.srt.passphrase.is_some() {
+            copy.srt.passphrase = Some("<redacted>".into());
+        }
+        for endpoint in &mut copy.srt.pull {
+            if endpoint.passphrase.is_some() {
+                endpoint.passphrase = Some("<redacted>".into());
+            }
+        }
+        for endpoint in &mut copy.srt.push {
+            if endpoint.passphrase.is_some() {
+                endpoint.passphrase = Some("<redacted>".into());
+            }
         }
         copy.proxy.redact();
         copy

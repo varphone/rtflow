@@ -64,13 +64,25 @@ fn printed_config_redacts_secrets() {
     config.auth.token_secrets = vec!["token-secret".into()];
     config.hooks.secret = Some("hook-secret".into());
     config.http.api_tokens = vec!["api-token".into()];
+    config.webrtc.turn_password = "turn-secret".into();
+    config.srt.passphrase = Some("srt-passphrase".into());
     let text = config.redacted().to_toml().unwrap();
     assert!(!text.contains("token-secret"));
     assert!(!text.contains("hook-secret"));
     assert!(!text.contains("api-token"));
+    assert!(!text.contains("turn-secret"));
+    assert!(!text.contains("srt-passphrase"));
     assert!(text.contains("<redacted>"));
     // The original config keeps the real values.
     assert_eq!(config.http.admin_password, "secret");
+}
+
+#[test]
+fn http_readonly_parses_and_defaults_off() {
+    let config: Config = toml::from_str("[http]\nreadonly = true\n").unwrap();
+    assert!(config.http.readonly);
+    let plain: Config = toml::from_str("[http]\n").unwrap();
+    assert!(!plain.http.readonly);
 }
 
 #[test]

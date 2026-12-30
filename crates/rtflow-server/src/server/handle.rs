@@ -72,8 +72,8 @@ impl ServerHandle {
         if old.srt.listen != config.srt.listen || old.srt.enabled != config.srt.enabled {
             report.restart_required.push("srt listen/enabled");
         }
-        if old.http.listen != config.http.listen {
-            report.restart_required.push("http listen");
+        if old.http.listen != config.http.listen || old.http.readonly != config.http.readonly {
+            report.restart_required.push("http listen/readonly");
         }
         if old.flv.ws_listen != config.flv.ws_listen {
             report.restart_required.push("flv ws_listen");

@@ -1132,6 +1132,7 @@ impl ServerApp {
         let admin = if config.http.admin && !config.http.admin_password.is_empty() {
             let admin_config =
                 AdminConfig::new(&config.http.admin_username, &config.http.admin_password)?
+                    .with_readonly(config.http.readonly)
                     .with_title(format!("{} 控制台", config.server.name))
                     .with_hls_prefix("/hls")
                     .with_ll_hls_prefix("/llhls")

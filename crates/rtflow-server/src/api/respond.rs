@@ -106,6 +106,11 @@ where
             if !api_authorized(&state, &req) {
                 return write_api_error(writer, 401, "unauthorized").await;
             }
+            // Read-only mode rejects every mutating call server-side,
+            // regardless of how the caller authenticated.
+            if state.config.http.readonly && !matches!(req.method, Method::Get | Method::Head) {
+                return write_api_error(writer, 403, "只读模式").await;
+            }
             // CSRF: cookie-session authentication is ambient, so
             // mutating requests carrying the admin session cookie
             // must present the per-session token. Bearer/basic/API

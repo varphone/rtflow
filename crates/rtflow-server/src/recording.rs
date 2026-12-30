@@ -154,15 +154,17 @@ impl RecordingSupervisor {
                 segments: session
                     .recorder
                     .as_ref()
-                    .map_or(0, |recorder| recorder.progress().segments),
+                    .map_or(session.segments, |recorder| recorder.progress().segments),
                 bytes: session
                     .recorder
                     .as_ref()
-                    .map_or(0, |recorder| recorder.progress().bytes),
+                    .map_or(session.bytes, |recorder| recorder.progress().bytes),
                 dropped: session
                     .recorder
                     .as_ref()
-                    .map_or(0, |recorder| recorder.progress().dropped_units),
+                    .map_or(session.dropped, |recorder| {
+                        recorder.progress().dropped_units
+                    }),
                 last_error: session.last_error.clone(),
             })
             .collect()
@@ -182,8 +184,12 @@ impl RecordingSupervisor {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(path);
-        if sessions.contains_key(path) {
-            return Ok(());
+        match sessions.get(path).map(|session| session.recorder.is_some()) {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                sessions.remove(path);
+            }
+            None => {}
         }
         let session = self.start_session_locked(path, &handle, true).await?;
         sessions.insert(path.to_owned(), session);
@@ -193,6 +199,12 @@ impl RecordingSupervisor {
     pub async fn stop(&self, path: &str) -> Result<(), String> {
         let session = {
             let mut sessions = self.sessions.lock().await;
+            if sessions
+                .get(path)
+                .is_some_and(|session| session.recorder.is_none())
+            {
+                return Ok(());
+            }
             sessions.remove(path)
         };
         self.suppressed
@@ -202,7 +214,13 @@ impl RecordingSupervisor {
         let Some(session) = session else {
             return Ok(());
         };
-        self.finish(session, path).await;
+        let finished = self.finish(session, path).await;
+        // Retain the finished session (recorder taken) so the console can
+        // show final statistics and offer restart while the publisher is
+        // still online; tick() only finalizes sessions that are still
+        // recording, and start() replaces an inactive entry.
+        let mut sessions = self.sessions.lock().await;
+        sessions.entry(path.to_owned()).or_insert(finished);
         Ok(())
     }
 
@@ -212,7 +230,9 @@ impl RecordingSupervisor {
             sessions.drain().collect()
         };
         for (path, session) in sessions {
-            self.finish(session, &path).await;
+            if session.recorder.is_some() {
+                self.finish(session, &path).await;
+            }
         }
     }
 
@@ -283,7 +303,13 @@ impl RecordingSupervisor {
                         }
                     },
                     (false, true) => {
-                        if let Some(session) = sessions.remove(name) {
+                        // Retain manually stopped sessions (recorder taken)
+                        // so the console can restart them; only finalize
+                        // sessions that are still recording.
+                        let still_recording = sessions
+                            .get(name)
+                            .is_some_and(|session| session.recorder.is_some());
+                        if still_recording && let Some(session) = sessions.remove(name) {
                             stop.push((name.clone(), session));
                         }
                     }
@@ -302,7 +328,9 @@ impl RecordingSupervisor {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(&name);
-                if let Some(session) = sessions.remove(&name) {
+                if let Some(session) = sessions.remove(&name)
+                    && session.recorder.is_some()
+                {
                     stop.push((name, session));
                 }
             }
@@ -413,7 +441,7 @@ impl RecordingSupervisor {
         })
     }
 
-    async fn finish(&self, mut session: Session, path: &str) {
+    async fn finish(&self, mut session: Session, path: &str) -> Session {
         session.cancel.cancel();
         session.feed.abort();
         let _ = (&mut session.feed).await;
@@ -458,6 +486,7 @@ impl RecordingSupervisor {
             manual = session.manual,
             "recording finalized"
         );
+        session
     }
 
     fn record_report(&self, path: &str, session: &mut Session, report: RecordingReport) {
