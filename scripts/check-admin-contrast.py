@@ -7,7 +7,7 @@ import pathlib
 import re
 import sys
 
-CSS = pathlib.Path(__file__).resolve().parent.parent / "crates/rtflow-admin/src/assets/app.css"
+CSS = pathlib.Path(__file__).resolve().parent.parent / "crates/rtflow-admin/ui/src/styles/app.css"
 AA = 4.5
 
 def luminance(hex_color):

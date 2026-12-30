@@ -133,7 +133,9 @@ pub fn run() -> i32 {
 fn run_inner(ctx: &mut Ctx) -> i32 {
     let www = ctx.smoke.join("www");
     let _ = std::fs::create_dir_all(&www);
-    let hls_src = ctx.root.join("crates/rtflow-admin/src/assets/hls.min.js");
+    let hls_src = ctx
+        .root
+        .join("crates/rtflow-admin/src/assets/dist/hls.min.js");
     let _ = std::fs::copy(&hls_src, www.join("hls.min.js"));
     let _ = std::fs::remove_dir_all(ctx.state_dir.clone());
     // Generate the server config in the workdir so state_dir follows

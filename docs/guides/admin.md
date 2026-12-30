@@ -99,14 +99,27 @@ RTSP 地址可直接用 VLC/ffplay 拉流；HLS/DASH/WebRTC 地址在任务行�
 
 ## 开发
 
-前端资源位于 `crates/rtflow-admin/src/assets/`，由 Rust `include_bytes!` 嵌入：
+前端采用 Vite + TypeScript + React（含 react-router-dom、lucide-react）工程，源码位于
+`crates/rtflow-admin/ui/`：
 
 ```text
-app.js        启动、会话、路由、shell
-js/api.js     fetch/CSRF/错误
-js/pages/*    页面
-js/forms/*    抽屉表单
+src/App.tsx              HashRouter 与 12 条页面路由
+src/store/AppContext.tsx 会话、主题/密度/时间偏好、Toast、层栈与刷新闸门
+src/lib/                 API 客户端、TypeScript 类型契约与格式化工具
+src/components/          通用原语、层栈弹层、命令面板、播放器、收藏视图
+src/forms/               密钥/路径/代理/SRT 表单抽屉
+src/pages/               12 个页面
+src/styles/app.css       设计系统样式（对比度令牌由 scripts/check-admin-contrast.py 校验）
 ```
 
-无 npm/Vite 构建；修改后重新编译 `rtflow-server`。新增静态文件需加入
-`crates/rtflow-admin/src/api/assets.rs` 的 `ASSETS` 清单。
+构建产物输出到 `crates/rtflow-admin/src/assets/dist/`，由 Rust `include_bytes!`
+嵌入单二进制，因此 CI 与 Dockerfile 仍为纯 Rust 构建、无需 Node 阶段。
+修改前端源码后执行（需 Node 20+）：
+
+```sh
+npm --prefix crates/rtflow-admin/ui ci   # 首次安装依赖
+npm --prefix crates/rtflow-admin/ui run verify  # typecheck + Vitest + 构建
+```
+
+新增静态文件需放入 `ui/public/` 并同步 `crates/rtflow-admin/src/api/assets.rs` 的
+`ASSETS` 清单；`scripts/fix-base.mjs` 会把构建后的资源路径替换为 `__BASE__` 占位符。

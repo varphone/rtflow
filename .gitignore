@@ -13,6 +13,9 @@ reasonix.toml
 # Qoder assistant workspace settings
 /.qoder
 
+# Frontend build dependencies (Vite + React); dist bundle is committed
+crates/rtflow-admin/ui/node_modules/
+
 # Python bytecode from layout scripts
 __pycache__/
 
