@@ -161,7 +161,13 @@ fn long_term_key(username: &str, realm: &str, password: &str) -> [u8; 16] {
 }
 
 fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20] {
-    let mut mac = HmacSha1::new_from_slice(key).expect("hmac accepts any key length");
+    // HMAC accepts any key length (short keys are zero-padded, long keys
+    // hashed), so new_from_slice cannot fail in practice; on the
+    // unreachable error path return a zero MAC, which fails closed on
+    // both the signing (peers reject) and verifying (mismatch) paths.
+    let Ok(mut mac) = HmacSha1::new_from_slice(key) else {
+        return [0u8; 20];
+    };
     mac.update(data);
     let result = mac.finalize().into_bytes();
     let mut out = [0u8; 20];
