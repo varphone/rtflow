@@ -7,6 +7,7 @@ import { useApp } from "../store/AppContext";
 import { getOverlays, useOverlays } from "./Overlays";
 import { openCommandPalette, type Command, type IconName, type RouteMeta } from "./CommandPalette";
 import { manageViews, saveCurrentView, savedViews } from "./SavedViews";
+import { Button } from "./Primitives";
 import * as Icons from "lucide-react";
 
 const NAV_ICONS = {
@@ -70,7 +71,7 @@ export function LoginPage() {
             value={password} onChange={(e) => setPassword(e.target.value)} />
           <button type="button" className="password-toggle" aria-label={show ? "隐藏密码" : "显示密码"} onClick={() => setShow(!show)}>
             {show ? <Icons.EyeOff size={16} /> : <Icons.Eye size={16} />}</button></div></div>
-        <button className="btn primary block" type="submit" disabled={busy}>{busy ? "登录中…" : "登录"}</button></form>
+        <Button variant="primary" size="large" block type="submit" disabled={busy}>{busy ? "登录中…" : "登录"}</Button></form>
       <div className="login-foot"><span>rtflow admin</span><span className="login-hint">登录后按 <kbd>?</kbd> 查看快捷键</span></div>
     </section></div></main>;
 }
@@ -103,7 +104,8 @@ export function ShellLayout() {
     localStorage.setItem("rtflow-sidebar", collapsed ? "collapsed" : "open");
   }, [collapsed]);
 
-  const current = location.hash.replace(/^#\/?/, "").split("?")[0];
+  // HashRouter parses the hash into pathname; location.hash is always empty here.
+  const current = location.pathname.replace(/^\//, "");
   const activeRoute = VALID_ROUTES.has(current) ? current : "overview";
   const meta = ROUTES.find((r) => r.route === activeRoute) || ROUTES[0];
   useEffect(() => { document.title = `${meta.label} · ${app.session?.title || "rtflow"}`; }, [meta.label, app.session?.title]);
@@ -157,7 +159,7 @@ export function ShellLayout() {
     if (prev && !prev.disabled) paging.push({ label: "分页 · 上一页", hint: "审计日志", icon: "ChevronLeft", group: "分页", run: () => document.querySelector<HTMLButtonElement>("[data-audit-prev]")?.click() });
     if (next && !next.disabled) paging.push({ label: "分页 · 下一页", hint: "审计日志", icon: "ChevronRight", group: "分页", run: () => document.querySelector<HTMLButtonElement>("[data-audit-next]")?.click() });
     return [...segs, ...sorts, ...paging];
-  }, [location.hash, app.dataVersion]);
+  }, [location.pathname, location.search, app.dataVersion]);
 
   const actions: Command[] = useMemo(() => [
     { label: "刷新当前页面", hint: "重新加载当前数据", icon: "RefreshCw", shortcut: "R", group: "操作", run: () => navigate(0) },
@@ -185,7 +187,7 @@ export function ShellLayout() {
       [["Esc"], "关闭对话框 / 抽屉 / 侧栏"], [["?"], "打开本帮助"],
     ].map(([keys, desc]) => <div className="shortcut-row" key={String(desc)}>
       <span>{(keys as string[]).map((key) => <kbd key={key}>{key}</kbd>).join(" ")}</span><span>{desc}</span></div>)}</div>,
-    footer: <button className="btn" onClick={() => getOverlays().closeTop()}>关闭</button>,
+    footer: <Button size="medium" onClick={() => getOverlays().closeTop()}>关闭</Button>,
   }); }
 
   if (booting && !app.session) return <div className="stack" style={{ padding: 24 }}><div className="skeleton" style={{ height: 80 }} /></div>;
@@ -214,7 +216,7 @@ export function ShellLayout() {
     <button className="sidebar-backdrop" aria-label="关闭菜单" onClick={() => setSidebarOpen(false)} />
     <div className="main">
       <header className="topbar">
-        <button className="btn ghost small menu-btn" onClick={toggleSidebar} aria-label="打开菜单"><Icons.Menu size={17} /></button>
+        <Button variant="ghost" size="icon" className="menu-btn" onClick={toggleSidebar} aria-label="打开菜单"><Icons.Menu size={17} /></Button>
         <div className="crumbs" role="navigation" aria-label="面包屑"><span>{meta.group}</span><span>/</span><b>{meta.label}</b></div>
         <div className="top-actions">
           <button className="command-trigger" onClick={openPalette} aria-label="打开命令面板"><Icons.Search size={16} /><span>搜索</span><kbd>Ctrl K</kbd></button>

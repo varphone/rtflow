@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BASE } from "../lib/api";
 import { getOverlays } from "./Overlays";
+import { Button } from "./Primitives";
 
 interface PlayerOptions { dash?: boolean; webrtc?: boolean; ll?: boolean; vod?: boolean; iceServers?: unknown[]; }
 
@@ -21,7 +22,7 @@ export function playUrl(url: string, title: string, options: PlayerOptions = {})
   const isDash = options.dash === true || /\.mpd(?:$|\?)/i.test(url);
   const isWebRtc = options.webrtc === true || /\/whep\//i.test(url);
   dialog({ title, body: <PlayerBody url={url} options={options} isDash={isDash} isWebRtc={isWebRtc} />,
-    footer: <button className="btn" onClick={closeTop}>关闭</button> });
+    footer: <Button size="medium" onClick={closeTop}>关闭</Button> });
 }
 
 function PlayerBody({ url, options, isDash, isWebRtc }: { url: string; options: PlayerOptions; isDash: boolean; isWebRtc: boolean }) {
@@ -152,6 +153,6 @@ function PlayerBody({ url, options, isDash, isWebRtc }: { url: string; options: 
   return <div className="stack">
     <video ref={videoRef} controls autoPlay muted playsInline onPlaying={() => { if (!failed) { setStatus("正在播放"); setFailed(false); } }} />
     <div className="player-status-row"><span className="note" title={title}>{status}</span>
-      <button className="btn small ghost" hidden={!failed} onClick={() => { cleanupRef.current(); setGeneration((g) => g + 1); }}>重试</button></div>
+      <Button variant="ghost" size="small" hidden={!failed} onClick={() => { cleanupRef.current(); setGeneration((g) => g + 1); }}>重试</Button></div>
   </div>;
 }

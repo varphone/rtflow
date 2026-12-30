@@ -2,6 +2,7 @@ import { useState } from "react";
 import { copyText } from "../lib/format";
 import { useApp } from "../store/AppContext";
 import { getOverlays, useOverlays } from "./Overlays";
+import { Button } from "./Primitives";
 
 export interface SavedView { name: string; hash: string; route?: string; ts: number; }
 
@@ -52,7 +53,7 @@ function SaveViewBody({ hash, suggested }: { hash: string; suggested: string }) 
       <input className="input" id="view-name" maxLength={40} autoFocus value={name} onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} /></div>
     <div className="note">保存当前页面与筛选条件：<span className="mono">{hash}</span></div>
-    <div className="modal-foot" style={{ padding: 0, border: 0 }}><button className="btn" onClick={closeTop}>取消</button><button className="btn primary" onClick={save}>保存</button></div>
+    <div className="modal-foot" style={{ padding: 0, border: 0 }}><Button size="medium" onClick={closeTop}>取消</Button><Button variant="primary" size="medium" onClick={save}>保存</Button></div>
   </div>;
 }
 
@@ -99,15 +100,15 @@ function ViewsBody({ validRoutes }: { validRoutes: Set<string> }) {
       <div><button className="link-cell" onClick={() => { closeTop(); location.hash = view.hash; }}>{view.name}</button>
         <button className="cell-sub mono view-hash" onClick={() => void copyText(`${location.origin}${location.pathname}${view.hash}`).then(() => toast("视图链接已复制", "ok")).catch(() => toast("复制失败", "bad"))}>{view.hash}</button></div>
       <div className="row-actions">
-        <button className="btn small ghost" disabled={index === 0} aria-label="上移" onClick={() => { const next = [...views]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; commit(next); }}>↑</button>
-        <button className="btn small ghost" disabled={index === views.length - 1} aria-label="下移" onClick={() => { const next = [...views]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; commit(next); }}>↓</button>
-        <button className="btn small ghost" onClick={() => rename(index)}>重命名</button>
-        <button className="btn small danger" onClick={() => { commit(views.filter((_, i) => i !== index)); toast("视图已删除", "ok"); }}>删除</button>
+        <Button variant="ghost" size="small" disabled={index === 0} aria-label="上移" onClick={() => { const next = [...views]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; commit(next); }}>↑</Button>
+        <Button variant="ghost" size="small" disabled={index === views.length - 1} aria-label="下移" onClick={() => { const next = [...views]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; commit(next); }}>↓</Button>
+        <Button variant="ghost" size="small" onClick={() => rename(index)}>重命名</Button>
+        <Button variant="danger" size="small" strong onClick={() => { commit(views.filter((_, i) => i !== index)); toast("视图已删除", "ok"); }}>删除</Button>
       </div></div>)}</div> : <div className="note">还没有保存的视图。在命令面板中选择“保存当前视图”。</div>}
     <div className="modal-foot" style={{ padding: 0, border: 0 }}>
-      <button className="btn ghost" onClick={importFile}>导入</button>{views.length > 0 && <><button className="btn ghost" onClick={exportFile}>导出</button>
-        <button className="btn danger ghost" onClick={async () => { if (await confirm({ title: "清空视图", message: "删除全部保存的视图？", confirmLabel: "清空", danger: true })) { localStorage.removeItem("rtflow-views"); setViews([]); toast("视图已清空", "ok"); } }}>清空全部</button></>}
-      <button className="btn" onClick={closeTop}>关闭</button></div>
+      <Button variant="ghost" size="medium" onClick={importFile}>导入</Button>{views.length > 0 && <><Button variant="ghost" size="medium" onClick={exportFile}>导出</Button>
+        <Button variant="ghostDanger" size="small" onClick={async () => { if (await confirm({ title: "清空视图", message: "删除全部保存的视图？", confirmLabel: "清空", danger: true })) { localStorage.removeItem("rtflow-views"); setViews([]); toast("视图已清空", "ok"); } }}>清空全部</Button></>}
+      <Button size="medium" onClick={closeTop}>关闭</Button></div>
   </div>;
 }
 
@@ -127,5 +128,5 @@ function RenameBody({ current, index }: { current: SavedView; index: number }) {
   return <div className="stack"><div className="field"><label htmlFor="view-rename">视图名称</label>
     <input className="input" id="view-rename" maxLength={40} autoFocus value={name} onChange={(e) => setName(e.target.value)}
       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} /></div>
-    <div className="modal-foot" style={{ padding: 0, border: 0 }}><button className="btn" onClick={closeTop}>取消</button><button className="btn primary" onClick={save}>保存</button></div></div>;
+    <div className="modal-foot" style={{ padding: 0, border: 0 }}><Button size="medium" onClick={closeTop}>取消</Button><Button variant="primary" size="medium" onClick={save}>保存</Button></div></div>;
 }

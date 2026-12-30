@@ -11,9 +11,28 @@ export function StateBadge({ state }: { state?: string | null }) {
   return <Badge cls={cls}>{label}</Badge>;
 }
 
-export function Button({ children, variant = "", size = "small", strong = false, ...rest }:
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: "small" | ""; strong?: boolean }) {
-  return <button className={`btn ${size ? size : ""} ${variant}${strong ? " strong" : ""}`.trim()} {...rest}>{children}</button>;
+export type ButtonVariant = "primary" | "default" | "ghost" | "danger" | "dangerStrong" | "ghostDanger";
+export type ButtonSize = "small" | "medium" | "large" | "icon";
+
+export function btnClasses({ variant = "default", size = "small", strong = false, block = false, className = "" }: {
+  variant?: ButtonVariant | "" | string; size?: ButtonSize | ""; strong?: boolean; block?: boolean; className?: string;
+} = {}): string {
+  const v = strong && variant === "danger" ? "danger strong"
+    : variant === "dangerStrong" ? "danger strong"
+    : variant === "ghostDanger" ? "ghost danger"
+    : variant === "default" || variant === "" ? "" : variant;
+  const s = size === "large" ? "large" : size === "icon" ? "icon-only" : size === "medium" || size === "" ? "" : "small";
+  return ["btn", s, v, block ? "block" : "", className].filter(Boolean).join(" ");
+}
+
+export function Button({ children, variant = "default", size = "small", strong = false, block = false, className = "", ...rest }:
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant | "" | string; size?: ButtonSize | ""; strong?: boolean; block?: boolean }) {
+  return <button className={btnClasses({ variant, size, strong, block, className })} {...rest}>{children}</button>;
+}
+
+export function ButtonLink({ children, variant = "default", size = "small", strong = false, block = false, className = "", ...rest }:
+  React.AnchorHTMLAttributes<HTMLAnchorElement> & { variant?: ButtonVariant | "" | string; size?: ButtonSize | ""; strong?: boolean; block?: boolean }) {
+  return <a className={btnClasses({ variant, size, strong, block, className })} {...rest}>{children}</a>;
 }
 
 export function Empty({ title, hint, action }: { title: string; hint: string; action?: React.ReactNode }) {

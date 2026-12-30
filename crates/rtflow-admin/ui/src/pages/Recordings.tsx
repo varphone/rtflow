@@ -5,7 +5,7 @@ import { bytes, copyText, dateTime, exportCsv, num, today } from "../lib/format"
 import type { RecordingStatus } from "../lib/types";
 import { useApp, useAutoRefresh } from "../store/AppContext";
 import { useOverlays } from "../components/Overlays";
-import { Button, DetailGrid, Empty, Pager, SearchBox, Segmented, SortHeader } from "../components/Primitives";
+import { Button, ButtonLink, DetailGrid, Empty, Pager, SearchBox, Segmented, SortHeader } from "../components/Primitives";
 
 const PAGE_SIZE = 24;
 const VALID_STATUS = ["active", "inactive"];
@@ -80,7 +80,7 @@ export default function RecordingsPage() {
         <td className="cell-sub" title={item.last_error || "—"}>{item.last_error || "—"}</td>
         <td><div className="row-actions"><Button variant="ghost" onClick={() => { location.hash = `#/vod?q=${encodeURIComponent(item.path)}`; }}>点播</Button>
           {!readonly && <Button onClick={() => void action(item)}>{item.active ? "停止" : "开始"}</Button>}</div></td></tr>)}
-    </tbody></table></div> : <Empty title="暂无录制任务" hint="在路径中开启录制，或等待发布者上线" action={<a className="btn small" href="#/config/paths">前往路径配置</a>} />}
+    </tbody></table></div> : <Empty title="暂无录制任务" hint="在路径中开启录制，或等待发布者上线" action={<ButtonLink size="small" href="#/config/paths">前往路径配置</ButtonLink>} />}
       <Pager page={page} pages={pages} range={total ? `${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + items.length} / ${total}` : "0 条"}
         onPrev={() => write({ page: String(page - 1) })} onNext={() => write({ page: String(page + 1) })} />
     </section></div>;

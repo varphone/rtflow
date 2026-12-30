@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useApp } from "../store/AppContext";
+import { Button, btnClasses } from "./Primitives";
 import { copyText } from "../lib/format";
 
 interface ConfirmOpts { title: string; message: string; confirmLabel?: string; danger?: boolean; level?: "normal" | "high"; requireText?: string; }
@@ -160,10 +161,10 @@ export function useOverlays(): OverlayApi {
 
 function DialogBox({ title, body, footer, wide, close }: DialogOpts & { close: () => void }) {
   const ref = useLayerShell();
-  const footerNode = footer ?? <button className="btn" data-close-dialog onClick={close}>关闭</button>;
+  const footerNode = footer ?? <Button size="medium" data-close-dialog onClick={close}>关闭</Button>;
   return <div ref={ref} className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
     <div className={`modal${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
-      <div className="modal-head"><h2>{title}</h2><button className="btn ghost small" onClick={close} aria-label="关闭"><X size={16} /></button></div>
+      <div className="modal-head"><h2>{title}</h2><button className={btnClasses({ variant: "ghost", size: "icon" })} onClick={close} aria-label="关闭"><X size={16} /></button></div>
       <div className="modal-body">{body}</div>
       <div className="modal-foot">{footerNode}</div>
     </div></div>;
@@ -176,14 +177,14 @@ function ConfirmBox({ opts, onCancel, onConfirm }: { opts: ConfirmOpts; onCancel
   const canConfirm = !requireText || typed.trim() === requireText;
   return <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
     <div className="modal" role="alertdialog" aria-modal="true" aria-label={opts.title}>
-      <div className="modal-head"><h2>{opts.title}</h2><button className="btn ghost small" onClick={onCancel} aria-label="关闭"><X size={16} /></button></div>
+      <div className="modal-head"><h2>{opts.title}</h2><button className={btnClasses({ variant: "ghost", size: "icon" })} onClick={onCancel} aria-label="关闭"><X size={16} /></button></div>
       <div className="modal-body">
         <p className="note">{opts.message}</p>
         {requireText && <div className="field"><label htmlFor="confirm-typed">输入 <code>{requireText}</code> 以确认</label>
           <input className="input" id="confirm-typed" autoFocus autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={requireText} /></div>}
       </div>
-      <div className="modal-foot"><button className="btn" onClick={onCancel} autoFocus={!requireText}>取消</button>
-        <button className={`btn ${high ? "danger strong" : opts.danger ? "danger" : "primary"}`} disabled={!canConfirm} onClick={onConfirm}>{opts.confirmLabel || "确认"}</button></div>
+      <div className="modal-foot"><button className={btnClasses({ size: "medium" })} onClick={onCancel} autoFocus={!requireText}>取消</button>
+        <Button variant={high ? "dangerStrong" : opts.danger ? "danger" : "primary"} size="medium" disabled={!canConfirm} onClick={onConfirm}>{opts.confirmLabel || "确认"}</Button></div>
     </div></div>;
 }
 
@@ -215,14 +216,14 @@ function DrawerBox({ title, description, body, submitLabel = "保存", showSubmi
   return <div ref={ref} className="drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) void requestClose(); }}>
     <aside className="drawer" role="dialog" aria-modal="true" aria-label={title}>
       <div className="drawer-head"><div><h2>{title}</h2>{description && <p>{description}</p>}</div>
-        <button className="btn ghost small" style={{ marginLeft: "auto" }} onClick={() => void requestClose()} aria-label="关闭"><X size={16} /></button></div>
+        <button className={btnClasses({ variant: "ghost", size: "icon" })} style={{ marginLeft: "auto" }} onClick={() => void requestClose()} aria-label="关闭"><X size={16} /></button></div>
       <form className="drawer-form" style={{ display: "contents" }} onSubmit={handleSubmit} onInput={() => setDirty(true)}>
         <div className="drawer-body">
           {error && <div className="form-error" role="alert">{error}</div>}
           {body}
         </div>
-        <div className="drawer-foot"><button type="button" className="btn" onClick={() => void requestClose()}>{showSubmit ? "取消" : "关闭"}</button>
-          {showSubmit && <button type="submit" className="btn primary" disabled={busy} aria-busy={busy}>{submitLabel}</button>}</div>
+        <div className="drawer-foot"><Button type="button" size="medium" onClick={() => void requestClose()}>{showSubmit ? "取消" : "关闭"}</Button>
+          {showSubmit && <Button type="submit" variant="primary" size="medium" disabled={busy} aria-busy={busy}>{submitLabel}</Button>}</div>
       </form>
     </aside></div>;
 }
@@ -242,13 +243,13 @@ function BulkResultBox({ title, okCount, failures, retry, close }: {
   };
   return <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
     <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="modal-head"><h2>{title}</h2><button className="btn ghost small" onClick={close} aria-label="关闭"><X size={16} /></button></div>
+      <div className="modal-head"><h2>{title}</h2><button className={btnClasses({ variant: "ghost", size: "icon" })} onClick={close} aria-label="关闭"><X size={16} /></button></div>
       <div className="modal-body"><div className="stack">
         <p className="note">成功 {okCount} 项，失败 {failures.length} 项。</p>
         {error && <div className="form-error" role="alert">{error}</div>}
         {failures.map((item) => <div className="detail-item" key={item.name}><span className="mono">{item.name}</span><strong className="cell-sub">{item.message}</strong></div>)}
       </div></div>
-      <div className="modal-foot"><button className="btn" onClick={close}>关闭</button>{retry && <button className="btn primary" disabled={busy} onClick={() => void onRetry()}>重试失败项</button>}</div>
+      <div className="modal-foot"><button className={btnClasses({ size: "medium" })} onClick={close}>关闭</button>{retry && <Button variant="primary" size="medium" disabled={busy} onClick={() => void onRetry()}>重试失败项</Button>}</div>
     </div></div>;
 }
 
@@ -260,12 +261,12 @@ function SecretBox({ title, value, close, toast }: { title: string; value: strin
   };
   return <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
     <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="modal-head"><h2>{title}</h2><button className="btn ghost small" onClick={close} aria-label="关闭"><X size={16} /></button></div>
+      <div className="modal-head"><h2>{title}</h2><button className={btnClasses({ variant: "ghost", size: "icon" })} onClick={close} aria-label="关闭"><X size={16} /></button></div>
       <div className="modal-body"><div className="stack">
         <p className="note">请立即保存，关闭后无法再次查看。</p>
         <pre className="code">{value}</pre>
         {failed && <p className="form-error" role="alert">自动复制失败，密钥不会被丢弃：请手动选中上方文本复制，或点“我已保存”再关闭。</p>}
       </div></div>
-      <div className="modal-foot"><button className="btn" onClick={close}>我已保存，关闭</button><button className="btn primary" onClick={() => void onCopy()}>复制并关闭</button></div>
+      <div className="modal-foot"><button className={btnClasses({ size: "medium" })} onClick={close}>我已保存，关闭</button><Button variant="primary" size="medium" onClick={() => void onCopy()}>复制并关闭</Button></div>
     </div></div>;
 }

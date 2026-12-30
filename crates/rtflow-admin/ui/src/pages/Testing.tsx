@@ -90,6 +90,6 @@ function StartForm({ kind, data, onDone }: { kind: string; data: TestingView; on
       <div className="field"><label>时长（秒）</label><input className="input" type="number" min="1" max={data.max_duration_secs || 3600} value={duration} onChange={(e) => setDuration(e.target.value)} /></div></div>
     <label className="check"><input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} /> 包含 AAC 音频</label>
     {error && <div className="form-error" role="alert">{error}</div>}
-    <div className="modal-foot" style={{ padding: 0, border: 0 }}><button className="btn" onClick={closeTop}>取消</button><button className="btn primary" disabled={busy} onClick={() => void submit()}>开始推流</button></div>
+    <div className="modal-foot" style={{ padding: 0, border: 0 }}><Button size="medium" onClick={closeTop}>取消</Button><Button variant="primary" size="medium" disabled={busy} onClick={() => void submit()}>开始推流</Button></div>
   </div>;
 }
