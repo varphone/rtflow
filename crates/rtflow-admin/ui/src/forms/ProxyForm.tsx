@@ -13,13 +13,21 @@ interface ProxyValues { path: string; mode: string; idleGrace: string; descripti
   out: { read: boolean; hls: boolean; dash: boolean; flv: boolean; webrtc: boolean; record: boolean; max_readers: number };
   scheduleOn: boolean; days: string[]; start: string; end: string; upstreams: FormUpstream[]; hasPasswords: boolean[]; }
 
+function humantimeSeconds(value?: string): string {
+  if (!value) return "";
+  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(value.trim());
+  if (!m) return "";
+  const mult = m[2] === "ms" ? 0.001 : m[2] === "s" ? 1 : m[2] === "m" ? 60 : 3600;
+  return String(Number(m[1]) * mult);
+}
+
 function initialUpstreams(items: UpstreamEndpoint[] | undefined, showPassword: boolean): FormUpstream[] {
   const list = items && items.length ? items : [{ url: "", transport: "tcp" }];
   return list.map((u) => ({
     url: u.url || "", transport: u.transport || "tcp", username: u.username || "",
     password: showPassword ? (u.password || "") : "", clearPassword: false,
-    reqTimeout: u.request_timeout_ms ? String(u.request_timeout_ms / 1000) : "",
-    idleTimeout: u.media_idle_timeout_ms ? String(u.media_idle_timeout_ms / 1000) : "",
+    reqTimeout: u.request_timeout_ms ? String(u.request_timeout_ms / 1000) : humantimeSeconds(u.request_timeout),
+    idleTimeout: u.media_idle_timeout_ms ? String(u.media_idle_timeout_ms / 1000) : humantimeSeconds(u.media_idle_timeout),
   }));
 }
 
@@ -58,9 +66,9 @@ export function openProxyDrawer(existing: (Partial<ProxyMount> & { path: string 
           password: u.clearPassword ? "" : (u.password || null),
         };
         const req = Number.parseFloat(u.reqTimeout);
-        if (Number.isFinite(req) && req > 0) entry.request_timeout_ms = Math.round(req * 1000);
+        if (Number.isFinite(req) && req > 0) entry.request_timeout = `${Math.round(req * 1000)}ms`;
         const idle = Number.parseFloat(u.idleTimeout);
-        if (Number.isFinite(idle) && idle > 0) entry.media_idle_timeout_ms = Math.round(idle * 1000);
+        if (Number.isFinite(idle) && idle > 0) entry.media_idle_timeout = `${Math.round(idle * 1000)}ms`;
         return entry;
       });
       const body: Record<string, unknown> = { path: editing && mount ? mount.path : values.path, enabled: values.enabled, mode: values.mode,

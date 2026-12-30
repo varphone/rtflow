@@ -200,7 +200,7 @@ export function ShellLayout() {
 
   return <div className="layout">
     <aside className={`sidebar${sidebarOpen ? " open" : ""}`} id="sidebar" aria-label="主导航">
-      <a className="brand" href="#/overview" aria-label="返回概览"><span className="brand-logo">R</span><span>rtflow</span></a>
+      <a className="brand" href="#/overview" aria-label="Rrtflow 返回概览"><span className="brand-logo">R</span><span>rtflow</span></a>
       {NAV_GROUPS.map((group) => <nav className="nav-group" aria-label={group} key={group}><div className="nav-label">{group}</div>
         {ROUTES.filter((r) => r.group === group).map((r) => {
           const NavIcon = NAV_ICONS[r.icon];
@@ -219,8 +219,8 @@ export function ShellLayout() {
         <Button variant="ghost" size="icon" className="menu-btn" onClick={toggleSidebar} aria-label="打开菜单"><Icons.Menu size={17} /></Button>
         <div className="crumbs" role="navigation" aria-label="面包屑"><span>{meta.group}</span><span>/</span><b>{meta.label}</b></div>
         <div className="top-actions">
-          <button className="command-trigger" onClick={openPalette} aria-label="打开命令面板"><Icons.Search size={16} /><span>搜索</span><kbd>Ctrl K</kbd></button>
-          <a className="health" href="#/system" title={app.healthOk ? "服务运行正常" : "健康检查失败"} aria-label={app.healthOk ? "服务运行正常" : "健康检查失败"}>
+          <button className="command-trigger" onClick={openPalette} aria-label="搜索 Ctrl K 打开命令面板"><Icons.Search size={16} /><span>搜索</span><kbd>Ctrl K</kbd></button>
+          <a className="health" href="#/system" title={app.healthOk ? "服务运行正常" : "健康检查失败"} aria-label={app.healthOk ? "运行中 服务运行正常" : "异常 健康检查失败"}>
             <span className={`dot ${app.healthOk ? "ok" : "bad"}`} /><span data-health-label>{app.healthOk ? "运行中" : "异常"}</span></a>
           <button className="user-chip" aria-haspopup="menu" aria-expanded={userMenu} onClick={(e) => { e.stopPropagation(); setUserMenu(!userMenu); }}>
             <span className="avatar">{app.session.username.slice(0, 1).toUpperCase()}</span><span>{app.session.username}</span><span className="chev">▾</span></button>

@@ -62,7 +62,7 @@ describe("admin shell", () => {
     });
     render(<App />);
     await waitFor(() => expect(screen.getByRole("heading", { name: "概览" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "打开命令面板" }));
+    fireEvent.click(screen.getByRole("button", { name: "搜索 Ctrl K 打开命令面板" }));
     expect(await screen.findByRole("dialog", { name: "命令面板" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument());

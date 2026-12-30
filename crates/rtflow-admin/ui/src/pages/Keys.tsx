@@ -82,7 +82,7 @@ export default function KeysPage() {
       <th><SortHeader field="name" label="名称" sort={{ field: sortField, dir: sortDir }} onSort={(f) => write({ sort: f, dir: sortField === f && sortDir > 0 ? "-1" : null })} /></th>
       <th>角色</th><th>协议</th><th>路径范围</th>
       <th><SortHeader field="expires_at" label="过期" sort={{ field: sortField, dir: sortDir }} onSort={(f) => write({ sort: f, dir: sortField === f && sortDir > 0 ? "-1" : null })} /></th>
-      <th>状态</th><th></th></tr></thead><tbody>
+      <th>状态</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>
       {visible.map((item) => <tr key={item.kid}><td><button className="link-cell mono" title={item.kid} onClick={() => openDetail(item, overlays, readonly, () => void reload())}>{item.kid}</button></td>
         <td title={item.name}>{item.name}</td><td>{(item.roles || []).join(", ")}</td><td>{(item.protocols || []).join(", ") || "全部"}</td>
         <td className="mono" title={(item.paths || []).join(", ") || "全部"}>{(item.paths || []).join(", ") || "全部"}</td>

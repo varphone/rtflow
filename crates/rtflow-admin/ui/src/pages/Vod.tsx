@@ -114,7 +114,7 @@ export default function VodPage() {
           <label className="vod-check"><input type="checkbox" checked={selected.has(vod.id)} aria-label={`选择 ${vod.title}`} onChange={(e) => toggle(vod.id, e.target.checked)} /></label>
           <button className="vod-play" aria-label="播放" disabled={!vod.duration_seconds} onClick={() => playUrl(vod.playlist, vod.title, { vod: true })}><Play size={18} aria-hidden="true" /></button>
           <span className="vod-duration">{vod.duration_seconds ? duration(vod.duration_seconds * 1000) : "生成中"}</span></div>
-        <div className="vod-title"><h3 title={vod.title}>{vod.title}</h3><div className="cell-sub mono">{vod.id}</div></div>
+        <div className="vod-title"><h2 title={vod.title}>{vod.title}</h2><div className="cell-sub mono">{vod.id}</div></div>
         <div className="vod-meta"><span className="badge">{vod.cached ? `已缓存 · ${bytes(vod.cache_bytes)}` : "未缓存"}</span><span className="cell-sub">{dateTime(vod.created_at || 0)} · {vod.plays} 次播放</span></div>
         <div className="vod-actions"><Button disabled={!vod.duration_seconds} onClick={() => playUrl(vod.playlist, vod.title, { vod: true })}>播放</Button>
           <Button variant="ghost" disabled={!vod.duration_seconds} onClick={() => playUrl(vod.dash, vod.title, { vod: true, dash: true })}>预览 DASH</Button>

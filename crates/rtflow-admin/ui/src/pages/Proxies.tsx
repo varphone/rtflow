@@ -111,7 +111,7 @@ export default function ProxiesPage() {
       <th><SortHeader field="path" label="路径" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th>
       <th><SortHeader field="state" label="状态" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th>
       <th>上游</th><th>订阅</th><th>轨道</th>
-      <th><SortHeader field="attempts" label="重试" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th><th>错误</th><th></th></tr></thead><tbody>
+      <th><SortHeader field="attempts" label="重试" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th><th>错误</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>
       {visible.map((item) => <tr key={item.path}><td><button className="link-cell mono" title={item.path} onClick={() => openDetail(item, overlays, readonly, all.map((r) => r.path), () => void reload())}>{item.path}</button>
         <div className="cell-sub" title={outputsSummary(item.outputs)}>{outputsSummary(item.outputs)}{item.recording?.active ? <span className="badge ok" style={{ marginLeft: 4 }}>录制中</span> : ""}{item.schedule ? <span className="badge" style={{ marginLeft: 4 }} title={scheduleSummary(item.schedule)}>定时</span> : ""}</div></td>
         <td><StateBadge state={item.state} /></td><td className="mono" title={maskUrl(item.upstream || "—")}>{maskUrl(item.upstream || "—")}</td>

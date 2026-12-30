@@ -88,7 +88,7 @@ export default function RecordingsPage() {
       <th><SortHeader field="path" label="路径" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th>
       <th><SortHeader field="segments" label="分段" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th>
       <th><SortHeader field="bytes" label="大小" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th>
-      <th>状态</th><th><span className="cell-sub">错误</span></th><th></th></tr></thead><tbody>
+      <th>状态</th><th><span className="cell-sub">错误</span></th><th><span className="sr-only">操作</span></th></tr></thead><tbody>
       {items.map((item) => <tr key={item.path}><td><button className="link-cell mono" title={item.path} onClick={() => openDetail(item, overlays, readonly, () => void fetchWindow())}>{item.path}</button></td>
         <td className="mono">{num(item.segments)}</td><td className="mono">{bytes(item.bytes)}</td>
         <td><span className={`badge${item.active ? " ok" : ""}`}>{item.active ? "录制中" : "已停止"}</span></td>

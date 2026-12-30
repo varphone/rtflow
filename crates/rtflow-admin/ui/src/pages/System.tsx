@@ -72,7 +72,9 @@ export default function SystemPage() {
       const out = JSON.parse(JSON.stringify(configJson || {})) as Record<string, Record<string, unknown>>;
       for (const [section, fields] of Object.entries(form)) {
         for (const [field, value] of Object.entries(fields)) {
-          out[section] = out[section] || {}; out[section][field] = value === "" && secretField(field) ? null : value;
+          // Blanked secrets stay null (server restores them); genuine empty
+          // strings must stay "" — null would fail String-typed fields.
+          out[section] = out[section] || {}; out[section][field] = value;
         }
       }
       url = "/config-json"; body = out;
@@ -130,12 +132,12 @@ export default function SystemPage() {
             const values = form[section.name]; if (!values || typeof values !== "object") return null;
             return <div className="form-section" key={section.name}><h3>{section.name}</h3><div className="field-row">{(section.fields || []).map((field) => {
               const val = values[field.name];
-              return <div className="field" key={field.name}><label>{field.name}</label>
-                {typeof val === "boolean" ? <input type="checkbox" disabled={readonly} checked={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.checked } }))} />
-                : typeof val === "number" ? <input className="input" type="number" step="any" disabled={readonly} value={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: Number(e.target.value) } }))} />
-                : typeof val === "string" ? <input className="input" type={secretField(field.name) ? "password" : "text"} disabled={readonly} value={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.value } }))} />
-                : val == null ? <input className="input" type={secretField(field.name) ? "password" : "text"} disabled={readonly} value="" placeholder={secretField(field.name) ? "留空保持当前值" : "（空）"} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.value || null } }))} />
-                : <textarea className="input" rows={3} disabled={readonly} defaultValue={JSON.stringify(val)} onBlur={(e) => { try { setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: JSON.parse(e.target.value) } })); } catch { setError(`字段 ${section.name}.${field.name} 不是合法 JSON，保留原值`); } }} />}
+              return <div className="field" key={field.name}><label htmlFor={`cfg-${section.name}-${field.name}`}>{field.name}</label>
+                {typeof val === "boolean" ? <input id={`cfg-${section.name}-${field.name}`} type="checkbox" disabled={readonly} checked={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.checked } }))} />
+                : typeof val === "number" ? <input id={`cfg-${section.name}-${field.name}`} className="input" type="number" step="any" disabled={readonly} value={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: Number(e.target.value) } }))} />
+                : typeof val === "string" ? <input id={`cfg-${section.name}-${field.name}`} className="input" type={secretField(field.name) ? "password" : "text"} disabled={readonly} value={val} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.value } }))} />
+                : val == null ? <input id={`cfg-${section.name}-${field.name}`} className="input" type={secretField(field.name) ? "password" : "text"} disabled={readonly} value="" placeholder={secretField(field.name) ? "留空保持当前值" : "（空）"} onChange={(e) => setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: e.target.value || null } }))} />
+                : <textarea id={`cfg-${section.name}-${field.name}`} className="input" rows={3} disabled={readonly} defaultValue={JSON.stringify(val)} onBlur={(e) => { try { setForm((p) => ({ ...p, [section.name]: { ...p[section.name], [field.name]: JSON.parse(e.target.value) } })); } catch { setError(`字段 ${section.name}.${field.name} 不是合法 JSON，保留原值`); } }} />}
               </div>; })}</div></div>; })}</div>
             : <textarea id="config-toml" className="code" style={{ width: "100%", height: 420, boxSizing: "border-box" }} spellCheck={false} disabled={readonly} value={toml} onChange={(e) => setToml(e.target.value)} />}
           <div className="note" data-reload-report>{report ? `最近重载（${report.finished_at_unix_ms ? new Date(report.finished_at_unix_ms).toLocaleString() : "尚未发生"}）：已生效 ${(report.applied || []).length} 项${(report.restart_required || []).length ? `，需重启 ${report.restart_required.length} 项（${report.restart_required.join("、")}）` : ""}${report.error ? `；重载错误：${report.error}` : ""}` : "最近重载：读取中…"}</div>
@@ -156,7 +158,7 @@ export default function SystemPage() {
       <Panel title="构建特性"><div className="panel-body"><div className="feature-list">{(sys.features || []).map((f) => {
         const [label, description] = featureInfo[f] || [f, f]; return <span className="badge" title={description} key={f}>{label}</span>; })}</div></div></Panel></div></div>
     <Panel title="配置结构" sub="字段与默认值（只读参考）" actions={<input className="input" type="search" value={schemaSearch} onChange={(e) => setSchemaSearch(e.target.value)} aria-label="搜索配置字段" placeholder="搜索字段或配置段" style={{ width: 220 }} />}>
-      <div className="panel-body" style={{ maxHeight: 420, overflow: "auto" }}>{schema.map((section) => {
+      <div className="panel-body" tabIndex={0} role="region" aria-label="配置结构字段列表，可滚动区域" style={{ maxHeight: 420, overflow: "auto" }}>{schema.map((section) => {
         const fields = (section.fields || []).filter((f) => !schemaSearch || `${section.name}.${f.name}`.toLowerCase().includes(schemaSearch.toLowerCase()));
         return fields.length ? <div key={section.name}><h3>{section.name}</h3><KV items={fields.map((f) => [`${section.name}.${f.name}`, <span className="mono">{defaultText(f.default)}</span>])} /></div> : null; })}</div></Panel>
     <Panel title="安全"><div className="panel-body"><div className="security-grid">

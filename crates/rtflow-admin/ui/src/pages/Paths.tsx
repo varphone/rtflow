@@ -69,7 +69,7 @@ export default function PathsPage() {
       <th><SortHeader field="source" label="来源" sort={{ field: sortField, dir: sortDir }} onSort={(f) => write({ sort: f, dir: sortField === f && sortDir > 0 ? "-1" : null })} /></th>
       <th>发布 / 观看</th><th>录制</th>
       <th><SortHeader field="max_readers" label="最大读者" sort={{ field: sortField, dir: sortDir }} onSort={(f) => write({ sort: f, dir: sortField === f && sortDir > 0 ? "-1" : null })} /></th>
-      <th><SortHeader field="updated_at" label="更新时间" sort={{ field: sortField, dir: sortDir }} onSort={(f) => write({ sort: f, dir: sortField === f && sortDir > 0 ? "-1" : null })} /></th><th></th></tr></thead><tbody>
+      <th><SortHeader field="updated_at" label="更新时间" sort={{ field: sortField, dir: sortDir }} onSort={(f) => write({ sort: f, dir: sortField === f && sortDir > 0 ? "-1" : null })} /></th><th><span className="sr-only">操作</span></th></tr></thead><tbody>
       {visible.map((item) => <tr key={item.name}><td><button className="link-cell mono" title={`/${item.name}`} onClick={() => openDetail(item, system, readonly, overlays, visible.map((p) => p.name), () => void reload())}>/{item.name}</button>
         <div className="cell-sub">{item.enabled ? "启用" : "停用"}</div></td>
         <td><span className="badge">{item.source === "config" ? "配置（只读）" : item.source === "dynamic" ? "动态" : item.source}</span>

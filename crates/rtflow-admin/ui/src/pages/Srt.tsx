@@ -79,7 +79,7 @@ export default function SrtPage() {
       <caption className="sr-only">共 {visible.length} 个 SRT 端点</caption><thead><tr><th><SortHeader field="name" label="名称" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th><th>状态</th>
         <th><SortHeader field="remote" label="远端" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th><th>Mount</th>
         <th><SortHeader field="connected" label="连接" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th>
-        <th><SortHeader field="bytes" label="流量" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th><th>错误</th><th></th></tr></thead><tbody>
+        <th><SortHeader field="bytes" label="流量" sort={{ field: sortField, dir: sortDir }} onSort={onSort} /></th><th>错误</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>
       {visible.map((item) => <tr key={item.id}><td><button className="link-cell" title={item.name || item.id} onClick={() => openDetail(item, tab, overlays, readonly, data[tab].map((e) => e.name || ""), data[tab].map((e) => e.mount).filter(Boolean) as string[], () => void reload())}>{item.name || item.id}</button><div className="cell-sub mono">{item.id}</div></td>
         <td><span className={`badge${item.enabled ? " ok" : ""}`}>{item.enabled ? "启用" : "停用"}</span></td><td className="mono" title={item.remote}>{item.remote}</td>
         <td className="mono" title={item.mount || "—"}>{item.mount || "—"}</td><td>{item.connected ? <span className="badge ok">已连接</span> : "—"}</td>

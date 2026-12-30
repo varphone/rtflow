@@ -144,7 +144,7 @@ export default function LivePage() {
       <th><SortHeader field="name" label="流" sort={sort} onSort={onSort} /></th>
       <th><SortHeader field="status" label="状态" sort={sort} onSort={onSort} /></th><th>视频</th><th>音频</th>
       <th><SortHeader field="subscribers" label="订阅" sort={sort} onSort={onSort} /></th>
-      <th><SortHeader field="frames" label="接收 / 丢弃" sort={sort} onSort={onSort} /></th><th></th></tr></thead><tbody>
+      <th><SortHeader field="frames" label="接收 / 丢弃" sort={sort} onSort={onSort} /></th><th><span className="sr-only">操作</span></th></tr></thead><tbody>
       {items.map((stream) => <tr key={stream.path} className={selected.has(stream.path) ? "selected" : ""} data-stream={stream.path}>
         <td className="select-col"><input type="checkbox" checked={selected.has(stream.path)} aria-label={`选择 ${stream.name}`} onChange={(e) => togglePath(stream.path, e.target.checked)} /></td>
         <td><button className="link-cell" data-action="detail" onClick={() => openDetail(stream, overlays, readonly, () => void fetchWindow())}>{stream.name}</button>

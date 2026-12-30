@@ -114,7 +114,7 @@ export default function AuditPage() {
         onClick={() => { setSearch(""); write({ q: null, kind: null, type: null, page: null }); }}>重置</Button></div>
     {!enabled && <div className="error-banner" role="alert">审计日志未启用：在服务配置中设置审计路径后重启。</div>}
     <section className="panel">{events.length ? <div className="table-wrap audit-table" tabIndex={0} role="region" aria-label="审计数据表，可横向滚动"><table className="data audit-table">
-      <caption className="sr-only">审计事件列表</caption><thead><tr><th>时间</th><th>动作</th><th>结果</th><th>对象</th><th>操作者</th><th>详情</th><th></th></tr></thead><tbody data-audit-rows>
+      <caption className="sr-only">审计事件列表</caption><thead><tr><th>时间</th><th>动作</th><th>结果</th><th>对象</th><th>操作者</th><th>详情</th><th><span className="sr-only">操作</span></th></tr></thead><tbody data-audit-rows>
       {events.map((event, index) => <tr key={`${event.ts}-${index}`}>{timeCell(event.ts)}
         <td><div className="cell-main"><span className={`audit-dot ${String(event.action).split(".")[0]}`} />{LABELS[event.action] || event.action}</div><div className="cell-sub mono">{event.action}</div></td>
         <td>{resultBadge(event.result)}</td>

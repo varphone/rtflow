@@ -36,7 +36,7 @@ export function ButtonLink({ children, variant = "default", size = "small", stro
 }
 
 export function Empty({ title, hint, action }: { title: string; hint: string; action?: React.ReactNode }) {
-  return <div className="empty"><h3>{title}</h3><div className="faint">{hint}</div>{action && <div className="actions" style={{ justifyContent: "center", marginTop: 14 }}>{action}</div>}</div>;
+  return <div className="empty"><h2>{title}</h2><div className="faint">{hint}</div>{action && <div className="actions" style={{ justifyContent: "center", marginTop: 14 }}>{action}</div>}</div>;
 }
 
 export function ErrorBanner({ children }: { children: React.ReactNode }) {
@@ -44,7 +44,14 @@ export function ErrorBanner({ children }: { children: React.ReactNode }) {
 }
 
 export function Field({ label, hint, children, className = "" }: { label: string; hint?: string; children: React.ReactNode; className?: string }) {
-  return <div className={`field ${className}`.trim()}><label>{label}</label>{children}{hint && <span className="hint">{hint}</span>}</div>;
+  let controlId: string | undefined;
+  let rendered = children;
+  if (React.Children.count(children) === 1 && React.isValidElement(children)) {
+    const childProps = children.props as { id?: string; name?: string };
+    controlId = childProps.id || (childProps.name ? `f-${childProps.name}` : undefined);
+    if (controlId && !childProps.id) rendered = React.cloneElement(children as React.ReactElement<{ id?: string }>, { id: controlId });
+  }
+  return <div className={`field ${className}`.trim()}><label htmlFor={controlId}>{label}</label>{rendered}{hint && <span className="hint">{hint}</span>}</div>;
 }
 
 export function CheckLine({ name, label, checked, onChange, disabled }: {
@@ -54,11 +61,11 @@ export function CheckLine({ name, label, checked, onChange, disabled }: {
     onChange={(e) => onChange?.(e.target.checked)} /> {label}</label>;
 }
 
-export function TextInput({ name, value, onChange, required, placeholder, disabled, type = "text", autoComplete = "off" }: {
-  name?: string; value: string; onChange?: (value: string) => void; required?: boolean; placeholder?: string;
+export function TextInput({ id, name, value, onChange, required, placeholder, disabled, type = "text", autoComplete = "off" }: {
+  id?: string; name?: string; value: string; onChange?: (value: string) => void; required?: boolean; placeholder?: string;
   disabled?: boolean; type?: string; autoComplete?: string;
 }) {
-  return <input className="input" name={name} type={type} value={value} required={required} placeholder={placeholder}
+  return <input className="input" id={id} name={name} type={type} value={value} required={required} placeholder={placeholder}
     disabled={disabled} autoComplete={autoComplete} spellCheck={false}
     onChange={(e) => onChange?.(e.target.value)} />;
 }

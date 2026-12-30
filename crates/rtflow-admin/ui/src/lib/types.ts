@@ -157,8 +157,11 @@ export interface UpstreamEndpoint {
   transport: string;
   username?: string | null;
   password?: string | null;
+  // Read view exposes *_ms numbers; write API expects humantime strings.
   request_timeout_ms?: number;
   media_idle_timeout_ms?: number;
+  request_timeout?: string;
+  media_idle_timeout?: string;
 }
 
 export interface ProxyOutputs {
