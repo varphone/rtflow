@@ -154,6 +154,18 @@ jobs:
         run: cargo doc --workspace --no-deps --all-features
       - name: Examples
         run: cargo xtask check examples
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/rtflow-admin/ui/package-lock.json
+      - name: Frontend verify
+        working-directory: crates/rtflow-admin/ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run verify
+      - name: Frontend bundle drift check
+        run: git diff --exit-code -- crates/rtflow-admin/src/assets/dist
 
   feature-matrix:
     runs-on: ubuntu-latest
