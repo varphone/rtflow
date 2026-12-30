@@ -1,7 +1,7 @@
 import { apiV1 } from "../api.js";
 import { bytes, dateTime, duration, empty, esc, exportCsv, iconSvg } from "../format.js";
 import { openDrawer } from "../ui.js";
-import { confirmDialog, copyText, toast } from "../ui.js";
+import { bulkResultDialog, confirmDialog, copyText, hasOpenLayers, toast } from "../ui.js";
 import { playUrl } from "../player.js";
 
 function normalizeVods(items) {
@@ -35,6 +35,7 @@ export async function render(params, ctx) {
       <div class="seg"><button data-vod-cache-filter="all" aria-pressed="${cacheFilter === "all"}" class="${cacheFilter === "all" ? "active" : ""}">全部</button><button data-vod-cache-filter="cached" aria-pressed="${cacheFilter === "cached"}" class="${cacheFilter === "cached" ? "active" : ""}">已缓存</button><button data-vod-cache-filter="uncached" aria-pressed="${cacheFilter === "uncached"}" class="${cacheFilter === "uncached" ? "active" : ""}">未缓存</button></div>
       <span class="toolbar-end"><span class="meta" data-vod-count>${initialTotal} 条</span><span class="meta" data-vod-updated></span>
       <button class="btn small ghost" data-vod-reset ${query.trim() || cacheFilter !== "all" ? "" : "hidden"}>重置</button>
+      <button class="btn small ghost" data-vod-clear hidden>清空选择</button>
       <button class="btn small ghost" data-vod-copy-bulk disabled>复制所选地址</button>
       ${ctx.readonly ? "" : `<button class="btn small ghost" data-vod-bulk disabled>刷新所选缓存</button>`}</span></div>
       <div data-vod-results>${initial.length ? cards(initial.slice(0, PAGE_SIZE), new Set(), ctx.readonly) : empty("暂无可用的点播资源", "完成一次录制或配置文件 VOD 后显示", "vod", `<a class="btn small" href="#/config/recordings">查看录制任务</a>`)}</div>
@@ -51,17 +52,21 @@ export async function render(params, ctx) {
       const sorter = root.querySelector("[data-vod-sort]");
       const bulk = root.querySelector("[data-vod-bulk]");
       const copyBulk = root.querySelector("[data-vod-copy-bulk]");
+      const clearBulk = root.querySelector("[data-vod-clear]");
       const selected = new Set();
       let windowItems = initial;
       let totalVods = initialTotal;
       let visible = initial;
       const sync = () => {
+        const crossPage = selected.size > visible.length;
+        const suffix = crossPage ? " · 含其他页" : "";
         if (bulk) {
           bulk.disabled = selected.size === 0;
-          bulk.textContent = selected.size ? `刷新所选缓存 (${selected.size})` : "刷新所选缓存";
+          bulk.textContent = selected.size ? `刷新所选缓存 (${selected.size}${suffix})` : "刷新所选缓存";
         }
         copyBulk.disabled = selected.size === 0;
-        copyBulk.textContent = selected.size ? `复制所选地址 (${selected.size})` : "复制所选地址";
+        copyBulk.textContent = selected.size ? `复制所选地址 (${selected.size}${suffix})` : "复制所选地址";
+        if (clearBulk) clearBulk.hidden = selected.size === 0;
         const pageItems = visible;
         const picked = pageItems.filter((item) => selected.has(item.id)).length;
         selectAll.checked = pageItems.length > 0 && picked === pageItems.length;
@@ -124,28 +129,41 @@ export async function render(params, ctx) {
         try { await copyText(urls.join("\n")); toast(`已复制 ${urls.length} 个地址`, "ok"); }
         catch (_) { toast("复制失败", "bad"); }
       };
+      if (clearBulk) clearBulk.onclick = () => { selected.clear(); paint(); };
+      const refreshBatch = async (ids, onProgress) => {
+        const failures = [];
+        for (let i = 0; i < ids.length; i++) {
+          onProgress?.(i + 1, ids.length);
+          try { await apiV1(`/vods/${encodeURIComponent(ids[i])}/refresh`, { method: "POST" }); }
+          catch (error) { failures.push({ name: ids[i], message: error?.message || "请求失败" }); }
+        }
+        return { ok: ids.length - failures.length, failures };
+      };
       if (bulk) bulk.onclick = async () => {
         if (!selected.size) return;
         if (!await confirmDialog({ title: "刷新点播缓存", message: `刷新所选 ${selected.size} 个点播的生成缓存？`, confirmLabel: "刷新", danger: false })) return;
-        bulk.disabled = true; bulk.classList.add("loading");
-        copyBulk.disabled = true;
-        let failed = 0;
-        for (const id of [...selected]) {
-          try { await apiV1(`/vods/${encodeURIComponent(id)}/refresh`, { method: "POST" }); }
-          catch (_) { failed += 1; }
-        }
-        toast(failed ? `已刷新 ${selected.size - failed} 个，${failed} 个失败` : `已刷新 ${selected.size} 个缓存`, failed ? "bad" : "ok");
+        bulk.disabled = true; copyBulk.disabled = true;
+        const targets = [...selected];
+        const { ok, failures } = await refreshBatch(targets, (done, total) => { bulk.textContent = `刷新中 ${done}/${total}`; });
         selected.clear();
+        if (failures.length) {
+          bulkResultDialog("批量刷新结果", ok, failures, async (items) => {
+            const retry = await refreshBatch(items.map((item) => item.name));
+            if (retry.failures.length) bulkResultDialog("重试结果", retry.ok, retry.failures);
+            else toast(`已补刷新 ${retry.ok} 个缓存`, "ok");
+            ctx.reload();
+          });
+        } else toast(`已刷新 ${ok} 个缓存`, "ok");
         ctx.reload();
       };
-      const syncUrl = () => {
+      const syncUrl = (push = false) => {
         const params = new URLSearchParams();
         if (query.trim()) params.set("q", query.trim());
         if (sort !== "recent") params.set("sort", sort);
         if (cacheFilter !== "all") params.set("cache", cacheFilter);
         if (page > 1) params.set("page", String(page));
         const qs = params.toString();
-        history.replaceState(null, "", `#/vod${qs ? `?${qs}` : ""}`);
+        (push ? history.pushState : history.replaceState).call(history, null, "", `#/vod${qs ? `?${qs}` : ""}`);
       };
       let searchTimer = null;
       search.oninput = () => {
@@ -162,21 +180,21 @@ export async function render(params, ctx) {
           windowItems = result.items;
           totalVods = result.total;
           paint();
-          syncUrl();
+          syncUrl(true);
         } catch (_) { page = before; }
       };
       prevBtn?.addEventListener("click", () => gotoPage(-1));
       nextBtn?.addEventListener("click", () => gotoPage(1));
       reset.onclick = () => {
         query = ""; cacheFilter = "all"; sort = "recent"; page = 1; search.value = ""; sorter.value = "recent";
-        reloadWindow(); syncUrl();
+        reloadWindow(); syncUrl(true);
       };
-      sorter.onchange = () => { sort = sorter.value; page = 1; reloadWindow(); syncUrl(); };
+      sorter.onchange = () => { sort = sorter.value; page = 1; reloadWindow(); syncUrl(true); };
       root.querySelectorAll("[data-vod-cache-filter]").forEach((button) => button.onclick = () => {
         cacheFilter = button.dataset.vodCacheFilter;
         page = 1;
         reloadWindow();
-        syncUrl();
+        syncUrl(true);
       });
       root.querySelector("[data-vod-export]").onclick = async () => {
         const collected = [];
@@ -215,7 +233,7 @@ export async function render(params, ctx) {
       });
       let cacheRefreshing = false;
       const cacheTimer = setInterval(async () => {
-        if (document.hidden || cacheRefreshing) return;
+        if (document.hidden || cacheRefreshing || hasOpenLayers()) return;
         cacheRefreshing = true;
         try {
           let result;
@@ -258,7 +276,7 @@ function cards(items, selected, readonly = false) {
     const stamp = Number(String(vod.id).split("@").pop());
     return `<article class="vod-card ${selected.has(vod.id) ? "selected" : ""}" data-vod-card="${esc(vod.id)}">
       <label class="vod-check"><input type="checkbox" data-vod-select="${esc(vod.id)}" ${selected.has(vod.id) ? "checked" : ""} aria-label="选择 ${esc(vod.title)}"></label>
-      <div class="vod-thumb" style="--hue:${String(vod.id).split("").reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 360, 200)}"><span class="vod-play">${iconSvg("play")}</span><span class="vod-duration">${vod.duration_ms ? duration(vod.duration_ms) : "生成中"}</span></div>
+      <div class="vod-thumb" style="--hue:${200 + (String(vod.id).split("").reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 40, 0) - 20)}"><span class="vod-play">${iconSvg("play")}</span><span class="vod-duration">${vod.duration_ms ? duration(vod.duration_ms) : "生成中"}</span></div>
       <div class="vod-title"><h3><button class="link-cell" data-action="detail" data-id="${esc(vod.id)}">${esc(vod.title)}</button></h3><div class="cell-sub mono">${esc(vod.id)}</div></div>
       <div class="vod-meta"><span class="badge codec">HLS</span><span class="badge ${vod.cached ? "ok" : ""}" data-vod-cache>${vod.cached ? "已缓存" : "未缓存"}</span>${stamp > 1e12 ? `<span class="cell-sub">${esc(dateTime(stamp / 1000))}</span>` : ""}</div>
       <div class="vod-actions"><button class="btn small primary" data-action="play" data-id="${esc(vod.id)}" aria-label="播放 ${esc(vod.title)}" ${vod.duration_ms ? "" : "disabled title=\"生成中\""}>播放</button>

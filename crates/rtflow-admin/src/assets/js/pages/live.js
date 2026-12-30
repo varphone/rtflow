@@ -1,6 +1,6 @@
 import { apiV1 } from "../api.js";
 import { audioLabel, bytes, empty, esc, exportCsv, fps, iconSvg, num, resolution, statusBadge } from "../format.js";
-import { confirmDialog, copyText, openDrawer, syncSortAria, toast } from "../ui.js";
+import { bulkResultDialog, confirmDialog, copyText, openDrawer, syncSortAria, toast } from "../ui.js";
 import { playUrl } from "../player.js";
 
 let query = "";
@@ -35,13 +35,14 @@ export async function render(params, ctx) {
       <div class="seg"><button data-live-status="all" aria-pressed="true">全部</button><button data-live-status="live" aria-pressed="false">直播中</button><button data-live-status="idle" aria-pressed="false">待机</button></div>
       <span class="meta" data-live-count></span><span class="meta" data-live-updated></span>
       <button class="btn small ghost" data-live-reset ${query.trim() || status !== "all" ? "" : "hidden"}>重置</button>
-      ${ctx.readonly ? "" : `<button class="btn small danger" data-bulk-kick disabled>断开所选</button>`}</div>
+      ${ctx.readonly ? "" : `<button class="btn small ghost" data-bulk-clear hidden>清空选择</button><button class="btn small danger strong" data-bulk-kick disabled>断开所选</button>`}</div>
       <section class="panel" data-live-panel></section>
       <div class="pager"><span class="meta" data-live-range></span><div class="pager-buttons"><button class="btn small ghost" data-live-prev>上一页</button><span class="meta" data-live-page></span><button class="btn small ghost" data-live-next>下一页</button></div></div>`,
     mount(root, ctx) {
       const panel = root.querySelector("[data-live-panel]");
       const count = root.querySelector("[data-live-count]");
       const bulk = root.querySelector("[data-bulk-kick]");
+      const bulkClear = root.querySelector("[data-bulk-clear]");
       const search = root.querySelector("[data-live-search]");
       const reset = root.querySelector("[data-live-reset]");
       const selected = new Set();
@@ -53,8 +54,10 @@ export async function render(params, ctx) {
       let timer = null;
       const syncBulk = () => {
         if (!bulk) return;
+        const crossPage = selected.size > visible.length;
         bulk.disabled = selected.size === 0;
-        bulk.textContent = selected.size ? `断开所选 (${selected.size})` : "断开所选";
+        bulk.textContent = selected.size ? `断开所选 (${selected.size}${crossPage ? " · 含其他页" : ""})` : "断开所选";
+        if (bulkClear) bulkClear.hidden = selected.size === 0;
       };
       const syncStatus = () => root.querySelectorAll("[data-live-status]").forEach((button) => { button.classList.toggle("active", button.dataset.liveStatus === status); button.setAttribute("aria-pressed", String(button.dataset.liveStatus === status)); });
       const fetchWindow = async () => {
@@ -97,7 +100,7 @@ export async function render(params, ctx) {
           paint();
         } catch (_) { /* keep current window */ }
       };
-      const syncUrl = () => {
+      const syncUrl = (push = false) => {
         const params = new URLSearchParams();
         if (query.trim()) params.set("q", query.trim());
         if (status !== "all") params.set("status", status);
@@ -105,7 +108,7 @@ export async function render(params, ctx) {
         if (sort.dir === -1) params.set("dir", "-1");
         if (page > 1) params.set("page", String(page));
         const qs = params.toString();
-        history.replaceState(null, "", `#/live${qs ? `?${qs}` : ""}`);
+        (push ? history.pushState : history.replaceState).call(history, null, "", `#/live${qs ? `?${qs}` : ""}`);
       };
       let searchTimer = null;
       search.oninput = () => {
@@ -114,7 +117,7 @@ export async function render(params, ctx) {
         clearTimeout(searchTimer);
         searchTimer = setTimeout(() => { page = 1; reloadWindow(); }, 250);
       };
-      root.querySelectorAll("[data-live-status]").forEach((button) => button.onclick = () => { status = button.dataset.liveStatus; page = 1; reloadWindow(); syncUrl(); });
+      root.querySelectorAll("[data-live-status]").forEach((button) => button.onclick = () => { status = button.dataset.liveStatus; page = 1; reloadWindow(); syncUrl(true); });
       const gotoPage = async (delta) => {
         const before = page;
         page += delta;
@@ -124,14 +127,14 @@ export async function render(params, ctx) {
           totalStreams = result.total;
           liveTotal = result.liveTotal;
           paint();
-          syncUrl();
+          syncUrl(true);
         } catch (_) { page = before; }
       };
       prevBtn?.addEventListener("click", () => gotoPage(-1));
       nextBtn?.addEventListener("click", () => gotoPage(1));
       reset.onclick = () => {
         query = ""; status = "all"; sort = { field: "name", dir: 1 }; page = 1; search.value = "";
-        syncStatus(); reloadWindow(); syncUrl();
+        syncStatus(); reloadWindow(); syncUrl(true);
       };
       root.addEventListener("change", (event) => {
         const rowSelect = event.target.closest("[data-select]");
@@ -157,18 +160,31 @@ export async function render(params, ctx) {
           syncBulk();
         }
       });
+      if (bulkClear) bulkClear.onclick = () => { selected.clear(); paint(); };
+      const kickBatch = async (paths, onProgress) => {
+        const failures = [];
+        for (let i = 0; i < paths.length; i++) {
+          onProgress?.(i + 1, paths.length);
+          try { await apiV1("/kick?path=" + encodeURIComponent(paths[i]), { method: "POST" }); }
+          catch (error) { failures.push({ name: paths[i], message: error?.message || "请求失败" }); }
+        }
+        return { ok: paths.length - failures.length, failures };
+      };
       if (bulk) bulk.onclick = async () => {
         if (!selected.size) return;
-        if (!await confirmDialog({ title: "批量断开", message: `断开所选 ${selected.size} 条流并关闭全部订阅？`, confirmLabel: "全部断开", danger: true })) return;
-        bulk.disabled = true; bulk.classList.add("loading");
-        let failed = 0;
-        for (const path of [...selected]) {
-          try { await apiV1("/kick?path=" + encodeURIComponent(path), { method: "POST" }); }
-          catch (_) { failed += 1; }
-        }
-        const total = selected.size;
+        if (!await confirmDialog({ title: "批量断开", message: `断开所选 ${selected.size} 条流并关闭全部订阅？此操作不可撤销。`, confirmLabel: "全部断开", danger: true, level: "high" })) return;
+        bulk.disabled = true;
+        const targets = [...selected];
+        const { ok, failures } = await kickBatch(targets, (done, total) => { bulk.textContent = `断开中 ${done}/${total}`; });
         selected.clear();
-        toast(failed ? `已断开 ${total - failed} 条，${failed} 条失败` : `已断开 ${total} 条流`, failed ? "bad" : "ok");
+        if (failures.length) {
+          bulkResultDialog("批量断开结果", ok, failures, async (items) => {
+            const retry = await kickBatch(items.map((item) => item.name));
+            if (retry.failures.length) bulkResultDialog("重试结果", retry.ok, retry.failures);
+            else toast(`已补断 ${retry.ok} 条流`, "ok");
+            ctx.reload();
+          });
+        } else toast(`已断开 ${ok} 条流`, "ok");
         ctx.reload();
       };
       let refreshing = false;
@@ -214,7 +230,7 @@ export async function render(params, ctx) {
         button.classList.toggle("active", enabled);
         button.setAttribute("aria-pressed", String(enabled));
         if (timer) { clearInterval(timer); timer = null; }
-        if (enabled) timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+        if (enabled) timer = setInterval(() => ctx.autoRefresh(), 5000);
       };
       root.querySelector("[data-live-export]").onclick = async () => {
         const collected = [];
@@ -250,7 +266,7 @@ export async function render(params, ctx) {
           sort = { field, dir: sort.field === field ? -sort.dir : 1 };
           page = 1;
           reloadWindow();
-          syncUrl();
+          syncUrl(true);
           return;
         }
         const target = event.target.closest("[data-action]");
@@ -277,6 +293,7 @@ export async function render(params, ctx) {
         }
       });
       paint();
+      ctx.setRefresh(refresh);
       setAuto(automatic);
       return () => { if (timer) clearInterval(timer); };
     },

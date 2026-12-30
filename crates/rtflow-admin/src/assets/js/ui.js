@@ -1,4 +1,4 @@
-import { esc } from "./format.js";
+import { esc, iconSvg } from "./format.js";
 import { icon } from "./icons.js";
 
 const modalRoot = () => document.getElementById("modal-root");
@@ -110,6 +110,8 @@ function removeLayer(layer) {
   if (layer.restoreFocus?.isConnected) layer.restoreFocus.focus();
 }
 
+export const hasOpenLayers = () => layerStack.length > 0;
+
 function isTopLayer(layer) {
   return layerStack[layerStack.length - 1] === layer;
 }
@@ -175,7 +177,7 @@ export function closeAllLayers() {
   }
 }
 
-export function confirmDialog({ title, message, confirmLabel = "确认", danger = false }) {
+export function confirmDialog({ title, message, confirmLabel = "确认", danger = false, level = "normal", requireText = "" }) {
   return new Promise((resolve) => {
     let settled = false;
     const settle = (value) => {
@@ -184,14 +186,23 @@ export function confirmDialog({ title, message, confirmLabel = "确认", danger 
         resolve(value);
       }
     };
+    // Consequences are graded: reversible actions use a standard dialog,
+    // irreversible ones require typing the target identifier explicitly.
+    const high = level === "high" || Boolean(requireText);
+    const body = `<p class="note">${esc(message)}</p>` + (requireText
+      ? `<div class="field"><label for="confirm-typed">输入 <code>${esc(requireText)}</code> 以确认</label><input class="input" id="confirm-typed" autocomplete="off" spellcheck="false" placeholder="${esc(requireText)}" autofocus></div>`
+      : "");
     const { close } = openDialogLayer({
       title,
-      body: `<p class="note">${esc(message)}</p>`,
-      footer: `<button class="btn" data-cancel autofocus>取消</button><button class="btn ${danger ? "danger" : "primary"}" data-confirm>${esc(confirmLabel)}</button>`,
+      body,
+      footer: `<button class="btn" data-cancel${requireText ? "" : " autofocus"}>取消</button><button class="btn ${high ? "danger strong" : danger ? "danger" : "primary"}" data-confirm${requireText ? " disabled" : ""}>${esc(confirmLabel)}</button>`,
       onClose: () => settle(false),
       onMount(root) {
+        const input = root.querySelector("#confirm-typed");
+        const button = root.querySelector("[data-confirm]");
+        if (input && button) input.oninput = () => { button.disabled = input.value.trim() !== requireText; };
         root.querySelector("[data-cancel]").onclick = () => { close(); settle(false); };
-        root.querySelector("[data-confirm]").onclick = () => { settle(true); close(); };
+        button.onclick = () => { settle(true); close(); };
       },
     });
   });
@@ -260,7 +271,7 @@ export function openCommandPalette(commands) {
       const heading = command.group && command.group !== group ? `<div class="command-group">${esc(command.group)}</div>` : "";
       group = command.group || group;
       return `${heading}<button type="button" role="option" id="command-item-${index}" aria-selected="${index === selected}" tabindex="-1" class="command-item ${index === selected ? "active" : ""}" data-command="${index}">
-        <span class="command-icon">${command.icon || "›"}</span>
+        <span class="command-icon">${iconSvg(command.icon || "chevron")}</span>
         <span><strong>${esc(command.label)}</strong>${command.hint ? `<small>${esc(command.hint)}</small>` : ""}</span>
         ${command.shortcut ? `<span class="command-shortcut">${esc(command.shortcut)}</span>` : ""}
       </button>`;
@@ -382,6 +393,24 @@ export function field(label, input, { hint = "", className = "" } = {}) {
   const hintId = hint ? `${id}-hint` : "";
   const tagged = input.replace(/^<(input|select|textarea)\b/, `<$1 id="${id}"${hintId ? ` aria-describedby="${hintId}"` : ""}`);
   return `<div class="field ${className}"><label for="${id}">${esc(label)}</label>${tagged}${hint ? `<span class="hint" id="${hintId}">${esc(hint)}</span>` : ""}</div>`;
+}
+
+export function bulkResultDialog(title, okCount, failures, retry = null) {
+  const rows = failures.map((item) =>
+    `<div class="detail-item"><span class="mono">${esc(item.name)}</span><strong class="cell-sub">${esc(item.message)}</strong></div>`).join("");
+  openDialog({
+    title,
+    body: `<p class="note">成功 ${okCount} 项，失败 ${failures.length} 项。</p><div class="stack">${rows}</div>`,
+    footer: `<button class="btn" data-close-dialog>关闭</button>${retry ? `<button class="btn primary" data-retry-failed>重试失败项</button>` : ""}`,
+    onMount(root) {
+      root.querySelector("[data-retry-failed]")?.addEventListener("click", async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try { await retry(failures); closeDialog(); }
+        catch (error) { toast("重试失败：" + (error?.message || error), "bad"); button.disabled = false; }
+      });
+    },
+  });
 }
 
 export const checkbox = (name, label, checked = false) =>

@@ -56,10 +56,10 @@ export async function render(params, ctx) {
     actions: `<span class="meta" data-ov-updated>更新于 --</span><button class="btn small ghost active" data-overview-auto>自动刷新：开</button><button class="btn small" data-overview-refresh>刷新</button>`,
     html: `
       <div class="stat-grid">
-        <div class="stat"><div class="label">在线流</div><div class="value" data-ov="mounts">${num(data.overview.mounts)}</div><div class="hint"><span data-ov="publishers">${num(data.overview.publishers)}</span> 个发布中</div></div>
+        <div class="stat primary"><div class="label">在线流</div><div class="value" data-ov="mounts">${num(data.overview.mounts)}</div><div class="hint"><span data-ov="publishers">${num(data.overview.publishers)}</span> 个发布中</div></div>
+        <div class="stat ${d.attention.length ? "attention" : ""}"><div class="label">需要关注</div><div class="value ${d.attention.length ? "warn" : ""}" data-ov="attention-count">${num(d.attention.length)}</div><div class="hint">代理 / SRT / 录制异常</div></div>
         <div class="stat"><div class="label">观看连接</div><div class="value" data-ov="subscribers">${num(data.overview.subscribers)}</div><div class="hint">RTP <span data-ov="rtp">${bytes(data.overview.rtp_octets)}</span></div></div>
         <div class="stat"><div class="label">代理推流中</div><div class="value" data-ov="proxy-streaming">${num(data.proxies.filter((item) => item.state === "streaming").length)}</div><div class="hint">共 <span data-ov="proxy-total">${num(data.proxies.length)}</span> 个代理</div></div>
-        <div class="stat ${d.attention.length ? "attention" : ""}"><div class="label">需要关注</div><div class="value ${d.attention.length ? "warn" : ""}" data-ov="attention-count">${num(d.attention.length)}</div><div class="hint">代理 / SRT / 录制异常</div></div>
       </div>
       <div class="quick-actions">
         <a class="quick-action" href="#/config/paths${ctx.readonly ? "" : "?new=1"}"><span class="kicker">配置</span><strong>${ctx.readonly ? "查看路径" : "新建路径"}</strong><small>注册路径与发布策略</small></a>
@@ -101,6 +101,7 @@ export async function render(params, ctx) {
       let metric = "frames";
       let windowSeconds = 120;
       let previous = { frames: Number(data.overview.accepted_frames || 0), at: Date.now() };
+      let lastAttention = d.attention.length;
       const drawTrend = () => {
         const line = root.querySelector("[data-trend-line]");
         const area = root.querySelector("[data-trend-area]");
@@ -174,7 +175,14 @@ export async function render(params, ctx) {
         set("attention-count", num(view.attention.length));
         const attentionValue = root.querySelector('[data-ov="attention-count"]');
         attentionValue?.classList.toggle("warn", view.attention.length > 0);
-        attentionValue?.closest(".stat")?.classList.toggle("attention", view.attention.length > 0);
+        const attentionCard = attentionValue?.closest(".stat");
+        attentionCard?.classList.toggle("attention", view.attention.length > 0);
+        if (attentionCard && view.attention.length > lastAttention) {
+          attentionCard.classList.remove("pulse");
+          void attentionCard.offsetWidth;
+          attentionCard.classList.add("pulse");
+        }
+        lastAttention = view.attention.length;
         set("attention-list-count", `${view.attention.length} 项`);
         const setRuntime = (key, value) => { const node = root.querySelector(`[data-ov-${key}]`); if (node) node.textContent = value; };
         setRuntime("runtime", uptime(next.overview.uptime_seconds));
@@ -208,7 +216,7 @@ export async function render(params, ctx) {
         button.classList.toggle("active", enabled);
         button.setAttribute("aria-pressed", String(enabled));
         if (timer) { clearInterval(timer); timer = null; }
-        if (enabled) timer = setInterval(() => { if (!document.hidden) refresh(); }, 8000);
+        if (enabled) timer = setInterval(() => ctx.autoRefresh(), 8000);
       };
       root.querySelector("[data-overview-auto]").onclick = () => setAuto(!automatic);
       root.querySelector("[data-overview-refresh]").onclick = (event) => {
@@ -223,6 +231,7 @@ export async function render(params, ctx) {
         try { await copyText(value); ctx.toast("推流地址已复制", "ok"); }
         catch (_) { ctx.toast("复制失败", "bad"); }
       });
+      ctx.setRefresh(refresh);
       setAuto(automatic);
       return () => { if (timer) clearInterval(timer); };
     },

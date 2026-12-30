@@ -51,7 +51,7 @@ export async function render(params, ctx) {
         "</div>" +
         '<div class="actions" style="margin-top:12px">' +
         '<button class="btn small" data-ha-promote' + (status.publish_active || ctx.readonly ? " disabled" : "") + ">提升本机</button>" +
-        '<button class="btn small danger" data-ha-demote' + (status.publish_active && !ctx.readonly && status.mode !== "sharded" ? "" : " disabled") + ">降级本机</button>" +
+        '<button class="btn small danger strong" data-ha-demote' + (status.publish_active && !ctx.readonly && status.mode !== "sharded" ? "" : " disabled") + ">降级本机</button>" +
         "</div>" +
         '<p class="meta" style="margin-top:8px">提升本机前先降级旧主：若更高序对端仍 active，接口会以 409 拒绝越级提升。降级将关闭发布门禁并在 10 秒后排空本机发布者。成员经心跳 gossip 自动学习（种子配置见各节点 [ha]）。</p>' +
         "</section>" +
@@ -102,6 +102,7 @@ export async function render(params, ctx) {
               message: `将本机 ${status?.node_id || ""} 降级：关闭发布门禁并在 10 秒后排空本机发布者（发布端将重连到新主）。降级前请确认新主已提升。`,
               confirmLabel: "降级",
               danger: true,
+              requireText: status.node_id || "",
             }))
           )
             return;
@@ -117,13 +118,8 @@ export async function render(params, ctx) {
             demote.classList.remove("loading");
           }
         };
-      const timer = setInterval(() => {
-        if (document.hidden) return;
-        // Never destroy an open dialog/drawer or steal focus with
-        // the periodic reload; the next tick after closing catches up.
-        if ((document.getElementById("modal-root")?.childElementCount || 0) > 0) return;
-        actx.reload();
-      }, 15000);
+      actx.setRefresh(() => actx.reload({ silent: true }));
+      const timer = setInterval(() => actx.autoRefresh(), 15000);
       return () => clearInterval(timer);
     },
   };

@@ -1,7 +1,7 @@
 import { apiV1, setCsrf, setReadonly } from "./js/api.js";
 import { icon } from "./js/icons.js";
 import { esc } from "./js/format.js";
-import { closeAllLayers, closeDialog, confirmDialog, copyText, openCommandPalette, openDialog, toast, trapFocus } from "./js/ui.js";
+import { closeAllLayers, closeDialog, confirmDialog, copyText, hasOpenLayers, openCommandPalette, openDialog, toast, trapFocus } from "./js/ui.js";
 import * as overview from "./js/pages/overview.js";
 import * as live from "./js/pages/live.js";
 import * as vod from "./js/pages/vod.js";
@@ -34,6 +34,7 @@ const routes = {
 };
 const state = { session: null, route: "overview", loading: false, counts: { live: 0, proxies: 0, srt: 0 } };
 let pageCleanup = null;
+let pageDataRefresh = null;
 let pageController = null;
 let navSeq = 0;
 
@@ -134,6 +135,7 @@ async function boot() {
 function renderLogin(message = "", username = "") {
   setReadonly(false);
   if (pageCleanup) { try { pageCleanup(); } catch (_) {} pageCleanup = null; }
+  pageDataRefresh = null;
   pageController?.abort();
   closeAllLayers();
   document.title = `登录 · ${state.session?.title || "rtflow"}`;
@@ -305,7 +307,7 @@ function renderShell() {
     syncMenu();
   };
   app.querySelector("[data-user-density]").onclick = () => { applyDensity(document.documentElement.dataset.density === "compact" ? "comfortable" : "compact"); syncMenu(); };
-  app.querySelector("[data-user-time]").onclick = () => { localStorage.setItem("rtflow-time", localStorage.getItem("rtflow-time") === "relative" ? "absolute" : "relative"); closeMenu(); navigate({ silent: true }); };
+  app.querySelector("[data-user-time]").onclick = () => { closeMenu(); toggleTimeDisplay(); };
   app.querySelector("[data-user-save-view]").onclick = () => { closeMenu(); saveCurrentView(); };
   app.querySelector("[data-user-manage-views]").onclick = () => { closeMenu(); manageViews(); };
   app.querySelector("[data-user-shortcuts]").onclick = () => { closeMenu(); openShortcuts(); };
@@ -332,6 +334,7 @@ function setCrumbs(route) {
 async function navigate(options = {}) {
   if (!state.session) return;
   if (pageCleanup) { try { pageCleanup(); } catch (_) {} pageCleanup = null; }
+  pageDataRefresh = null;
   pageController?.abort();
   pageController = new AbortController();
   const sequence = ++navSeq;
@@ -354,6 +357,17 @@ async function navigate(options = {}) {
   const scrollTop = previous.scrollTop;
   const ctx = {
     reload: (opts = {}) => navigate(Object.assign({ keepFocus: true, silent: true }, opts)),
+    // Pages register their in-place data refresh here; the shell gates
+    // automatic polling so no dialog/drawer ever has its underlying page
+    // swapped out while it is open.
+    setRefresh(fn) { pageDataRefresh = fn; },
+    autoRefresh() {
+      if (document.hidden || hasOpenLayers() || !pageDataRefresh) return;
+      try {
+        pageDataRefresh();
+        window.dispatchEvent(new CustomEvent("rtflow:data-changed"));
+      } catch (_) { /* next tick retries */ }
+    },
     signal: pageController.signal,
     toast,
     readonly: Boolean(state.session?.readonly),
@@ -416,6 +430,13 @@ function focusPageSearch() {
   if (input) { input.focus(); input.select?.(); }
 }
 
+function toggleTimeDisplay() {
+  localStorage.setItem("rtflow-time", localStorage.getItem("rtflow-time") === "relative" ? "absolute" : "relative");
+  // Prefer the page's in-place data refresh over a full navigation so
+  // scroll position, focus and expanded details survive the preference change.
+  if (pageDataRefresh) pageDataRefresh();
+  else navigate({ silent: true });
+}
 function openShortcuts() {
   const row = (keys, description) => `<div class="shortcut-row"><span>${keys.map((key) => `<kbd>${esc(key)}</kbd>`).join(" ")}</span><span>${esc(description)}</span></div>`;
   openDialog({
@@ -621,48 +642,47 @@ function saveCurrentView() {
 }
 
 function openPalette() {
-  const filters = [...document.querySelectorAll(".toolbar .seg button")].map((button) => ({
-    label: `筛选 · ${button.textContent.trim()}`, hint: "当前页面", icon: "▦", group: "筛选", keywords: "filter",
-    run: () => button.click(),
+  // Resolve current-page controls at invocation time: silent data refreshes
+  // may rebuild the toolbar while the palette is open.
+  const filters = [...document.querySelectorAll(".toolbar .seg button")].map((button, index) => ({
+    label: `筛选 · ${button.textContent.trim()}`, hint: "当前页面", icon: "filter", group: "筛选", keywords: "filter",
+    run: () => document.querySelectorAll(".toolbar .seg button")[index]?.click(),
   }));
-  const sorts = [...document.querySelectorAll(".panel [data-sort]")].map((button) => ({
-    label: `排序 · ${button.textContent.replace(/[↕↑↓]/g, "").trim()}`, hint: "当前页面", icon: "⇅", group: "排序", keywords: "sort",
-    run: () => button.click(),
+  const sorts = [...document.querySelectorAll(".panel [data-sort]")].map((button, index) => ({
+    label: `排序 · ${button.textContent.replace(/[↕↑↓]/g, "").trim()}`, hint: "当前页面", icon: "sort", group: "排序", keywords: "sort",
+    run: () => document.querySelectorAll(".panel [data-sort]")[index]?.click(),
   }));
   const paging = [];
-  const auditPrev = document.querySelector("[data-audit-prev]");
-  const auditNext = document.querySelector("[data-audit-next]");
-  if (auditPrev && !auditPrev.disabled) paging.push({ label: "分页 · 上一页", hint: "审计日志", icon: "←", group: "分页", run: () => auditPrev.click() });
-  if (auditNext && !auditNext.disabled) paging.push({ label: "分页 · 下一页", hint: "审计日志", icon: "→", group: "分页", run: () => auditNext.click() });
+  if (document.querySelector("[data-audit-prev]") && !document.querySelector("[data-audit-prev]").disabled)
+    paging.push({ label: "分页 · 上一页", hint: "审计日志", icon: "prev", group: "分页", run: () => document.querySelector("[data-audit-prev]")?.click() });
+  if (document.querySelector("[data-audit-next]") && !document.querySelector("[data-audit-next]").disabled)
+    paging.push({ label: "分页 · 下一页", hint: "审计日志", icon: "next", group: "分页", run: () => document.querySelector("[data-audit-next]")?.click() });
   const views = savedViews().map((view) => ({
-    label: `视图 · ${view.name}`, hint: view.hash, icon: "★", group: "视图", keywords: "saved view 收藏",
+    label: `视图 · ${view.name}`, hint: view.hash, icon: "star", group: "视图", keywords: "saved view 收藏",
     run: () => { location.hash = view.hash; },
   }));
   const pages = Object.entries(routes).map(([route, info]) => ({
-    label: info.label, hint: `${info.group} / ${info.label}`, icon: "→", group: "页面",
+    label: info.label, hint: `${info.group} / ${info.label}`, icon: "chevron", group: "页面",
     keywords: route,
     run: () => { location.hash = `#/${route}`; },
   }));
   const actions = [
-    { label: "刷新当前页面", hint: "重新加载当前数据", icon: "↻", shortcut: "R", group: "操作", run: () => navigate({ silent: true }) },
-    { label: "保存当前视图", hint: "保存页面与筛选条件到本地", icon: "★", group: "操作", run: () => saveCurrentView() },
-    { label: "清除当前筛选", hint: "搜索与状态恢复默认", icon: "⌫", group: "操作", run: () => clearCurrentFilters() },
-    { label: "管理保存的视图", hint: "查看或删除本地视图", icon: "☆", group: "操作", run: () => manageViews() },
-    { label: "导入视图", hint: "从 JSON 合并筛选视图", icon: "⇧", group: "操作", run: () => importViewsFile() },
-    { label: "导出视图", hint: "下载 JSON 备份", icon: "⇩", group: "操作", run: () => exportViewsFile() },
-    { label: "导出当前视图", hint: "CSV（当前页面支持时）", icon: "⇩", group: "操作", run: () => exportCurrentView() },
-    { label: "切换深浅主题", hint: "深色 / 浅色 / 跟随系统", icon: "◐", group: "操作", run: () => applyTheme(theme() === "dark" ? "light" : theme() === "light" ? "system" : "dark") },
-    { label: "主题跟随系统", hint: "随操作系统浅色/深色切换", icon: "◑", group: "操作", run: () => applyTheme("system") },
-    { label: "切换表格密度", hint: "舒适 / 紧凑", icon: "≡", group: "操作", run: () => applyDensity(document.documentElement.dataset.density === "compact" ? "comfortable" : "compact") },
-    { label: "切换时间显示", hint: localStorage.getItem("rtflow-time") === "relative" ? "当前：相对时间" : "当前：绝对时间", icon: "◷", group: "操作", run: () => {
-      localStorage.setItem("rtflow-time", localStorage.getItem("rtflow-time") === "relative" ? "absolute" : "relative");
-      navigate({ silent: true });
-    } },
-    { label: "键盘快捷键", hint: "查看可用快捷键", icon: "⌘", shortcut: "?", group: "操作", run: () => openShortcuts() },
-    { label: "复制当前页面地址", hint: "复制带 hash 的链接", icon: "⧉", group: "操作", run: async () => {
+    { label: "刷新当前页面", hint: "重新加载当前数据", icon: "refresh", shortcut: "R", group: "操作", run: () => navigate({ silent: true }) },
+    { label: "保存当前视图", hint: "保存页面与筛选条件到本地", icon: "star", group: "操作", run: () => saveCurrentView() },
+    { label: "清除当前筛选", hint: "搜索与状态恢复默认", icon: "close", group: "操作", run: () => clearCurrentFilters() },
+    { label: "管理保存的视图", hint: "查看或删除本地视图", icon: "bookmark", group: "操作", run: () => manageViews() },
+    { label: "导入视图", hint: "从 JSON 合并筛选视图", icon: "import", group: "操作", run: () => importViewsFile() },
+    { label: "导出视图", hint: "下载 JSON 备份", icon: "export", group: "操作", run: () => exportViewsFile() },
+    { label: "导出当前视图", hint: "CSV（当前页面支持时）", icon: "export", group: "操作", run: () => exportCurrentView() },
+    { label: "切换深浅主题", hint: "深色 / 浅色 / 跟随系统", icon: "theme", group: "操作", run: () => applyTheme(theme() === "dark" ? "light" : theme() === "light" ? "system" : "dark") },
+    { label: "主题跟随系统", hint: "随操作系统浅色/深色切换", icon: "theme", group: "操作", run: () => applyTheme("system") },
+    { label: "切换表格密度", hint: "舒适 / 紧凑", icon: "density", group: "操作", run: () => applyDensity(document.documentElement.dataset.density === "compact" ? "comfortable" : "compact") },
+    { label: "切换时间显示", hint: localStorage.getItem("rtflow-time") === "relative" ? "当前：相对时间" : "当前：绝对时间", icon: "time", group: "操作", run: () => toggleTimeDisplay() },
+    { label: "键盘快捷键", hint: "查看可用快捷键", icon: "help", shortcut: "?", group: "操作", run: () => openShortcuts() },
+    { label: "复制当前页面地址", hint: "复制带 hash 的链接", icon: "copy", group: "操作", run: async () => {
       try { await copyText(location.href); toast("链接已复制", "ok"); } catch (_) { toast("复制失败", "bad"); }
     } },
-    { label: "退出登录", hint: "结束当前管理员会话", icon: "⏻", group: "操作", run: async () => {
+    { label: "退出登录", hint: "结束当前管理员会话", icon: "logout", group: "操作", run: async () => {
       try { await apiV1("/logout", { method: "POST" }); } catch (_) {}
       state.session = null; renderLogin();
     } },
@@ -682,6 +702,7 @@ function openPalette() {
 const PALETTE_TTL_MS = 10000;
 let paletteResources = null;
 let paletteFetchedAt = 0;
+window.addEventListener("rtflow:data-changed", () => { paletteFetchedAt = 0; });
 
 async function loadPaletteResources() {
   const [streams, vods, paths] = await Promise.all([
@@ -691,15 +712,15 @@ async function loadPaletteResources() {
   ]);
   return [
     ...streams.slice(0, 8).map((stream) => ({
-      label: `流 · ${stream.name}`, hint: `${stream.path} · ${stream.video?.codec || "媒体"}`, icon: "▷", group: "直播流", keywords: "live stream",
+      label: `流 · ${stream.name}`, hint: `${stream.path} · ${stream.video?.codec || "媒体"}`, icon: "live", group: "直播流", keywords: "live stream",
       run: () => { location.hash = `#/live?q=${encodeURIComponent(stream.path)}`; },
     })),
     ...paths.slice(0, 6).map((path) => ({
-      label: `路径 · /${path.name}`, hint: "配置 / 路径", icon: "⌁", group: "路径", keywords: "path config",
+      label: `路径 · /${path.name}`, hint: "配置 / 路径", icon: "paths", group: "路径", keywords: "path config",
       run: () => { location.hash = `#/config/paths?q=${encodeURIComponent(path.name)}`; },
     })),
     ...vods.slice(0, 6).map((vod) => ({
-      label: `点播 · ${vod.title}`, hint: "运行 / 点播", icon: "▤", group: "点播", keywords: "vod recording",
+      label: `点播 · ${vod.title}`, hint: "运行 / 点播", icon: "vod", group: "点播", keywords: "vod recording",
       run: () => { location.hash = `#/vod?q=${encodeURIComponent(vod.title)}`; },
     })),
   ];
@@ -707,10 +728,10 @@ async function loadPaletteResources() {
 window.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
-    if (state.session) openPalette();
+    if (state.session && !hasOpenLayers()) openPalette();
     return;
   }
-  if (!state.session) return;
+  if (!state.session || hasOpenLayers()) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "e") {
     event.preventDefault();
     exportCurrentView();
@@ -722,6 +743,7 @@ window.addEventListener("keydown", (event) => {
   else if (event.key.toLowerCase() === "r") { event.preventDefault(); navigate({ silent: true }); }
 });
 window.addEventListener("hashchange", () => navigate());
+window.addEventListener("popstate", () => navigate());
 setInterval(() => { if (state.session && !document.hidden) refreshCounts(); }, 10000);
 window.addEventListener("beforeprint", () => {
   const contentEl = document.getElementById("content");

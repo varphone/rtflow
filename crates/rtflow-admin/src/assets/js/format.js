@@ -1,3 +1,6 @@
+import { iconSvg } from "./icons.js";
+export { iconSvg };
+
 export const esc = (value) => String(value ?? "")
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -76,31 +79,6 @@ export const errorBanner = (message) => `<div class="error-banner" role="alert">
 export function empty(title, hint, icon = "inbox", action = "") {
   return `<div class="empty">${iconSvg(icon)}<h3>${esc(title)}</h3><div class="faint">${esc(hint)}</div>${action ? `<div class="actions" style="justify-content:center;margin-top:14px">${action}</div>` : ""}</div>`;
 }
-
-export function iconSvg(name) {
-  const paths = {
-    inbox: '<path d="M4 4h16v16H4z"/><path d="M4 13h4l2 3h4l2-3h4"/>',
-    play: '<path d="M8 5v14l11-7z"/>',
-    live: '<path d="M4 6h10v12H4z"/><path d="M14 10l6-3v10l-6-3"/>',
-    vod: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>',
-    paths: '<path d="M4 6h7v5H4zM13 13h7v5h-7z"/><path d="M11 8h4v7"/>',
-    keys: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 4l4 4M14 6l3 3"/>',
-    proxy: '<path d="M4 7h16v10H4z"/><path d="M8 11h8"/>',
-    srt: '<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
-    record: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/>',
-    audit: '<path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
-    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
-    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
-    refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
-    plus: '<path d="M12 5v14M5 12h14"/>',
-    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
-    edit: '<path d="M4 20h4L20 8l-4-4L4 16z"/>',
-    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
-    power: '<path d="M12 3v9"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/>',
-  };
-  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[name] || paths.inbox}</svg>`;
-}
-
 
 export function exportCsv(filename, header, rows) {
   const quote = (value) => {

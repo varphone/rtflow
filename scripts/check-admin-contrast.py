@@ -58,7 +58,7 @@ def main():
             ratio = contrast(t[fg], t[bg])
             if ratio < AA:
                 failures.append(f"{name}: {fg} ({t[fg]}) on {bg} ({t[bg]}) = {ratio:.2f}:1 < {AA} [{usage}]")
-        for btn_bg in ("--accent-strong", "--accent-hover"):
+        for btn_bg in ("--accent-strong", "--accent-hover", "--bad-strong"):
             ratio = contrast("#ffffff", t[btn_bg])
             if ratio < AA:
                 failures.append(f"{name}: #ffffff on {btn_bg} ({t[btn_bg]}) = {ratio:.2f}:1 < {AA} [primary button]")
@@ -67,7 +67,7 @@ def main():
         for line in failures:
             print("  " + line)
         return 1
-    print(f"contrast: ok ({len(themes)} themes, {len(pairs) + 2} pairs >= {AA}:1)")
+    print(f"contrast: ok ({len(themes)} themes, {len(pairs) + 3} pairs >= {AA}:1)")
     return 0
 
 if __name__ == "__main__":

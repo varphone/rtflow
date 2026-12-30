@@ -156,7 +156,7 @@ export async function render(params, ctx) {
           if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.classList.remove("loading"); }
         }
       };
-      const syncUrl = () => {
+      const syncUrl = (push = false) => {
         const params = new URLSearchParams();
         if (query.trim()) params.set("q", query.trim());
         if (status !== "all") params.set("status", status);
@@ -164,7 +164,7 @@ export async function render(params, ctx) {
         if (sort.dir === -1) params.set("dir", "-1");
         if (page > 1) params.set("page", String(page));
         const qs = params.toString();
-        history.replaceState(null, "", `#/config/recordings${qs ? `?${qs}` : ""}`);
+        (push ? history.pushState : history.replaceState).call(history, null, "", `#/config/recordings${qs ? `?${qs}` : ""}`);
       };
       let searchTimer = null;
       search.oninput = () => {
@@ -181,16 +181,16 @@ export async function render(params, ctx) {
           all = result.items;
           totalRecs = result.total;
           paint();
-          syncUrl();
+          syncUrl(true);
         } catch (_) { page = before; }
       };
       prevBtn?.addEventListener("click", () => gotoPage(-1));
       nextBtn?.addEventListener("click", () => gotoPage(1));
       reset.onclick = () => {
         query = ""; status = "all"; sort = { field: "path", dir: 1 }; page = 1; search.value = "";
-        sync(); reloadWindow(); syncUrl();
+        sync(); reloadWindow(); syncUrl(true);
       };
-      root.querySelectorAll("[data-rec-status]").forEach((button) => button.onclick = () => { status = button.dataset.recStatus; page = 1; reloadWindow(); syncUrl(); });
+      root.querySelectorAll("[data-rec-status]").forEach((button) => button.onclick = () => { status = button.dataset.recStatus; page = 1; reloadWindow(); syncUrl(true); });
       root.addEventListener("click", async (event) => {
         const sorter = event.target.closest("[data-sort]");
         if (sorter) {
@@ -198,7 +198,7 @@ export async function render(params, ctx) {
 sort = { field, dir: sort.field === field ? -sort.dir : 1 };
           page = 1;
           reloadWindow();
-          syncUrl();
+          syncUrl(true);
           return;
         }
         const target = event.target.closest("[data-action]");
@@ -248,7 +248,8 @@ sort = { field, dir: sort.field === field ? -sort.dir : 1 };
       panel.addEventListener("mouseleave", () => { hovered = false; });
       panel.addEventListener("focusin", () => { focused = true; });
       panel.addEventListener("focusout", (event) => { if (!panel.contains(event.relatedTarget)) focused = false; });
-      const timer = setInterval(() => { if (!document.hidden && !hovered && !focused) refresh(); }, 2000);
+      ctx.setRefresh(refresh);
+      const timer = setInterval(() => { if (!hovered && !focused) ctx.autoRefresh(); }, 2000);
       return () => clearInterval(timer);
     },
   };

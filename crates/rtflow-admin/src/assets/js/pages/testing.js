@@ -109,11 +109,12 @@ max_jobs = 2</pre><p class="note">启用后仅管理员可操作，且只允许�
         button.onclick = () => { location.hash = `#/live?q=${encodeURIComponent(button.dataset.testLive)}`; };
       });
       root.querySelector("[data-test-refresh]")?.addEventListener("click", () => ctx.reload());
+      ctx.setRefresh(() => ctx.reload({ silent: true }));
       if (jobs.some((job) => ["starting", "running", "stopping"].includes(job.state))) {
         timer = setInterval(() => {
           // Reloading would collapse an expanded stderr <details>.
           if (root.querySelector("details[open]")) return;
-          ctx.reload({ silent: true });
+          ctx.autoRefresh();
         }, 2000);
       }
       return () => { if (timer) clearInterval(timer); };

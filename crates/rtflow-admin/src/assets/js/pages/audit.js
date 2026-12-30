@@ -139,17 +139,17 @@ export async function render(params) {
         auto.classList.toggle("active", enabled);
         auto.setAttribute("aria-pressed", String(enabled));
         if (timer) { clearInterval(timer); timer = null; }
-        if (enabled) timer = setInterval(() => { if (!document.hidden && !hovered && !focused) refresh(); }, 5000);
+        if (enabled) timer = setInterval(() => { if (!hovered && !focused) ctx.autoRefresh(); }, 5000);
       };
-      newButton.onclick = () => { reloadFirstPage(); syncUrl(); };
-      const syncUrl = () => {
+      newButton.onclick = () => { reloadFirstPage(); syncUrl(true); };
+      const syncUrl = (push = false) => {
         const params = new URLSearchParams();
         if (search.value.trim()) params.set("q", search.value.trim());
         if (kind !== "all") params.set("kind", kind);
         if (category !== "all") params.set("type", category);
         if (page > 1) params.set("page", String(page));
         const query = params.toString();
-        history.replaceState(null, "", `#/audit${query ? `?${query}` : ""}`);
+        (push ? history.pushState : history.replaceState).call(history, null, "", `#/audit${query ? `?${query}` : ""}`);
       };
       let searchTimer = null;
       search.oninput = () => {
@@ -166,20 +166,20 @@ export async function render(params) {
           root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item.dataset.auditKind === "all"); item.setAttribute("aria-pressed", String(item.dataset.auditKind === "all")); });
         }
         reloadFirstPage();
-        syncUrl();
+        syncUrl(true);
       };
       root.querySelectorAll("[data-audit-kind]").forEach((button) => button.onclick = () => {
         kind = button.dataset.auditKind;
         if (kind === "auth" && category !== "all" && category !== "auth") { category = "all"; categorySelect.value = "all"; }
         root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item === button); item.setAttribute("aria-pressed", String(item === button)); });
         reloadFirstPage();
-        syncUrl();
+        syncUrl(true);
       });
       reset.onclick = () => {
         search.value = ""; kind = "all"; category = "all"; page = 1;
         categorySelect.value = "all";
         root.querySelectorAll("[data-audit-kind]").forEach((item) => { item.classList.toggle("active", item.dataset.auditKind === "all"); item.setAttribute("aria-pressed", String(item.dataset.auditKind === "all")); });
-        reloadFirstPage(); syncUrl();
+        reloadFirstPage(); syncUrl(true);
       };
       const gotoPage = async (delta) => {
         const before = page;
@@ -190,7 +190,7 @@ export async function render(params) {
           totalEvents = result.total;
           lastTotal = result.total;
           paint();
-          syncUrl();
+          syncUrl(true);
         } catch (_) { page = before; }
       };
       prev.onclick = () => gotoPage(-1);
@@ -221,6 +221,7 @@ export async function render(params) {
       auditPanel.addEventListener("focusin", () => { focused = true; });
       auditPanel.addEventListener("focusout", (event) => { if (!auditPanel.contains(event.relatedTarget)) focused = false; });
       paint();
+      ctx.setRefresh(refresh);
       setAuto(automatic);
       return () => { if (timer) clearInterval(timer); };
     },

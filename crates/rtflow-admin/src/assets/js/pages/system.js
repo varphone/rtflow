@@ -1,6 +1,6 @@
 import { apiV1 } from "../api.js";
 import { bytes, esc, uptime } from "../format.js";
-import { confirmDialog, copyText, toast } from "../ui.js";
+import { confirmDialog, copyText, hasOpenLayers, toast } from "../ui.js";
 
 export async function render(params, ctx) {
   const settled = await Promise.allSettled([apiV1("/system"), apiV1("/config"), apiV1("/storage")]);
@@ -128,7 +128,7 @@ export async function render(params, ctx) {
       };
       const timer = setInterval(async () => {
         tick();
-        if (document.hidden) return;
+        if (document.hidden || hasOpenLayers()) return;
         try {
           const [latest, latestStorage] = await Promise.all([apiV1("/system"), apiV1("/storage")]);
           if (mountsNode) mountsNode.textContent = String(Number(latest.mounts || 0));

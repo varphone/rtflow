@@ -26,7 +26,8 @@ export async function render(params, ctx) {
     actions: `<button class="btn small" data-action="export">导出</button>${ctx.readonly ? "" : `<button class="btn small primary" data-action="create">新建路径</button>`}<button class="btn small" data-action="refresh">刷新</button>`,
     html: `<div class="toolbar"><div class="search">${iconSvg("search")}<input class="input" type="search" data-path-search aria-label="搜索路径" value="${esc(query)}" placeholder="搜索路径"></div><div class="seg"><button data-path-state="all" aria-pressed="${stateFilter === "all"}" class="${stateFilter === "all" ? "active" : ""}">全部</button><button data-path-state="enabled" aria-pressed="${stateFilter === "enabled"}" class="${stateFilter === "enabled" ? "active" : ""}">启用</button><button data-path-state="disabled" aria-pressed="${stateFilter === "disabled"}" class="${stateFilter === "disabled" ? "active" : ""}">停用</button></div><span class="meta" data-path-count>${initial.length} 条 · ${initial.filter((item) => item.enabled).length} 启用</span><button class="btn small ghost" data-path-reset ${query.trim() || stateFilter !== "all" ? "" : "hidden"}>重置</button></div>
       <section class="panel" data-path-panel>${initial.length ? table(initial, ctx.readonly) : empty("暂无路径记录", ctx.readonly ? "当前为只读模式，路径由服务端配置提供" : "新建路径或通过配置提供 glob 规则", "paths", ctx.readonly ? "" : `<a class="btn small" href="#/config/paths?new=1">新建路径</a>`)}</section>`,
-    mount(root) {
+    mount(root, ctx) {
+      ctx.setRefresh(() => ctx.reload({ silent: true }));
       const panel = root.querySelector("[data-path-panel]");
       const count = root.querySelector("[data-path-count]");
       const search = root.querySelector("[data-path-search]");
@@ -41,25 +42,25 @@ export async function render(params, ctx) {
         panel.innerHTML = visible.length ? table(visible, ctx.readonly) : empty("没有匹配的路径", "调整搜索条件或新建路径", "paths");
         syncSortAria(panel, sort);
       };
-      const syncUrl = () => {
+      const syncUrl = (push = false) => {
         const params = new URLSearchParams();
         if (query.trim()) params.set("q", query.trim());
         if (stateFilter !== "all") params.set("state", stateFilter);
         if (sort.field !== "name" || sort.dir !== 1) params.set("sort", sort.field);
         if (sort.dir === -1) params.set("dir", "-1");
         const qs = params.toString();
-        history.replaceState(null, "", `#/config/paths${qs ? `?${qs}` : ""}`);
+        (push ? history.pushState : history.replaceState).call(history, null, "", `#/config/paths${qs ? `?${qs}` : ""}`);
       };
       search.oninput = () => { query = search.value; paint(); syncUrl(); };
       reset.onclick = () => {
         query = ""; stateFilter = "all"; search.value = "";
         syncState();
-        paint(); syncUrl();
+        paint(); syncUrl(true);
       };
       root.querySelectorAll("[data-path-state]").forEach((button) => button.onclick = () => {
         stateFilter = button.dataset.pathState;
         syncState();
-        paint(); syncUrl();
+        paint(); syncUrl(true);
       });
       root.querySelector("[data-action=refresh]").onclick = () => ctx.reload();
       root.querySelector("[data-action=export]").onclick = () => {
@@ -79,7 +80,7 @@ export async function render(params, ctx) {
           const field = sorter.dataset.sort;
           sort = { field, dir: sort.field === field ? -sort.dir : 1 };
           paint();
-          syncUrl();
+          syncUrl(true);
           return;
         }
         const target = event.target.closest("[data-action]");
@@ -101,7 +102,7 @@ export async function render(params, ctx) {
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
         }
         if (target.dataset.action === "delete") {
-          if (!await confirmDialog({ title: "删除路径", message: `删除 ${item.name}？`, confirmLabel: "删除", danger: true })) return;
+          if (!await confirmDialog({ title: "删除路径", message: `删除 ${item.name}？`, confirmLabel: "删除", danger: true, requireText: item.name })) return;
           target.disabled = true; target.classList.add("loading");
           try { await apiV1("/paths/" + encodeURIComponent(item.name), { method: "DELETE", headers: item.revision ? { "If-Match": String(item.revision) } : {} }); toast("路径已删除", "ok"); ctx.reload(); }
           catch (error) { toast(error.message, "bad"); target.disabled = false; target.classList.remove("loading"); }
@@ -151,7 +152,7 @@ function table(items, readonly = false) {
     ${items.map((item) => `<tr><td><button class="link-cell mono" data-action="detail" data-name="${esc(item.name)}" title="/${esc(item.name)}">/${esc(item.name)}</button><div class="cell-sub">${item.enabled ? "启用" : "停用"}</div></td>
       <td><span class="badge">${esc(sourceLabel(item))}</span>${item.metadata?.managed_by === "rtsp-pull" ? '<span class="badge codec" style="margin-left:4px">拉流托管</span>' : ""}</td><td>${item.publish ? '<span class="badge ok">发布</span>' : ""} ${item.read ? '<span class="badge ok">观看</span>' : '<span class="badge bad">不可读</span>'}</td>
       <td>${item.record ? '<span class="badge ok">开启</span>' : "—"}</td><td class="mono">${item.max_readers || "∞"}</td><td>${dateTime(item.updated_at)}</td>
-      <td><div class="row-actions">${!readonly && pathWritable(item) ? `<button class="btn small" data-action="edit" data-name="${esc(item.name)}">编辑</button><button class="btn small ghost" data-action="toggle" data-name="${esc(item.name)}">${item.enabled ? "停用" : "启用"}</button>` : ""}${readonly ? "" : `<button class="btn small ghost" data-action="kick" data-name="${esc(item.name)}">断开</button>`}${!readonly && pathWritable(item) ? `<button class="btn small danger" data-action="delete" data-name="${esc(item.name)}">删除</button>` : ""}</div></td></tr>`).join("")}
+      <td><div class="row-actions">${!readonly && pathWritable(item) ? `<button class="btn small" data-action="edit" data-name="${esc(item.name)}">编辑</button><button class="btn small ghost" data-action="toggle" data-name="${esc(item.name)}">${item.enabled ? "停用" : "启用"}</button>` : ""}${readonly ? "" : `<button class="btn small ghost" data-action="kick" data-name="${esc(item.name)}">断开</button>`}${!readonly && pathWritable(item) ? `<button class="btn small danger strong" data-action="delete" data-name="${esc(item.name)}">删除</button>` : ""}</div></td></tr>`).join("")}
   </tbody></table></div>`;
 }
 
