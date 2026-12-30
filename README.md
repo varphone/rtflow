@@ -17,7 +17,7 @@ WebRTC（WHIP/WHEP）、HLS/LL-HLS、DASH、HTTP-FLV/WS-FLV，以及开箱即用
 - **嵌入式同样一等公民**：`embedded-gateway` profile、HiMPP 示例、可裁剪 feature；
   Linux 与 Windows 均有预编译 `rtflow-server`。
 
-当前版本 **0.13.0**（MSRV 1.95）。完整文档入口：[docs/README.md](docs/README.md)。
+当前版本 **1.0.0**（MSRV 1.95）。完整文档入口：[docs/README.md](docs/README.md)。
 
 ## 能力总览
 
@@ -244,7 +244,7 @@ cargo build --examples
 
 ## 状态与许可
 
-- 版本：`0.13.0`（0.x 语义：破坏性变更集中在 minor，迁移指南随版本提供）。MSRV 为
+- 版本：`1.0.0`（1.x 起遵循 SemVer：破坏性变更进入 major；1.0.0 不兼容预发布 0.x 的配置与状态 DB，请全新部署）。MSRV 为
   Rust 1.95（edition 2024），以 CI 的 `msrv` job 为准。
 - 平台：Linux 为主要目标；Windows 提供 `rtflow-server` 预编译二进制；嵌入式 Linux/Yocto
   使用 `embedded-gateway` profile。

@@ -10,7 +10,7 @@
 | 部署 `rtflow-server` | [guides/server.md](guides/server.md) → [guides/admin.md](guides/admin.md) → [guides/logging.md](guides/logging.md) |
 | 接入摄像头 / 做拉流代理 | [guides/camera.md](guides/camera.md) → [guides/proxy.md](guides/proxy.md) → [guides/embedded.md](guides/embedded.md) |
 | 改协议 / 加模块 | [architecture/overview.md](architecture/overview.md) → [architecture/decisions/0003-layering-rules.md](architecture/decisions/0003-layering-rules.md) → [guides/testing.md](guides/testing.md) |
-| 升级版本 | 对应版本的 [guides/migration/](guides/migration/0.12-to-0.13.md) |
+| 升级版本 | 对应版本的 [guides/migration/](guides/migration/1.0.md) |
 | 发版 | [guides/release.md](guides/release.md) |
 
 ## 架构与能力矩阵

@@ -5,8 +5,11 @@
 
 ## [Unreleased]
 
+## [1.0.0]
+
 ### Fixed
 
+- WebRTC TURN 的 HMAC-SHA1 用 expect 断言初始化必成功，触发 CI panic-free 门禁（unwrap/expect/panic 零容忍）：改为不可达错误路径返回零 MAC 的 fail-closed 处理（HMAC 任意密钥长度均可初始化，签名与验签两条路径都安全失败）。
 - 管理界面无障碍审计（axe-core 双视口 12 页全量扫描）修复：系统表单视图 112 个字段缺失 label 关联（critical）改为 id/htmlFor 配对、Field 组件自动为单控件注入 id 并关联 label；配置结构可滚动区域补 tabIndex/role/region；7 个列表页空表头补 sr-only「操作」文本；点播卡片与空状态标题 h3 改 h2 修正标题层级；Shell 品牌/搜索触发器/健康状态三处可见文本未包含在无障碍名称中（Label in Name）补齐；顶栏用户名 --muted 对比度不达 4.5:1 改用 --text。修复后双视口 12 页 axe 零违规。
 - 拉流代理编辑保存失败（400）：前端提交 `request_timeout_ms`/`media_idle_timeout_ms` 两键，而服务端 ProxyUpstream 只接受 humantime 字符串 `request_timeout`/`media_idle_timeout`（deny_unknown_fields 直接拒绝），导致任何经表单编辑既有拉流源的操作都失败且抽屉不关闭。前端改为按毫秒整数提交 humantime 字符串（types 接口同步补写字段），并保留读取视图 *_ms 数字的预填兼容。
 - 停止录制后任务行消失且无入口再启动：`RecordingSupervisor::stop` 原先直接移除会话，控制台既看不到最终分段/字节统计，也没有「开始」复活入口（基础筛选中的「已停止」永远为空）。现 stop 将已完成会话（recorder 已交还、统计落盘）保留在状态表中，status 对无 recorder 会话回退到落盘统计；start 对已停止条目替换重建，tick/shutdown 只 finalize 仍在录制的会话（避免重复 RecordDone 钩子），手动停止仍经 suppressed 阻止自动拉起。
