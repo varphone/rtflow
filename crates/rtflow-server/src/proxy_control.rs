@@ -1,31 +1,8 @@
 //! Proxy startup/reload/metrics glue for the application.
 use crate::config::{ProxyMount, ProxySection};
 use rtflow::server::ProxyService;
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
-
-#[derive(serde::Deserialize, serde::Serialize, Default)]
-struct ProxyOverlay {
-    mounts: Vec<ProxyMount>,
-}
-
-/// One-time legacy import: mounts from a pre-database
-/// proxies.toml overlay, when present. The caller archives the
-/// file after seeding the business database.
-pub(crate) fn legacy_overlay_mounts(state_dir: &Path) -> Option<Vec<ProxyMount>> {
-    let path = state_dir.join("proxies.toml");
-    let text = std::fs::read_to_string(&path).ok()?;
-    match toml::from_str::<ProxyOverlay>(&text) {
-        Ok(overlay) => {
-            tracing::info!(path = %path.display(), "legacy proxy overlay imported for database seeding");
-            Some(overlay.mounts)
-        }
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "legacy proxy overlay ignored");
-            None
-        }
-    }
-}
 
 pub(crate) fn ensure_mount(
     config: &ProxySection,

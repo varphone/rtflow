@@ -10,14 +10,9 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier, password_hash::phc::Passw
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
-    path::Path,
     sync::{Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-
-const STORE_FILE: &str = "keys.json";
-const STORE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -101,12 +96,6 @@ pub struct IssuedKey {
     pub secret: String,
 }
 
-#[derive(Deserialize, Serialize)]
-struct StoreFile {
-    version: u32,
-    keys: Vec<KeyRecord>,
-}
-
 pub struct KeyStore {
     store: Arc<Store>,
     keys: RwLock<Vec<KeyRecord>>,
@@ -123,19 +112,8 @@ impl KeyStore {
         Self::with_store(config, store)
     }
 
-    pub(crate) fn with_store(config: &Config, store: Arc<Store>) -> Result<Self, KeyError> {
-        let mut keys = store::keys::load_all(&store).map_err(key_store_error)?;
-        if keys.is_empty() {
-            let file = config.server.state_dir.join(STORE_FILE);
-            keys = load_file(&file)?;
-            for key in &keys {
-                store::keys::insert(&store, key).map_err(key_store_error)?;
-            }
-            if file.exists() {
-                let archived = file.with_extension(format!("json.migrated-{}", unix_now()));
-                let _ = fs::rename(&file, archived);
-            }
-        }
+    pub(crate) fn with_store(_config: &Config, store: Arc<Store>) -> Result<Self, KeyError> {
+        let keys = store::keys::load_all(&store).map_err(key_store_error)?;
         Ok(Self {
             store,
             keys: RwLock::new(keys),
@@ -308,22 +286,6 @@ impl KeyStore {
     }
 }
 
-fn load_file(path: &Path) -> Result<Vec<KeyRecord>, KeyError> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Ok(Vec::new());
-    };
-    let file: StoreFile = serde_json::from_str(&text)
-        .map_err(|error| KeyError::Corrupt(format!("{}: {error}", path.display())))?;
-    if file.version != STORE_VERSION {
-        return Err(KeyError::Corrupt(format!(
-            "{}: unsupported version {}",
-            path.display(),
-            file.version
-        )));
-    }
-    Ok(file.keys)
-}
-
 fn key_store_error(error: StoreError) -> KeyError {
     match error {
         StoreError::NotFound(_) => KeyError::NotFound(String::new()),
@@ -353,6 +315,7 @@ pub enum KeyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn issue_verify_revoke() {

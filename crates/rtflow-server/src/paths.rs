@@ -14,14 +14,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    fs,
-    path::Path,
     sync::{Arc, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
-
-const STORE_FILE: &str = "paths.json";
-const STORE_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -175,12 +170,6 @@ impl PathSpec {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-struct StoreFile {
-    version: u32,
-    paths: Vec<PathRecord>,
-}
-
 pub struct PathStore {
     store: Arc<Store>,
     rules: RwLock<BTreeMap<String, PathRule>>,
@@ -201,23 +190,11 @@ impl PathStore {
         persist_dynamic: bool,
         store: Arc<Store>,
     ) -> Result<Self, PathError> {
-        let mut records: BTreeMap<String, PathRecord> = store::paths::load_all(&store)
+        let records: BTreeMap<String, PathRecord> = store::paths::load_all(&store)
             .map_err(path_store_error)?
             .into_iter()
             .map(|record| (record.name.clone(), record))
             .collect();
-        if records.is_empty() {
-            let legacy = load_file(&config.server.state_dir.join(STORE_FILE))?;
-            for record in legacy.into_values() {
-                store::paths::insert(&store, &record).map_err(path_store_error)?;
-                records.insert(record.name.clone(), record);
-            }
-            let legacy_file = config.server.state_dir.join(STORE_FILE);
-            if legacy_file.exists() {
-                let archived = legacy_file.with_extension(format!("json.migrated-{}", unix_now()));
-                let _ = fs::rename(&legacy_file, archived);
-            }
-        }
         let mut rules = config.paths.clone();
         if rules.is_empty() {
             rules.insert("**".into(), PathRule::default());
@@ -626,26 +603,6 @@ pub fn validate_name(name: &str) -> Result<(), PathError> {
     Ok(())
 }
 
-fn load_file(path: &Path) -> Result<BTreeMap<String, PathRecord>, PathError> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Ok(BTreeMap::new());
-    };
-    let file: StoreFile = serde_json::from_str(&text)
-        .map_err(|error| PathError::Corrupt(format!("{}: {error}", path.display())))?;
-    if file.version != STORE_VERSION {
-        return Err(PathError::Corrupt(format!(
-            "{}: unsupported version {}",
-            path.display(),
-            file.version
-        )));
-    }
-    Ok(file
-        .paths
-        .into_iter()
-        .map(|record| (record.name.clone(), record))
-        .collect())
-}
-
 pub fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -672,6 +629,7 @@ pub enum PathError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(1);
