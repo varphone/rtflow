@@ -126,6 +126,8 @@ export function ShellLayout() {
     return () => window.removeEventListener("keydown", onKey);
   }, [app.session, app.layerCount, navigate]);
 
+  useEffect(() => { if (app.layerCount > 0) setUserMenu(false); }, [app.layerCount]);
+
   useEffect(() => {
     const onClick = () => setUserMenu(false);
     document.addEventListener("click", onClick);
@@ -222,9 +224,9 @@ export function ShellLayout() {
             <span className="avatar">{app.session.username.slice(0, 1).toUpperCase()}</span><span>{app.session.username}</span><span className="chev">▾</span></button>
           {userMenu && <div className="user-popover" role="menu" onClick={(e) => e.stopPropagation()}>
             <div className="user-popover-head"><b>{app.session.username}</b><span>{app.session.readonly ? "只读模式" : "管理员"}</span></div>
-            <button role="menuitem" onClick={() => app.setTheme(app.theme === "dark" ? "light" : app.theme === "light" ? "system" : "dark")}><span>外观</span><b>{app.theme}</b></button>
-            <button role="menuitem" onClick={() => app.setDensity(app.density === "compact" ? "comfortable" : "compact")}><span>表格密度</span><b>{app.density === "compact" ? "紧凑" : "舒适"}</b></button>
-            <button role="menuitem" onClick={app.toggleTimeMode}><span>时间显示</span><b>{app.timeMode === "relative" ? "相对" : "绝对"}</b></button>
+            <button role="menuitem" onClick={() => { setUserMenu(false); app.setTheme(app.theme === "dark" ? "light" : app.theme === "light" ? "system" : "dark"); }}><span>外观</span><b>{app.theme}</b></button>
+            <button role="menuitem" onClick={() => { setUserMenu(false); app.setDensity(app.density === "compact" ? "comfortable" : "compact"); }}><span>表格密度</span><b>{app.density === "compact" ? "紧凑" : "舒适"}</b></button>
+            <button role="menuitem" onClick={() => { setUserMenu(false); app.toggleTimeMode(); }}><span>时间显示</span><b>{app.timeMode === "relative" ? "相对" : "绝对"}</b></button>
             <button role="menuitem" onClick={() => { setUserMenu(false); saveCurrentView(activeRoute, VALID_ROUTES); }}><span>保存当前视图</span><b>★</b></button>
             <button role="menuitem" onClick={() => { setUserMenu(false); manageViews(VALID_ROUTES); }}><span>管理视图</span><b>☆</b></button>
             <button role="menuitem" onClick={() => { setUserMenu(false); openShortcuts(); }}><span>键盘快捷键</span><b>?</b></button>

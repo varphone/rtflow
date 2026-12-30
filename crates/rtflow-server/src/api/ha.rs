@@ -7,6 +7,26 @@ use std::time::Duration;
 
 pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     if !state.config.ha.enabled {
+        // Always answer status so the console can show a clear
+        // "HA disabled" state instead of an api_not_found error.
+        http.add_route(
+            Method::Get,
+            "/admin/api/v1/ha/status",
+            api_json(state.clone(), |state, _req| async move {
+                Ok(json!({
+                    "ha_enabled": false,
+                    "ha_role": "disabled",
+                    "mode": "disabled",
+                    "node_id": state.config.ha.node_id.clone().unwrap_or_default(),
+                    "publish_active": state.mounts.publish_active(),
+                    "heartbeat_version": rtflow::ha::HEARTBEAT_VERSION,
+                    "term": 0,
+                    "quorum": state.config.ha.quorum,
+                    "members": [],
+                }))
+            }),
+        )
+        .await;
         return;
     }
     http.add_route(

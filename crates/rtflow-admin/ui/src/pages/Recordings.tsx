@@ -58,7 +58,7 @@ export default function RecordingsPage() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return <div className="stack" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocusCapture={() => setFocused(true)} onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocused(false); }}>
-    <div className="page-head"><div><h1>录制</h1><p>当前录制任务，数据每 2 秒原地刷新；按路径的录制开关在“路径”中设置。 · <span>{updated}</span></p></div>
+    <div className="page-head"><div><h1>录制</h1><p>当前录制任务，数据每 2 秒原地刷新；按路径的录制开关在“路径”中设置。{updated && <> · <span>{updated}</span></>}</p></div>
       <div className="actions"><Button data-rec-export onClick={() => {
         exportCsv(`recordings-${today()}.csv`, ["path", "active", "segments", "bytes", "dropped", "started_at", "last_error"],
           items.map((r) => [r.path, r.active, r.segments, r.bytes, r.dropped, dateTime(r.started_at || 0), r.last_error || ""]));

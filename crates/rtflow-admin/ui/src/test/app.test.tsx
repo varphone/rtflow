@@ -49,4 +49,39 @@ describe("admin shell", () => {
     await waitFor(() => expect(document.getElementById("sidebar")).not.toHaveClass("open"));
   });
 
+
+  it("closes the command palette with Escape", async () => {
+    window.location.hash = "#/overview";
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const path = String(input);
+      const data = path.endsWith("/session") ? session : path.includes("/streams") ? { items: [], total: 0, live_total: 0 }
+        : path.includes("/proxies") ? { proxies: [] } : path.includes("/srt/") ? { items: [] }
+        : path.includes("/recordings") ? [] : path.includes("/system") ? {} : path.includes("/audit") ? { events: [], total: 0 } : {};
+      return new Response(JSON.stringify(data), { status: 200 });
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "概览" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "打开命令面板" }));
+    expect(await screen.findByRole("dialog", { name: "命令面板" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument());
+  });
+
+  it("opens form drawers from page actions", async () => {
+    window.location.hash = "#/config/paths";
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const path = String(input);
+      const data = path.endsWith("/session") ? session : path.includes("/paths/config") ? []
+        : path.includes("/system") ? {} : path.includes("/streams") ? { items: [], total: 0, live_total: 0 }
+        : path.includes("/proxies") ? { proxies: [] } : path.includes("/srt/") ? { items: [] }
+        : path.includes("/recordings") ? [] : path.includes("/audit") ? { events: [], total: 0 } : {};
+      return new Response(JSON.stringify(data), { status: 200 });
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "路径" })).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole("button", { name: "新建路径" })[0]);
+    expect(await screen.findByRole("dialog", { name: "新建路径" })).toBeInTheDocument();
+  });
 });

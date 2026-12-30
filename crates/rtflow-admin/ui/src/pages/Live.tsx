@@ -107,7 +107,7 @@ export default function LivePage() {
   const toggleAll = (on: boolean) => setSelected((prev) => { const next = new Set(prev); for (const item of items) { if (on) next.add(item.path); else next.delete(item.path); } return next; });
 
   return <div className="stack">
-    <div className="page-head"><div><h1>直播流</h1><p>实时发布状态、播放与流控制。 · <span>{updated}</span></p></div>
+    <div className="page-head"><div><h1>直播流</h1><p>实时发布状态、播放与流控制。{updated && <> · <span>{updated}</span></>}</p></div>
       <div className="actions"><Button data-live-export onClick={() => {
         exportCsv(`streams-${today()}.csv`,
           ["path", "name", "publisher", "subscribers", "video_codec", "audio_codec", "accepted_frames", "dropped_frames", "hls", "dash", "dash_ll", "webrtc", "rtsp", "rtmp"],
@@ -124,7 +124,7 @@ export default function LivePage() {
       <span className="meta" data-live-count>{total} 条 · {liveTotal} 直播中</span>
       <Button variant="ghost" data-live-reset hidden={!(q.trim() || status !== "all" || page > 1)} onClick={() => { setSearch(""); setSelected(new Set()); setDiscrete({ q: null, status: null, sort: null, dir: null, page: null }); }}>重置</Button>
     </div>
-    <Panel><div className="table-wrap" tabIndex={0} role="region" aria-label="数据表，可横向滚动"><table className="data live-table"><caption className="sr-only">共 {items.length} 条直播流</caption><thead><tr>
+    <Panel>{items.length ? <div className="table-wrap" tabIndex={0} role="region" aria-label="数据表，可横向滚动"><table className="data live-table"><caption className="sr-only">共 {items.length} 条直播流</caption><thead><tr>
       <th className="select-col"><input type="checkbox" data-select-all aria-label="选择全部" onChange={(e) => toggleAll(e.target.checked)} /></th>
       <th><SortHeader field="name" label="流" sort={sort} onSort={onSort} /></th>
       <th><SortHeader field="status" label="状态" sort={sort} onSort={onSort} /></th><th>视频</th><th>音频</th>
@@ -147,11 +147,10 @@ export default function LivePage() {
             try { await apiV1(`/kick?path=${encodeURIComponent(stream.path)}`, { method: "POST" }); toast("流已断开", "ok"); bumpData(); void fetchWindow(); }
             catch (err) { toast(err instanceof Error ? err.message : String(err), "bad"); }
           }}>断开</Button>}</div></td></tr>)}
-    </tbody></table></div>
-      {loaded && !items.length && <Empty title="没有匹配的流" hint="调整筛选条件或等待推流" />}
-      <Pager page={page} pages={pages} range={total ? `${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + items.length} / ${total}` : "0 条"}
+    </tbody></table></div> : loaded ? <Empty title="没有匹配的流" hint="调整筛选条件或等待推流" /> : <div className="skeleton" style={{ height: 160 }} />}
+      {items.length > 0 && <Pager page={page} pages={pages} range={total ? `${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + items.length} / ${total}` : "0 条"}
         prevAttr="data-live-prev" nextAttr="data-live-next"
-        onPrev={() => setDiscrete({ page: String(page - 1) })} onNext={() => setDiscrete({ page: String(page + 1) })} />
+        onPrev={() => setDiscrete({ page: String(page - 1) })} onNext={() => setDiscrete({ page: String(page + 1) })} />}
     </Panel></div>;
 }
 

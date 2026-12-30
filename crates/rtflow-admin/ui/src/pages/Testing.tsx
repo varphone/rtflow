@@ -30,7 +30,7 @@ export default function TestingPage() {
     <div className="page-head"><div><h1>测试体验</h1><p>启动合成测试流，验证 RTMP/RTSP/SRT 接入与 HLS/DASH/WebRTC 播放。</p></div>
       <div className="actions">{enabled && <Button onClick={() => void reload()}>刷新</Button>}</div></div>
     {!enabled ? <Panel title="测试功能未启用"><div className="panel-body"><p className="note">在 <code>rtflow.toml</code> 中显式开启；默认关闭以避免管理台启动进程：</p>
-      <pre className="code">[testing]\nenabled = true\nffmpeg = "ffmpeg"\nmax_jobs = 2</pre>
+      <pre className="code">{"[testing]\nenabled = true\nffmpeg = \"ffmpeg\"\nmax_jobs = 2"}</pre>
       <p className="note">启用后仅管理员可操作，且只允许固定测试源与本机目标地址。</p></div></Panel>
       : <><div className="two-col"><Panel title="快速测试推流" sub={`${active}/${data.max_jobs}`}><div className="panel-body"><p className="note">启动后 1–3 秒内直播页会出现对应 <code>/live/test-*</code>，可用 HLS/DASH/WebRTC 播放，或直接复制 RTSP 地址用 VLC/ffplay 拉流。</p>
         <div className="test-grid">{Object.entries(KINDS).map(([kind, [label, detail]]) => (

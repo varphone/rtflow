@@ -56,7 +56,7 @@ export default function ProxiesPage() {
       const known = new Set(rows.map((r) => r.path));
       for (const mount of configs) if (!known.has(mount.path)) rows.push({ ...mount, state: mount.enabled ? "idle" : "disabled" });
       setAll(rows);
-      apiV1("/onvif/status").then(() => setOnvif(true)).catch(() => setOnvif(false));
+      apiV1<{ enabled?: boolean }>("/onvif/status").then((r) => setOnvif(r.enabled === true)).catch(() => setOnvif(false));
     } catch (err) { toast(err instanceof Error ? err.message : String(err), "bad"); }
   }, [toast]);
   useEffect(() => { void reload(); }, [reload]);

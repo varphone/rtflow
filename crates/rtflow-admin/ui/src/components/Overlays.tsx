@@ -78,15 +78,12 @@ export function OverlayProvider({ children }: { children: React.ReactNode }) {
   layersRef.current = layers;
 
   const remove = useCallback((id: number) => {
-    setLayers((prev) => {
-      const target = prev.find((l) => l.id === id);
-      if (!target) return prev;
-      const active = document.activeElement as HTMLElement | null;
-      const next = prev.filter((l) => l.id !== id);
-      popLayer();
-      if (active?.isConnected) requestAnimationFrame(() => active.focus());
-      return next;
-    });
+    if (!layersRef.current.some((l) => l.id === id)) return;
+    const active = document.activeElement as HTMLElement | null;
+    layersRef.current = layersRef.current.filter((l) => l.id !== id);
+    setLayers((prev) => prev.filter((l) => l.id !== id));
+    popLayer();
+    if (active?.isConnected) requestAnimationFrame(() => active.focus());
   }, [popLayer]);
 
   const add = useCallback((kind: Layer["kind"], render: (close: () => void) => React.ReactNode, onEscape: (close: () => void) => void) => {
@@ -111,7 +108,7 @@ export function OverlayProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const dialog = useCallback((opts: DialogOpts) => add("dialog", (close) => <DialogBox {...opts} close={close} />, (close) => close), [add]);
+  const dialog = useCallback((opts: DialogOpts) => add("dialog", (close) => <DialogBox {...opts} close={close} />, (close) => { close(); }), [add]);
 
   const confirm = useCallback((opts: ConfirmOpts) => new Promise<boolean>((resolve) => {
     let settled = false;
@@ -121,17 +118,17 @@ export function OverlayProvider({ children }: { children: React.ReactNode }) {
     ), (close) => { settle(false); close(); });
   }), [add]);
 
-  const drawer = useCallback((opts: DrawerOpts) => add("drawer", (close) => <DrawerBox {...opts} close={close} confirm={confirm} />, (close) => close), [add, confirm]);
+  const drawer = useCallback((opts: DrawerOpts) => add("drawer", (close) => <DrawerBox {...opts} close={close} confirm={confirm} />, (close) => { close(); }), [add, confirm]);
 
   const bulkResult = useCallback((title: string, okCount: number, failures: BulkFailure[], retry?: (items: BulkFailure[]) => Promise<void> | void) => {
-    add("dialog", (close) => <BulkResultBox title={title} okCount={okCount} failures={failures} retry={retry} close={close} />, (close) => close);
+    add("dialog", (close) => <BulkResultBox title={title} okCount={okCount} failures={failures} retry={retry} close={close} />, (close) => { close(); });
   }, [add]);
 
   const secret = useCallback((title: string, value: string) => {
-    add("dialog", (close) => <SecretBox title={title} value={value} close={close} toast={toast} />, (close) => close);
+    add("dialog", (close) => <SecretBox title={title} value={value} close={close} toast={toast} />, (close) => { close(); });
   }, [add, toast]);
 
-  const palette = useCallback((render: () => React.ReactNode) => add("palette", () => render(), (close) => close), [add]);
+  const palette = useCallback((render: () => React.ReactNode) => add("palette", () => render(), (close) => { close(); }), [add]);
 
   const closeTop = useCallback(() => {
     const top = layersRef.current[layersRef.current.length - 1];
@@ -163,7 +160,7 @@ export function useOverlays(): OverlayApi {
 
 function DialogBox({ title, body, footer, wide, close }: DialogOpts & { close: () => void }) {
   const ref = useLayerShell();
-  const footerNode = footer ?? <button className="btn" data-close-dialog>关闭</button>;
+  const footerNode = footer ?? <button className="btn" data-close-dialog onClick={close}>关闭</button>;
   return <div ref={ref} className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
     <div className={`modal${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
       <div className="modal-head"><h2>{title}</h2><button className="btn ghost small" onClick={close} aria-label="关闭"><X size={16} /></button></div>

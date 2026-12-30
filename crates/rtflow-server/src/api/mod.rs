@@ -2,7 +2,6 @@
 mod ha;
 mod helper;
 use helper::expected_revision;
-#[cfg(feature = "onvif-discovery")]
 mod onvif;
 mod proxy;
 mod respond;
@@ -612,7 +611,6 @@ pub(crate) async fn register_api_routes(
     )
     .await;
     proxy::register(http, state.clone()).await;
-    #[cfg(feature = "onvif-discovery")]
     onvif::register(http, state.clone()).await;
     srt::register(http, state.clone()).await;
     ha::register(http, state.clone()).await;

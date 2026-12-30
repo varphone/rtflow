@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { apiV1 } from "../lib/api";
-import { getOverlays, useOverlays } from "../components/Overlays";
+import { getOverlays } from "../components/Overlays";
 import { Button, ErrorBanner } from "../components/Primitives";
 import { openProxyDrawer } from "../forms/ProxyForm";
 import type { ProxyMount } from "../lib/types";
@@ -10,7 +10,7 @@ interface Profile { name?: string; token?: string; uri?: string; error?: string;
 interface InspectResult { device?: { manufacturer?: string; model?: string; firmware_version?: string }; media_xaddr?: string; profiles?: Profile[]; }
 
 export function openOnvifDiscovery(existingPaths: string[], onSaved: () => void) {
-  const { dialog } = useOverlays();
+  const { dialog } = getOverlays();
   dialog({ title: "ONVIF 设备发现", body: <OnvifBody taken={existingPaths} onSaved={onSaved} /> });
 }
 

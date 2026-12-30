@@ -98,7 +98,7 @@ export default function AuditPage() {
   };
 
   return <div className="stack" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocusCapture={() => setFocused(true)} onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocused(false); }}>
-    <div className="page-head"><div><h1>审计日志</h1><p>管理操作与认证事件 · <span>{updated}</span></p></div>
+    <div className="page-head"><div><h1>审计日志</h1><p>管理操作与认证事件{updated && <> · <span>{updated}</span></>}</p></div>
       <div className="actions"><Button data-audit-export disabled={!events.length} onClick={() => void exportAll()}>导出</Button>
         <Button variant="ghost" className={automatic ? "active" : ""} aria-pressed={automatic} onClick={() => setAutomatic(!automatic)}>自动刷新：{automatic ? "开" : "关"}</Button>
         <Button data-audit-refresh onClick={() => void refresh()}>刷新</Button>
@@ -113,19 +113,18 @@ export default function AuditPage() {
       <Button variant="ghost" data-audit-reset hidden={!(q.trim() || kind !== "all" || category !== "all" || page > 1)}
         onClick={() => { setSearch(""); write({ q: null, kind: null, type: null, page: null }); }}>重置</Button></div>
     {!enabled && <div className="error-banner" role="alert">审计日志未启用：在服务配置中设置审计路径后重启。</div>}
-    <section className="panel"><div className="table-wrap audit-table" tabIndex={0} role="region" aria-label="审计数据表，可横向滚动"><table className="data audit-table">
+    <section className="panel">{events.length ? <div className="table-wrap audit-table" tabIndex={0} role="region" aria-label="审计数据表，可横向滚动"><table className="data audit-table">
       <caption className="sr-only">审计事件列表</caption><thead><tr><th>时间</th><th>动作</th><th>结果</th><th>对象</th><th>操作者</th><th>详情</th><th></th></tr></thead><tbody data-audit-rows>
-      {events.length ? events.map((event, index) => <tr key={`${event.ts}-${index}`}>{timeCell(event.ts)}
+      {events.map((event, index) => <tr key={`${event.ts}-${index}`}>{timeCell(event.ts)}
         <td><div className="cell-main"><span className={`audit-dot ${String(event.action).split(".")[0]}`} />{LABELS[event.action] || event.action}</div><div className="cell-sub mono">{event.action}</div></td>
         <td>{resultBadge(event.result)}</td>
         <td title={event.path || event.key_id || event.detail || "—"}><div className="cell-main mono">{detail(event.path || event.key_id || event.detail)}</div><div className="cell-sub">{event.protocol || ""}</div></td>
         <td title={event.user || event.role || "—"}><div className="cell-main">{detail(event.user || event.role)}</div><div className="cell-sub mono">{event.peer || ""}</div></td>
         <td className="cell-sub" title={event.detail || "—"}>{detail(event.detail)}</td>
-        <td><Button variant="ghost" data-audit-detail onClick={() => openDetail(event, overlays, toast)}>详情</Button></td></tr>)
-        : <tr><td colSpan={7}><Empty title="没有匹配的审计事件" hint="调整搜索条件或等待新的操作" /></td></tr>}
-      </tbody></table></div>
-      <Pager page={page} pages={pages} range={total ? `${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + events.length} / ${total}` : "0 条"}
-        prevAttr="data-audit-prev" nextAttr="data-audit-next" onPrev={onPrev} onNext={onNext} />
+        <td><Button variant="ghost" data-audit-detail onClick={() => openDetail(event, overlays, toast)}>详情</Button></td></tr>)}
+      </tbody></table></div> : <Empty title="没有匹配的审计事件" hint="调整搜索条件或等待新的操作" />}
+      {events.length > 0 && <Pager page={page} pages={pages} range={total ? `${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + events.length} / ${total}` : "0 条"}
+        prevAttr="data-audit-prev" nextAttr="data-audit-next" onPrev={onPrev} onNext={onNext} />}
     </section></div>;
 }
 

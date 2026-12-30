@@ -33,10 +33,11 @@ export default function HaPage() {
   const quorumText = status?.quorum == null ? "自动（3+ 节点）" : status.quorum ? "强制开启" : "关闭";
   const activeNames = (status?.members || []).filter((m) => m.active).map((m) => m.node_id || m.base_url);
   return <div className="stack">
-    <div className="page-head"><div><h1>高可用集群</h1><p>主备状态、成员表与手动切换；切换顺序：先在旧主降级，再提升新机。 · <span>{updated}</span></p></div>
+    <div className="page-head"><div><h1>高可用集群</h1><p>主备状态、成员表与手动切换；切换顺序：先在旧主降级，再提升新机。{updated && <> · <span>{updated}</span></>}</p></div>
       <div className="actions"><Button onClick={() => void reload()}>刷新</Button></div></div>
     {error && <ErrorBanner>HA 状态不可用：{error}（确认 [ha] 已启用且管理接口可达）</ErrorBanner>}
-    {status && <><Panel><div className="panel-body">
+    {status && status.ha_enabled === false && <Panel title="高可用未启用"><div className="panel-body"><p className="note">当前配置未开启 [ha]，单实例运行；如需主备切换，请在 rtflow.toml 中配置 [ha] 并重启服务。</p></div></Panel>}
+    {status && status.ha_enabled !== false && <><Panel><div className="panel-body">
       <DetailGrid items={[{ label: "本机 node_id", value: status.node_id || "—", mono: true }, { label: "本机角色", value: status.ha_role || "—" },
         { label: "发布门禁", value: status.publish_active ? "开启（active）" : "关闭（standby）" }, { label: "部署模式", value: status.mode || "—" },
         { label: "quorum", value: quorumText }, { label: "心跳协议版本", value: status.heartbeat_version ?? "—" },

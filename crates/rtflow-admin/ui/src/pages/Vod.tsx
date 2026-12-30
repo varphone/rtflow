@@ -78,7 +78,7 @@ export default function VodPage() {
   };
 
   return <div className="stack">
-    <div className="page-head"><div><h1>点播</h1><p>录制目录与文件 VOD 资源。 · <span>{updated}</span></p></div>
+    <div className="page-head"><div><h1>点播</h1><p>录制目录与文件 VOD 资源。{updated && <> · <span>{updated}</span></>}</p></div>
       <div className="actions"><Button data-vod-export onClick={() => {
         exportCsv(`vod-${today()}.csv`, ["id", "title", "duration_seconds", "plays", "cached", "cache_bytes", "playlist"],
           items.map((v) => [v.id, v.title, v.duration_seconds, v.plays, v.cached, v.cache_bytes, v.playlist]));
@@ -92,9 +92,9 @@ export default function VodPage() {
       <span className="meta">{total} 条</span>
       <Button variant="ghost" data-vod-reset hidden={!(q.trim() || cacheFilter !== "all" || sort !== "recent" || page > 1)}
         onClick={() => { setSearch(""); setSelected(new Set()); setDiscrete({ q: null, cache: null, sort: null, page: null }); }}>重置</Button>
-      <span className="toolbar-end"><Button variant="ghost" disabled={!selected.size} data-vod-copy-bulk onClick={() => void copyText([...selected].map((id) => `${location.origin}/vod/${id}/index.m3u8`).join("\n")).then(() => toast(`已复制 ${selected.size} 个地址`, "ok")).catch(() => toast("复制失败", "bad"))}>{selected.size ? `复制所选地址 (${selected.size}${crossPage ? " · 含其他页" : ""})` : "复制所选地址"}</Button>
-        <Button variant="ghost" hidden={!selected.size} onClick={() => setSelected(new Set())}>清空选择</Button>
-        {!readonly && <Button variant="ghost" disabled={!selected.size} data-vod-bulk onClick={() => void bulkRefresh()}>{selected.size ? `刷新所选缓存 (${selected.size}${crossPage ? " · 含其他页" : ""})` : "刷新所选缓存"}</Button>}</span></div>
+      {selected.size > 0 && <span className="toolbar-end"><Button variant="ghost" data-vod-copy-bulk onClick={() => void copyText([...selected].map((id) => `${location.origin}/vod/${id}/index.m3u8`).join("\n")).then(() => toast(`已复制 ${selected.size} 个地址`, "ok")).catch(() => toast("复制失败", "bad"))}>复制所选地址 ({selected.size}${crossPage ? " · 含其他页" : ""})</Button>
+        <Button variant="ghost" onClick={() => setSelected(new Set())}>清空选择</Button>
+        {!readonly && <Button variant="ghost" data-vod-bulk onClick={() => void bulkRefresh()}>刷新所选缓存 ({selected.size}${crossPage ? " · 含其他页" : ""})</Button>}</span>}</div>
     <div className="vod-grid" data-vod-results>{items.length ? items.map((vod) => (
       <div className={`vod-card${selected.has(vod.id) ? " selected" : ""}`} key={vod.id}>
         <div className="vod-thumb" style={{ "--hue": 200 + ([...vod.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 40, 0) - 20) } as React.CSSProperties}>
