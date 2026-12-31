@@ -3,12 +3,12 @@ mod testing;
 mod views;
 
 use super::{
-    AdminState,
+    AdminRoute, AdminState,
     auth::{clear_cookie, constant_time_eq, session_cookie},
 };
 use base64::Engine as _;
 use login::login_handler;
-use rtflow_http::{Handler, HttpRequest, HttpServer, Method, ResponseWriter};
+use rtflow_http::{Handler, HttpRequest, Method, ResponseWriter};
 use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -349,81 +349,78 @@ fn csrf_token_matches(req: &HttpRequest, auth: &Auth) -> bool {
         .is_some_and(|value| constant_time_eq(value, &auth.csrf))
 }
 
-pub(super) async fn register(http: &HttpServer, state: Arc<AdminState>) {
+pub(super) fn routes(state: Arc<AdminState>) -> Vec<AdminRoute> {
     let base = state.config.base_path.clone();
+    let mut routes = Vec::new();
     let index = index_handler(state.clone());
-    http.add_route(Method::Get, &base, index.clone()).await;
-    http.add_route(Method::Get, &format!("{base}/"), index.clone())
-        .await;
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: base.clone(),
+        handler: index.clone(),
+    });
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/"),
+        handler: index,
+    });
 
     for asset in assets::ASSETS {
-        http.add_route(
-            Method::Get,
-            &format!("{base}/assets/{}", asset.path),
-            assets::handler(asset.bytes, asset.content_type, "no-cache"),
-        )
-        .await;
+        routes.push(AdminRoute {
+            method: Method::Get,
+            path: format!("{base}/assets/{}", asset.path),
+            handler: assets::handler(asset.bytes, asset.content_type, "no-cache"),
+        });
     }
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/v1/login"),
-        login_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/v1/logout"),
-        logout_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/v1/session"),
-        session_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/v1/overview"),
-        overview_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/v1/streams"),
-        streams_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/v1/system"),
-        system_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/v1/testing"),
-        testing_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/v1/testing/start"),
-        testing_start_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Post,
-        &format!("{base}/api/v1/testing/stop"),
-        testing_stop_handler(state.clone()),
-    )
-    .await;
-    http.add_route(
-        Method::Get,
-        &format!("{base}/api/v1/audit"),
-        audit::audit_handler(state.clone()),
-    )
-    .await;
+    routes.push(AdminRoute {
+        method: Method::Post,
+        path: format!("{base}/api/v1/login"),
+        handler: login_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Post,
+        path: format!("{base}/api/v1/logout"),
+        handler: logout_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/api/v1/session"),
+        handler: session_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/api/v1/overview"),
+        handler: overview_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/api/v1/streams"),
+        handler: streams_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/api/v1/system"),
+        handler: system_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/api/v1/testing"),
+        handler: testing_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Post,
+        path: format!("{base}/api/v1/testing/start"),
+        handler: testing_start_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Post,
+        path: format!("{base}/api/v1/testing/stop"),
+        handler: testing_stop_handler(state.clone()),
+    });
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/api/v1/audit"),
+        handler: audit::audit_handler(state.clone()),
+    });
 
     // SPA fallback. Unknown /api routes stay JSON 404 instead of returning
     // index.html (which would make client-side debugging misleading).
@@ -477,6 +474,10 @@ pub(super) async fn register(http: &HttpServer, state: Arc<AdminState>) {
             Ok(writer)
         })
     });
-    http.add_route(Method::Get, &format!("{base}/*"), fallback)
-        .await;
+    routes.push(AdminRoute {
+        method: Method::Get,
+        path: format!("{base}/*"),
+        handler: fallback,
+    });
+    routes
 }

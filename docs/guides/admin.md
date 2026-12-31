@@ -29,7 +29,7 @@ readonly = true
 
 - 控制台与管理 API 位于 `[http] admin_base_path`（默认 `/admin`）：SPA、`{base}/api/v1/*`（会话/视图）与 `{base}/api/v1/*`（控制面 CRUD：paths、keys、proxies、srt、recordings、vods、config*、storage、ha、onvif、kick）随该前缀一起迁移；公共发现接口 `/api/v1/*` 仍在根路径。
 - 两类接口使用同一套认证：会话 Cookie（写操作另需 CSRF）、`Authorization: Basic`、`Authorization: Bearer <token>` 或 `?token=` 静态 token（`[http] api_tokens`）；显式凭据不需要 CSRF。
-- 控制面 CRUD 端点由 `rtflow-server` 注册；会话/视图端点（`session|overview|streams|system|testing|audit` 与 `login/logout`）由 `rtflow-admin` 注册。完整控制台由 `rtflow-server` 提供；单独使用 `rtflow-admin` 时只有会话/视图端点。
+- 官方 `rtflow-server` 由 `api::register_api_routes` 一处统一挂载全部管理端点（控制面 CRUD 与控制台会话/视图/SPA）；`rtflow-admin` 提供处理器与有序路由表 `Admin::routes()`。独立宿主可用 `Admin::register()` 自挂控制台子集，控制面 CRUD 需宿主自行提供。
 - 只读模式（`[http] readonly`）：所有非 GET/HEAD 请求返回 403，`code=readonly`。
 - 错误响应统一为 `{"error": "<消息>", "code": "<稳定代码>"}`，例如 `unauthorized`、`csrf`、`readonly`、`bad_request`、`not_found`、`conflict`、`control_disabled`、`invalid_credentials`、`internal_error`。
 
@@ -72,7 +72,7 @@ RTSP 地址可直接用 VLC/ffplay 拉流；HLS/DASH/WebRTC 地址在任务行�
 - 空状态提供下一步入口（路径/密钥/拉流/SRT 新建，点播/录制跳转关联页）；新建/编辑使用右侧抽屉；密钥 secret 只显示一次；对话框限制 Tab 焦点、默认聚焦取消并支持 Esc。
 - RTSP 拉流页新建/编辑时可配置直播协议（HLS/HTTP-FLV/DASH/WebRTC）、录制、最大观看数与按周定时窗口；保存后自动创建受管路径策略，列表显示输出/“定时”标签与录制状态，窗口外显示 `scheduled`；详情可跳转直播和点播，删除时同步清理受管策略。
 - ONVIF 随标准构建提供（`rtflow` 的 `onvif-discovery` feature 默认包含在 `full` 中），RTSP 拉流页出现“发现设备”：WS-Discovery 扫描局域网设备，输入账号密码读取 profile 的 RTSP 地址，并预填新建拉流抽屉。
-- 控制面写操作经会话 Cookie + CSRF，也支持 Basic/Bearer 与静态 API token；控制台自身接口只接受会话 Cookie（见上方“API 与鉴权”）。
+- 控制台 API 与控制面写操作使用同一认证规则：会话 Cookie + CSRF、Basic/Bearer 与静态 API token；显式凭据免 CSRF（见上方“API 与鉴权”）。
 - `#/config/paths` 等 hash 可直接刷新/分享；浏览器标题随页面更新。
 - 表格/抽屉使用细滚动条并跟随主题；全站控件统一 focus-visible 焦点环，并尊重 prefers-reduced-motion；顶栏菜单按钮在桌面收起侧栏为图标模式（持久化），在移动端打开完整抽屉；侧栏显示在线流/代理/SRT 数量；概览提供快捷操作与无流时的推流示例。
 - 概览趋势图可在“接收帧速率 / 订阅连接”之间切换，并选择 2m/5m/15m 时间窗口；

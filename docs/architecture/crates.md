@@ -45,7 +45,7 @@
 | 9 | `rtflow-webrtc` | WHIP/WHEP（可选内置 TURN 中继） | `turn`, `metrics` |
 | 10 | `rtflow-gst` | GStreamer 源/汇（依赖 rtflow-rtsp-server，故位于第 10 层） | — |
 | 10 | `rtflow-dash` | DASH MPD 与分片端点 | `metrics` |
-| 10 | `rtflow-admin` | 管理控制台（会话/视图 API + SPA；控制面 CRUD API 由 `rtflow-server` 注册） | — |
+| 10 | `rtflow-admin` | 管理控制台（会话/视图处理器、SPA 与路由表；官方服务由 `rtflow-server` 统一挂载） | — |
 | 10 | `rtflow-protocol-gateway` | 多协议编排 | — |
 | 11 | `rtflow` | 门面：re-export 全部公开路径与 feature 开关 | 见下表 |
 | 12 | `rtflow-server` | 官方应用：协议编排、录制/VOD、路径控制面、部署资产 | — |

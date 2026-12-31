@@ -1,14 +1,17 @@
 //! Admin console: session/authentication endpoints, console views and the
 //! static single-page application.
 //!
-//! This crate registers the console-facing JSON API (`{base}/api/v1/session`,
+//! This crate provides the console-facing JSON API (`{base}/api/v1/session`,
 //! `overview`, `streams`, `system`, `testing`, `audit`, plus login/logout)
 //! and serves the SPA. It depends on `rtflow-http`, `rtflow-mount`,
-//! `rtflow-hls` (VOD view data), `rtflow-media` and `rtflow-security`. The
-//! control-plane CRUD API (paths, keys, proxies, SRT, recordings, VOD,
-//! config, storage, HA, ONVIF) is registered by `rtflow-server` at
-//! `/admin/api/v1/*`; a host that wants the complete console must mount
-//! those routes too (or use `rtflow-server`).
+//! `rtflow-hls` (VOD view data), `rtflow-media` and `rtflow-security`.
+//!
+//! [`Admin::routes`] returns the complete console route table in registration
+//! order. The official application (`rtflow-server`) mounts both this table
+//! and the control-plane CRUD routes (paths, keys, proxies, SRT, recordings,
+//! VOD, config, storage, HA, ONVIF) from its single `register_api_routes`
+//! entry point. A standalone host can use [`Admin::register`] to mount the
+//! console subset; it must add its own control-plane routes separately.
 //!
 //! Console endpoints and the server's control-plane endpoints accept the same
 //! credentials: a session cookie (writes then also need the per-session CSRF
@@ -24,6 +27,7 @@ mod api;
 mod auth;
 
 use auth::{PasswordDigest, Sessions};
+use rtflow_http::{Handler, Method};
 use rtflow_mount::MountRegistry;
 use std::{
     sync::Arc,
@@ -252,6 +256,14 @@ pub(crate) struct AdminState {
     pub(crate) started: Instant,
 }
 
+/// One console HTTP route returned by [`Admin::routes`].
+#[derive(Clone)]
+pub struct AdminRoute {
+    pub method: Method,
+    pub path: String,
+    pub handler: Handler,
+}
+
 /// Admin console handle. Register it on an [`rtflow_http::HttpServer`].
 pub struct Admin {
     state: Arc<AdminState>,
@@ -273,9 +285,18 @@ impl Admin {
         })
     }
 
+    /// Complete console route table (SPA, login/session/views and the final
+    /// `GET {base}/*` fallback) in mounting order.
+    pub fn routes(&self) -> Vec<AdminRoute> {
+        api::routes(self.state.clone())
+    }
+
     /// Register the login page, SPA assets and JSON API.
     pub async fn register(&self, http: &rtflow_http::HttpServer) {
-        api::register(http, self.state.clone()).await;
+        for route in self.routes() {
+            http.add_route(route.method, &route.path, route.handler)
+                .await;
+        }
     }
 
     pub fn config(&self) -> &AdminConfig {
@@ -296,5 +317,39 @@ impl Admin {
     /// authenticated mutations.
     pub fn csrf_for_request(&self, request: &rtflow_http::HttpRequest) -> Option<String> {
         api::session_csrf(&self.state, request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_cover_console_api_and_spa_fallback_last() {
+        let admin = Admin::new(
+            AdminConfig::new("admin", "secret").unwrap(),
+            Arc::new(MountRegistry::new(4)),
+        )
+        .unwrap();
+        let routes = admin.routes();
+        assert_eq!(routes.first().map(|r| r.path.as_str()), Some("/admin"));
+        assert_eq!(
+            routes.last().map(|r| (r.method.clone(), r.path.as_str())),
+            Some((Method::Get, "/admin/*"))
+        );
+        for expected in [
+            "/admin/api/v1/login",
+            "/admin/api/v1/session",
+            "/admin/api/v1/overview",
+            "/admin/api/v1/streams",
+            "/admin/api/v1/system",
+            "/admin/api/v1/testing",
+            "/admin/api/v1/audit",
+        ] {
+            assert!(
+                routes.iter().any(|route| route.path == expected),
+                "missing route {expected}"
+            );
+        }
     }
 }

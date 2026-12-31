@@ -769,6 +769,15 @@ pub(crate) async fn register_api_routes(
         }),
     )
     .await;
+
+    // The console's catch-all assets route must be registered after every JSON
+    // API route, so all /admin endpoints are mounted by this one owner.
+    if let Some(admin) = &state.admin {
+        for route in admin.routes() {
+            http.add_route(route.method, &route.path, route.handler)
+                .await;
+        }
+    }
 }
 
 mod state;

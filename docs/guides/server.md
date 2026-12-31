@@ -81,6 +81,7 @@ http://<host>:3000/admin
 所有管理端点使用同一套认证：会话 Cookie（写操作另需 CSRF）、Basic、Bearer 或静态 API token
 （`[http] api_tokens`）。`[http] readonly = true` 时所有非 GET/HEAD 请求返回 403（`code=readonly`）。
 错误体为 `{"error": "<消息>", "code": "<稳定代码>"}`。
+所有管理端点（含控制台会话/视图与 SPA）由 `rtflow-server` 的 `api::register_api_routes` 统一挂载。
 
 ## 发现接口 `/api/v1/*`
 

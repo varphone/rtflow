@@ -684,11 +684,6 @@ impl ServerApp {
             ha_identity.clone(),
         )
         .await;
-        // The console's catch-all assets route must be registered after the
-        // JSON API, otherwise `/admin/api/v1/...` would be served the SPA.
-        if let Some(admin) = &admin {
-            admin.register(&http).await;
-        }
 
         cancels.push(http.cancellation_token());
         let task = tokio::spawn(async move {
