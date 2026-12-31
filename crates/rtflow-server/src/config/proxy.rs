@@ -19,11 +19,6 @@ pub struct ProxySection {
     pub redirect_policy: RedirectPolicy,
     #[serde(with = "humantime_serde")]
     pub description_refresh: Duration,
-    /// Deprecated no-op kept for configuration compatibility:
-    /// proxy mounts persist in the business database now; a legacy
-    /// `state_dir/proxies.toml` overlay is imported once when the
-    /// database is empty and then archived.
-    pub persist_runtime: bool,
     pub mounts: Vec<ProxyMount>,
 }
 
@@ -39,7 +34,6 @@ impl Default for ProxySection {
             allowed_hosts: Vec::new(),
             redirect_policy: RedirectPolicy::SameOrigin,
             description_refresh: Duration::from_secs(300),
-            persist_runtime: false,
             mounts: Vec::new(),
         }
     }
@@ -57,8 +51,8 @@ pub struct ProxyMount {
     #[serde(default, with = "humantime_serde")]
     pub description_refresh: Option<Duration>,
     /// When present, the pull source owns a managed path policy at `path`
-    /// (live outputs, recording and reader limit). `None` keeps the legacy
-    /// behaviour where path policy is configured separately.
+    /// (live outputs, recording and reader limit). `None` keeps the
+    /// standalone path policy (configured separately).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<ProxyOutputs>,
     /// Optional weekly pull window (server-local time). `None` pulls whenever

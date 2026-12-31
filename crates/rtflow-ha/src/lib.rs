@@ -321,22 +321,13 @@ pub fn boot_epoch() -> u64 {
 /// Unified HA state in one TOML document in the state dir
 /// (generated and managed by rtflow-ha; do not edit by hand):
 /// stable node identity, boot-epoch high-water mark and the
-/// cluster term. Legacy loose files (node-id / ha-epoch /
-/// ha-term) are imported on first read and removed after the
-/// next store.
+/// cluster term.
 struct HaState {
     voted_term: u64,
     voted_for: Option<String>,
     node_id: Option<String>,
     epoch: u64,
     term: u64,
-}
-
-fn read_u64_file(path: std::path::PathBuf) -> u64 {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| text.trim().parse::<u64>().ok())
-        .unwrap_or(0)
 }
 
 fn load_ha_state(state_dir: &std::path::Path) -> HaState {
@@ -373,14 +364,6 @@ fn load_ha_state(state_dir: &std::path::Path) -> HaState {
         }
         return state;
     }
-    if let Ok(text) = std::fs::read_to_string(state_dir.join("node-id")) {
-        let existing = text.trim();
-        if !existing.is_empty() {
-            state.node_id = Some(existing.to_string());
-        }
-    }
-    state.epoch = read_u64_file(state_dir.join("ha-epoch"));
-    state.term = read_u64_file(state_dir.join("ha-term"));
     state
 }
 
@@ -400,12 +383,8 @@ fn store_ha_state(state_dir: &std::path::Path, state: &HaState) {
         text.push_str(&format!("voted_for = \"{voted_for}\"\n"));
     }
     let tmp = state_dir.join("ha-state.toml.tmp");
-    if std::fs::write(&tmp, text).is_ok()
-        && std::fs::rename(&tmp, state_dir.join("ha-state.toml")).is_ok()
-    {
-        for legacy in ["node-id", "ha-epoch", "ha-term"] {
-            let _ = std::fs::remove_file(state_dir.join(legacy));
-        }
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, state_dir.join("ha-state.toml"));
     }
 }
 

@@ -291,13 +291,13 @@ pub struct HaSection {
     pub failover_timeout: Option<Duration>,
 }
 impl HaSection {
-    /// Effective peer base URLs: the explicit list wins, else the
-    /// legacy single peer_url, else empty.
     /// Whether multi-active sharded publishing is configured.
     pub fn sharded(&self) -> bool {
         self.mode == "sharded"
     }
 
+    /// Effective peer base URLs: the explicit list wins, else the
+    /// single peer_url, else empty.
     pub fn peers(&self) -> Vec<String> {
         if !self.peer_urls.is_empty() {
             self.peer_urls.clone()

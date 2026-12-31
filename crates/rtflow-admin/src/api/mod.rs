@@ -66,26 +66,14 @@ async fn respond_json<W: tokio::io::AsyncWrite + Unpin>(
 async fn unauthorized<W: tokio::io::AsyncWrite + Unpin>(
     writer: ResponseWriter<W>,
 ) -> rtflow_core::error::Result<ResponseWriter<W>> {
-    respond_json(
-        writer,
-        401,
-        &json!({"error":"unauthorized","message":"请先登录"}),
-        None,
-    )
-    .await
+    respond_json(writer, 401, &json!({"error":"请先登录"}), None).await
 }
 
 async fn forbidden<W: tokio::io::AsyncWrite + Unpin>(
     writer: ResponseWriter<W>,
     message: &str,
 ) -> rtflow_core::error::Result<ResponseWriter<W>> {
-    respond_json(
-        writer,
-        403,
-        &json!({"error":"forbidden","message":message}),
-        None,
-    )
-    .await
+    respond_json(writer, 403, &json!({"error": message}), None).await
 }
 
 #[derive(Serialize)]
@@ -99,13 +87,15 @@ struct SessionView {
     features: Vec<&'static str>,
 }
 
-/// Capability labels reported to the SPA. The admin crate is only built by
-/// the umbrella `rtflow` crate with HLS support, and the protocol feature
-/// set of the umbrella crate decides which endpoints exist; the console
-/// therefore reports the capabilities it can serve rather than probing the
-/// privately compiled feature set.
-fn features() -> Vec<&'static str> {
-    vec!["admin", "hls", "http-flv"]
+/// Capability labels reported to the SPA. The host's `ControlPlane` knows
+/// which protocols were compiled; without a control plane the console can
+/// only advertise its own console + HLS panel support.
+fn features(state: &AdminState) -> Vec<&'static str> {
+    state
+        .config
+        .control
+        .as_ref()
+        .map_or_else(|| vec!["admin", "hls"], |control| control.features())
 }
 
 fn session_view(state: &AdminState, auth: Option<&Auth>) -> SessionView {
@@ -120,7 +110,7 @@ fn session_view(state: &AdminState, auth: Option<&Auth>) -> SessionView {
         csrf: auth.map(|auth| auth.csrf.clone()).unwrap_or_default(),
         readonly: state.config.readonly,
         version: env!("CARGO_PKG_VERSION"),
-        features: features(),
+        features: features(state),
     }
 }
 
@@ -290,7 +280,7 @@ fn system_handler(state: Arc<AdminState>) -> Handler {
                 "title": state.config.title,
                 "readonly": state.config.readonly,
                 "uptime_seconds": state.started.elapsed().as_secs(),
-                "features": features(),
+                "features": features(&state),
                 "mounts": state.mounts.paths().len(),
                 "base_path": state.config.base_path,
                 "hls_prefix": state.config.hls_prefix,
@@ -403,7 +393,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<AdminState>) {
                     .path
                     .starts_with(&format!("{}/assets/", state.config.base_path))
             {
-                let body = br#"{"error":"api_not_found"}"#;
+                let body = "{\"error\":\"接口不存在\"}".as_bytes();
                 let length = body.len().to_string();
                 writer
                     .write_headers(

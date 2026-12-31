@@ -1,18 +1,15 @@
-//! ONVIF discovery endpoints (compiled with the `onvif` feature).
+//! ONVIF discovery endpoints (part of the standard server build; `rtflow`
+//! carries them through its default `full` feature set).
 use super::*;
-#[cfg(feature = "onvif-discovery")]
 use serde::Deserialize;
-#[cfg(feature = "onvif-discovery")]
 use std::time::Duration;
 
-#[cfg(feature = "onvif-discovery")]
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct DiscoverRequest {
     timeout_ms: Option<u64>,
 }
 
-#[cfg(feature = "onvif-discovery")]
 #[derive(Deserialize)]
 struct InspectRequest {
     xaddr: String,
@@ -20,7 +17,6 @@ struct InspectRequest {
     password: Option<String>,
 }
 
-#[cfg(feature = "onvif-discovery")]
 pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     http.add_route(
         Method::Get,
@@ -66,18 +62,6 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
             .await
             .map_err(|error| (502, error))?;
             Ok(serde_json::to_value(details).unwrap_or_default())
-        }),
-    )
-    .await;
-}
-
-#[cfg(not(feature = "onvif-discovery"))]
-pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
-    http.add_route(
-        Method::Get,
-        "/admin/api/v1/onvif/status",
-        api_json(state, |_state, _req| async move {
-            Ok(serde_json::json!({ "enabled": false }))
         }),
     )
     .await;

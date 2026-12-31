@@ -8,7 +8,7 @@ pub(super) fn testing_handler(state: Arc<AdminState>) -> Handler {
                 return unauthorized(writer).await;
             }
             let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
+                return respond_json(writer, 404, &json!({"error":"控制面不可用"}), None).await;
             };
             respond_json(writer, 200, &control.testing(), None).await
         })
@@ -34,25 +34,23 @@ pub(super) fn testing_start_handler(state: Arc<AdminState>) -> Handler {
                 .await;
             }
             let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
+                return respond_json(writer, 404, &json!({"error":"控制面不可用"}), None).await;
             };
             let body = match serde_json::from_slice::<serde_json::Value>(&req.body) {
                 Ok(body) => body,
                 Err(_) => {
-                    return respond_json(writer, 400, &json!({"error":"bad_json"}), None).await;
+                    return respond_json(
+                        writer,
+                        400,
+                        &json!({"error":"请求体不是合法 JSON"}),
+                        None,
+                    )
+                    .await;
                 }
             };
             match control.start_test(body) {
                 Ok(job) => respond_json(writer, 200, &job, None).await,
-                Err(message) => {
-                    respond_json(
-                        writer,
-                        409,
-                        &json!({"error":"rejected","message":message}),
-                        None,
-                    )
-                    .await
-                }
+                Err(message) => respond_json(writer, 409, &json!({"error": message}), None).await,
             }
         })
     })
@@ -77,7 +75,7 @@ pub(super) fn testing_stop_handler(state: Arc<AdminState>) -> Handler {
                 .await;
             }
             let Some(control) = control(&state) else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
+                return respond_json(writer, 404, &json!({"error":"控制面不可用"}), None).await;
             };
             let body = serde_json::from_slice::<serde_json::Value>(&req.body).unwrap_or_default();
             let id = body.get("id").and_then(|value| {
@@ -87,19 +85,11 @@ pub(super) fn testing_stop_handler(state: Arc<AdminState>) -> Handler {
                     .or_else(|| value.as_u64().map(|id| id.to_string()))
             });
             let Some(id) = id else {
-                return respond_json(writer, 400, &json!({"error":"missing_id"}), None).await;
+                return respond_json(writer, 400, &json!({"error":"缺少任务 id"}), None).await;
             };
             match control.stop_test(&id) {
                 Ok(()) => respond_json(writer, 200, &json!({"ok":true}), None).await,
-                Err(message) => {
-                    respond_json(
-                        writer,
-                        409,
-                        &json!({"error":"rejected","message":message}),
-                        None,
-                    )
-                    .await
-                }
+                Err(message) => respond_json(writer, 409, &json!({"error": message}), None).await,
             }
         })
     })

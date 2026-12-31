@@ -95,6 +95,8 @@ health = true
 admin_username = "admin"
 # Prefer RTFLOW_ADMIN_PASSWORD in production; empty disables the console.
 admin_password = ""
+# Read-only console/API mode: browser sessions can inspect but not mutate.
+readonly = false
 # Static bearer tokens for the control API (`Authorization: Bearer ...`).
 # api_tokens = ["${RTFLOW_API_TOKEN}"]
 

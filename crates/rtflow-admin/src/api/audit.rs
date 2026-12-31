@@ -8,7 +8,7 @@ pub(super) fn audit_handler(state: Arc<AdminState>) -> Handler {
                 return unauthorized(writer).await;
             }
             let Some(control) = state.config.control.as_ref() else {
-                return respond_json(writer, 404, &json!({"error":"control_disabled"}), None).await;
+                return respond_json(writer, 404, &json!({"error":"控制面不可用"}), None).await;
             };
             let limit = req
                 .query

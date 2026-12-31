@@ -155,7 +155,7 @@ pub(crate) async fn register_api_routes(
     http.add_route(
         Method::Get,
         "/api/v1/version",
-        api_json(state.clone(), |_state, _req| async move {
+        api_open_json(state.clone(), |_state, _req| async move {
             Ok(json!({"name": env!("CARGO_PKG_NAME"), "version": env!("CARGO_PKG_VERSION")}))
         }),
     )

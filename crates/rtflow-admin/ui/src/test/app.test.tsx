@@ -4,13 +4,13 @@ import App from "../App";
 
 describe("admin shell", () => {
   it("renders the login page when unauthenticated", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ authenticated: false, title: "rtflow", username: "", csrf: "", readonly: false, version: "0.13.0", features: [] }), { status: 200 }));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ authenticated: false, title: "rtflow", username: "", csrf: "", readonly: false, version: "1.0.0", features: [] }), { status: 200 }));
     render(<App />);
     expect(await screen.findByRole("heading", { name: "登录" })).toBeInTheDocument();
   });
   it("renders overview when authenticated", async () => {
     window.location.hash = "#/overview";
-    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "1.0.0", features: [] };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = String(input);
       const data = path.endsWith("/session") ? session : path.includes("/streams") ? { items: [], total: 0, live_total: 0 }
@@ -29,7 +29,7 @@ describe("admin shell", () => {
       matches: query.includes("max-width: 820px"), media: query, onchange: null,
       addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
     })) as typeof window.matchMedia;
-    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "1.0.0", features: [] };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = String(input);
       const data = path.endsWith("/session") ? session : path.includes("/streams") ? { items: [], total: 0, live_total: 0 }
@@ -52,7 +52,7 @@ describe("admin shell", () => {
 
   it("closes the command palette with Escape", async () => {
     window.location.hash = "#/overview";
-    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "1.0.0", features: [] };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = String(input);
       const data = path.endsWith("/session") ? session : path.includes("/streams") ? { items: [], total: 0, live_total: 0 }
@@ -70,7 +70,7 @@ describe("admin shell", () => {
 
   it("opens form drawers from page actions", async () => {
     window.location.hash = "#/config/paths";
-    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "1.0.0", features: [] };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = String(input);
       const data = path.endsWith("/session") ? session : path.includes("/paths/config") ? []
@@ -87,7 +87,7 @@ describe("admin shell", () => {
 
   it("marks the active sidebar item after navigation", async () => {
     window.location.hash = "#/overview";
-    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "0.13.0", features: [] };
+    const session = { authenticated: true, title: "rtflow", username: "admin", csrf: "tok", readonly: false, version: "1.0.0", features: [] };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = String(input);
       const data = path.endsWith("/session") ? session : path.includes("/streams") ? { items: [], total: 0, live_total: 0 }

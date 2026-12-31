@@ -293,14 +293,15 @@ impl ServerApp {
                         description: description.clone(),
                     },
                 )?;
-                let sock_path = rtflow_shm::protocol::socket_path_for(&socket_dir, &mount_cfg.path);
+                let sock_path =
+                    rtflow::shm::protocol::socket_path_for(&socket_dir, &mount_cfg.path);
                 let shm_path = mount_cfg.path.clone();
                 let dynamic = mount_cfg.dynamic;
                 let (slots, slot_size) = (mount_cfg.slots, mount_cfg.slot_size);
                 let shm_cancel = cancel.clone();
                 tasks.push(tokio::spawn(async move {
                     if let Err(error) =
-                        rtflow_shm::serve_publisher(rtflow_shm::ServePublisherParams {
+                        rtflow::shm::serve_publisher(rtflow::shm::ServePublisherParams {
                             socket_path: sock_path,
                             mount_path: shm_path,
                             slots,

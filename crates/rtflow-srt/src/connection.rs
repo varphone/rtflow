@@ -83,6 +83,15 @@ pub(super) fn nak_retry_interval(base_ms: u64, repeats: u8) -> std::time::Durati
     std::time::Duration::from_millis(base_ms.max(1).saturating_mul(factor).min(1_000))
 }
 
+/// Capabilities negotiated during the handshake.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct HandshakeInfo {
+    pub(super) srt_version: u32,
+    pub(super) flags: u32,
+    pub(super) recv_latency_ms: u16,
+    pub(super) send_latency_ms: u16,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,13 +104,4 @@ mod tests {
         assert_eq!(nak_retry_interval(20, 20).as_millis(), 640);
         assert_eq!(nak_retry_interval(500, 5).as_millis(), 1_000);
     }
-}
-
-/// Capabilities negotiated during the handshake.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct HandshakeInfo {
-    pub(super) srt_version: u32,
-    pub(super) flags: u32,
-    pub(super) recv_latency_ms: u16,
-    pub(super) send_latency_ms: u16,
 }

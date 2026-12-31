@@ -93,7 +93,7 @@ impl Default for ShmMount {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ShmTrack {
-    /// Codec name (`h264`, `aac`, `opus`, ...; see rtflow_shm::protocol).
+    /// Codec name (`h264`, `aac`, `opus`, ...; see rtflow::shm::protocol).
     pub codec: String,
     /// RTP clock rate in Hz (90000 video, sample rate for audio).
     pub clock_rate: u32,
@@ -128,7 +128,7 @@ impl ShmMount {
         if !self.path.starts_with('/') || self.path.len() < 2 || self.path.contains("..") {
             return Err(bad("path must be an absolute-like mount path"));
         }
-        if !(2..=rtflow_shm::protocol::MAX_SLOTS).contains(&self.slots) {
+        if !(2..=rtflow::shm::protocol::MAX_SLOTS).contains(&self.slots) {
             return Err(bad("slots must be in 2..=1024"));
         }
         if self.slot_size < 1024 {
@@ -137,18 +137,18 @@ impl ShmMount {
         if !self.slot_size.is_multiple_of(8) {
             return Err(bad("slot_size must be a multiple of 8"));
         }
-        match rtflow_shm::protocol::ring_total_len(self.slots, self.slot_size) {
-            Some(total) if (total as u64) <= rtflow_shm::protocol::MAX_MAPPING_BYTES => {}
+        match rtflow::shm::protocol::ring_total_len(self.slots, self.slot_size) {
+            Some(total) if (total as u64) <= rtflow::shm::protocol::MAX_MAPPING_BYTES => {}
             _ => return Err(bad("ring mapping exceeds 256MiB")),
         }
-        if self.tracks.len() > rtflow_shm::protocol::MAX_TRACKS {
+        if self.tracks.len() > rtflow::shm::protocol::MAX_TRACKS {
             return Err(bad("at most 8 tracks per mount"));
         }
         if self.tracks.is_empty() && !self.dynamic {
             return Err(bad("tracks must not be empty unless dynamic is enabled"));
         }
         for track in &self.tracks {
-            if rtflow_shm::protocol::codec_from_name(&track.codec).is_none() {
+            if rtflow::shm::protocol::codec_from_name(&track.codec).is_none() {
                 return Err(bad(&format!("unknown codec {}", track.codec)));
             }
             if track.clock_rate == 0 {
@@ -174,7 +174,7 @@ impl ShmMount {
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let codec = rtflow_shm::protocol::codec_from_name(&t.codec).ok_or_else(|| {
+                let codec = rtflow::shm::protocol::codec_from_name(&t.codec).ok_or_else(|| {
                     ConfigError::Invalid(format!(
                         "shm.mounts[{}]: unknown codec {}",
                         self.path, t.codec
@@ -183,7 +183,7 @@ impl ShmMount {
                 Ok(TrackDescription {
                     simulcast_id: None,
                     id: i as u8,
-                    kind: rtflow_shm::protocol::kind_of_codec(codec),
+                    kind: rtflow::shm::protocol::kind_of_codec(codec),
                     codec,
                     clock_rate: t.clock_rate,
                     channels: t.channels,

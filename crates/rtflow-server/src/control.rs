@@ -13,6 +13,16 @@ pub(crate) struct ControlBridge {
 }
 
 impl rtflow::admin::ControlPlane for ControlBridge {
+    fn features(&self) -> Vec<&'static str> {
+        // rtflow-server's Cargo.toml pins the umbrella feature bundle: full
+        // (tls, mp4/mkv, rtsp-client/server, file-storage, metrics,
+        // http-server, http-flv/ws-flv, hls, media-protocols, onvif-discovery,
+        // logging) plus admin, ha, srtp, multicast and shm.
+        vec![
+            "admin", "hls", "http-flv", "webrtc", "dash", "rtsp", "rtmp", "srt", "record",
+        ]
+    }
+
     fn audit_query(
         &self,
         limit: usize,

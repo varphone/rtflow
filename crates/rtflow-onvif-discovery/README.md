@@ -1,4 +1,4 @@
-# rtflow-onvif
+# rtflow-onvif-discovery
 
 Standalone ONVIF discovery/client support for rtflow:
 
@@ -7,8 +7,8 @@ Standalone ONVIF discovery/client support for rtflow:
 - HTTP Basic and Digest authentication
 
 ```rust
-let devices = rtflow_onvif::discover(std::time::Duration::from_secs(3)).await?;
-let details = rtflow_onvif::inspect(
+let devices = rtflow_onvif_discovery::discover(std::time::Duration::from_secs(3)).await?;
+let details = rtflow_onvif_discovery::inspect(
     &devices[0].xaddr,
     Some("admin".into()),
     Some("secret".into()),
@@ -21,5 +21,6 @@ for profile in details.profiles {
 Limitations: ONVIF ver10 media service, no WS-Security UsernameToken, HTTPS uses
 the system trust store (self-signed devices need HTTP or a trusted CA).
 
-The `rtflow` facade re-exports this crate as `rtflow::onvif` when built with the
-`onvif` feature; `rtflow-server` enables it with `--features onvif`.
+The `rtflow` facade re-exports this crate as `rtflow::onvif_discovery` under the
+`onvif-discovery` feature. That feature is part of the default `full` set, so a
+standard `rtflow`/`rtflow-server` build already includes ONVIF.

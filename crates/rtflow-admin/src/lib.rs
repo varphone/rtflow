@@ -1,12 +1,23 @@
-//! Commercial-style, feature-gated admin console.
+//! Admin console: session/authentication endpoints, console views and the
+//! static single-page application.
 //!
-//! The module owns its HTTP API, authentication, session store and static
-//! single-page application. It only depends on `http`; VOD management is
-//! compiled in when the `hls` feature is enabled and a
-//! [`rtflow_hls::vod::HlsVodManager`] is supplied.
+//! This crate registers the console-facing JSON API (`{base}/api/v1/session`,
+//! `overview`, `streams`, `system`, `testing`, `audit`, plus login/logout)
+//! and serves the SPA. It depends on `rtflow-http`, `rtflow-mount`,
+//! `rtflow-hls` (VOD view data), `rtflow-media` and `rtflow-security`. The
+//! control-plane CRUD API (paths, keys, proxies, SRT, recordings, VOD,
+//! config, storage, HA, ONVIF) is registered by `rtflow-server` at
+//! `/admin/api/v1/*`; a host that wants the complete console must mount
+//! those routes too (or use `rtflow-server`).
 //!
-//! Enable with `features = ["admin"]`; the default build does not contain
-//! any of this module.
+//! Console endpoints accept only the session cookie (writes also require the
+//! per-session CSRF token); the server's control-plane endpoints additionally
+//! accept Basic/Bearer/API tokens. `base_path` selects the prefix for this
+//! crate's routes and the SPA; the bundled `rtflow-server` always uses
+//! `/admin`.
+//!
+//! Enable with the `admin` feature of the umbrella crate; the default `full`
+//! build does not include it.
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod api;
 mod auth;
@@ -33,7 +44,8 @@ pub struct AdminConfig {
     pub session_ttl: Duration,
     /// Mark the session cookie `Secure` when served behind TLS.
     pub secure_cookies: bool,
-    /// Hide/deny destructive actions (kick, VOD cache refresh).
+    /// Read-only mode: the console hides write entry points and the server
+    /// rejects mutating API calls (admin-session writes return 403).
     pub readonly: bool,
     /// Prefix where HLS live playlists are served, e.g. `/hls`.
     pub hls_prefix: String,
@@ -67,6 +79,13 @@ pub struct IceServer {
 /// application types. Path/key/proxy/recording management lives
 /// in the server crate own /admin/api/v1 handlers, not here.
 pub trait ControlPlane: Send + Sync + 'static {
+    /// Capability labels shown by the console's build-features panel.
+    /// Host applications override this with the capability set they actually
+    /// compile in; the default matches a minimal admin + hls host.
+    fn features(&self) -> Vec<&'static str> {
+        vec!["admin", "hls"]
+    }
+
     /// Recent control-plane/auth audit events, newest first.
     fn audit_query(
         &self,
