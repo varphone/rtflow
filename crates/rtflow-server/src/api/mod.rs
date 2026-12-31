@@ -235,7 +235,7 @@ pub(crate) async fn register_api_routes(
     // are usable from scripts without a browser session.
     http.add_route(
         Method::Get,
-        "/admin/api/v1/paths",
+        &state.admin_path("/paths"),
         api_json(state.clone(), |state, _req| async move {
             Ok(serde_json::to_value(state.discovery.list()).unwrap_or_default())
         }),
@@ -243,7 +243,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/paths/config",
+        &state.admin_path("/paths/config"),
         api_json(state.clone(), |state, _req| async move {
             Ok(serde_json::to_value(state.paths.list()).unwrap_or_default())
         }),
@@ -251,9 +251,9 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/paths/*",
+        &state.admin_path("/paths/*"),
         api_json(state.clone(), |state, req| async move {
-            let Some(name) = req.path.strip_prefix("/admin/api/v1/paths/") else {
+            let Some(name) = req.path.strip_prefix(&state.admin_path("/paths/")) else {
                 return Err((400, "missing path".to_string()));
             };
             if !state.paths.known(name) {
@@ -265,7 +265,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/paths",
+        &state.admin_path("/paths"),
         api_write(state.clone(), |state, req| async move {
             let body: CreatePath = serde_json::from_slice(&req.body)
                 .map_err(|error| (400, format!("invalid body: {error}")))?;
@@ -294,9 +294,9 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Patch,
-        "/admin/api/v1/paths/*",
+        &state.admin_path("/paths/*"),
         api_write(state.clone(), |state, req| async move {
-            let Some(name) = req.path.strip_prefix("/admin/api/v1/paths/") else {
+            let Some(name) = req.path.strip_prefix(&state.admin_path("/paths/")) else {
                 return Err((400, "missing path".to_string()));
             };
             if let Some(expected) = req.header("if-match") {
@@ -339,9 +339,9 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Delete,
-        "/admin/api/v1/paths/*",
+        &state.admin_path("/paths/*"),
         api_write(state.clone(), |state, req| async move {
-            let Some(name) = req.path.strip_prefix("/admin/api/v1/paths/") else {
+            let Some(name) = req.path.strip_prefix(&state.admin_path("/paths/")) else {
                 return Err((400, "missing path".to_string()));
             };
             if state.paths.get(name).is_some_and(|record| {
@@ -378,7 +378,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/kick",
+        &state.admin_path("/kick"),
         api_write(state.clone(), |state, req| async move {
             let Some(name) = req.query.get("path").map(String::as_str) else {
                 return Err((400, "missing path".to_string()));
@@ -394,7 +394,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/vods",
+        &state.admin_path("/vods"),
         api_json(state.clone(), |state, req| async move {
             let vod = state.vod.clone();
             // cache_size walks generated cache directories; keep it
@@ -430,7 +430,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/vods/{id}/refresh",
+        &state.admin_path("/vods/{id}/refresh"),
         api_write(state.clone(), |state, req| async move {
             let Some(id) = req.path_params.first() else {
                 return Err((400, "missing id".to_string()));
@@ -457,7 +457,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/vods/refresh",
+        &state.admin_path("/vods/refresh"),
         api_write(state.clone(), |state, _req| async move {
             let count = state.vod.refresh();
             audit(
@@ -470,7 +470,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/config",
+        &state.admin_path("/config"),
         api_json(state.clone(), |state, _req| async move {
             let toml = state
                 .config
@@ -493,7 +493,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Put,
-        "/admin/api/v1/config",
+        &state.admin_path("/config"),
         api_write(state.clone(), |state, req| async move {
             let Some(config_path) = state.config_path.clone() else {
                 return Err((409, "no config file configured for this server".to_string()));
@@ -514,7 +514,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/config-json",
+        &state.admin_path("/config-json"),
         api_json(state.clone(), |state, _req| async move {
             let mut value = serde_json::to_value(state.config.redacted()).unwrap_or_default();
             blank_redacted_secrets(&mut value);
@@ -524,7 +524,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Put,
-        "/admin/api/v1/config-json",
+        &state.admin_path("/config-json"),
         api_write(state.clone(), |state, req| async move {
             let Some(config_path) = state.config_path.clone() else {
                 return Err((409, "no config file configured for this server".to_string()));
@@ -558,7 +558,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/config/schema",
+        &state.admin_path("/config/schema"),
         api_json(state.clone(), |_state, _req| async move {
             Ok(config_schema_json())
         }),
@@ -566,7 +566,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/config/reloads",
+        &state.admin_path("/config/reloads"),
         api_json(state.clone(), |state, _req| async move {
             let report = state
                 .last_reload
@@ -588,7 +588,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/storage",
+        &state.admin_path("/storage"),
         api_json(state.clone(), |state, _req| async move {
             let info = state
                 .store
@@ -604,7 +604,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/srt",
+        &state.admin_path("/srt"),
         api_json(state.clone(), |state, _req| async move {
             Ok(srt_status_json(&state))
         }),
@@ -616,7 +616,7 @@ pub(crate) async fn register_api_routes(
     ha::register(http, state.clone()).await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/recordings",
+        &state.admin_path("/recordings"),
         api_json(state.clone(), |state, req| async move {
             let mut items = state.recording.status();
             if let Some(path) = req.query.get("path") {
@@ -661,7 +661,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/recordings/start",
+        &state.admin_path("/recordings/start"),
         api_write(state.clone(), |state, req| async move {
             let Some(path) = req.query.get("path").map(String::as_str) else {
                 return Err((400, "missing path".to_string()));
@@ -686,7 +686,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/recordings/stop",
+        &state.admin_path("/recordings/stop"),
         api_write(state.clone(), |state, req| async move {
             let Some(path) = req.query.get("path").map(String::as_str) else {
                 return Err((400, "missing path".to_string()));
@@ -711,7 +711,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/keys",
+        &state.admin_path("/keys"),
         api_json(state.clone(), |state, _req| async move {
             Ok(serde_json::to_value(state.keys.list()).unwrap_or_default())
         }),
@@ -719,7 +719,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/keys",
+        &state.admin_path("/keys"),
         api_write(state.clone(), |state, req| async move {
             let spec: KeySpec = serde_json::from_slice(&req.body)
                 .map_err(|error| (400, format!("invalid body: {error}")))?;
@@ -746,7 +746,7 @@ pub(crate) async fn register_api_routes(
     .await;
     http.add_route(
         Method::Delete,
-        "/admin/api/v1/keys/{kid}",
+        &state.admin_path("/keys/{kid}"),
         api_write(state.clone(), |state, req| async move {
             let Some(kid) = req.path_params.first() else {
                 return Err((400, "missing key id".to_string()));
@@ -804,6 +804,14 @@ struct ApiState {
     idempotency: std::sync::Mutex<
         std::collections::HashMap<String, (std::time::Instant, u16, serde_json::Value)>,
     >,
+}
+
+impl ApiState {
+    /// Path of a control-plane admin API endpoint under the configured
+    /// `[http] admin_base_path` prefix (e.g. `/admin/api/v1` + suffix).
+    fn admin_path(&self, suffix: &str) -> String {
+        format!("{}/api/v1{suffix}", self.config.http.admin_base_path)
+    }
 }
 
 fn json_value_type(value: &serde_json::Value) -> &'static str {

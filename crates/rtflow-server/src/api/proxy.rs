@@ -5,7 +5,7 @@ use std::collections::HashSet;
 pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     http.add_route(
         Method::Get,
-        "/admin/api/v1/proxies",
+        &state.admin_path("/proxies"),
         api_json(state.clone(), |state, _req| async move {
             let mut proxies = proxy_json(&state);
             let recordings = state.recording.status();
@@ -73,7 +73,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Get,
-        "/admin/api/v1/proxies/config",
+        &state.admin_path("/proxies/config"),
         api_json(state.clone(), |state, _req| async move {
             Ok(serde_json::json!({
                 "mounts": state
@@ -110,7 +110,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/proxies",
+        &state.admin_path("/proxies"),
         api_write(state.clone(), |state, req| async move {
             let mount: crate::config::ProxyMount = serde_json::from_slice(&req.body)
                 .map_err(|error| (400, format!("invalid body: {error}")))?;
@@ -121,7 +121,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Patch,
-        "/admin/api/v1/proxies",
+        &state.admin_path("/proxies"),
         api_write(state.clone(), |state, req| async move {
             let mount: crate::config::ProxyMount = serde_json::from_slice(&req.body)
                 .map_err(|error| (400, format!("invalid body: {error}")))?;
@@ -132,7 +132,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Delete,
-        "/admin/api/v1/proxies",
+        &state.admin_path("/proxies"),
         api_write(state.clone(), |state, req| async move {
             let Some(path) = req.query.get("path").cloned() else {
                 return Err((400, "missing path query parameter".to_string()));
@@ -177,7 +177,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/proxies/restart",
+        &state.admin_path("/proxies/restart"),
         api_write(state.clone(), |state, req| async move {
             let Some(path) = req.query.get("path").cloned() else {
                 return Err((400, "missing path query parameter".to_string()));
@@ -202,7 +202,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/proxies/probe",
+        &state.admin_path("/proxies/probe"),
         api_write(state.clone(), |state, req| async move {
             let Some(path) = req.query.get("path").cloned() else {
                 return Err((400, "missing path query parameter".to_string()));

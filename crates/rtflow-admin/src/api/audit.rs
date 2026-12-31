@@ -4,11 +4,17 @@ pub(super) fn audit_handler(state: Arc<AdminState>) -> Handler {
     Arc::new(move |req, writer: ResponseWriter<_>| {
         let state = state.clone();
         Box::pin(async move {
-            if auth(&state, &req).is_none() {
+            if authorize(&state, &req).await.is_none() {
                 return unauthorized(writer).await;
             }
             let Some(control) = state.config.control.as_ref() else {
-                return respond_json(writer, 404, &json!({"error":"控制面不可用"}), None).await;
+                return respond_json(
+                    writer,
+                    404,
+                    &error_body("control_disabled", "控制面不可用"),
+                    None,
+                )
+                .await;
             };
             let limit = req
                 .query

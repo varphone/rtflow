@@ -27,10 +27,11 @@ readonly = true
 
 ### API 与鉴权
 
-- 控制面接口（`/admin/api/v1/paths`、`keys`、`proxies`、`srt`、`recordings`、`vods`、`config*`、`storage`、`ha`、`onvif`、`kick`）由 `rtflow-server` 注册：会话 Cookie + CSRF，或 Basic / Bearer / 静态 API token（`[http] api_tokens`）。
-- 控制台接口（`/admin/api/v1/session|overview|streams|system|testing|audit` 及 `login/logout`）由 `rtflow-admin` 注册：只接受会话 Cookie，写操作另需 CSRF。
-- 完整控制台（含控制面接口）由 `rtflow-server` 固定挂载在 `/admin`；`rtflow-admin` 的 `base_path` 可自定义，但宿主必须把其余控制面接口挂到同一前缀。
-- 错误响应统一为 `{"error": "<人类可读消息>"}`。
+- 控制台与管理 API 位于 `[http] admin_base_path`（默认 `/admin`）：SPA、`{base}/api/v1/*`（会话/视图）与 `{base}/api/v1/*`（控制面 CRUD：paths、keys、proxies、srt、recordings、vods、config*、storage、ha、onvif、kick）随该前缀一起迁移；公共发现接口 `/api/v1/*` 仍在根路径。
+- 两类接口使用同一套认证：会话 Cookie（写操作另需 CSRF）、`Authorization: Basic`、`Authorization: Bearer <token>` 或 `?token=` 静态 token（`[http] api_tokens`）；显式凭据不需要 CSRF。
+- 控制面 CRUD 端点由 `rtflow-server` 注册；会话/视图端点（`session|overview|streams|system|testing|audit` 与 `login/logout`）由 `rtflow-admin` 注册。完整控制台由 `rtflow-server` 提供；单独使用 `rtflow-admin` 时只有会话/视图端点。
+- 只读模式（`[http] readonly`）：所有非 GET/HEAD 请求返回 403，`code=readonly`。
+- 错误响应统一为 `{"error": "<消息>", "code": "<稳定代码>"}`，例如 `unauthorized`、`csrf`、`readonly`、`bad_request`、`not_found`、`conflict`、`control_disabled`、`invalid_credentials`、`internal_error`。
 
 系统页展示 HLS 前缀与 RTSP/RTMP 公共基地址，单行显示且可用图标一键复制，并支持复制/下载只读 TOML，并可复制数据库备份命令。
 

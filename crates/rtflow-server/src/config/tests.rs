@@ -409,3 +409,18 @@ recursive = false
     });
     assert!(invalid.validate().is_err());
 }
+
+#[test]
+fn http_admin_base_path_is_validated() {
+    let mut config = Config::default();
+    config.http.admin_base_path = "/console".into();
+    assert!(config.validate().is_ok());
+    config.http.admin_base_path = "/console/".into();
+    assert!(config.validate().is_err());
+    config.http.admin_base_path = "console".into();
+    assert!(config.validate().is_err());
+    config.http.admin_base_path = "/con sole".into();
+    assert!(config.validate().is_err());
+    let parsed = Config::from_toml("[http]\nadmin_base_path = \"/console\"\n").unwrap();
+    assert_eq!(parsed.http.admin_base_path, "/console");
+}

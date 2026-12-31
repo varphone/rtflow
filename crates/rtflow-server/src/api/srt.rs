@@ -43,7 +43,7 @@ impl Default for SrtBody {
 pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     http.add_route(
         Method::Get,
-        "/admin/api/v1/srt/pulls",
+        &state.admin_path("/srt/pulls"),
         api_json(state.clone(), |state, _req| async move {
             Ok(state.srt.pull_json())
         }),
@@ -51,7 +51,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/srt/pulls",
+        &state.admin_path("/srt/pulls"),
         api_write(state.clone(), |state, req| async move {
             let body: SrtBody = serde_json::from_slice(&req.body)
                 .map_err(|error| (400, format!("invalid body: {error}")))?;
@@ -62,9 +62,9 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Patch,
-        "/admin/api/v1/srt/pulls/*",
+        &state.admin_path("/srt/pulls/*"),
         api_write(state.clone(), |state, req| async move {
-            let Some(id) = req.path.strip_prefix("/admin/api/v1/srt/pulls/") else {
+            let Some(id) = req.path.strip_prefix(&state.admin_path("/srt/pulls/")) else {
                 return Err((400, "missing SRT endpoint id".into()));
             };
             let mut body: SrtBody = serde_json::from_slice(&req.body)
@@ -77,9 +77,9 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Delete,
-        "/admin/api/v1/srt/pulls/*",
+        &state.admin_path("/srt/pulls/*"),
         api_write(state.clone(), |state, req| async move {
-            let Some(id) = req.path.strip_prefix("/admin/api/v1/srt/pulls/") else {
+            let Some(id) = req.path.strip_prefix(&state.admin_path("/srt/pulls/")) else {
                 return Err((400, "missing SRT endpoint id".into()));
             };
             if let Some(expected) = expected_revision(&req)? {
@@ -105,7 +105,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
 
     http.add_route(
         Method::Get,
-        "/admin/api/v1/srt/pushes",
+        &state.admin_path("/srt/pushes"),
         api_json(state.clone(), |state, _req| async move {
             Ok(state.srt.push_json())
         }),
@@ -113,7 +113,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/srt/pushes",
+        &state.admin_path("/srt/pushes"),
         api_write(state.clone(), |state, req| async move {
             let body: SrtBody = serde_json::from_slice(&req.body)
                 .map_err(|error| (400, format!("invalid body: {error}")))?;
@@ -124,9 +124,9 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Patch,
-        "/admin/api/v1/srt/pushes/*",
+        &state.admin_path("/srt/pushes/*"),
         api_write(state.clone(), |state, req| async move {
-            let Some(id) = req.path.strip_prefix("/admin/api/v1/srt/pushes/") else {
+            let Some(id) = req.path.strip_prefix(&state.admin_path("/srt/pushes/")) else {
                 return Err((400, "missing SRT endpoint id".into()));
             };
             let mut body: SrtBody = serde_json::from_slice(&req.body)
@@ -139,9 +139,9 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Delete,
-        "/admin/api/v1/srt/pushes/*",
+        &state.admin_path("/srt/pushes/*"),
         api_write(state.clone(), |state, req| async move {
-            let Some(id) = req.path.strip_prefix("/admin/api/v1/srt/pushes/") else {
+            let Some(id) = req.path.strip_prefix(&state.admin_path("/srt/pushes/")) else {
                 return Err((400, "missing SRT endpoint id".into()));
             };
             if let Some(expected) = expected_revision(&req)? {

@@ -47,7 +47,9 @@ async fn request(
 #[tokio::test]
 async fn admin_requires_login_and_accepts_csrf_protected_actions() {
     let registry = Arc::new(MountRegistry::new(4));
-    let config = AdminConfig::new("admin", "secret").unwrap();
+    let config = AdminConfig::new("admin", "secret")
+        .unwrap()
+        .with_api_tokens(vec!["api-token".into()]);
     let admin = Admin::new(config, registry).unwrap();
     let mut http = HttpServer::bind(HttpConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
@@ -64,7 +66,37 @@ async fn admin_requires_login_and_accepts_csrf_protected_actions() {
     assert_eq!(status, 401, "{body}");
     let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(payload["error"], "请先登录");
+    assert_eq!(payload["code"], "unauthorized");
     assert!(payload.get("message").is_none(), "{body}");
+
+    // Basic auth and static bearer tokens authorize the console API too.
+    let (status, _, body) = request(
+        addr,
+        "GET",
+        "/admin/api/v1/streams",
+        "",
+        &[("Authorization", "Basic YWRtaW46c2VjcmV0")],
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _, body) = request(
+        addr,
+        "GET",
+        "/admin/api/v1/streams",
+        "",
+        &[("Authorization", "Bearer api-token")],
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _, _) = request(
+        addr,
+        "GET",
+        "/admin/api/v1/streams",
+        "",
+        &[("Authorization", "Bearer wrong-token")],
+    )
+    .await;
+    assert_eq!(status, 401);
 
     let (status, headers, body) = request(
         addr,
@@ -106,7 +138,7 @@ async fn admin_requires_login_and_accepts_csrf_protected_actions() {
     // CSRF: a write with a wrong token is forbidden; with the
     // session token it passes CSRF and reaches the handler (here
     // the control plane is absent, so 404 control plane absent).
-    let (status, _, _) = request(
+    let (status, _, body) = request(
         addr,
         "POST",
         "/admin/api/v1/testing/stop",
@@ -119,6 +151,26 @@ async fn admin_requires_login_and_accepts_csrf_protected_actions() {
     )
     .await;
     assert_eq!(status, 403);
+    let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(payload["code"], "csrf");
+
+    // Explicit (Basic/Bearer) credentials are not ambient browser
+    // credentials, so a write does not need a CSRF token; it reaches the
+    // handler and returns 404 because no control plane is installed.
+    let (status, _, body) = request(
+        addr,
+        "POST",
+        "/admin/api/v1/testing/stop",
+        r#"{"id":"1"}"#,
+        &[
+            ("Authorization", "Basic YWRtaW46c2VjcmV0"),
+            ("Content-Type", "application/json"),
+        ],
+    )
+    .await;
+    assert_eq!(status, 404, "{body}");
+    let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(payload["code"], "control_disabled");
     let (status, _, _) = request(
         addr,
         "POST",

@@ -10,11 +10,12 @@
 //! `/admin/api/v1/*`; a host that wants the complete console must mount
 //! those routes too (or use `rtflow-server`).
 //!
-//! Console endpoints accept only the session cookie (writes also require the
-//! per-session CSRF token); the server's control-plane endpoints additionally
-//! accept Basic/Bearer/API tokens. `base_path` selects the prefix for this
-//! crate's routes and the SPA; the bundled `rtflow-server` always uses
-//! `/admin`.
+//! Console endpoints and the server's control-plane endpoints accept the same
+//! credentials: a session cookie (writes then also need the per-session CSRF
+//! token), Basic auth, or a static bearer/API token. Writes are rejected in
+//! read-only mode. `base_path` selects the prefix for this crate's routes and
+//! the SPA; `rtflow-server` passes its `[http] admin_base_path` here and mounts
+//! all control-plane routes under the same prefix.
 //!
 //! Enable with the `admin` feature of the umbrella crate; the default `full`
 //! build does not include it.
@@ -47,6 +48,9 @@ pub struct AdminConfig {
     /// Read-only mode: the console hides write entry points and the server
     /// rejects mutating API calls (admin-session writes return 403).
     pub readonly: bool,
+    /// Static bearer tokens accepted by the console JSON endpoints (same
+    /// semantics as `[http] api_tokens` on the control-plane API).
+    pub api_tokens: Vec<String>,
     /// Prefix where HLS live playlists are served, e.g. `/hls`.
     pub hls_prefix: String,
     /// Prefix where LL-HLS live playlists are served, e.g. `/llhls`.
@@ -135,6 +139,7 @@ impl AdminConfig {
             session_ttl: Duration::from_secs(8 * 60 * 60),
             secure_cookies: false,
             readonly: false,
+            api_tokens: Vec::new(),
             hls_prefix: "/hls".to_owned(),
             ll_hls_prefix: "/llhls".to_owned(),
             rtmp_base: None,
@@ -163,6 +168,11 @@ impl AdminConfig {
 
     pub fn with_readonly(mut self, readonly: bool) -> Self {
         self.readonly = readonly;
+        self
+    }
+
+    pub fn with_api_tokens(mut self, tokens: Vec<String>) -> Self {
+        self.api_tokens = tokens;
         self
     }
 

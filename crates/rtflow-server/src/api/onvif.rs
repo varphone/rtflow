@@ -20,7 +20,7 @@ struct InspectRequest {
 pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     http.add_route(
         Method::Get,
-        "/admin/api/v1/onvif/status",
+        &state.admin_path("/onvif/status"),
         api_json(state.clone(), |_state, _req| async move {
             Ok(serde_json::json!({
                 "enabled": true,
@@ -32,7 +32,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/onvif/discover",
+        &state.admin_path("/onvif/discover"),
         api_json(state.clone(), |_state, req| async move {
             let body: DiscoverRequest = if req.body.is_empty() {
                 DiscoverRequest::default()
@@ -50,7 +50,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/onvif/inspect",
+        &state.admin_path("/onvif/inspect"),
         api_json(state.clone(), |_state, req| async move {
             let body: InspectRequest = serde_json::from_slice(&req.body)
                 .map_err(|error| (400, format!("invalid body: {error}")))?;

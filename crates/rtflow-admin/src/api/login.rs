@@ -19,9 +19,10 @@ struct LoginRequest {
 async fn login_error<W: tokio::io::AsyncWrite + Unpin>(
     writer: ResponseWriter<W>,
     status: u16,
+    code: &str,
     message: &str,
 ) -> rtflow_core::error::Result<ResponseWriter<W>> {
-    let body = json!({"error": message});
+    let body = json!({"error": message, "code": code});
     respond_json(writer, status, &body, None).await
 }
 
@@ -32,7 +33,7 @@ async fn login<W: tokio::io::AsyncWrite + Unpin>(
 ) -> rtflow_core::error::Result<ResponseWriter<W>> {
     let Ok(body) = serde_json::from_slice::<LoginRequest>(&req.body) else {
         tracing::warn!("admin login rejected: malformed JSON body");
-        return login_error(writer, 400, "请求格式错误").await;
+        return login_error(writer, 400, "bad_request", "请求格式错误").await;
     };
     let password_ok = constant_time_eq(&body.username, &state.config.username)
         && state
@@ -42,7 +43,7 @@ async fn login<W: tokio::io::AsyncWrite + Unpin>(
             .await;
     if !password_ok {
         tracing::warn!(username = %body.username, "admin login rejected: invalid credentials");
-        return login_error(writer, 401, "用户名或密码错误").await;
+        return login_error(writer, 401, "invalid_credentials", "用户名或密码错误").await;
     }
     tracing::info!(username = %body.username, "admin login succeeded");
     let (token, csrf) = state.sessions.create()?;

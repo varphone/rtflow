@@ -11,7 +11,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
         // "HA disabled" state instead of an api_not_found error.
         http.add_route(
             Method::Get,
-            "/admin/api/v1/ha/status",
+            &state.admin_path("/ha/status"),
             api_json(state.clone(), |state, _req| async move {
                 Ok(json!({
                     "ha_enabled": false,
@@ -31,7 +31,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     }
     http.add_route(
         Method::Get,
-        "/admin/api/v1/ha/status",
+        &state.admin_path("/ha/status"),
         api_json(state.clone(), |state, _req| async move {
             let members: Vec<serde_json::Value> =
                 state.ha_cluster.as_ref().map_or_else(Vec::new, |cluster| {
@@ -88,7 +88,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     // drain the watchdog uses.
     http.add_route(
         Method::Post,
-        "/admin/api/v1/ha/promote",
+        &state.admin_path("/ha/promote"),
         api_write(state.clone(), |state, _req| async move {
             // Safety gate: refuse to promote over a higher-order
             // active peer (demote that peer first). A lower-order
@@ -132,7 +132,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<ApiState>) {
     .await;
     http.add_route(
         Method::Post,
-        "/admin/api/v1/ha/demote",
+        &state.admin_path("/ha/demote"),
         api_write(state.clone(), |state, _req| async move {
             if state.config.ha.sharded() {
                 return Err((409, "sharded mode: demotion is not applicable".to_string()));

@@ -69,14 +69,18 @@ rtflow-server --config rtflow.toml
 
 ## 管理入口
 
+控制台路径由 `[http] admin_base_path` 配置（默认 `/admin`，须以 `/` 开头、无尾随 `/`）：
+
 ```text
 http://<host>:3000/admin
 ```
 
-控制台提供概览/直播/点播/路径/密钥/代理/SRT/录制/测试体验/系统/审计/高可用页面；业务 CRUD 走
-`/admin/api/v1/*`。鉴权分两类：控制面接口（路径/密钥/代理/SRT/录制/点播/配置/存储/HA/ONVIF/kick）
-接受会话 Cookie + CSRF、Basic 或 Bearer（含静态 API token）；控制台自身接口
-（session/overview/streams/system/testing/audit）只接受会话 Cookie，写操作另需 CSRF。
+控制台提供概览/直播/点播/路径/密钥/代理/SRT/录制/测试体验/系统/审计/高可用页面；控制台页面、
+会话/视图 API 与控制面 CRUD API（路径/密钥/代理/SRT/录制/点播/配置/存储/HA/ONVIF/kick）都位于
+`{admin_base_path}/api/v1/*`（改前缀时一起迁移；公共发现接口 `/api/v1/*` 仍在根路径）。
+所有管理端点使用同一套认证：会话 Cookie（写操作另需 CSRF）、Basic、Bearer 或静态 API token
+（`[http] api_tokens`）。`[http] readonly = true` 时所有非 GET/HEAD 请求返回 403（`code=readonly`）。
+错误体为 `{"error": "<消息>", "code": "<稳定代码>"}`。
 
 ## 发现接口 `/api/v1/*`
 

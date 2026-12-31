@@ -345,6 +345,10 @@ pub struct HttpSection {
     pub admin_password: String,
     /// Read-only console/API mode: browser sessions can inspect but not mutate.
     pub readonly: bool,
+    /// URL prefix of the admin console, its JSON API and the control-plane
+    /// admin API (default `/admin`). Must start with `/`, have no trailing
+    /// `/`, and use URL-safe characters.
+    pub admin_base_path: String,
     /// Static bearer tokens accepted by the control API (`Authorization:
     /// Bearer ...` or `?token=`), in addition to Basic/session.
     pub api_tokens: Vec<String>,
@@ -361,6 +365,7 @@ impl Default for HttpSection {
             admin_username: "admin".into(),
             admin_password: String::new(),
             readonly: false,
+            admin_base_path: "/admin".into(),
             api_tokens: Vec::new(),
         }
     }
@@ -1062,6 +1067,18 @@ impl Config {
         if self.http.admin && self.http.admin_password.is_empty() {
             // Not fatal: the console is disabled with a warning. Keep the
             // server usable in a trusted LAN / behind an authenticating proxy.
+        }
+        if !self.http.admin_base_path.starts_with('/')
+            || self.http.admin_base_path.ends_with('/')
+            || !self
+                .http
+                .admin_base_path
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '-' | '_' | '.'))
+        {
+            return Err(ConfigError::Invalid(
+                "http.admin_base_path must start with '/', have no trailing '/', and use URL-safe characters".into(),
+            ));
         }
         Ok(())
     }

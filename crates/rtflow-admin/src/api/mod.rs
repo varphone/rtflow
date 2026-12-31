@@ -6,6 +6,7 @@ use super::{
     AdminState,
     auth::{clear_cookie, constant_time_eq, session_cookie},
 };
+use base64::Engine as _;
 use login::login_handler;
 use rtflow_http::{Handler, HttpRequest, HttpServer, Method, ResponseWriter};
 use serde::Serialize;
@@ -39,6 +40,52 @@ fn auth(state: &AdminState, req: &HttpRequest) -> Option<Auth> {
     Some(Auth { token, csrf })
 }
 
+/// How a caller proved its identity. Console sessions are ambient browser
+/// credentials (CSRF applies to writes); API tokens and Basic auth are
+/// explicit credentials like the control-plane endpoints accept.
+enum Principal {
+    Session(Auth),
+    Api,
+}
+
+async fn authorize(state: &AdminState, req: &HttpRequest) -> Option<Principal> {
+    if let Some(auth) = auth(state, req) {
+        return Some(Principal::Session(auth));
+    }
+    if let Some(provided) = req
+        .header("authorization")
+        .and_then(|header| header.strip_prefix("Bearer ").map(str::trim))
+        .or_else(|| req.query.get("token").map(String::as_str))
+        && state
+            .config
+            .api_tokens
+            .iter()
+            .any(|token| constant_time_eq(provided, token))
+    {
+        return Some(Principal::Api);
+    }
+    let header = req.header("authorization")?;
+    let encoded = header.strip_prefix("Basic ")?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .ok()?;
+    let text = String::from_utf8(decoded).ok()?;
+    let (username, password) = text.split_once(':')?;
+    if !constant_time_eq(username, &state.config.username) {
+        return None;
+    }
+    let verified = state
+        .config
+        .password
+        .verify_login(req.peer, &state.config.username, password)
+        .await;
+    verified.then_some(Principal::Api)
+}
+
+fn error_body(code: &str, message: &str) -> serde_json::Value {
+    json!({"error": message, "code": code})
+}
+
 async fn respond_json<W: tokio::io::AsyncWrite + Unpin>(
     mut writer: ResponseWriter<W>,
     status: u16,
@@ -66,14 +113,15 @@ async fn respond_json<W: tokio::io::AsyncWrite + Unpin>(
 async fn unauthorized<W: tokio::io::AsyncWrite + Unpin>(
     writer: ResponseWriter<W>,
 ) -> rtflow_core::error::Result<ResponseWriter<W>> {
-    respond_json(writer, 401, &json!({"error":"请先登录"}), None).await
+    respond_json(writer, 401, &error_body("unauthorized", "请先登录"), None).await
 }
 
 async fn forbidden<W: tokio::io::AsyncWrite + Unpin>(
     writer: ResponseWriter<W>,
+    code: &str,
     message: &str,
 ) -> rtflow_core::error::Result<ResponseWriter<W>> {
-    respond_json(writer, 403, &json!({"error": message}), None).await
+    respond_json(writer, 403, &error_body(code, message), None).await
 }
 
 #[derive(Serialize)]
@@ -180,7 +228,7 @@ fn streams_handler(state: Arc<AdminState>) -> Handler {
     Arc::new(move |req, writer: ResponseWriter<_>| {
         let state = state.clone();
         Box::pin(async move {
-            if auth(&state, &req).is_none() {
+            if authorize(&state, &req).await.is_none() {
                 return unauthorized(writer).await;
             }
             let mut items = streams(&state);
@@ -248,7 +296,7 @@ fn overview_handler(state: Arc<AdminState>) -> Handler {
     Arc::new(move |req, writer: ResponseWriter<_>| {
         let state = state.clone();
         Box::pin(async move {
-            if auth(&state, &req).is_none() {
+            if authorize(&state, &req).await.is_none() {
                 return unauthorized(writer).await;
             }
             let items = streams(&state);
@@ -272,7 +320,7 @@ fn system_handler(state: Arc<AdminState>) -> Handler {
     Arc::new(move |req, writer: ResponseWriter<_>| {
         let state = state.clone();
         Box::pin(async move {
-            if auth(&state, &req).is_none() {
+            if authorize(&state, &req).await.is_none() {
                 return unauthorized(writer).await;
             }
             let body = json!({
@@ -296,10 +344,7 @@ fn control(state: &AdminState) -> Option<&Arc<dyn super::ControlPlane>> {
     state.config.control.as_ref()
 }
 
-fn csrf_allows(state: &AdminState, req: &HttpRequest, auth: &Auth) -> bool {
-    if state.config.readonly {
-        return false;
-    }
+fn csrf_token_matches(req: &HttpRequest, auth: &Auth) -> bool {
     req.header("x-csrf-token")
         .is_some_and(|value| constant_time_eq(value, &auth.csrf))
 }
@@ -393,7 +438,7 @@ pub(super) async fn register(http: &HttpServer, state: Arc<AdminState>) {
                     .path
                     .starts_with(&format!("{}/assets/", state.config.base_path))
             {
-                let body = "{\"error\":\"接口不存在\"}".as_bytes();
+                let body = "{\"error\":\"接口不存在\",\"code\":\"not_found\"}".as_bytes();
                 let length = body.len().to_string();
                 writer
                     .write_headers(

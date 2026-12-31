@@ -109,7 +109,7 @@ where
             // Read-only mode rejects every mutating call server-side,
             // regardless of how the caller authenticated.
             if state.config.http.readonly && !matches!(req.method, Method::Get | Method::Head) {
-                return write_api_error(writer, 403, "只读模式").await;
+                return write_api_error_code(writer, 403, "readonly", "只读模式").await;
             }
             // CSRF: cookie-session authentication is ambient, so
             // mutating requests carrying the admin session cookie
@@ -127,7 +127,7 @@ where
                         provided.as_bytes().ct_eq(expected.as_bytes()).into()
                     });
                 if !csrf_ok {
-                    return write_api_error(writer, 403, "CSRF 校验失败").await;
+                    return write_api_error_code(writer, 403, "csrf", "CSRF 校验失败").await;
                 }
             }
             // Idempotent retries: a POST with the same Idempotency-Key returns
@@ -250,5 +250,36 @@ pub(super) async fn write_api_error<W: tokio::io::AsyncWrite + Unpin>(
     status: u16,
     message: &str,
 ) -> rtflow::Result<ResponseWriter<W>> {
-    write_api_json(writer, status, &json!({"error": message})).await
+    write_api_error_code(writer, status, error_code_for_status(status), message).await
+}
+
+/// Stable machine-readable error code for a status, used when a handler
+/// does not have a more specific code.
+fn error_code_for_status(status: u16) -> &'static str {
+    match status {
+        400 => "bad_request",
+        401 => "unauthorized",
+        403 => "forbidden",
+        404 => "not_found",
+        405 => "method_not_allowed",
+        409 => "conflict",
+        413 => "payload_too_large",
+        415 => "unsupported_media_type",
+        422 => "unprocessable_entity",
+        429 => "rate_limited",
+        500 => "internal_error",
+        502 => "bad_gateway",
+        503 => "unavailable",
+        504 => "gateway_timeout",
+        _ => "error",
+    }
+}
+
+pub(super) async fn write_api_error_code<W: tokio::io::AsyncWrite + Unpin>(
+    writer: ResponseWriter<W>,
+    status: u16,
+    code: &str,
+    message: &str,
+) -> rtflow::Result<ResponseWriter<W>> {
+    write_api_json(writer, status, &json!({"error": message, "code": code})).await
 }

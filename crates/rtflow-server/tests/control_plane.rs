@@ -379,3 +379,96 @@ async fn version_is_public_and_admin_errors_use_one_field() {
 
     handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn admin_base_path_relocates_console_and_control_api() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(dir.path());
+    config.http.admin_base_path = "/console".into();
+    let handle = ServerApp::start(config).await.unwrap();
+    let base = format!("http://{}", handle.http_addr);
+    let client = reqwest::Client::new();
+
+    let old = client
+        .get(format!("{base}/admin/api/v1/paths"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(old.status(), 404);
+
+    let login = client
+        .post(format!("{base}/console/api/v1/login"))
+        .json(&json!({"username": "admin", "password": "testpass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login.status(), 200);
+
+    let paths = client
+        .get(format!("{base}/console/api/v1/paths"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(paths.status(), 200);
+
+    let session = client
+        .get(format!("{base}/console/api/v1/session"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(session.status(), 200);
+    let system = client
+        .get(format!("{base}/console/api/v1/system"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(system.status(), 200);
+    let system: serde_json::Value = system.json().await.unwrap();
+    assert_eq!(system["base_path"], "/console");
+
+    let index = client.get(format!("{base}/console/")).send().await.unwrap();
+    assert_eq!(index.status(), 200);
+    let html = index.text().await.unwrap();
+    assert!(html.contains("/console/assets/app.js"), "{html}");
+
+    // Public discovery endpoints stay at the root.
+    let public = client
+        .get(format!("{base}/api/v1/time"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(public.status(), 200);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn readonly_rejects_writes_with_stable_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(dir.path());
+    config.http.readonly = true;
+    let handle = ServerApp::start(config).await.unwrap();
+    let base = format!("http://{}", handle.http_addr);
+    let client = reqwest::Client::new();
+    let write = client
+        .post(format!("{base}/admin/api/v1/paths"))
+        .basic_auth("admin", Some("testpass"))
+        .json(&json!({"name": "live/readonly", "read": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(write.status(), 403);
+    let body: serde_json::Value = write.json().await.unwrap();
+    assert_eq!(body["code"], "readonly");
+    assert_eq!(body["error"], "只读模式");
+    let read = client
+        .get(format!("{base}/admin/api/v1/paths"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), 200);
+    handle.shutdown().await;
+}

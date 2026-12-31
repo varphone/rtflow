@@ -97,6 +97,8 @@ admin_username = "admin"
 admin_password = ""
 # Read-only console/API mode: browser sessions can inspect but not mutate.
 readonly = false
+# URL prefix for the console, its session API and the control-plane admin API.
+admin_base_path = "/admin"
 # Static bearer tokens for the control API (`Authorization: Bearer ...`).
 # api_tokens = ["${RTFLOW_API_TOKEN}"]
 
