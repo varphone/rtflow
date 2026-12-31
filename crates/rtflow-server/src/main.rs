@@ -328,4 +328,20 @@ mod tests {
         assert!(config.http.admin);
         assert!(!config.http.readonly);
     }
+
+    #[test]
+    fn deploy_example_covers_every_config_section() {
+        let defaults = rtflow_server::Config::default().to_toml().unwrap();
+        let defaults: toml::Value = toml::from_str(&defaults).unwrap();
+        let deploy: toml::Value = toml::from_str(include_str!("../deploy/rtflow.toml")).unwrap();
+        let Some(default_table) = defaults.as_table() else {
+            panic!("default config is not a table");
+        };
+        for key in default_table.keys() {
+            assert!(
+                deploy.get(key).is_some(),
+                "deploy/rtflow.toml is missing top-level section/key `{key}`"
+            );
+        }
+    }
 }

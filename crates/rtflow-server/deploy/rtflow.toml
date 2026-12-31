@@ -2,6 +2,9 @@
 # Start: rtflow-server --config rtflow.toml
 # Check: rtflow-server --config rtflow.toml --check-config
 
+# Transcode sources (optional; see configuration docs).
+transcode = []
+
 [storage]
 database = "./state/rtflow.db"
 busy_timeout = "5s"
@@ -205,3 +208,41 @@ max_jobs = 2
 default_duration = "60s"
 max_duration = "8760h"
 mount_prefix = "/live/test"
+
+# 集群（双实例主备 / 分片）；enabled=false 时 HA 页显示未启用。
+[ha]
+enabled = false
+role = ""
+peer_url = ""
+peer_urls = []
+mode = ""
+
+# 文件目录点播（按相对路径寻址）。
+[vod]
+enabled = false
+directories = []
+
+# 审计日志（append-only JSONL）。
+[audit]
+enabled = true
+max_bytes = 67108864
+max_files = 5
+
+# RTSP 拉流代理（[[proxy.mounts]] 只在空库首次启动时播种，之后经管理 API 维护）。
+[proxy]
+enabled = true
+idle_grace = "5s"
+max_proxies = 128
+max_upstreams_per_proxy = 4
+describe_concurrency = 8
+allow_private_networks = true
+allowed_hosts = []
+redirect_policy = "same-origin"
+description_refresh = "5m"
+mounts = []
+
+# 共享内存推流（Linux memfd ring；socket_dir 为空时使用 state_dir/rtflow-shm）。
+[shm]
+enabled = true
+socket_dir = ""
+mounts = []
