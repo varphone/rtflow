@@ -23,59 +23,9 @@ const CSID_COMMAND: u32 = 3;
 const CSID_AUDIO: u32 = 8;
 const CSID_VIDEO: u32 = 9;
 
-/// Parsed rtmp:// URL pieces.
-#[derive(Debug, Clone)]
-pub struct RtmpUrl {
-    pub host: String,
-    pub port: u16,
-    pub app: String,
-    pub stream_key: String,
-    pub tc_url: String,
-}
+mod url;
 
-pub fn parse_rtmp_url(url: &str) -> Result<RtmpUrl> {
-    let rest = url.strip_prefix("rtmp://").ok_or_else(|| {
-        Error::Media(format!(
-            "unsupported RTMP URL (rtmps client unsupported): {url}"
-        ))
-    })?;
-    let (authority, path) = match rest.split_once('/') {
-        Some((authority, path)) => (authority, path),
-        None => (rest, ""),
-    };
-    if authority.is_empty() {
-        return Err(Error::Media(format!("missing RTMP host in URL: {url}")));
-    }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
-            (host.to_string(), port.parse::<u16>().unwrap_or(1935))
-        }
-        _ => (authority.to_string(), 1935u16),
-    };
-    let mut segments = path.splitn(2, '/');
-    let app = segments.next().unwrap_or("").to_string();
-    let stream_key = segments
-        .next()
-        .unwrap_or("")
-        .trim_start_matches('/')
-        .to_string();
-    if app.is_empty() {
-        return Err(Error::Media(format!("missing RTMP app in URL: {url}")));
-    }
-    if stream_key.is_empty() {
-        return Err(Error::Media(format!(
-            "missing RTMP stream key in URL: {url}"
-        )));
-    }
-    let tc_url = format!("rtmp://{host}:{port}/{app}");
-    Ok(RtmpUrl {
-        host,
-        port,
-        app,
-        stream_key,
-        tc_url,
-    })
-}
+pub use url::{RtmpUrl, parse_rtmp_url};
 
 fn fill_client_random(buf: &mut [u8]) {
     let mut state = std::time::SystemTime::now()
@@ -826,21 +776,4 @@ fn synthesize_sequence_header(unit: &AccessUnit) -> Option<bytes::Bytes> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_rtmp_urls() {
-        let parsed = parse_rtmp_url("rtmp://example.com:1935/live/cam1").unwrap();
-        assert_eq!(parsed.host, "example.com");
-        assert_eq!(parsed.port, 1935);
-        assert_eq!(parsed.app, "live");
-        assert_eq!(parsed.stream_key, "cam1");
-        assert_eq!(parsed.tc_url, "rtmp://example.com:1935/live");
-        let nested = parse_rtmp_url("rtmp://127.0.0.1/live/a/b").unwrap();
-        assert_eq!(nested.port, 1935);
-        assert_eq!(nested.stream_key, "a/b");
-        assert!(parse_rtmp_url("rtsp://127.0.0.1/live/x").is_err());
-        assert!(parse_rtmp_url("rtmp://127.0.0.1/").is_err());
-    }
-}
+mod tests;

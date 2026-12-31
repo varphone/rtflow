@@ -9,6 +9,7 @@
 
 ### Changed
 
+- 技术债清理：拆分 10 个超 800 行文件至限内（`rtflow-srt/crypto`、`rtflow-srt/ts_demux`、`rtflow-media/caption708`、`rtflow-media/lib`、`rtflow-mount/registry`、`rtflow-dash/ll`、`rtflow-webrtc/whep/media`、`rtflow-webrtc/turn`、`rtflow-rtmp/client`、`rtflow-rtsp/sdp/mod`）：内联 `#[cfg(test)] mod` 测试迁入子模块文件，`sdp/attrs` 属性解析辅助与 `turn/codec` STUN 编解码 helper 抽出为子模块；行为不变，`scripts/tree-baseline.json` 的超限文件由 20 降到 10。
 - `deploy/rtflow.toml` 补齐全部顶层配置段（`ha`/`vod`/`audit`/`proxy`/`shm` 与顶层 `transcode`），并新增测试断言该示例覆盖 `Config::default()` 序列化出的全部顶层 section/key。
 - 管理界面浏览器 E2E 入库：新增 `crates/rtflow-admin/ui/e2e/admin-smoke.mjs` 与 `npm run e2e`（开发依赖 playwright-core + axe-core）。脚本用临时状态目录和随机端口启动 debug 服务器，在桌面 1440×900 与手机 390×844 双视口验证登录、12 页渲染与 axe 零违规、抽屉脏修改保护、命令面板、零 pageerror/console error、移动端无横向溢出与侧栏导航；CI `quality` job 在 Frontend verify 后安装 Chromium、构建服务器并执行同一命令，testing.md/admin.md 补用法。
 - 管理 API 一致性：`[http] admin_base_path`（默认 `/admin`）成为控制台、会话/视图 API 与控制面 CRUD 的统一前缀，SPA、登录、资产与控制面端点一起迁移（公共 `/api/v1/*` 保持在根路径）；`rtflow-admin` 端点不再只认会话 Cookie，与 `rtflow-server` 控制面端点使用同一认证规则（会话 Cookie（写需 CSRF）/ Basic / Bearer / 静态 API token，显式凭据免 CSRF，只读模式拒绝写）。所有管理接口错误统一为 `{"error": "<消息>", "code": "<稳定代码>"}`（`unauthorized`/`csrf`/`readonly`/`bad_request`/`not_found`/`conflict`/`control_disabled` 等）。新增自定义 admin 前缀、Basic/Bearer 访问控制台端点与只读写拒绝的集成测试；`deploy/rtflow.toml` 增加 `admin_base_path`。

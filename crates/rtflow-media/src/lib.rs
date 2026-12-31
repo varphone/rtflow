@@ -774,77 +774,7 @@ pub fn rtx_configs(description: &MediaDescription) -> std::collections::HashMap<
 }
 
 #[cfg(test)]
-mod rtx_tests {
-    use super::*;
-
-    #[test]
-    fn rtx_payload_types_are_distinct_and_do_not_collide() {
-        let description = MediaDescription::new(
-            "rtx",
-            vec![
-                TrackDescription::h264_video(0, &[], &[], 640, 360, 30),
-                TrackDescription::h264_video(1, &[], &[], 320, 180, 30),
-            ],
-        );
-        let configs = rtx_configs(&description);
-        assert_eq!(configs.len(), 2);
-        let first = configs.get(&0).unwrap();
-        let second = configs.get(&1).unwrap();
-        assert_ne!(first.payload_type, second.payload_type);
-        assert_eq!(first.apt, 96);
-        assert!(first.payload_type >= 96 && first.payload_type <= 127);
-        assert_ne!(first.ssrc, second.ssrc);
-    }
-
-    #[test]
-    fn srtp_tracks_get_rtx_config() {
-        let mut track = TrackDescription::h264_video(0, &[], &[], 640, 360, 30);
-        track.crypto = Some(crate::crypto::SdpCrypto {
-            tag: 1,
-            crypto_suite: "AES_128_CM_HMAC_SHA1_80".into(),
-            key_params: "inline:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
-            session_params: None,
-        });
-        let description = MediaDescription::new("srtp", vec![track]);
-        assert_eq!(rtx_configs(&description).len(), 1);
-    }
-}
+mod rtx_tests;
 
 #[cfg(test)]
-mod fourcc_tests {
-    use super::Codec;
-
-    #[test]
-    fn fourcc_roundtrip_and_known_values() {
-        for codec in [
-            Codec::H264,
-            Codec::H265,
-            Codec::AAC,
-            Codec::OPUS,
-            Codec::VP8,
-            Codec::VP9,
-            Codec::AV1,
-            Codec::AC3,
-            Codec::EAC3,
-            Codec::MP3,
-            Codec::PCMA,
-            Codec::PCMU,
-            Codec::G722,
-            Codec::JPEG,
-            Codec::H263,
-            Codec::MPEG4,
-            Codec::TEXT,
-            Codec::SCTE35,
-        ] {
-            assert_eq!(Codec::from_fourcc(codec.fourcc()), codec);
-        }
-        assert_eq!(Codec::H264.fourcc(), *b"avc1");
-        assert_eq!(Codec::H265.fourcc(), *b"hvc1");
-        assert_eq!(Codec::AAC.fourcc(), *b"mp4a");
-        assert_eq!(
-            Codec::from_fourcc(*b"avc2"),
-            Codec(u32::from_be_bytes(*b"avc2"))
-        );
-        assert!(!Codec::from_fourcc(*b"xxxx").is_known());
-    }
-}
+mod fourcc_tests;
