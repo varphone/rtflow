@@ -1,16 +1,5 @@
 {
-  "oversized_files": [
-    "crates/rtflow-dash/src/lib.rs (910 lines)",
-    "crates/rtflow-ha/src/lib.rs (2186 lines)",
-    "crates/rtflow-hls/src/ll.rs (1073 lines)",
-    "crates/rtflow-rtmp/src/flv.rs (839 lines)",
-    "crates/rtflow-rtmp/src/session/mod.rs (970 lines)",
-    "crates/rtflow-server/src/api/mod.rs (1006 lines)",
-    "crates/rtflow-server/src/config/mod.rs (1116 lines)",
-    "crates/rtflow-server/src/server.rs (1273 lines)",
-    "crates/rtflow-storage/src/recording/mp4.rs (864 lines)",
-    "crates/rtflow-webrtc/src/whip.rs (917 lines)"
-  ],
+  "oversized_files": [],
   "path_attributes": [],
   "root_entries": [
     ".cargo",
