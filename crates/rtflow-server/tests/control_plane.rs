@@ -339,3 +339,43 @@ async fn config_schema_and_reload_report_endpoints() {
     assert!(reloads["error"].is_null());
     handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn version_is_public_and_admin_errors_use_one_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = ServerApp::start(config(dir.path())).await.unwrap();
+    let base = format!("http://{}", handle.http_addr);
+    let client = reqwest::Client::new();
+
+    let version = client
+        .get(format!("{base}/api/v1/version"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(version.status(), 200);
+    let version: serde_json::Value = version.json().await.unwrap();
+    assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
+
+    let unauthorized = client
+        .get(format!("{base}/admin/api/v1/paths"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauthorized.status(), 401);
+    let body: serde_json::Value = unauthorized.json().await.unwrap();
+    assert_eq!(body["error"], "unauthorized");
+    assert!(body.get("message").is_none(), "{body}");
+
+    // ONVIF is part of the standard server build (rtflow's default full set).
+    let onvif = client
+        .get(format!("{base}/admin/api/v1/onvif/status"))
+        .basic_auth("admin", Some("testpass"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(onvif.status(), 200);
+    let onvif: serde_json::Value = onvif.json().await.unwrap();
+    assert_eq!(onvif["enabled"], true);
+
+    handle.shutdown().await;
+}

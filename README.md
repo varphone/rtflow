@@ -135,16 +135,19 @@ RTMP/SRT/DASH/WebRTC 通过 `media-protocols` 聚合或独立 feature 开启；O
 ## 架构一览
 
 ```text
-  应用（rtflow-server / 你的服务）
-        │  rtflow 门面（re-export + feature 开关）
-        ▼
-  gateway / admin  ── HLS · DASH · HTTP-FLV · RTMP · SRT · WebRTC · GStreamer
-        │
-  rtsp-server / rtsp-client / source ── http · metrics · mount · pipeline · storage · file
-        │
-  rtsp · framing · runtime ── rtp · rtcp · srtp · security · multicast
-        │
-      media ── core
+  12  rtflow-server（官方应用）· 13 rtflow-testkit（dev-only）
+  11  rtflow（门面：re-export + feature 开关）
+  10  protocol-gateway · admin · dash · gst
+   9  rtsp-server · hls · http-flv · rtmp · srt · onvif-discovery · webrtc
+   8  storage · rtsp-client · test-source · capture · shm
+   7  file · metrics · ha
+   6  rtsp-framing · mount · pipeline · http
+   5  runtime
+   4  rtsp
+   3  rtcp · srtp · multicast · security
+   2  rtp
+   1  media
+   0  core
 ```
 
 - **35 个 crate**（33 个发布到 crates.io；`rtflow-server` 与 `rtflow-testkit` 不发布），

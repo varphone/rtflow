@@ -9,6 +9,7 @@
 
 ### Changed
 
+- 发布质量门禁补强：`cargo xtask check docs` 新增语义校验（文档中的 `--features` 与 crate 名必须真实存在、`crates.md` 层表必须覆盖全部 35 个 crate 且层号与校验器一致、`crates.md`/`features-matrix.md` 必须覆盖全部 facade feature）；新增 `cargo xtask check versions`（校验 Cargo workspace、UI package(-lock)、Helm appVersion/tag、README、docs/README 与 CHANGELOG 的版本一致），接入 `check all`、CI layout job 与 release-check。1.x schema 升级机制落地：`store/schema.rs` 增加 `UPGRADES` 步骤表，`migrate_with` 按版本顺序升级（新库先建 v1 基线）、缺步直接报错且不半升级，并补升级路径单测；configuration/storage 指南写入策略。补回归测试：`/api/v1/version` 免鉴权、ONVIF 默认启用、统一管理错误体、`ControlPlane::features` 透出、`--init-config` 模板与 `deploy/rtflow.toml` 可解析校验。README/overview 架构图改为与层表一致的层级栈；`rtflow` 通过 `[lints.cargo]` 抑制有意广播依赖固定的 unused_dependencies 警告。
 - 架构一致性修复：`cargo xtask check layering` 的依赖解析补全（`.workspace = true` 点分键、内联表、表声明与 target 依赖；此前只识别旧写法，153 条内部依赖边只校验了 29 条）；层表重排为 rtflow-file(7)、rtflow-storage(8)、rtflow-rtsp-server(9)、rtflow-gst(10)，并移除 rtflow-media 对 rtflow-multicast 的无效依赖及 media/hls/mount 的空 `multicast` feature，全量依赖图真实 0 违规、0 环。
 - ONVIF 命名统一为 `onvif-discovery`（feature）、`rtflow::onvif_discovery`（模块）、`rtflow-onvif-discovery`（crate）；`rtflow-server` 移除本地 `onvif-discovery` feature 门控，标准构建直接注册 ONVIF 端点（与 `rtflow` 的 `full` 包含 ONVIF 一致）。
 - `rtflow` 门面新增 `shm` feature 与 `rtflow::shm` 导出，`rtflow-server` 改为经门面使用共享内存；协议适配器统一只在 crate 根导出（移除 `rtflow::protocols` 二级路径）。`rtflow-admin` 的构建特性列表改由 `ControlPlane::features()` 提供，系统页不再固定显示三个能力。

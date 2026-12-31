@@ -5,25 +5,19 @@
 workspace 包含 35 个 `crates/*` crate（33 个发布；`rtflow-server` 与 `rtflow-testkit` 不发布）以及 `xtask` 工具成员。依赖只允许从上往下（`cargo xtask check layering` 按各 `Cargo.toml` 的完整依赖图校验，覆盖 workspace 继承、内联/点分/表声明与 target 依赖；当前 0 违规、0 环）：
 
 ```text
-application
-   │  rtflow（门面，仅 re-export）
-   ▼
-gateway ── admin ── protocol adapters
-   │        ├── hls, dash
-   │        ├── http-flv
-   │        ├── rtmp, srt, webrtc, gst
-   ▼        ▼
-rtsp-server / rtsp-client / test-source
-   │
-http ── metrics ── mount ── pipeline ── storage ── file
-   │
-rtsp ── framing ── runtime
-   │
-rtp ── rtcp ── srtp ── security ── multicast
-   │
-media
-   │
-core
+  12  rtflow-server（官方应用）· 13 rtflow-testkit（dev-only）
+  11  rtflow（门面：re-export + feature 开关）
+  10  protocol-gateway · admin · dash · gst
+   9  rtsp-server · hls · http-flv · rtmp · srt · onvif-discovery · webrtc
+   8  storage · rtsp-client · test-source · capture · shm
+   7  file · metrics · ha
+   6  rtsp-framing · mount · pipeline · http
+   5  runtime
+   4  rtsp
+   3  rtcp · srtp · multicast · security
+   2  rtp
+   1  media
+   0  core
 ```
 
 - `rtflow-core`（0）：`error`、`identity`、`observe`、`metrics`（无状态计数器）。

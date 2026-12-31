@@ -308,3 +308,24 @@ flv = true
 webrtc = true
 max_readers = 100
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::DEFAULT_CONFIG;
+
+    #[test]
+    fn init_config_template_parses_and_validates() {
+        let config = rtflow_server::Config::from_toml(DEFAULT_CONFIG)
+            .expect("--init-config template must parse and validate");
+        assert_eq!(config.server.name, "rtflow");
+        assert!(!config.http.readonly);
+    }
+
+    #[test]
+    fn deploy_example_config_parses_and_validates() {
+        let config = rtflow_server::Config::from_toml(include_str!("../deploy/rtflow.toml"))
+            .expect("deploy/rtflow.toml must parse and validate");
+        assert!(config.http.admin);
+        assert!(!config.http.readonly);
+    }
+}

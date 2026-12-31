@@ -113,7 +113,7 @@ HLS 可在 `/hls/live/cam/index.m3u8` 拉取。
 ```bash
 cargo run --example live_vod_gateway \
   --features "rtsp-server,rtmp,hls,http-flv,file-storage,mp4,mkv,admin" \
-  --vod-file demo=tests/fixtures/h264-aac.mp4 --vod-cache /tmp/rtflow-vod
+  --vod-file demo=tests/fixtures/h264-aac.mp4 --vod-cache /tmp/vod-cache
 ```
 
 - OBS：服务器 `rtmp://127.0.0.1:1935/live`，串流密钥 `cam`；凭据模式 `cam?token=<HMAC>`。
