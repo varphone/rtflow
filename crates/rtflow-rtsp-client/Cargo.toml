@@ -13,7 +13,7 @@ publish = true
 default = []
 tls = ["dep:rtflow-security", "rtflow-security/tls", "dep:rustls", "dep:tokio-rustls"]
 srtp = ["dep:rtflow-srtp", "rtflow-rtsp/srtp"]
-multicast = ["rtflow-rtsp/multicast", "rtflow-media/multicast"]
+multicast = ["rtflow-rtsp/multicast"]
 webrtc = ["dep:webrtc", "dep:rtc", "dep:reqwest", "dep:rustls"]
 
 [dependencies]

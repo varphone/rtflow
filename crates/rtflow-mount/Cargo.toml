@@ -12,7 +12,6 @@ publish = true
 [features]
 default = []
 tls = ["rtflow-security/tls"]
-multicast = ["rtflow-media/multicast", "rtflow-rtsp/multicast"]
 metrics = []
 
 [dependencies]

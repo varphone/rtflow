@@ -1,7 +1,7 @@
 //! RTMP ingest + HLS live/VOD + feature-gated admin console.
 //!
 //! Run:
-//! `cargo run --example live_vod_gateway --features "server,rtmp,hls,http-flv,file-storage,mp4,mkv,admin"`
+//! `cargo run --example live_vod_gateway --features "protocol-gateway,rtsp-server,rtmp,hls,admin,file-storage,mp4,mkv"`
 //! OBS: Server `rtmp://127.0.0.1:1935/live`, Stream Key `cam` (or `cam?token=...`).
 use clap::Parser;
 use rtflow::{

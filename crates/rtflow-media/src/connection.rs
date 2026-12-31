@@ -1,6 +1,7 @@
 //! SDP connection-info value type (`c=` line).
 //!
-//! The multicast helpers sit behind the `multicast` feature; the `rtflow-multicast` crate.
+//! Multicast checks use `IpAddr::is_multicast`; joining a multicast group lives in
+//! the `rtflow-multicast` crate.
 
 use std::net::IpAddr;
 
@@ -15,16 +16,6 @@ pub struct SdpConnection {
 
 impl SdpConnection {
     pub fn is_multicast(&self) -> bool {
-        rtflow_multicast::MulticastConfig::is_multicast(&self.address)
-    }
-    pub fn to_multicast_config(&self, port: u16) -> Option<rtflow_multicast::MulticastConfig> {
-        if !self.is_multicast() {
-            return None;
-        }
-        let mut cfg = rtflow_multicast::MulticastConfig::new(self.address, port);
-        if let Some(ttl) = self.ttl {
-            cfg = cfg.with_ttl(ttl);
-        }
-        Some(cfg)
+        self.address.is_multicast()
     }
 }

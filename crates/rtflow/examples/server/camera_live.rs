@@ -7,9 +7,9 @@
 //! on a second track of the same mount.
 //!
 //! ```bash
-//! cargo run -p rtflow --example camera_live --features "capture,server,logging"
-//! cargo run -p rtflow --example camera_live --features "capture,server,logging" -- --list-formats
-//! cargo run -p rtflow --example camera_live --features "capture,server,logging" -- \
+//! cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging"
+//! cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging" -- --list-formats
+//! cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging" -- \
 //!     --mic --mic-device plughw:3,0
 //! ```
 //!

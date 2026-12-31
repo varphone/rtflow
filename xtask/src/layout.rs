@@ -11,13 +11,11 @@ fn layer_of(name: &str) -> Option<i32> {
         "rtflow-rtcp" | "rtflow-srtp" | "rtflow-multicast" | "rtflow-security" => 3,
         "rtflow-rtsp" => 4,
         "rtflow-runtime" => 5,
-        "rtflow-rtsp-framing"
-        | "rtflow-mount"
-        | "rtflow-pipeline"
-        | "rtflow-http"
-        | "rtflow-file" => 6,
-        "rtflow-storage" | "rtflow-metrics" | "rtflow-ha" => 7,
-        "rtflow-rtsp-client" | "rtflow-rtsp-server" | "rtflow-test-source" | "rtflow-capture"
+        "rtflow-rtsp-framing" | "rtflow-mount" | "rtflow-pipeline" | "rtflow-http" => 6,
+        // rtflow-file embeds the file source/publisher bridge, so it sits
+        // above the mount/pipeline primitives it publishes into.
+        "rtflow-file" | "rtflow-metrics" | "rtflow-ha" => 7,
+        "rtflow-storage" | "rtflow-rtsp-client" | "rtflow-test-source" | "rtflow-capture"
         | "rtflow-shm" => 8,
         "rtflow-hls"
         | "rtflow-http-flv"
@@ -25,8 +23,10 @@ fn layer_of(name: &str) -> Option<i32> {
         | "rtflow-srt"
         | "rtflow-onvif-discovery"
         | "rtflow-webrtc"
-        | "rtflow-gst" => 9,
-        "rtflow-dash" | "rtflow-admin" | "rtflow-protocol-gateway" => 10,
+        | "rtflow-rtsp-server" => 9,
+        // rtflow-gst depends on rtflow-rtsp-server, so it is one layer above
+        // the protocol adapters that only sit on hit-less control crates.
+        "rtflow-gst" | "rtflow-dash" | "rtflow-admin" | "rtflow-protocol-gateway" => 10,
         "rtflow" => 11,
         "rtflow-server" => 12,
         "rtflow-testkit" => 13,
@@ -74,49 +74,87 @@ fn crate_dirs() -> Vec<(String, PathBuf)> {
     found
 }
 
-fn dependencies(manifest: &Path) -> BTreeSet<String> {
-    let text = std::fs::read_to_string(manifest).unwrap_or_default();
-    let runtime = match text.find("[dev-dependencies]") {
-        Some(idx) => &text[..idx],
-        None => &text[..],
-    };
-    let parent_name = manifest
-        .parent()
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+/// True for the dependency tables that are part of the published crate:
+/// `[dependencies]`, `[build-dependencies]` and their per-target variants
+/// (`[target.'cfg(...)'.dependencies]`). Dev-dependencies are test-only and
+/// excluded from the layer contract.
+fn is_runtime_dependency_section(section: &str) -> bool {
+    section == "dependencies"
+        || section == "build-dependencies"
+        || section.ends_with(".dependencies")
+        || section.ends_with(".build-dependencies")
+}
+
+/// Dependency name for an explicit dependency table such as
+/// `[dependencies.rtflow-media]` or a target-specific variant.
+fn dependency_table_name(section: &str) -> Option<&str> {
+    if let Some(rest) = section.strip_prefix("dependencies.") {
+        return Some(rest);
+    }
+    if let Some(rest) = section.strip_prefix("build-dependencies.") {
+        return Some(rest);
+    }
+    for marker in [".dependencies.", ".build-dependencies."] {
+        if let Some((_, rest)) = section.split_once(marker) {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// Parse dependency declarations from manifest text. Handles all three
+/// spellings Cargo accepts: `name = "1"`, `name = { ... }`,
+/// `name.workspace = true`, and explicit `[dependencies.name]` tables
+/// (including `[target.'cfg(...)'.dependencies]`).
+fn dependencies_from_manifest(text: &str, parent_name: &str) -> BTreeSet<String> {
     let mut deps = BTreeSet::new();
-    for line in runtime.lines() {
-        let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("[dependencies.") {
-            if let Some(end) = rest.find(']') {
-                let dep = rest[..end].replace('_', "-");
+    let mut in_deps = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            let Some(end) = rest.find(']') else {
+                continue;
+            };
+            let section = rest[..end].trim();
+            in_deps = is_runtime_dependency_section(section);
+            if let Some(name) = dependency_table_name(section) {
+                let dep = name.trim().trim_matches('"').replace('_', "-");
                 if dep.starts_with("rtflow") {
                     deps.insert(dep);
                 }
             }
             continue;
         }
-        if let Some(eq) = line.find('=') {
-            let left = line[..eq].trim();
-            let token = left
-                .rsplit(|c: char| {
-                    !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-                })
-                .next()
-                .unwrap_or("");
-            if !token.is_empty()
-                && token.contains("rtflow")
-                && token
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-            {
-                deps.insert(token.replace('_', "-"));
-            }
+        if !in_deps {
+            continue;
+        }
+        let Some((left, _)) = trimmed.split_once('=') else {
+            continue;
+        };
+        // `rtflow-mount.workspace = true` is a dotted key: the dependency
+        // name is the part before the first dot, not the final segment.
+        let key = left.trim().split('.').next().unwrap_or("").trim();
+        let token = key.trim_matches('"').replace('_', "-");
+        if token.starts_with("rtflow")
+            && token
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            deps.insert(token);
         }
     }
-    deps.retain(|d| d != &parent_name);
+    deps.retain(|d| d != parent_name);
     deps
+}
+
+fn dependencies(manifest: &Path) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(manifest).unwrap_or_default();
+    let parent_name = manifest
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    dependencies_from_manifest(&text, &parent_name)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -333,5 +371,35 @@ mod tests {
         assert_eq!(layer_of("rtflow"), Some(11));
         assert_eq!(layer_of("rtflow-server"), Some(12));
         assert_eq!(layer_of("nope"), None);
+    }
+
+    #[test]
+    fn dependencies_parse_every_cargo_spelling() {
+        let text = r#"
+[dependencies]
+rtflow-core.workspace = true
+rtflow-rtsp = { workspace = true, optional = true }
+serde.workspace = true
+
+[dependencies.rtflow-media]
+path = "../rtflow-media"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rtflow-multicast.workspace = true
+nix.workspace = true
+
+[dev-dependencies]
+rtflow-testkit.workspace = true
+"#;
+        let deps = dependencies_from_manifest(text, "rtflow-example");
+        assert_eq!(
+            deps.into_iter().collect::<Vec<_>>(),
+            vec![
+                "rtflow-core",
+                "rtflow-media",
+                "rtflow-multicast",
+                "rtflow-rtsp"
+            ]
+        );
     }
 }

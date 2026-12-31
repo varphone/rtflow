@@ -178,7 +178,7 @@ fn segment_ring_push_and_get() {
         discontinuity: false,
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
-        format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
+        format: rtflow::hls::segmenter::SegmentFormat::Fmp4,
         subtitles: Vec::new(),
         events: Vec::new(),
     });
@@ -191,7 +191,7 @@ fn segment_ring_push_and_get() {
         discontinuity: false,
         discontinuity_sequence: None,
         timestamp: Duration::from_secs(2),
-        format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
+        format: rtflow::hls::segmenter::SegmentFormat::Fmp4,
         subtitles: Vec::new(),
         events: Vec::new(),
     });
@@ -216,7 +216,7 @@ fn segment_ring_eviction() {
             discontinuity: false,
             discontinuity_sequence: None,
             timestamp: Duration::from_secs(i * 2),
-            format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
+            format: rtflow::hls::segmenter::SegmentFormat::Fmp4,
             subtitles: Vec::new(),
             events: Vec::new(),
         });
@@ -242,7 +242,7 @@ fn live_playlist_format() {
             discontinuity: false,
             discontinuity_sequence: None,
             timestamp: Duration::ZERO,
-            format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
+            format: rtflow::hls::segmenter::SegmentFormat::Fmp4,
             subtitles: Vec::new(),
             events: Vec::new(),
         },
@@ -255,7 +255,7 @@ fn live_playlist_format() {
             discontinuity: false,
             discontinuity_sequence: None,
             timestamp: Duration::from_millis(2000),
-            format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
+            format: rtflow::hls::segmenter::SegmentFormat::Fmp4,
             subtitles: Vec::new(),
             events: Vec::new(),
         },
@@ -285,7 +285,7 @@ fn vod_playlist_format() {
         discontinuity: false,
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
-        format: rtflow::protocols::hls::segmenter::SegmentFormat::Fmp4,
+        format: rtflow::hls::segmenter::SegmentFormat::Fmp4,
         subtitles: Vec::new(),
         events: Vec::new(),
     }];
@@ -709,7 +709,7 @@ fn live_playlist_uses_mpeg_ts_for_ts_segments() {
         discontinuity: false,
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
-        format: rtflow::protocols::hls::segmenter::SegmentFormat::MpegTs,
+        format: rtflow::hls::segmenter::SegmentFormat::MpegTs,
         subtitles: Vec::new(),
         events: Vec::new(),
     }];
@@ -733,7 +733,7 @@ fn live_playlist_writes_program_date_time_for_ts() {
         discontinuity: false,
         discontinuity_sequence: None,
         timestamp: Duration::ZERO,
-        format: rtflow::protocols::hls::segmenter::SegmentFormat::MpegTs,
+        format: rtflow::hls::segmenter::SegmentFormat::MpegTs,
         subtitles: Vec::new(),
         events: Vec::new(),
     }];

@@ -8,7 +8,7 @@
 //! can be served to HLS/FLV/WebRTC.
 //!
 //! ```bash
-//! cargo run -p rtflow --example camera_h264_aac --features "gstreamer,server,logging" -- \
+//! cargo run -p rtflow --example camera_h264_aac --features "gstreamer,rtsp-server,logging" -- \
 //!     --mic-device plughw:3,0
 //! ```
 //!
@@ -16,9 +16,7 @@
 //! `ffprobe -show_streams` (expect `h264` and `aac`).
 
 use clap::Parser;
-use rtflow::protocols::gst::{
-    AudioSourceConfig, EncoderConfig, GstPipelineBuilder, VideoSourceConfig,
-};
+use rtflow::gst::{AudioSourceConfig, EncoderConfig, GstPipelineBuilder, VideoSourceConfig};
 use rtflow::{MountConfig, RtspServer, ServerConfig};
 use std::time::Duration;
 

@@ -12,9 +12,8 @@ publish = true
 [features]
 default = []
 srtp = []
-# Multicast shares the `rtflow-mount/multicast` flag: the umbrella crate
-# ties them together so the media types stay consistent.
-multicast = ["rtflow-media/multicast", "dep:rtflow-multicast"]
+# Multicast RTP delivery (group join/leave and per-group sender).
+multicast = ["dep:rtflow-multicast"]
 tls = []
 
 [dependencies]

@@ -23,10 +23,8 @@ srtp = [
     "dep:rtflow-srtp",
 ]
 multicast = [
-    "rtflow-media/multicast",
     "rtflow-rtsp/multicast",
     "rtflow-rtsp-client/multicast",
-    "rtflow-mount/multicast",
 ]
 file-storage = []
 metrics = []

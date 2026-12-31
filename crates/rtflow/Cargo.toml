@@ -77,14 +77,13 @@ rtsp-framing = ["dep:rtflow-rtsp-framing"]
 webrtc = ["http-server", "dep:rtflow-webrtc", "rtflow-webrtc/turn", "rtflow-rtsp-client/webrtc"]
 srtp = ["dep:rtflow-srtp", "rtflow-rtsp/srtp", "rtflow-rtsp-client/srtp", "rtflow-rtsp-server/srtp"]
 multicast = [
-    "rtflow-media/multicast",
+    "dep:rtflow-multicast",
     "rtflow-rtsp/multicast",
     "rtflow-rtsp-client/multicast",
     "rtflow-rtsp-server/multicast",
-    "rtflow-mount/multicast",
-    "rtflow-hls/multicast",
 ]
 test-source = ["dep:rtflow-test-source"]
+shm = ["dep:rtflow-shm"]
 gstreamer = ["dep:rtflow-gst"]
 admin = ["http-server", "rtsp-server", "hls", "dep:rtflow-admin"]
 # Optional logging initializer (`rtflow::logging`). Applications that install
@@ -221,7 +220,7 @@ rtflow-http-flv = { workspace = true, optional = true }
 rtflow-media.workspace = true
 rtflow-metrics = { workspace = true, optional = true }
 rtflow-mount.workspace = true
-rtflow-multicast.workspace = true
+rtflow-multicast = { workspace = true, optional = true }
 rtflow-onvif-discovery = { workspace = true, optional = true }
 rtflow-pipeline.workspace = true
 rtflow-rtcp.workspace = true
@@ -235,6 +234,7 @@ rtflow-security.workspace = true
 rtflow-test-source = { workspace = true, optional = true }
 rtflow-srt = { workspace = true, optional = true }
 rtflow-srtp = { workspace = true, optional = true }
+rtflow-shm = { workspace = true, optional = true }
 rtflow-storage = { workspace = true, optional = true }
 rtflow-webrtc = { workspace = true, optional = true }
 tokio.workspace = true

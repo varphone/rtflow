@@ -15,9 +15,9 @@
 //! |---|---|
 //! | Primitives | [`core`] (error/identity/observe/metrics registry), [`media`] |
 //! | Wire formats | [`rtsp`], [`rtp`], [`rtcp`], [`srtp`], [`security`] |
-//! | Streaming | [`mount`], [`pipeline`], [`runtime`] |
+//! | Streaming | [`mount`], [`pipeline`], [`runtime`], `shm` (feature `shm`) |
 //! | Endpoints | [`server`], [`client`], [`http`], [`metrics`] |
-//! | Adapters | [`protocols`] (HLS, DASH, HTTP-FLV, RTMP, SRT, WebRTC, GStreamer) |
+//! | Adapters | crate root (feature-gated): `hls`, `dash`, `http_flv`, `rtmp`, `srt`, `webrtc`, `gst` |
 //! | Composition | `protocol_gateway` (feature-gated) |
 //!
 //! # Feature profiles
@@ -30,7 +30,7 @@
 //! # Quick start
 //!
 //! [`prelude`] re-exports the common types; protocol-specific items live in
-//! their module (`rtflow::server`, `rtflow::client`, `rtflow::protocols::*`).
+//! their module (`rtflow::server`, `rtflow::client`, `rtflow::hls`, ...).
 
 #[cfg(feature = "admin")]
 pub use rtflow_admin as admin;
@@ -49,6 +49,8 @@ pub use rtflow_ha as ha;
 pub use rtflow_protocol_gateway as protocol_gateway;
 #[cfg(feature = "rtsp-framing")]
 pub use rtflow_rtsp_framing as rtsp_framing;
+#[cfg(feature = "shm")]
+pub use rtflow_shm as shm;
 #[cfg(feature = "logging")]
 pub mod logging;
 #[cfg(feature = "http-server")]
@@ -83,38 +85,22 @@ pub use rtflow_core::identity;
 #[doc(hidden)]
 pub use rtflow_core::observe;
 
-/// Wire-protocol adapters (HLS, DASH, HTTP-FLV, RTMP, SRT, WebRTC, GStreamer).
-pub mod protocols {
-    #[cfg(feature = "dash")]
-    pub use rtflow_dash as dash;
-    #[cfg(feature = "gstreamer")]
-    pub use rtflow_gst as gst;
-    #[cfg(feature = "hls")]
-    pub use rtflow_hls as hls;
-    #[cfg(feature = "http-flv")]
-    pub use rtflow_http_flv as http_flv;
-    #[cfg(feature = "rtmp")]
-    pub use rtflow_rtmp as rtmp;
-    #[cfg(feature = "srt")]
-    pub use rtflow_srt as srt;
-    #[cfg(feature = "webrtc")]
-    pub use rtflow_webrtc as webrtc;
-}
-
+// Wire-protocol adapters (HLS, DASH, HTTP-FLV, RTMP, SRT, WebRTC, GStreamer).
+// The crate root is the single canonical path for each adapter.
 #[cfg(feature = "dash")]
-pub use protocols::dash;
+pub use rtflow_dash as dash;
 #[cfg(feature = "gstreamer")]
-pub use protocols::gst;
+pub use rtflow_gst as gst;
 #[cfg(feature = "hls")]
-pub use protocols::hls;
+pub use rtflow_hls as hls;
 #[cfg(feature = "http-flv")]
-pub use protocols::http_flv;
+pub use rtflow_http_flv as http_flv;
 #[cfg(feature = "rtmp")]
-pub use protocols::rtmp;
+pub use rtflow_rtmp as rtmp;
 #[cfg(feature = "srt")]
-pub use protocols::srt;
+pub use rtflow_srt as srt;
 #[cfg(feature = "webrtc")]
-pub use protocols::webrtc;
+pub use rtflow_webrtc as webrtc;
 
 pub use rtflow_core::error::{Error, ErrorCode, Operation, Result, RetryClass};
 pub use rtflow_core::identity::{MountId, SessionId, StreamEpoch, TaskId};
@@ -173,4 +159,6 @@ pub mod prelude {
     };
     #[cfg(feature = "rtsp-server")]
     pub use crate::server::{RtspServer, ServerConfig, TimelineMode};
+    #[cfg(feature = "shm")]
+    pub use crate::shm::{ShmConsumer, ShmProducer};
 }
