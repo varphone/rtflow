@@ -1,6 +1,6 @@
 # 管理控制台
 
-控制台路径为 `/admin`（默认 HTTP `3000`），使用 `[http] admin_username` 与
+控制台路径由 `[http] admin_base_path` 决定（默认 `/admin`；HTTP 默认端口 `3000`），使用 `[http] admin_username` 与
 `admin_password`/`RTFLOW_ADMIN_PASSWORD` 登录。
 
 只读模式（适合只读巡检/值班观察场景）：
@@ -10,9 +10,9 @@
 readonly = true
 ```
 
-启用后前端隐藏全部写操作入口，后端对一切非 GET/HEAD 的管理 API 写请求（
-含会话 Cookie、Basic、Bearer 与静态 API token）统一返回 403「只读模式」；
-登录、列表查询与播放不受影响。`readonly` 在启动时生效，热重载时归入
+启用后前端隐藏全部写操作入口；控制面写请求与“测试体验”的启动/停止请求（无论会话
+Cookie、Basic、Bearer 或静态 API token）返回 403「只读模式」，错误码 `readonly`。
+登录/退出、列表查询与播放不受影响。`readonly` 在启动时生效，热重载时归入
 `restart_required`（http listen/readonly），改后需重启进程。
 
 登录密码支持显示/隐藏切换；提交时按钮进入“登录中…”加载态并禁止重复提交。登录页为分栏品牌视图：左侧展示协议/可观测/安全能力，右侧为账号表单；移动端收为单卡并保留品牌。
@@ -28,9 +28,9 @@ readonly = true
 ### API 与鉴权
 
 - 控制台与管理 API 位于 `[http] admin_base_path`（默认 `/admin`）：SPA、`{base}/api/v1/*`（会话/视图）与 `{base}/api/v1/*`（控制面 CRUD：paths、keys、proxies、srt、recordings、vods、config*、storage、ha、onvif、kick）随该前缀一起迁移；公共发现接口 `/api/v1/*` 仍在根路径。
-- 两类接口使用同一套认证：会话 Cookie（写操作另需 CSRF）、`Authorization: Basic`、`Authorization: Bearer <token>` 或 `?token=` 静态 token（`[http] api_tokens`）；显式凭据不需要 CSRF。
+- 除登录/退出与 `session` 探测外，管理 API 使用同一套认证：会话 Cookie（写操作另需 CSRF）、`Authorization: Basic`、`Authorization: Bearer <token>` 或 `?token=` 静态 token（`[http] api_tokens`）；显式凭据不需要 CSRF。
 - 官方 `rtflow-server` 由 `api::register_api_routes` 一处统一挂载全部管理端点（控制面 CRUD 与控制台会话/视图/SPA）；`rtflow-admin` 提供处理器与有序路由表 `Admin::routes()`。独立宿主可用 `Admin::register()` 自挂控制台子集，控制面 CRUD 需宿主自行提供。
-- 只读模式（`[http] readonly`）：所有非 GET/HEAD 请求返回 403，`code=readonly`。
+- 只读模式（`[http] readonly`）：控制面写请求与“测试体验”启动/停止返回 403，`code=readonly`；登录/退出、查询与播放不受影响。
 - 错误响应统一为 `{"error": "<消息>", "code": "<稳定代码>"}`，例如 `unauthorized`、`csrf`、`readonly`、`bad_request`、`not_found`、`conflict`、`control_disabled`、`invalid_credentials`、`internal_error`。
 
 系统页展示 HLS 前缀与 RTSP/RTMP 公共基地址，单行显示且可用图标一键复制，并支持复制/下载只读 TOML，并可复制数据库备份命令。
@@ -56,7 +56,7 @@ mount_prefix = "/live/test"
 
 安全约束：
 
-- 仅管理员、CSRF 校验、非只读模式；
+- 仅管理员；会话 Cookie 写操作需 CSRF，Basic/Bearer 等显式凭据免 CSRF；只读模式拒绝；
 - 只允许固定 ffmpeg 参数和本机目标；不能传任意命令/URL；
 - `max_jobs`、分辨率、帧率、码率、时长均有上限；
 - 测试流使用 `/live/test-*` mount；
@@ -136,10 +136,11 @@ src/styles/app.css       设计系统样式（对比度令牌由 scripts/check-a
 嵌入单二进制，因此 CI 与 Dockerfile 仍为纯 Rust 构建、无需 Node 阶段。
 修改前端源码后执行（需 Node 20+）：
 
-```sh
+```bash
 npm --prefix crates/rtflow-admin/ui ci   # 首次安装依赖
 npm --prefix crates/rtflow-admin/ui run verify  # typecheck + Vitest + 构建
-npm --prefix crates/rtflow-admin/ui run e2e     # 真实浏览器 E2E（需 Chromium 与 target/debug/rtflow-server）
+cargo build -p rtflow-server                    # E2E 使用 debug 服务器
+npm --prefix crates/rtflow-admin/ui run e2e     # 真实浏览器 E2E（需 Chromium）
 ```
 
 `npm run e2e` 会自行启动一份使用临时状态目录的 debug 服务器（随机端口），在桌面 1440×900
@@ -147,4 +148,4 @@ npm --prefix crates/rtflow-admin/ui run e2e     # 真实浏览器 E2E（需 Chro
 命令面板、零 console 错误与移动端侧栏导航。`CHROME_BIN` 可指定 Chromium；否则使用
 Playwright 安装的浏览器或系统 Chrome（`npx playwright-core install chromium`）。
 新增静态文件需放入 `ui/public/` 并同步 `crates/rtflow-admin/src/api/assets.rs` 的
-`ASSETS` 清单；`scripts/fix-base.mjs` 会把构建后的资源路径替换为 `__BASE__` 占位符。
+`ASSETS` 清单；`crates/rtflow-admin/ui/scripts/fix-base.mjs` 会把构建后的资源路径替换为 `__BASE__` 占位符。

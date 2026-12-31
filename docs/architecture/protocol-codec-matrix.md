@@ -5,8 +5,8 @@
 ## 1. 协议面
 
 | 协议 | 服务端 | 客户端/拉流 | 备注 |
-
-| RTSP 1.0 | ✅ 发布接入+播放 | ✅ 拉流/发布 | UDP/TCP/组播；2.0 明确 505；与 live555 2026.12.26 双向互通验证（`scripts/rtsp-live555-check`，见审计报告） |
+|---|---|---|---|
+| RTSP 1.0 | ✅ 发布接入+播放 | ✅ 拉流/发布 | UDP/TCP/组播；2.0 明确 505；与 live555 2026.12.26 双向互通验证（`cargo xtask test live555`，见[审计报告](../audits/2026-12-26-live555-rtsp-conformance.md)） |
 | RTP/RTCP/SRTP | ✅ | ✅ | SRTP 原地加解密 |
 | RTMP | ✅ 发布接入+播放（RTMPS 经 `[rtmp.tls]` 启用） | ✅ 拉流（`[rtmp] pull`）/发布（`[rtmp] push`） | Enhanced RTMP（HEVC/VP9/AV1/Opus/AC3） |
 | SRT | ✅ 监听接入 | ✅ Caller 推送 + 服务器拉流代理 | 加密可选；TS 内识别 H264/H265/AAC/AC3/EAC3/SCTE-35，CEA-608/708 内嵌提取、teletext 字幕提取 |
@@ -20,7 +20,7 @@
 ## 2. 编解码 × 协议（方向：入=发布进站，出=播放出站）
 
 | 编解码 | RTSP | RTMP | SRT(TS) | WebRTC | HLS/DASH | HTTP-FLV | 文件 |
-
+|---|---|---|---|---|---|---|---|
 | H.264 | ✅ 入/出 | ✅ 入/出 | ✅ | ✅ 入/出 | ✅ | ✅ | ✅ MP4/MKV |
 | H.265 | ✅ 入/出 | ✅ 入/出（Enhanced） | ✅ | ✅ 入/出 | ✅ | ✅ | ✅ MP4/MKV |
 | VP8 | ✅ 入/出 | ❌ 忽略 | ❌ TS 无 | ✅ 入/出 | ✅ 经典 HLS/DASH；LL-DASH ❌（transmux 无 VP8 配置） | ❌ FLV 无映射 | ✅ MKV(`V_VP8`)/MP4(`vp08`) |
@@ -29,7 +29,7 @@
 | JPEG | ✅ 入/出 | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 仅原始 AnnexB/文件源 |
 | H.263 / MPEG-4 | ✅ 入/出（遗留） | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 原始源 |
 | AAC | ✅ 入/出 | ✅ 入/出 | ✅ | ✅ 入/出（额外注册） | ✅ | ✅ | ✅ MP4/MKV |
-| AC3/E-AC-3 | ✅ 入/出 | ✅ 入/出（Enhanced） | ✅ | ❌ | ✅ | ✅（Enhanced） | ✅ MP4/MKV/TS |
+| AC3/E-AC-3 | ✅ 入/出 | ✅ 入/出（Enhanced） | ✅ | ❌ | HLS/VOD ✅；DASH live ❌ | ✅（Enhanced） | ✅ MP4/MKV/TS |
 | Opus | ✅ 入/出 | ✅ 入/出（Enhanced Audio） | ❌ TS 私有流未识别 | ✅ 入/出 | ✅ 经典 HLS/DASH；LL-DASH ❌ | ❌ 经典 FLV 无 | ✅ MP4(`Opus`)/MKV(`A_OPUS`) |
 | PCMA/PCMU | ✅ 入/出 | ✅ 入/出 | ❌ | ✅ 入/出 | ❌ MSE 不支持（真机证据，维持排除） | ✅ | ✅ WAV/MP4(alaw/ulaw)/MKV(ACM) |
 | MP3 | ✅ 入/出 | ✅ 入/出 | ❌ PMT 未识别 | ❌ | ❌ | ✅ | ✅ MP4(`.mp3`)/MKV(`A_MPEG/LAYER`) |

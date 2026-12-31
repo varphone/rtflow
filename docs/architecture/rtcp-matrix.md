@@ -1,6 +1,6 @@
 # RTCP 能力矩阵（RFC 3550 / 4585 / 5104）
 
-本文是 RTCP 实现（`crates/rtflow-rtcp`）在 0.7 的能力口径清单：报文类型、复合包
+本文是 RTCP 实现（`crates/rtflow-rtcp`）在 1.0 的能力口径清单：报文类型、复合包
 校验、反馈与统计。
 
 ## 1. 报文类型
@@ -34,7 +34,7 @@
   PLI、FIR、APP，并记录最近一次 REMB 码率。
 - **服务端**：发布端按 `ServerConfig::rtcp_report_interval`（默认 5 s）发送 SR；
   发布方向回 RR（SDES）；`rtcp_publisher_sender_reports` 暴露已收 SR 数。
-- **客户端**（0.7）：接收 RR/SDES；NACK 由缺口驱动（见
+- **客户端**：接收 RR/SDES；NACK 由缺口驱动（见
   [rtsp-client-matrix.md](rtsp-client-matrix.md)）；关键帧请求发送 PLI + FIR。
 - **NACK 重传**：UDP 发送端维护 512 包受保护缓存，按 NACK 重传（SRTP 复用原索引）；
   interleaved 发送端通过 mount 级 NACK 反馈通道使用同一缓存策略。

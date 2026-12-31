@@ -16,7 +16,7 @@
 基线命令（提交前按 `CONTRIBUTING.md` 的完整清单跑）：
 
 ```bash
-cargo test --workspace                 # 全绿是基线，不允许「忽略几个红的」
+cargo test --workspace --all-targets    # 全绿是基线，不允许「忽略几个红的」
 cargo test -p rtflow --features srtp   # feature 门控的用例（SRTP 等）
 cargo test -p rtflow --test interop -- --ignored   # 需要宿主机 ffmpeg/GStreamer 的互操作用例
 ```
@@ -96,8 +96,6 @@ if !has_libx264() {
    基本就是并行用例共享了进程级状态。
 3. 确认测试二进制的 crate 根有 `relax_admission_guard_for_tests`；没有就补上。
 
-## 相关文档
-
 ## 管理界面浏览器 E2E
 
 `crates/rtflow-admin/ui/e2e/admin-smoke.mjs` 用 `playwright-core` 驱动真实 Chromium，
@@ -115,6 +113,8 @@ CHROME_BIN=/path/to/chrome npm run e2e   # 或先 npx playwright-core install ch
 ```
 
 CI 的 `quality` job 在 `Frontend verify` 之后执行同一条命令。
+
+## 相关文档
 
 - 提交前的完整检查清单：[CONTRIBUTING.md](../../CONTRIBUTING.md)
 - 服务器接入防护与安全配置：[guides/server.md](server.md)

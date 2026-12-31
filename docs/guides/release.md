@@ -17,10 +17,10 @@
 
 1. 确认 `master` 干净，CI 全绿。
 2. 版本号：`Cargo.toml` 的 `[workspace.package] version` 与
-   `[workspace.dependencies]` 中 29 条内部 crate 的 `version` 必须一致
+   `[workspace.dependencies]` 中 33 条内部 crate 的 `version` 必须一致
    （`scripts/release-check.sh` 会校验）。
 3. `CHANGELOG.md`：把 `[Unreleased]` 内容整理为新的
-   `## [x.y.z] — YYYY-MM` 段落（Added/Changed/Fixed/Security），保留空的
+   `## [x.y.z]` 段落（Added/Changed/Fixed/Security），保留空的
    `[Unreleased]`。
 4. `SECURITY.md` 的支持矩阵随版本更新。
 5. 迁移指南 `docs/guides/migration/<old>-to-<new>.md` 与 `docs/README.md`
@@ -29,7 +29,7 @@
 ## 2. 门禁
 
 ```bash
-./scripts/release-check.sh          # fmt/clippy/tests/doc/layout/deny/package
+./scripts/release-check.sh          # fmt/clippy/tests/doc/versions/layout/deny/package
 cargo +1.95.0 check --workspace --no-default-features --lib
 cargo hack check --each-feature --no-dev-deps -p rtflow --skip gstreamer
 cargo hack check --feature-powerset --depth 2 --no-dev-deps -p rtflow --skip gstreamer
@@ -68,9 +68,14 @@ git push origin v1.0.0
 
 `.github/workflows/release.yml` 在 `v*` tag 上执行：
 
-1. `verify`：`release-check.sh`（fmt/clippy/tests/doc/layout/deny/package）；
+1. `verify`：`release-check.sh`（fmt/clippy/tests/doc/versions/layout/deny/package）；
 2. `publish`：`cargo publish --workspace --dry-run` → `./scripts/publish-crates.sh`；
    未配置 `CARGO_REGISTRY_TOKEN` 时该 job 显式失败；
+
+3. `release-notes` + `binaries`：创建 GitHub Release，并上传
+   `rtflow-server-<tag>-x86_64-unknown-linux-gnu.tar.gz` 与
+   `rtflow-server-<tag>-x86_64-pc-windows-msvc.zip`（含 sha256）。
+   这两个 job 只依赖 `verify`，因此 crates.io 发布失败时二进制仍可下载。
 
 ### crates.io 新 crate 限流
 
@@ -82,10 +87,6 @@ published too many new crates`）。`scripts/publish-crates.sh` 因此按 60 s �
 ```bash
 gh workflow run publish.yml -f version=1.0.0
 ```
-3. `release-notes` + `binaries`：创建 GitHub Release，并上传
-   `rtflow-server-<tag>-x86_64-unknown-linux-gnu.tar.gz` 与
-   `rtflow-server-<tag>-x86_64-pc-windows-msvc.zip`（含 sha256）。
-   这两个 job 只依赖 `verify`，因此 crates.io 发布失败时二进制仍可下载。
 
 首次发布注意：
 
@@ -107,7 +108,7 @@ gh workflow run publish.yml -f version=1.0.0
 ## 6. 回滚
 
 - 有安全/崩溃问题：`cargo yank --version 1.0.0 <crate>`（保留可下载性但阻止新
-  解析），随后发布 0.4.1 修复。
+  解析），随后发布 1.0.1 修复。
 - 不要删除 tag；在 CHANGELOG 中记录撤回原因。
 
 ## 7. 已知例外

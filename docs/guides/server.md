@@ -78,10 +78,11 @@ http://<host>:3000/admin
 控制台提供概览/直播/点播/路径/密钥/代理/SRT/录制/测试体验/系统/审计/高可用页面；控制台页面、
 会话/视图 API 与控制面 CRUD API（路径/密钥/代理/SRT/录制/点播/配置/存储/HA/ONVIF/kick）都位于
 `{admin_base_path}/api/v1/*`（改前缀时一起迁移；公共发现接口 `/api/v1/*` 仍在根路径）。
-所有管理端点使用同一套认证：会话 Cookie（写操作另需 CSRF）、Basic、Bearer 或静态 API token
-（`[http] api_tokens`）。`[http] readonly = true` 时所有非 GET/HEAD 请求返回 403（`code=readonly`）。
+除登录/退出与 `session` 探测外，管理 API 使用同一套认证：会话 Cookie（写操作另需 CSRF）、
+Basic、Bearer 或静态 API token（`[http] api_tokens`）。`[http] readonly = true` 时，控制面写请求与
+“测试体验”启动/停止返回 403（`code=readonly`），登录/退出、查询与播放不受影响。
 错误体为 `{"error": "<消息>", "code": "<稳定代码>"}`。
-所有管理端点（含控制台会话/视图与 SPA）由 `rtflow-server` 的 `api::register_api_routes` 统一挂载。
+启用控制台时，所有管理端点（含控制台会话/视图与 SPA）由 `rtflow-server` 的 `api::register_api_routes` 统一挂载。
 
 ## 发现接口 `/api/v1/*`
 

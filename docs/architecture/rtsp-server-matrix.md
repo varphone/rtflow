@@ -1,6 +1,6 @@
 # RTSP 服务端能力与兼容矩阵
 
-本文是 RTSP 服务端（`crates/rtflow-rtsp-server`，经 `rtflow::server` 暴露）在 0.7 的
+本文是 RTSP 服务端（`crates/rtflow-rtsp-server`，经 `rtflow::server` 暴露）在 1.0 的
 能力口径清单：方法/状态码、传输、SDP、码流、feature 组合与资源上限。客户端见
 [rtsp-client-matrix.md](rtsp-client-matrix.md)。
 
@@ -92,13 +92,13 @@ AV1/JPEG/H.263/MPEG-4 Part 2 提供基础打包/解包与 SDP 映射，未做 pr
 
 | Feature | 内容 | 是否在 `full` |
 |---|---|---|
-| `full` | TLS、MP4/MKV、client/server、file-storage、metrics、HTTP/HTTP-FLV/HLS/WS-FLV、logging | 是（默认） |
+| `full` | TLS、MP4/MKV、client/server、file-storage、metrics、HTTP/HTTP-FLV/HLS/WS-FLV、logging、media-protocols（dash/rtmp/srt/webrtc）、onvif-discovery | 是（默认） |
 | `srtp` | RTSP `RTP/SAVP` + a=crypto | 否，显式启用 |
 | `multicast` | RTSP 组播发布/接收 | 否，显式启用 |
 | `test-source` | `rtflow::source::SyntheticSource` | 否，显式启用 |
 | `admin` | 独立管理控制台（登录/直播/点播/状态，`rtflow::admin`） | 否，显式启用 |
-| `dash` / `rtmp` / `srt` / `webrtc` | 对应协议；`media-protocols` 一次启用四者 | 否 |
-| `server-bundle` | RTSP + TLS + metrics + HTTP-FLV/HLS/WS-FLV（嵌入式 profile） | 否（profile） |
+| `dash` / `rtmp` / `srt` / `webrtc` | 对应协议；`media-protocols` 一次启用四者 | 是（经 `media-protocols`） |
+| `server-bundle` | protocol-gateway + rtsp-client/server + TLS + metrics + HTTP-FLV/HLS/WS-FLV + RTMP + SRT（嵌入式组合） | 否（feature 组合） |
 
 ## 6. 资源上限与实测
 
@@ -128,7 +128,7 @@ UDP 接收缓冲 4 MiB/socket（rtcp-mux 与普通路径一致）、启动回放
 均低于 24 MiB 目标（不含内核 socket 缓冲）。包化路径实测 **0.29 次分配/RTP 包**
 （20 KB H.264 分片：整帧单缓冲切片 + 复用 `encode_into` 缓冲），预算 ≤1。
 
-0.7 追加（2026-12，1080p30 H.264 相机，LAN，release 服务端）：拉流代理 + WHEP
+2026-12 实测追加（1080p30 H.264 相机，LAN，release 服务端）：拉流代理 + WHEP
 分发时，4 路观众 4.65% 单核、30.5 MB RSS，服务端零丢包；单路约 1.65% / 24.2 MB。
 
 ## 7. 真实工具互操作（2026-11 实测）

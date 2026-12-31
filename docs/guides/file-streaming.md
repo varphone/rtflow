@@ -51,7 +51,7 @@ Matroska/WebM 与 MP4 的 VP8/VP9/AV1/Opus/MP3 条目均已映射到对应 RTP �
 
 分段录制目录可通过 `RecordingVodSource + MountConfig::Vod` 进入每会话 VOD：每个客户端拥有独立 demux、`Range: npt=` 和 PLAY/PAUSE 游标，并复用 UDP/TCP RTP sender。运行示例：
 
-```text
+```bash
 cargo run --example recording_vod_server -- recordings --mount /archive
 ```
 

@@ -25,7 +25,7 @@
 
 - [x] admin CRUD、restart、probe。
 - [x] 审计事件与代理指标（configured/streaming）。
-- [x] 管理页代理只读表格（状态/上游/订阅/重试/错误）。
+- [x] 管理页代理状态表（状态/上游/订阅/重试/错误）与编辑/删除入口。
 - [x] 运行时配置持久化（1.0 起仅业务数据库；`persist_runtime` 与 overlay 文件已移除）。
 
 ## M3 — 运行时与时间轴

@@ -2,7 +2,7 @@
 
 本文面向把 rtflow 接入嵌入式平台的客户，重点是**把硬件编码器（HiSilicon
 HiMPP VENC、V4L2 等）输出的帧通过 RTSP 发出去**，实现多码流 IPC。
-`examples/embedded/ipc_camera.rs` 是完整的参考实现——把其中的合成帧生成替换为
+`crates/rtflow/examples/embedded/ipc_camera.rs` 是完整的参考实现——把其中的合成帧生成替换为
 VENC 回调即可。
 
 ## 1. 接入路径总览
@@ -78,11 +78,11 @@ async fn main() -> rtflow::Result<()> {
   输出格式，无需转换。
 - **SPS/PPS 分离输出**（HiMPP 常见配置）：把 SPS/PPS 打进**第一个 IDR
   帧**（NAL 7/8 或 H.265 33/34/32），框架自动提取并生成
-  `a=fmtp:...sprop-parameter-sets=...`（见 `docs/bitstream 模块`）。
+  `a=fmtp:...sprop-parameter-sets=...`（见 `rtflow::media::bitstream` 位流模块）。
   之后 IDR 可不再携带参数集。
 - 无订阅者时 `try_push` 返回 `DroppedNoSubscribers`（正常）：IPC 固件
   通常借此**门控 VENC**（无人观看时停编码省电），参考
-  `examples/embedded/ipc_camera.rs` 的 `subscriber_count == 0` 检查。
+  `crates/rtflow/examples/embedded/ipc_camera.rs` 的 `subscriber_count == 0` 检查。
 
 ## 3. 多码流（主/子码流）
 
@@ -129,7 +129,7 @@ cargo build --release --target aarch64-unknown-linux-gnu \
 - **musl vs glibc**：板子用 glibc（海思 SDK 通常如此）→
   `aarch64-unknown-linux-gnu` + SDK 的交叉 gcc；静态/极简部署 →
   `aarch64-unknown-linux-musl`（需 musl 交叉工具链）。
-- `server-bundle` profile 已含：`rtsp-client`、`rtsp-server`、`tls`、`metrics`、
+- `server-bundle` feature 组合已含：`rtsp-client`、`rtsp-server`、`tls`、`metrics`、
   `http-server`、`http-flv`、`ws-flv`、`hls`、`rtmp`、`srt` 与 `protocol-gateway`。
   IPC 只需 RTSP 时可再裁剪（如 `--no-default-features --features rtsp-client,rtsp-server`）。
 - 二进制 footprint 实测（本仓库 HEAD，release + strip，见
@@ -167,7 +167,7 @@ cargo build --release --target aarch64-unknown-linux-gnu \
 
 - 总预算 = 各码流每会话 × 并发客户端数 + startup 快照（0.5s×码率）+ HLS
   段缓冲（若开：2s 段 × 码率 × lookback）。
-- `examples/ipc_camera --queue 128`（默认）即按此预算；主/子码流若需
+- `cargo run --example ipc_camera -- --queue 128`（默认）即按此预算；主/子码流若需
   不同容量，可起两个 `RtspServer`（不同端口）分别配置。
 - 队列满时丢最旧帧（`PushResult::Dropped` / 客户端 lagged），
   不会无限增长——网络抖动与内存预算之间按产品取舍。
@@ -183,14 +183,14 @@ cargo build --release --target aarch64-unknown-linux-gnu \
 
 ## 7. 部署检查清单
 
-1. `cargo build --target aarch64-... --features server-bundle` 通过
-2. 板子上跑 `examples/ipc_camera`（或你的接入代码），`RUST_LOG=rtflow=info`
+1. `cargo build --release --target aarch64-unknown-linux-gnu --no-default-features --features server-bundle` 通过
+2. 板子上跑 `ipc_camera` 示例（或你的接入代码），`RUST_LOG=rtflow=info`
 3. PC 上 `ffprobe -v trace rtsp://<ip>:8554/cam/main`：能看到
    `a=fmtp:96 profile-level-id=...;sprop-parameter-sets=...` 且能出帧
 4. VLC 播放主/子码流均正常；断网重连后设备自动恢复推流
    （`allow_replace_after_disconnect=true`）
-5. 网页预览：浏览器打开 `http://<ip>:3000/`（`ipc_camera` 默认
-   `--web`），页面三种模式（WS-FLV / HTTP-FLV / HLS）均应出画面；
+5. 网页预览：浏览器打开 `http://<ip>:3000/`（`ipc_camera` 默认开启，
+   `--no-web` 可关闭），页面三种模式（WS-FLV / HTTP-FLV / HLS）均应出画面；
    拔网线重插后页面应在几秒内自动恢复（播放页内置指数退避重连）。
    H.265 主码流在 Chrome/Firefox 可能无法软解，属浏览器能力限制，
    可切 HLS 模式（Safari 原生支持 HEVC）或预览子码流（H.264）。
@@ -218,7 +218,7 @@ async fn main() -> rtflow::Result<()> {
 ## 9. 多码流与节能策略（P1-7）
 
 - 主/子码流 = 独立 `Mount`（`/cam/main`、`/cam/sub`）+ 独立 publisher；
-  HiMPP 双 VENC 线程各推一路（见 `examples/ipc_camera`）。
+  HiMPP 双 VENC 线程各推一路（见 `ipc_camera` 示例）。
 - 按订阅者数节能：`mount.subscriber_count()` 已暴露唯一会话数——
   子码流无订阅者时可降低 VENC 帧率/码率或暂停推流：
 

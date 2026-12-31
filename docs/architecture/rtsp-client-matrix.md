@@ -1,6 +1,6 @@
 # RTSP 客户端能力矩阵（RFC 2326）
 
-本文是 RTSP 客户端（`crates/rtflow-rtsp-client`，门面 `rtflow::client`）在 0.7 的
+本文是 RTSP 客户端（`crates/rtflow-rtsp-client`，门面 `rtflow::client`）在 1.0 的
 能力口径清单：方法、传输回退、保活、弱网反馈、发布与边界。服务端见
 [rtsp-server-matrix.md](rtsp-server-matrix.md)。
 
@@ -24,7 +24,7 @@
 | REDIRECT | ✅ | 跟随 3xx；默认只允许同 scheme/host/port，`allow_cross_origin_redirect` 可放开（避免把凭据带给其他源） |
 | `Require` / `Proxy-Require` | ✅ | `ClientOptions::require` / `proxy_require`；551 + `Unsupported` → `Error::RtspUnsupported` |
 
-服务端主动下发的 `REDIRECT`：客户端回 200 OK 后以 `Error::Redirect` 上报（不自动跟随主动下发）。
+服务端主动下发的 `REDIRECT`：客户端回 200 OK 并把 `Error::Redirect(location)` 曝露给调用方；连接建立（`connect`）与重连（`connect_reconnecting`）在 `follow_redirects` 开启时按同源策略自动跟随（跨源需 `allow_cross_origin_redirect`）；已建立的播放会话中收到的 `REDIRECT` 会通过媒体错误上报。
 
 ## 2. 传输与协商
 
@@ -41,7 +41,7 @@
 回退与重定向：
 
 - **461 / 网络失败**：自动回退 TCP interleaved；SETUP 被拒时复用同一条控制连接重试，
-  不重做 OPTIONS/DESCRIBE（注意：`connect_with_description` 配合 Auto 当前直接报错、无回退，2026-12 审计 B4）。
+  不重做 OPTIONS/DESCRIBE；`connect_with_description` 配合 Auto 同样回退到 TCP interleaved SETUP（测试 `connect_with_description_auto_falls_back_to_tcp_setup`）。
 - **连接复用**：`connect_once` 内部按 `UpstreamTransport` 选择，`Auto` 先 UDP 后 TCP。
 
 ## 3. 会话、保活与重连
@@ -96,7 +96,7 @@
 | RTSP 2.0（RFC 7826） | 不支持 |
 | RTSP over HTTP | 不支持（无 RFC 标准映射；常见 QuickTime 风格双连接隧道与流式 POST 需要独立 HTTP 适配层。穿防火墙优先用 RTSPS/TCP interleaved 经 L4 代理，浏览器/公网场景用 WHEP、HLS 或 HTTP-FLV） |
 | `Range: clock=` / `smpte` | 客户端只发 `npt`（服务端支持 clock） |
-| 服务器发起的 REDIRECT | 回 200 并以 Error::Redirect 上报，不自动跟随 |
+| 播放中收到的 REDIRECT | 回 200 并以 `Error::Redirect` 上报；连接建立/重连阶段按策略自动跟随 |
 | 组播 SRTCP 报告 | 仅 RR |
 
 ## 9. 验证入口

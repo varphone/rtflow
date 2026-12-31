@@ -19,8 +19,8 @@ cargo test -p rtflow --features test-source --test rtsp            # 内置 Synt
 cargo check -p rtflow --no-default-features --lib                  # dev harness enables srtp/multicast (见下)
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 cargo xtask check all     # docs + versions + layering + tree + examples
-cd crates/rtflow-admin/ui && npm run verify   # tsc + Vitest + 构建
-cd crates/rtflow-admin/ui && npm run e2e      # 真实浏览器 E2E（需 Chromium 与 target/debug/rtflow-server）
+npm --prefix crates/rtflow-admin/ui run verify   # tsc + Vitest + 构建
+npm --prefix crates/rtflow-admin/ui run e2e      # 真实浏览器 E2E（需 Chromium 与 target/debug/rtflow-server）
 ```
 
 快速一键：`./scripts/release-check.sh`。

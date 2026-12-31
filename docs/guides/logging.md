@@ -12,10 +12,11 @@ fn main() {
 }
 ```
 
-等价于：
+`init()` 会读取 `RUST_LOG`（缺省 `info`）；手动运行示例时可这样设置日志：
 
 ```bash
-RUST_LOG=info cargo run --example live_vod_gateway
+RUST_LOG=info cargo run --example live_vod_gateway \
+  --features "protocol-gateway,rtsp-server,rtmp,hls,http-flv,file-storage,mp4,mkv,admin"
 ```
 
 更详细的协议层调试：

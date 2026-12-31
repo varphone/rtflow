@@ -66,7 +66,7 @@
 | `http-flv` | `rtflow-http-flv` |
 | `ws-flv` | `rtflow-http-flv/ws` |
 | `rtmp` / `srt` / `onvif-discovery` | `rtflow-rtmp` / `rtflow-srt` / `rtflow-onvif-discovery` |
-| `webrtc` | `rtflow-webrtc`（并启用其 `turn`） |
+| `webrtc` | `rtflow-rtsp-client/webrtc` + `rtflow-webrtc`（并启用其 `turn`） |
 | `ha` | `rtflow-ha`（双实例主备看门狗/心跳） |
 | `protocol-gateway` | `rtflow-protocol-gateway`（多协议编排） |
 | `srtp` | `rtflow-srtp` + RTSP/客户端/服务端 `srtp` |
@@ -81,7 +81,7 @@
 | `admin` | `rtflow-admin`（并启用 `http-server`、`rtsp-server`、`hls`） |
 | `logging` | `tracing-subscriber` + `rtflow::logging`（`full` 默认包含） |
 | `full`（默认） | 生产常用集合（`srtp`/`multicast` 仍为显式 opt-in） |
-| `server-bundle` | `protocol-gateway` + RTSP + TLS + metrics + HTTP-FLV + WS-FLV + HLS + RTMP + SRT |
+| `server-bundle` | `protocol-gateway` + rtsp-client/rtsp-server + TLS + metrics + HTTP-FLV/WS-FLV + HLS + RTMP + SRT |
 | `media-protocols` | DASH、RTMP、SRT、WebRTC（`full` 已包含） |
 
 ## 发布顺序
@@ -97,7 +97,7 @@
 ```bash
 cargo xtask check layering --matrix          # 分层与无环
 cargo xtask check tree                       # #[path]、文件行数、根目录
-cargo xtask check docs                       # 旧 crate/module 引用、文档链接与 H1
+cargo xtask check docs                       # 文档语义（crate/feature/矩阵覆盖）、旧引用、链接/锚点与 H1
 cargo test --workspace --all-features
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features

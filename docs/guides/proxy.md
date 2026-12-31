@@ -26,11 +26,9 @@ enabled = true
 mode = "on-demand"                # on-demand | always
 idle_grace = "5s"                 # 覆盖全局
 description_refresh = "300s"
-outputs = { read = true, hls = true, flv = true, dash = false,
-            webrtc = false, record = true, max_readers = 0 }
+outputs = { read = true, hls = true, flv = true, dash = false, webrtc = false, record = true, max_readers = 0 }
 # 可选：按服务器本地时间定时拉流（窗口外停止拉流并结束录制）。
-schedule = { days = ["mon", "tue", "wed", "thu", "fri"],
-             start = "08:00", end = "18:00" }
+schedule = { days = ["mon", "tue", "wed", "thu", "fri"], start = "08:00", end = "18:00" }
 
 [[proxy.mounts.upstreams]]
 url = "rtsp://192.0.2.10:554/live/main"
@@ -86,8 +84,7 @@ jitter = { max_delay = "40ms", max_packets = 128, max_reorder_window = 64 }
 `schedule` 定义每周的拉流窗口，使用服务器本地时区，结束时间不包含在窗口内：
 
 ```toml
-schedule = { days = ["mon", "tue", "wed", "thu", "fri"],
-             start = "08:00", end = "18:00" }
+schedule = { days = ["mon", "tue", "wed", "thu", "fri"], start = "08:00", end = "18:00" }
 ```
 
 - `days` 取 `mon`…`sun`，至少一天且不能重复；
@@ -163,7 +160,7 @@ POST /admin/api/v1/proxies/probe?path=%2Fcameras%2Ffront
 `restart` 在仍有订阅者时返回 `pending: true`，等待订阅者离开后自动重建，避免
 直接打断观众。
 
-管理页“路径与密钥”页包含代理只读状态表。
+控制台“RTSP 拉流”页提供代理状态表，并可编辑、重启与探测。
 
 ## 指标
 

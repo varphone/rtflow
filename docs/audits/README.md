@@ -9,6 +9,9 @@
 | 审计 | 范围 | 状态 |
 |---|---|---|
 | [2026-12-full-protocol-performance-audit.md](2026-12-full-protocol-performance-audit.md) | 全协议完整性 + 运行性能全面审核（13 面矩阵、5 项修复、backlog） | 本轮已落地修复项见 §1 |
+| [2026-12-26-live555-rtsp-conformance.md](2026-12-26-live555-rtsp-conformance.md) | 以 live555 为参考的 RTSP 双向互通、对话探针与鉴权 | 14 通过 / 0 失败 / 4 预期失败 |
+| [2026-12-26-competitor-benchmark.md](2026-12-26-competitor-benchmark.md) | 与 SRS / ZLMediaKit / MediaMTX 的延时与 CPU 对比 | 结果与剩余差距见文内 |
+| [2026-12-25-performance-audit.md](2026-12-25-performance-audit.md) | 运行时性能、实时性与内存复核（0.13.0 基线） | 本轮优化与实测见文内 |
 | [2026-12-rtsp-latency.md](2026-12-rtsp-latency.md) | RTSP 服务端/客户端运行性能与传输延时（数据面/起播/配置面） | 本轮改动与实测见文内 |
 | [2026-12-rtsp-conformance.md](2026-12-rtsp-conformance.md) | RTSP 服务端/客户端 RFC 2326 与事实标准一致性 | 已按优先级修复，见「修复状态」 |
 | [2026-12-performance.md](2026-12-performance.md) | 运行时性能与实时性（分配/锁/定时器/扇出） | 本轮修复已落地，路线见 §5 |

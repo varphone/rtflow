@@ -45,6 +45,8 @@ require_master_key = false
 
 ## API/控制台
 
+以下为默认 `admin_base_path = "/admin"` 下的主要端点；修改前缀时路径随之迁移。
+
 ```text
 GET/POST        /admin/api/v1/paths
 GET/PATCH/DELETE /admin/api/v1/paths/{name}
@@ -58,7 +60,7 @@ PATCH/DELETE     /admin/api/v1/srt/pulls|pushes/{id}
 GET              /admin/api/v1/storage
 ```
 
-控制台“路径与密钥”页提供路径、密钥、代理、SRT 拉/推的查看与新增/删除操作；密钥 secret 只显示一次。
+控制台“配置”组提供路径、推流密钥、RTSP 拉流、SRT 拉/推的查看与新增/删除操作；密钥 secret 只显示一次。
 
 ## SRT 变更
 

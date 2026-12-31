@@ -4,9 +4,9 @@
 
 - 默认 `cargo test` 只包含仓库内夹具可运行的 hermetic 测试：依赖外部工具、竞品二进制、浏览器或真实设备的兼容性与性能对比测试不进入默认 `cargo test`。
 - Rust 侧的第三方场景套件以 `third-party` feature 门控（默认不编译）并保留既有 `#[ignore]`（双重门控），显式启用后运行；xtask harness 与 bench 模式是主要入口。
-- 例外：分配预算断言（`tests/alloc`）是仓库内部回归门禁、不依赖第三方工具，保留在默认 `cargo test`；Criterion 热路径基准走 `cargo bench`，同样不经 `cargo test`。
+- 例外：分配预算断言（`crates/rtflow/tests/alloc`）是仓库内部回归门禁、不依赖第三方工具，保留在默认 `cargo test`；Criterion 热路径基准走 `cargo bench`，同样不经 `cargo test`。
 - 本文档是入口索引：各协议 × 编解码的覆盖主张以 [协议矩阵](protocol-codec-matrix.md) 为准，本矩阵记录「用哪个第三方工具、跑哪个命令、最近一次结果在哪」。
-- 测试与工具统一收进 workspace 级 `xtask` crate（`cargo xtask check|test|bench|perf`，clap 分组子命令，跨平台单一实现，无 sh/py 运行时依赖）；仅发布流程脚本（`scripts/publish-crates.sh`、`release-check.sh`）保留 bash，其内部检查与 publish-order 已改调 `cargo xtask`；`scripts/` 下其余仅剩 xtask harness 使用的配置夹具（cross-check 的 TOML/YAML、chrome-smoke 的页面、`tree-baseline.json`）。
+- 测试与工具统一收进 workspace 级 `xtask` crate（`cargo xtask check|test|bench|perf`，clap 分组子命令，跨平台单一实现，无 sh/py 测试运行时依赖）；发布脚本（`scripts/publish-crates.sh`、`release-check.sh`）保留 bash，前端对比度检查保留 `scripts/check-admin-contrast.py`；`scripts/` 其余为 xtask/检查使用的配置夹具（cross-check 的 TOML/YAML 与 `tree-baseline.json`）。
 
 ## 工具矩阵
 
@@ -40,6 +40,7 @@
 ## 运行方式
 
 - 全部兼容性套件一键调度：`cargo xtask test third-party`（cross + live555；`RUN_RUST_THIRD_PARTY=1` 追加 Rust 门控套件）。
+
 ### 前置条件
 
 | 工具 | 获取方式 | 相关环境变量 |
@@ -50,5 +51,6 @@
 | GStreamer | 系统 gst-launch-1.0 与基础插件 | `GST_LAUNCH` |
 | Chrome 无头壳 | Chrome for Testing 无头壳二进制 | `CHROME_BIN` |
 | SRS / ZLMediaKit | 竞品性能对比需各自构建的服务端二进制（约定路径） | 见 `cargo xtask bench --help` |
+
 - Rust 门控套件单独运行：`cargo test -p rtflow --features third-party --test interop -- --ignored`；`cargo test -p rtflow-server --features third-party --test dash --test srt_pull --test srt_push --test srt_encryption --test streaming`；`cargo test -p rtflow-gst --features third-party --test transcoder -- --ignored`。server 的 ffmpeg 系列测试内部自带「无 ffmpeg 则跳过」，但默认仍不编译。
 - 维护规则：新增第三方场景先进本矩阵与 `xtask/`，禁止给默认 `cargo test` 引入外部二进制依赖；仓库内夹具可覆盖场景应优先沉淀为 hermetic 测试。

@@ -1,7 +1,8 @@
 # 示例程序与联调指南
 
 示例源码按域分组在 `crates/rtflow/examples/{server,client,protocols,gateway,embedded}/`，
-静态资源在 `crates/rtflow/examples/assets/`；命令统一用 `--example <name>`。所有示例都是
+`whep_probe.rs` 位于 `crates/rtflow/examples/` 根目录，静态资源在 `crates/rtflow/examples/assets/`；
+命令统一用 `--example <name>`，并按示例的 `required-features` 或下文命令提供 feature。所有示例都是
 可运行 CLI，先 `cargo run --example <name> -- --help` 看参数；日志用 `RUST_LOG` 控制。
 RtspServer 默认监听 `0.0.0.0:8554`，`--listen 127.0.0.1:0` 可用系统分配端口。
 
@@ -9,37 +10,54 @@ RtspServer 默认监听 `0.0.0.0:8554`，`--listen 127.0.0.1:0` 可用系统分�
 
 | 示例 | 域 | 用途 |
 |---|---|---|
-| `local_source` | server | 模拟硬件编码器回调，推 H.264/G.711 等合成帧到 mount |
+| `camera_live` | server | 本机 V4L2 摄像头/ALSA 麦克风直推 RTSP（MJPEG） |
+| `camera_h264_aac` | server | GStreamer 采集编码 H.264 + AAC 直播 |
+| `camera_h264_opus` | server | GStreamer 采集编码 H.264 + Opus 直播 |
+| `local_source` | server | 模拟硬件编码器回调，推 H.264/G.711 等合成帧到 mount（需 `test-source`） |
 | `file_server` | server | MP4/MKV/TS 文件转 RTSP，支持循环/限速/空闲暂停 |
 | `pipeline_server` | server | `IdentityElement → PublisherSink` DAG 演示 |
 | `publisher_server` | server | 接收外部 RTSP ANNOUNCE/RECORD 发布 |
 | `authenticated_server` | server | Basic/Digest 鉴权与按路径角色 |
 | `recording_vod_server` | server | 录制 + VOD 回放（`file-storage`） |
-| `hls_server` / `dash_server` | server | HLS / DASH 直播输出 |
+| `hls_server` | server | HLS 直播输出 |
+| `dash_server` | protocols | DASH 直播输出 |
 | `http_flv_server` | server | HTTP-FLV / WS-FLV 输出 |
-| `rtmp_server` / `srt_server` | server | RTMP 进流 / SRT 进流 |
-| `webrtc_server` | server | WHIP 发布 + WHEP 播放 |
+| `rtmp_server` | protocols | RTMP 进流 |
+| `srt_server` | protocols | SRT 进流 |
+| `webrtc_server` | protocols | WHIP 发布 + WHEP 播放 |
 | `proxy_server` | server | 按需拉流代理（上游 RTSP → 本地 mount） |
 | `live_vod_gateway` | gateway | RTMP 推流 + HLS 直播/点播 + 管理台 |
 | `multi_protocol_gateway` | gateway | RTSP/RTMP/SRT/HLS 同进程编排 |
 | `play_client` | client | RTSP 播放客户端（传输选择/重连/认证/落盘） |
 | `ipc_camera` | embedded | HiMPP 双码流 + 网页播放（WS-FLV/HTTP-FLV/HLS） |
-| `live_stream_demo` | protocols | Publisher + FFmpeg + GStreamer 一键联调 |
-| `ffmpeg_live_publish` | protocols | FFmpeg testsrc2/sine 动态推流 |
+| `live_stream_demo` | server | Publisher + FFmpeg + GStreamer 一键联调 |
+| `ffmpeg_live_publish` | embedded | FFmpeg testsrc2/sine 动态推流 |
 | `gstreamer_live_play` | protocols | GStreamer 拉流/解码/播放（含 headless） |
-| `whep_probe` | protocols | WHEP 客户端探测（延迟/首帧；需 `--features webrtc`） |
-| `mem_probe` | — | 进程内存采样（配合嵌入式预算） |
+| `whep_probe` | — | WHEP 客户端探测（延迟/首帧；需 `--features webrtc`） |
+| `mem_probe` | client | 进程内存采样（配合嵌入式预算） |
 
 ## 本地编码源
 
 ```bash
-cargo run --example local_source -- --mount /camera --codecs h264,pcma --fps 25
+cargo run --example local_source --features "test-source,rtsp-server" -- --mount /camera --codecs h264,pcma --fps 25
 cargo run --example play_client -- rtsp://127.0.0.1:8554/camera --transport tcp --max-frames 100
 ```
 
 `local_source` 模拟硬件编码器回调，把已编码的 `Bytes` 直接交给 `LocalPublisher`；
 载荷用于协议联调，不代替实际编码器。`--codecs` 支持 H.264/H.265/AAC/G.711/Opus 等，
-具体见 `local_source --help` 与 [test-source.md](test-source.md)。
+具体见 `cargo run --example local_source --features "test-source,rtsp-server" -- --help` 与 [test-source.md](test-source.md)。
+
+## 本机摄像头与麦克风
+
+```bash
+cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging"
+cargo run -p rtflow --example camera_h264_aac --features "gstreamer,rtsp-server,logging" -- --mic-device plughw:3,0
+cargo run -p rtflow --example camera_h264_opus --features "gstreamer,rtsp-server,logging" -- --mic-device plughw:3,0
+```
+
+`camera_live` 走 V4L2/ALSA，需要 `capture`（Linux 设备后端）；`camera_h264_aac` /
+`camera_h264_opus` 走 GStreamer 采集编码，需要 `gstreamer` 与系统插件。参数与排查见
+[camera.md](camera.md)。
 
 ## 播放客户端（play_client）
 
@@ -112,7 +130,7 @@ HLS 可在 `/hls/live/cam/index.m3u8` 拉取。
 
 ```bash
 cargo run --example live_vod_gateway \
-  --features "rtsp-server,rtmp,hls,http-flv,file-storage,mp4,mkv,admin" \
+  --features "protocol-gateway,rtsp-server,rtmp,hls,http-flv,file-storage,mp4,mkv,admin" \
   --vod-file demo=tests/fixtures/h264-aac.mp4 --vod-cache /tmp/vod-cache
 ```
 
@@ -139,9 +157,9 @@ cargo run --example ipc_camera -- --audio aac
 
 默认端口：RTSP `8554`、页面/HTTP-FLV/HLS `3000`、WS-FLV `8088`；`--no-web` 只保留 RTSP。
 mpegts.js/hls.js 从 CDN（jsdelivr，回退 unpkg）加载；离线内网请自托管
-`crates/rtflow-http-flv/src/web/player.html` 里的两个 `<script>`。
+`crates/rtflow-http-flv/src/player.html` 里的两个 `<script>`。
 
-## 动态实时串流（protocols）
+## 动态实时串流（FFmpeg / GStreamer）
 
 ```bash
 cargo run --example live_stream_demo                      # 一键：Publisher + FFmpeg + GStreamer
@@ -175,7 +193,8 @@ ffmpeg -re -i input.mp4 -c copy -f rtsp \
 ## 其他
 
 - `pipeline_server`：展示 `IdentityElement → PublisherSink` DAG、有界 ingress 与自定义 Element。
-- `webrtc_server`：WHIP 发布 + WHEP 播放；`whep_probe` 是 WHEP 客户端探测工具
+- `webrtc_server`：WHIP 发布 + WHEP 播放，运行命令为
+  `cargo run --example webrtc_server --features "webrtc,http-server,rtsp-server"`；`whep_probe` 是 WHEP 客户端探测工具
   （`cargo run --example whep_probe --features webrtc -- --help`）。
 - `mem_probe`：进程内存采样，配合 [embedded.md](embedded.md) 的预算表使用。
 - `live_stream_demo --timeline uptime|unix|absolute`：NPT 模式，见

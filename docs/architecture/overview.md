@@ -57,7 +57,7 @@ ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `car
 | `crates/rtflow/examples/<area>/` | 示例：`server`/`client`/`protocols`/`gateway`/`embedded`，资源在 `examples/assets/` |
 | `crates/rtflow-testkit/` | 不发布的 dev 线束（测试与示例共用） |
 | `tests/fixtures/` | 全仓库共用的媒体夹具 |
-| `scripts/` | 发布流程脚本（`publish-crates.sh`、`release-check.sh`）与 xtask 使用的配置夹具；布局校验、示例冒烟、fixture 生成等开发工具统一收进 `xtask/` |
+| `scripts/` | 发布脚本（`publish-crates.sh`、`release-check.sh`）、前端对比度检查（`check-admin-contrast.py`）与 xtask 使用的配置夹具；布局校验、示例冒烟、fixture 生成等开发工具统一收进 `xtask/` |
 | `docs/` | `architecture`（含 ADR）、`guides`、`audits`、`roadmap`、`archive` |
 | `benches/`、`fuzz/` | 性能基线与模糊测试（fuzz 为独立 workspace） |
 
@@ -96,7 +96,7 @@ ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `car
 
 ## 当前边界
 
-共享文件 mount 仍适合循环宣传片；`MountConfig::Vod` 则为每个 RTSP session 创建独立 demux、NPT Range 和 PAUSE 游标。RTSPS 保护 RTSP 控制连接及 TCP interleaved 媒体；UDP RTP 若需加密应使用后续 SRTP transport。组播与 SRTP 已作为可选 feature（`multicast`、`srtp`）实现；ONVIF 随默认 `full` 提供（`onvif-discovery`），转码和集群状态复制仍是独立扩展。
+共享文件 mount 仍适合循环宣传片；`MountConfig::Vod` 则为每个 RTSP session 创建独立 demux、NPT Range 和 PAUSE 游标。RTSPS 保护 RTSP 控制连接及 TCP interleaved 媒体；UDP RTP 若需加密可使用 SRTP transport。组播与 SRTP 已作为可选 feature（`multicast`、`srtp`）实现；ONVIF 随默认 `full` 提供（`onvif-discovery`）；转码由外部 ffmpeg 监督器（`[[transcode]]`）接入；HA 控制面同步 keys/paths/proxies 快照（见 ADR-0007），不是完整集群状态复制。
 
 ## 决策记录与版本基线
 

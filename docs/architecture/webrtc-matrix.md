@@ -11,7 +11,7 @@
 | `PATCH /whep/{path}/{id}` | 204（trickle）/ 200 + SDP（重协商、ICE restart） | 400/404/412/415/500 | `Content-Type` 区分 `application/trickle-ice-sdpfrag` 与 `application/sdp` |
 | `DELETE /whep/{path}/{id}` | 200 | 404 | 会话不存在 → 404 |
 | `OPTIONS /whep/{path}` | 204 | — | CORS 预检 + `Link` |
-| `POST /whip/{path}` | 201 + SDP + `Location`/`ETag`/`Link` | 400/415/503（目标不存在时直接断开，见审计 backlog） | 目标必须是 Publisher mount |
+| `POST /whip/{path}` | 201 + SDP + `Location`/`ETag`/`Link` | 400/409/415/503（门禁/冲突时返回 302 或 409） | 目标不存在时按 offer 动态创建 Publisher mount；已有目标必须是 Publisher mount |
 | `PATCH /whip/{path}/{id}` | 204（trickle）/ 200 + SDP（重协商） | 400/404/412/415 | 新 m-line 的轨道由 `on_track` 自动接入 |
 | `DELETE /whip/{path}/{id}` | 200 | 404 | 会话不存在 → 404 |
 
@@ -27,10 +27,10 @@
 | H.264 | 收/发 | `profile-level-id` 按实际 SPS 重写（含 PATCH 重协商） |
 | H.265 | 收/发 | `rtc` 0.21 默认注册 |
 | VP8 / VP9 | 收/发 | 默认注册 |
-| AV1 | 不可协商 | 发送端过滤与 WHIP mime 表均排除；挂载为 AV1 时 WHEP 回 415（2026-12 审计修正旧口径） |
+| AV1 | 收/发 | 媒体引擎默认注册（`profile-id=0`）；需浏览器 offer 支持 |
 | Opus | 收/发 | 默认注册，`minptime=10;useinbandfec=1` |
 | PCMA / PCMU | 收/发 | 默认注册（IP 摄像机音频） |
-| AAC-LC | 收/发 | 额外注册 `audio/mp4a.40.2` |
+| AAC-LC | 收（WHIP，WHEP 发出跳过） | 额外注册 `audio/mp4a.40.2`；WHEP 为避免浏览器不兼容跳过 AAC 发送轨 |
 | 其它（G.726/MP3/JPEG…） | — | 不可协商，WHEP 返回 415 |
 
 ## 3. 媒体面
@@ -88,7 +88,7 @@
 | simulcast / rid | 支持：WHIP 多 SSRC 层全量摄入（每层独立 depacketizer，以独立内部轨道发布、共享 `simulcast_id` 分组）；WHEP 按层生成多编码（SSRC+RID）单 m 段并逐层附带 rid 扩展头，浏览器自适应选层 |
 | ICE-TCP / `ice-lite` | 不支持（服务端）；内置 UDP TURN 中继已实现（`[webrtc] turn_listen`，RFC 8656，长期凭据） |
 | 服务端 trickle | 不支持（answer 内联候选，收集到 srflx/relay 候选后提前应答） |
-| WHIP 自动建 mount | 不支持，目标 mount 必须已配置为 Publisher |
+| WHIP 自动建 mount | 支持；目标不存在时按 offer 的轨道描述动态创建 Publisher mount（无可用轨道返回 400） |
 | DataChannel | WHIP/WHEP 服务端与 WHEP Rust 客户端均支持 SCTP/DCEP；支持元数据/按 id 寻址、单通道关闭、try_send 与缓冲水位、结构化错误、协商/动态创建、远端接受策略与资源上限；WHEP 服务端在有字幕轨时创建 subtitles 通道推送 cue JSON（播放器先建同名通道触发 m=application 协商） |
 | DataChannel 初始协商 | Rust 客户端默认通过内部 bootstrap 流在初始 offer 预协商 SCTP，动态创建无需重协商；关闭 `pre_negotiate_data_channels` 且未配置 `data_channels` 时需预先配置通道；连接后 SDP 重协商/ICE restart 由 `renegotiate()` / `restart_ice()` 提供（不支持协商后再新增 SCTP）；浏览器可发完整 SDP PATCH offer 重协商 |
 | 浏览器实机 | Playwright 无头 Chromium/Firefox 已验证 data channel（浏览器/服务端创建通道、文本/二进制）与 VP8 媒体播放 + WHEP PATCH ICE restart（视频帧续流）；H.264 浏览器互操作按下方手测清单 |

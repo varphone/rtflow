@@ -26,6 +26,8 @@
 | [architecture/webrtc-matrix.md](architecture/webrtc-matrix.md) | WebRTC（WHIP/WHEP）：端点/状态码/编解码/媒体面 |
 | [architecture/rtmp-srt-http-matrix.md](architecture/rtmp-srt-http-matrix.md) | RTMP/SRT/HLS/DASH/HTTP-FLV：方向/编解码/加密/限流 |
 | [architecture/protocol-codec-matrix.md](architecture/protocol-codec-matrix.md) | 协议 × 编解码 × 方向总矩阵（单一口径） |
+| [architecture/features-matrix.md](architecture/features-matrix.md) | Cargo feature 分组、默认开启与裁剪配方 |
+| [architecture/third-party-test-matrix.md](architecture/third-party-test-matrix.md) | 外部工具（FFmpeg/GStreamer/竞品）测试入口与前置条件 |
 | [architecture/decisions/](architecture/decisions/README.md) | ADR：单发布 crate、文件=模块、分层规则、兼容策略 |
 
 ## 使用指南
@@ -42,7 +44,7 @@
 | [guides/absolute-timeline.md](guides/absolute-timeline.md) | 绝对时间进度（NPT/clock）模式 |
 | [guides/storage.md](guides/storage.md) | 业务数据、SQLite 与录制索引 |
 | [guides/logging.md](guides/logging.md) | 日志级别、字段与排查方法 |
-| [guides/embedded.md](guides/embedded.md) | 嵌入式交叉编译、`server-bundle` profile、资源预算 |
+| [guides/embedded.md](guides/embedded.md) | 嵌入式交叉编译、`server-bundle` 功能集、资源预算 |
 | [guides/camera.md](guides/camera.md) | 本机摄像头（V4L2）与麦克风（ALSA）采集、格式与排查 |
 | [guides/test-source.md](guides/test-source.md) | 内置编码源：codec 覆盖与用法 |
 | [guides/examples.md](guides/examples.md) | 示例导航与联调命令 |
@@ -53,6 +55,7 @@
 | 文档 | 内容 |
 |---|---|
 | [guides/release.md](guides/release.md) | 发版流程：门禁、打包、crates.io 限速发布、GitHub Release、回滚 |
+| [ops/README.md](ops/README.md) | Prometheus 告警、Grafana 仪表盘、TLS 续期、HA 与备灾运维 |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | 开发环境、提交前检查、模块规则、提交信息 |
 | [SECURITY.md](../SECURITY.md) | 支持版本、漏洞报告、安全设计基线 |
 | [CHANGELOG.md](../CHANGELOG.md) | 版本变更记录 |
@@ -88,7 +91,8 @@
 | 文档 | 内容 |
 |---|---|
 | [audits/README.md](audits/README.md) | 审计索引、状态与布局重构后的处置 |
-| 2026-12 | [RTSP 一致性](audits/2026-12-rtsp-conformance.md) · [运行时性能](audits/2026-12-performance.md) |
+| 2026-12 | [RTSP 一致性](audits/2026-12-rtsp-conformance.md) · [运行时性能](audits/2026-12-performance.md) · [全协议审核](audits/2026-12-full-protocol-performance-audit.md) |
+| 2026-12 复核 | [性能与实时性](audits/2026-12-25-performance-audit.md) · [竞品基准](audits/2026-12-26-competitor-benchmark.md) · [live555 互通](audits/2026-12-26-live555-rtsp-conformance.md) |
 | 2026-11 | [SRS/MediaMTX 对照](audits/2026-11-live-vod-srs-mediamtx.md) · [重构状态](audits/2026-11-refactor.md) · [发布前审查](audits/2026-11-release-readiness.md) · [SRT/ffmpeg 验证](audits/2026-11-srt-ffmpeg-verification.md) |
 | 早期 | [代码](audits/code.md) · [功能](audits/functionality.md) · [可用性](audits/usability.md) · [实时兼容](audits/realtime-compat.md) · [嵌入式资源](audits/embedded-resource.md) · [一期验收](audits/completion.md) |
 | [archive/](archive/) | 已完成阶段的计划快照（phase-2、phase-3） |
@@ -122,5 +126,5 @@
 - 新增文档先在本索引登记，再提交；跨文档引用使用相对链接。
 - 审计条目修复后更新 [audits/README.md](audits/README.md) 的状态表，不改写历史结论。
 - 阶段计划完成后移入 [archive/](archive/)，不删除历史。
-- CI 的 `layout` job 会运行 `cargo xtask check docs`（旧 crate/模块名、相对链接与
-  锚点），提交前本地也可直接执行。
+- CI 的 `layout` job 会运行 `cargo xtask check layering`、`check tree`、`check docs` 与
+  `check versions`；其中 `check docs` 覆盖 crate/feature 名、旧引用、相对链接/锚点与 H1。

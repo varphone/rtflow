@@ -1,7 +1,7 @@
 # WebRTC（WHIP/WHEP）
 
 WebRTC 是当前延迟最低的输出/输入协议，适合局域网预览和嵌入式网关。
-`webrtc` feature 默认不进入 `server-bundle`；需要时显式启用。
+`rtflow` 的 `server-bundle` feature 组合默认不包含 `webrtc`；官方 `rtflow-server` 通过 `full` + `media-protocols` 默认包含，裁剪构建时需显式启用。
 
 ## 端点
 
@@ -28,14 +28,15 @@ PATCH 使用 `If-Match`（可选）匹配 ETag。浏览器预检走 OPTIONS。
 | 类型 | 默认 | 说明 |
 |---|---|---|
 | H.264 | 是 | packetization-mode=1；fmtp 优先取源 SPS/fmtp |
+| H.265 | 是 | `rtc` 默认注册；浏览器需支持 HEVC（视平台/浏览器） |
 | VP8/VP9 | 是 | 源和浏览器都支持时启用 |
+| AV1 | 是 | 播放/发布（`profile-id=0`，与媒体引擎默认注册一致） |
 | Opus | 是 | 48 kHz，`minptime=10;useinbandfec=1` |
 | G.711 PCMA/PCMU | 是 | 8 kHz mono，直通 |
-| H.265 | 否 | 非 WebRTC 标准，需显式实验开关 |
-| AAC-LC | 否 | 浏览器支持不一致，需显式实验开关 |
-| AV1 | 是 | 播放/发布（`profile-id=0`，与上游默认注册一致） |
+| G.722 | 是 | 8 kHz 静态 PT 9，直通 |
+| AAC-LC | 仅 WHIP 接收 | 媒体引擎额外注册；WHEP 发出时跳过 AAC 轨（浏览器兼容性） |
 
-不做转码；源 codec 不在浏览器 offer 中时 WHEP 返回 406，而不是添加一个
+不做转码；源 codec 不在浏览器 offer 中时 WHEP 返回 415（不支持的媒体类型），而不是添加一个
 浏览器无法接收的 track。
 
 ## ICE / NAT
@@ -52,7 +53,10 @@ ice_transport_policy = "all"   # all | relay
 - 空 `ice_servers` 只收集 host candidate，适合同机/局域网；
 - 公网/跨 NAT 至少配置 STUN，对称 NAT 需要 TURN；
 - `relay` 强制走 TURN（调试/合规场景）；
-- `turns:` 需要 TURN TLS 服务。
+- `turns:` 需要 TURN TLS 服务；
+- 可选内置 UDP TURN 中继：设置 `turn_listen`（配合 `turn_username`/`turn_password`，可选
+  `turn_public_addr`、`turn_realm`）后服务端自动通告 `turn:` 地址；`ice_username`/`ice_credential`
+  需与这组凭据一致（`turn` feature，facade `webrtc` 默认开启）。
 
 当前 WHIP/WHEP 的 answer 会带 gathered candidate；PATCH 支持后续 trickle。
 PATCH 也支持携带完整 SDP offer 进行 ICE restart/renegotiation；响应为
@@ -228,7 +232,7 @@ Live 源含软件 x264 编码；120 帧分位）：
 
 - LAN、Chrome、720p30：**p95 < 150 ms**，争取 100 ms；
 - 需要 `zerolatency`、无 B 帧、GOP 0.5–1 s、host ICE、客户端低 jitter buffer；
-- WHEP 启动只回放最近 150 ms、关键帧对齐的窗口，不在加入时回放整段缓存；
+- WHEP 默认不回放缓存旧帧，先请求 IDR；`HI_IPC_WHEP_STARTUP_MS` 可按需启用关键帧对齐的回放窗口，不会回放整段缓存；
 - 视频-only 比带音频更容易压低延迟；A/V 同步会增加视频侧等待。
 
 ## 已验证项
@@ -274,7 +278,7 @@ Live 源含软件 x264 编码；120 帧分位）：
   RTMP/HLS 缓冲，不应全部算成 WebRTC 会话开销；
 - 4 路 WHEP 服务端增量可控制在约 4 MB 内，满足 ≤3 MB/会话的初始目标；
   嵌入式预算仍应按目标板实测；
-- 不要同时启用不用的 codec/平台；H.265/AAC 默认关闭；
+- 媒体引擎默认注册上述视频/音频 codec，不提供按 codec 关闭的配置开关；低内存按会话数预算；
 - 具体 RSS 以目标板实测为准；本机不提供嵌入式内存承诺。
 
 ## Rust WHEP 客户端
@@ -308,6 +312,6 @@ transport policy、连接/请求超时与 `max_queued_units`。实测（1080p30�
 
 ## 限制
 
-- 不做 SFU/多人、simulcast/SVC、转码；
-- 不做 TURN 服务器；
+- 不做 SFU/多人会议或转码；simulcast 支持见 [webrtc-matrix.md](../architecture/webrtc-matrix.md)（WHIP 多 SSRC 摄入与 WHEP 按层发送）；
+- 不自带 STUN 服务；内置 UDP TURN 中继为可选功能（`turn` feature / `[webrtc] turn_listen`）；
 - 拥塞控制（TWCC/REMB 决策）、TURN relay 实测仍在完善中。

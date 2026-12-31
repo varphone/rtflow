@@ -9,16 +9,16 @@
       - job_name: rtflow
         scrape_interval: 15s
         static_configs:
-          - targets: ["127.0.0.1:13080"]
+          - targets: ["127.0.0.1:3000"]
         metrics_path: /metrics
 
 ## 告警规则
 
-prometheus-alerts.yml 含 9 条规则（无发布者、进程失联、鉴权失败突增、hook 失败、丢帧、SRT 握手失败、RTCP 丢包、TLS 证书过期、代理故障转移），在 Prometheus 的 rule_files 中引入即可。
+[prometheus-alerts.yml](prometheus-alerts.yml) 含 13 条规则（无发布者、进程失联、鉴权失败突增、hook 失败、丢帧、SRT 握手失败、RTCP 丢包、TLS 证书过期、代理故障转移，以及 HA 故障转移/双主降级/租约丢失/配置漂移），在 Prometheus 的 rule_files 中引入即可。
 
 ## Grafana 仪表盘
 
-grafana-dashboard.json 可直接导入（数据源需选择 Prometheus 类型），含路径在线数、会话数、帧丢弃率、SRT RTT、RTCP 丢包 p95、鉴权失败率、证书剩余天数与运行时长六个面板。
+[grafana-dashboard.json](grafana-dashboard.json) 可直接导入（数据源需选择 Prometheus 类型），含路径在线数、会话数、帧丢弃率、SRT RTT、RTCP 丢包 p95、鉴权失败率、证书剩余天数与运行时长六个面板。
 
 ## 证书续期
 
@@ -108,7 +108,7 @@ Kubernetes 部署见 deploy/helm/rtflow-ha/：StatefulSet 三副本（0 号 prim
 
 包内文件：
 
-- state.sqlite：SQLite 一致性快照（权限 0600）。库内含 stream keys、代理挂载登记、录制索引等控制面状态。
+- state.sqlite：SQLite 一致性快照（权限 0600）。库内含 stream keys、API 路径、代理挂载登记、SRT 端点、录制索引等控制面状态。
 - 配置文件拷贝（若配置文件存在，权限 0600）：含管理口令与 token secret 等敏感项，须按密级保管、限制分发。
 - ha-state.toml（HA 状态文件存在时）：节点 id、epoch/term 高水位与已投投票记录，是节点共识状态的一部分，须随包还原（见上文共识机制的边界）。
 - MANIFEST.txt：打包时间（Unix 秒）、版本号、HA 是否启用与角色（primary/standby/disabled）、包内文件清单与字节数（0600）。
@@ -128,6 +128,5 @@ RPO 与 RTO：
 约束：
 
 - 同一 SQLite 数据库文件不可被两个实例同时打开（文件锁/单写）；不要把同一 state_dir 挂到两台机器上共享运行。备灾恢复始终是文件级拷贝。
-- state_dir 内的 ha-state.toml（node_id/epoch/term）不在备份包内（包只含 state.sqlite 与配置）：恢复到新机后身份重新生成、epoch/term 取新机文件高水位，属预期；需要保留原身份时可手动拷回该文件。
 - 恢复到新机后如该实例仍与旧节点互为 ha peer，必须先确认旧节点已下线或网络隔离，再启动恢复实例，避免双主（epoch 破平局只兜底收敛，不替代停旧流程）。
 - 建议用定时任务周期执行 --backup-dir 并落到独立于数据盘的备份存储；MANIFEST.txt 中的 version 与 ha_role 可用于恢复前核对来源节点与版本是否匹配目标二进制。

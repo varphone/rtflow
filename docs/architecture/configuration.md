@@ -18,7 +18,7 @@
 
 ## 生效优先级
 
-命令行参数（--log-level、--worker-threads 等运行时覆盖）最高；其次环境变量 RTFLOW_ADMIN_PASSWORD、RTFLOW_TOKEN_SECRET、RUST_LOG；然后配置文件；其余使用内置默认值（`--init-config` 写出带注释的示例，语义与内置默认基本一致；精确值以 `--print-config` 为准）。没有配置文件且未指定 --config 时使用内置默认并在日志中提示。
+命令行参数（`--log-level`、`--worker-threads` 等运行时覆盖）最高；其次环境变量 `RTFLOW_ADMIN_PASSWORD`、`RTFLOW_TOKEN_SECRET`（仅在配置未设置 `auth.token_secrets` 时生效）、`RUST_LOG`；然后配置文件；其余使用内置默认值。主密钥由 `[storage] master_key_env`（默认 `RTFLOW_MASTER_KEY`）指定，或使用 `master_key_file`。`--init-config` 写出带注释的示例，语义与内置默认基本一致；精确值以 `--print-config` 为准（该命令不体现日志级别与线程数的运行时覆盖）。没有配置文件且未指定 `--config` 时使用内置默认并在 stderr 提示。
 
 ## state_dir 文件地图
 
@@ -26,7 +26,7 @@
 - ha-state.toml：HA 本地状态（身份、任期高水位），程序托管；
 - audit.log：审计事件（启用审计时）；
 - proxy-descriptions/：描述缓存（可删）；
-- 录制目录（recording.root，默认 state_dir/recordings）：录制文件本体，不在数据库内，与数据库快照一起备份（见运维手册备灾章节）。
+- 录制目录（recording.root，默认 state_dir/recordings）：录制文件本体，不在数据库内，与数据库快照一起备份（见[运维手册](../ops/README.md)备灾章节）。
 
 ## 规则（新增配置与状态时照此办理）
 

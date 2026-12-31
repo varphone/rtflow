@@ -1,4 +1,4 @@
-# client 模块持续迭代路线图（M0–M5）
+# client 模块持续迭代路线图（M0–M7）
 
 本文件是 `crates/rtflow-rtsp-client/src/` 持续迭代的落库看板：每个阶段是一个可独立 review 的批次，完成后勾选并记录偏差。破坏性变更集中在 M3 一次性完成。
 
@@ -7,9 +7,9 @@
 ## M0 — 测试地基
 
 - [x] `crates/rtflow-rtsp-client/src/rtsp_client.rs`、`setup.rs` 纯函数单元测试（`jittered_backoff`、`should_fallback_to_tcp`、`encode_request`、`response_session_id`、`status_error`、CSeq 配对、选项/策略校验、`client_ssrc`）
-- [x] `tests/support/mod.rs`（现已迁至 `support/rtflow-testkit`）新增 `RawRtspServer` 脚本化"坏服务器"线束（可编程状态码/原始字节/提前关闭，记录请求供断言）
+- [x] `crates/rtflow-testkit` 的 `RawRtspServer` 脚本化"坏服务器"线束（可编程状态码/原始字节/提前关闭，记录请求供断言）
 - [x] `crates/rtflow/tests/client/client_edge.rs`：UDP 461→TCP 回退、过期 CSeq 跳过、401 无凭据/有凭据 Digest 重试、非 200 SETUP/PLAY、`rtsps://` 缺 TLS 配置、`describe()` 成功路径、`connect_reconnecting` max_attempts 耗尽契约、keep-alive 失败基线（R23）
-- [x] `tests/udp_play.rs` 手写 TrackDescription 改用 `support::description` helper
+- [x] `crates/rtflow/tests/client/udp_play.rs` 手写 TrackDescription 改用 `support::description` helper
 
 ## M1 — 错误类型化 + fallback/重连决策
 
@@ -35,12 +35,12 @@
 - [x] **破坏**：`ClientOptions` 加 `event_sink: Option<Arc<dyn EventSink>>`，`ClientOptions`/`ClientReconnectPolicy` 加 `#[non_exhaustive]`。实施中发现 E0639：crate 外**任何**结构体字面量（含 `..Default::default()`）都被禁止，因此仓库内 ~21 处 tests/examples 构造点全部迁移为 builder；`ClientReconnectPolicy` 同步新增 builder。迁移注记已入 `docs/guides/migration/0.1-to-0.2.md`（0.3 预告节）
 - [x] connect/fallback/backoff/keep-alive 失败/终止点 `observe::emit`（含结构化 tracing 字段 session_id/attempt/status）
 - [x] `crates/rtflow-metrics/src/`：client_sessions_total/active、client_reconnect_attempts、client_keep_alive_failures、client_fallbacks + Prometheus 导出（测试 `client_events.rs::reconnect_lifecycle_emits_backoff_failed_closed_and_feeds_metrics`）
-- [x] 易用性：`rtflow::client::UpstreamTransport` re-export；`RtspClient::connect_str/describe_str`；`ClientSession::new` 收敛为 `SessionParts`（删除两处 `too_many_arguments` allow）；`examples/client/play_client.rs` 加 `--reconnect` 与 5s 质量快照；`docs/guides/examples.md` 增"播放客户端"章节
+- [x] 易用性：`rtflow::client::UpstreamTransport` re-export；`RtspClient::connect_str/describe_str`；`ClientSession::new` 收敛为 `SessionParts`（删除两处 `too_many_arguments` allow）；`crates/rtflow/examples/client/play_client.rs` 加 `--reconnect` 与 5s 质量快照；`docs/guides/examples.md` 增"播放客户端"章节
 - [x] 事件序列测试：`crates/rtflow/tests/client/client_events.rs`（Collector sink 断言 Connected/Fallback 顺序、KeepAliveFailed、重连终止事件 + metrics 计数）
 
 ## M4 — 性能
 
-- [x] 接收路径基线：`tests/client/performance.rs`，UDP p50≈0.14ms/p99≈1.1ms，interleaved p50≈0.16ms/p99≈0.74ms（loopback）
+- [x] 接收路径基线：`crates/rtflow/tests/client/performance.rs`，UDP p50≈0.14ms/p99≈1.1ms，interleaved p50≈0.16ms/p99≈0.74ms（loopback）
 - [x] jitter drain 事件驱动（RT-17）：`sleep_until(JitterBuffer::next_deadline())` 替换 1–10ms tick；满队列 `try_send` + 丢弃计数
 - [x] keep-alive/控制面独立任务（RT-7/RT-8）：命令 mpsc + oneshot 应答；`next()` 不再内联 RTSP 往返
 - [x] UDP 收缓冲可配（`UdpPair` 4MB 固定值 → `ClientOptions` 可选覆盖；`low_memory()` 预设 256KiB）
@@ -71,7 +71,7 @@
 
 ### Backlog
 
-multicast 接收、RTSP-over-HTTP tunneling、RTSP 2.0/pipelining、interleaved >127 track 通道分配、proxy_runtime 与 client 重连去重。
+RTSP-over-HTTP tunneling、RTSP 2.0/pipelining、interleaved >127 track 通道分配、proxy_runtime 与 client 重连去重。
 
 ## M7 — RTSP 1.0 完整方法面（收尾审计）
 
