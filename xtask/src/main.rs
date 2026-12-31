@@ -88,6 +88,8 @@ enum CheckCmd {
     Docs,
     /// Docs links and H1 titles only.
     DocsLinks,
+    /// Version consistency across Cargo, UI package, Helm chart and docs.
+    Versions,
     /// Build every example and smoke-test `--help`.
     Examples,
     /// Workspace layering rules (dependencies must point downwards).
@@ -102,7 +104,7 @@ enum CheckCmd {
         #[arg(long)]
         write_baseline: bool,
     },
-    /// Run all static checks: docs, layering, tree, examples.
+    /// Run all static checks: docs, versions, layering, tree, examples.
     All,
 }
 
@@ -198,6 +200,7 @@ fn run_all_checks() -> i32 {
     let mut code = 0i32;
     for (name, f) in [
         ("docs", (|| checks::docs_paths()) as fn() -> i32),
+        ("versions", (|| checks::versions()) as fn() -> i32),
         ("layering", (|| checks::layering(false)) as fn() -> i32),
         ("tree", (|| checks::tree(false)) as fn() -> i32),
         ("examples", (|| checks::examples()) as fn() -> i32),
@@ -217,6 +220,7 @@ fn main() -> ExitCode {
         Cmd::Check { what } => match what {
             CheckCmd::Docs => checks::docs_paths(),
             CheckCmd::DocsLinks => checks::docs_links(),
+            CheckCmd::Versions => checks::versions(),
             CheckCmd::Examples => checks::examples(),
             CheckCmd::Layering { matrix } => checks::layering(matrix),
             CheckCmd::Tree { write_baseline } => checks::tree(write_baseline),

@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn layer_of(name: &str) -> Option<i32> {
+pub(crate) fn layer_of(name: &str) -> Option<i32> {
     Some(match name {
         "rtflow-core" => 0,
         "rtflow-media" => 1,
@@ -72,6 +72,11 @@ fn crate_dirs() -> Vec<(String, PathBuf)> {
         }
     }
     found
+}
+
+/// Names of all workspace crates under `crates/`.
+pub(crate) fn crate_names() -> BTreeSet<String> {
+    crate_dirs().into_iter().map(|(name, _)| name).collect()
 }
 
 /// True for the dependency tables that are part of the published crate:

@@ -52,6 +52,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 cargo xtask check layering
 cargo xtask check tree
 cargo xtask check docs
+cargo xtask check versions
 
 # ---- Packaging -----------------------------------------------------------
 # Members mix `publish = true`, `["crates-io"]` and `false`, so the target

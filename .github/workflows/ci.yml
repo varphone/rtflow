@@ -67,6 +67,8 @@ jobs:
         run: cargo xtask check tree
       - name: Documentation paths
         run: cargo xtask check docs
+      - name: Version consistency
+        run: cargo xtask check versions
 
   # Windows is expected to be portable: the Linux `sendmmsg` path has a
   # portable fallback and every Unix-only code path is `cfg`-gated. The

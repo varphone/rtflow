@@ -273,3 +273,6 @@ required-features = ["webrtc"]
 name = "interop"
 path = "tests/interop/main.rs"
 required-features = ["third-party"]
+
+[lints.cargo]
+unused_dependencies = "allow"

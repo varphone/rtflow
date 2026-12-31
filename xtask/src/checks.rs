@@ -102,10 +102,397 @@ pub fn docs_paths() -> i32 {
     if docs_links() != 0 {
         status = 1;
     }
+    if docs_semantics() != 0 {
+        status = 1;
+    }
     if status == 0 {
         println!("docs-paths: ok");
     }
     status
+}
+
+// ---------- docs semantics: feature/crate names + coverage ----------
+
+fn manifest_features(path: &Path) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut in_features = false;
+    let mut features = BTreeSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_features = trimmed == "[features]";
+            continue;
+        }
+        if in_features
+            && !trimmed.starts_with('#')
+            && let Some((name, _)) = trimmed.split_once('=')
+        {
+            let name = name.trim().trim_matches('"');
+            if !name.is_empty() {
+                features.insert(name.to_string());
+            }
+        }
+    }
+    features
+}
+
+fn workspace_features(root: &Path) -> BTreeSet<String> {
+    let mut features = BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(root.join("crates")) {
+        for entry in entries.flatten() {
+            let manifest = entry.path().join("Cargo.toml");
+            if manifest.is_file() {
+                features.extend(manifest_features(&manifest));
+            }
+        }
+    }
+    features
+}
+
+fn is_historical_doc(root: &Path, path: &Path) -> bool {
+    let docs = root.join("docs");
+    let Ok(rel) = path.strip_prefix(&docs) else {
+        return false;
+    };
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    // ADRs are historical records and may name crates as they existed then.
+    parts
+        .iter()
+        .any(|p| p == "archive" || p == "audits" || p == "decisions")
+        || (parts.first().is_some_and(|p| p == "guides")
+            && parts.get(1).is_some_and(|p| p == "migration"))
+}
+
+fn current_doc_targets(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for name in ["README.md", "CONTRIBUTING.md", "SECURITY.md"] {
+        files.push(root.join(name));
+    }
+    let docs = root.join("docs");
+    if docs.is_dir() {
+        let mut found = Vec::new();
+        collect_md(&docs, &mut found);
+        found.sort();
+        for path in found {
+            if !is_historical_doc(root, &path) {
+                files.push(path);
+            }
+        }
+    }
+    files
+}
+
+fn contains_word(text: &str, word: &str) -> bool {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    text.match_indices(word).any(|(idx, _)| {
+        let before = text[..idx].chars().last();
+        let after = text[idx + word.len()..].chars().next();
+        !before.is_some_and(is_word) && !after.is_some_and(is_word)
+    })
+}
+
+fn feature_tokens(line: &str) -> Vec<String> {
+    let needle = "--features";
+    let mut out = Vec::new();
+    for (idx, _) in line.match_indices(needle) {
+        let rest = line[idx + needle.len()..].trim_start();
+        let arguments: String = if let Some(stripped) = rest.strip_prefix('"') {
+            stripped
+                .find('"')
+                .map_or_else(String::new, |end| stripped[..end].to_string())
+        } else {
+            let unquoted = rest.trim_start_matches('`');
+            let end = unquoted
+                .find(|c: char| c.is_whitespace() || c == '`' || c == '"' || c == ')')
+                .unwrap_or(unquoted.len());
+            unquoted[..end].to_string()
+        };
+        for token in arguments.split(|c: char| c == ',' || c.is_whitespace()) {
+            let token =
+                token.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+            if !token.is_empty()
+                && token
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+            {
+                out.push(token.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn crate_tokens(line: &str) -> Vec<String> {
+    let needle = "rtflow-";
+    let mut out = Vec::new();
+    for (idx, _) in line.match_indices(needle) {
+        let rest = &line[idx + needle.len()..];
+        let tail: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+            .collect();
+        if tail.is_empty() {
+            continue;
+        }
+        out.push(format!("rtflow-{}", tail.trim_end_matches('-')));
+    }
+    out
+}
+
+fn docs_semantics() -> i32 {
+    let root = root();
+    let crates = crate::layout::crate_names();
+    let features = workspace_features(&root);
+    let mut problems = 0i32;
+    for path in current_doc_targets(&root) {
+        let text = std::fs::read(&path)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        let rel = rel_posix(&root, &path);
+        for (idx, line) in text.lines().enumerate() {
+            for token in crate_tokens(line) {
+                if !crates.contains(&token) {
+                    println!("error: {rel}:{}: unknown crate `{token}`", idx + 1);
+                    problems += 1;
+                }
+            }
+            for token in feature_tokens(line) {
+                if !features.contains(&token) {
+                    println!("error: {rel}:{}: unknown feature `{token}`", idx + 1);
+                    problems += 1;
+                }
+            }
+        }
+    }
+
+    let crates_doc =
+        std::fs::read_to_string(root.join("docs/architecture/crates.md")).unwrap_or_default();
+    let mut rows: Vec<(u32, String)> = Vec::new();
+    for line in crates_doc.lines() {
+        let cells: Vec<&str> = line
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        if cells.len() < 2 {
+            continue;
+        }
+        let Ok(layer) = cells[0].parse::<u32>() else {
+            continue;
+        };
+        let name = cells[1].trim_matches('`');
+        if name == "rtflow" || name.starts_with("rtflow-") {
+            rows.push((layer, name.to_string()));
+        }
+    }
+    for (layer, name) in &rows {
+        if !crates.contains(name) {
+            println!("error: docs/architecture/crates.md has unknown crate row `{name}`");
+            problems += 1;
+        } else if crate::layout::layer_of(name) != i32::try_from(*layer).ok() {
+            println!(
+                "error: docs/architecture/crates.md layer {layer} for `{name}` disagrees with the layering map"
+            );
+            problems += 1;
+        }
+    }
+    for name in &crates {
+        if !rows.iter().any(|(_, row)| row == name) {
+            println!("error: docs/architecture/crates.md missing layer row for `{name}`");
+            problems += 1;
+        }
+    }
+
+    let facade = manifest_features(&root.join("crates/rtflow/Cargo.toml"));
+    for rel in [
+        "docs/architecture/crates.md",
+        "docs/architecture/features-matrix.md",
+    ] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+        for feature in &facade {
+            if feature != "default" && !contains_word(&text, feature) {
+                println!("error: {rel} does not mention facade feature `{feature}`");
+                problems += 1;
+            }
+        }
+    }
+
+    if problems > 0 {
+        println!("{problems} documentation semantic issue(s)");
+        return 1;
+    }
+    println!("docs-semantics: ok");
+    0
+}
+
+// ---------- version consistency (check versions) ----------
+
+fn toml_quoted(line: &str, key: &str) -> Option<String> {
+    let rest = line
+        .trim()
+        .strip_prefix(key)?
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start()
+        .strip_prefix('"')?;
+    rest.find('"').map(|end| rest[..end].to_string())
+}
+
+fn yaml_scalar(line: &str, key: &str) -> Option<String> {
+    let rest = line
+        .trim()
+        .strip_prefix(key)?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim();
+    let value = rest
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches('"');
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+fn expect_version(label: &str, found: Option<&str>, expected: &str, problems: &mut Vec<String>) {
+    match found {
+        Some(value) if value == expected => {}
+        Some(value) => problems.push(format!("{label}: {value} (expected {expected})")),
+        None => problems.push(format!("{label}: version not found")),
+    }
+}
+
+pub fn versions() -> i32 {
+    let root = root();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default();
+    let mut in_package = false;
+    let mut version = None;
+    for line in cargo.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed == "[workspace.package]";
+            continue;
+        }
+        if in_package {
+            version = toml_quoted(trimmed, "version");
+            if version.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(version) = version else {
+        println!("error: cannot read [workspace.package] version from Cargo.toml");
+        return 1;
+    };
+    let mut problems = Vec::new();
+
+    let json = |rel: &str| -> serde_json::Value {
+        std::fs::read_to_string(root.join(rel))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let pkg = json("crates/rtflow-admin/ui/package.json");
+    expect_version(
+        "crates/rtflow-admin/ui/package.json version",
+        pkg.get("version").and_then(serde_json::Value::as_str),
+        &version,
+        &mut problems,
+    );
+    let lock = json("crates/rtflow-admin/ui/package-lock.json");
+    expect_version(
+        "crates/rtflow-admin/ui/package-lock.json version",
+        lock.get("version").and_then(serde_json::Value::as_str),
+        &version,
+        &mut problems,
+    );
+    expect_version(
+        "crates/rtflow-admin/ui/package-lock.json packages[\"\"] version",
+        lock.pointer("/packages//version")
+            .and_then(serde_json::Value::as_str),
+        &version,
+        &mut problems,
+    );
+
+    let chart =
+        std::fs::read_to_string(root.join("deploy/helm/rtflow-ha/Chart.yaml")).unwrap_or_default();
+    let app_version = chart
+        .lines()
+        .find_map(|line| yaml_scalar(line, "appVersion"));
+    expect_version(
+        "deploy/helm/rtflow-ha/Chart.yaml appVersion",
+        app_version.as_deref(),
+        &version,
+        &mut problems,
+    );
+    let values =
+        std::fs::read_to_string(root.join("deploy/helm/rtflow-ha/values.yaml")).unwrap_or_default();
+    let tag = values.lines().find_map(|line| yaml_scalar(line, "tag"));
+    expect_version(
+        "deploy/helm/rtflow-ha/values.yaml tag",
+        tag.as_deref(),
+        &version,
+        &mut problems,
+    );
+
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap_or_default();
+    let readme_version = readme.lines().find_map(|line| {
+        let idx = line.find("当前版本 **")?;
+        let rest = &line[idx + "当前版本 **".len()..];
+        let end = rest.find("**")?;
+        Some(rest[..end].to_string())
+    });
+    expect_version(
+        "README.md current version",
+        readme_version.as_deref(),
+        &version,
+        &mut problems,
+    );
+
+    let docs_readme = std::fs::read_to_string(root.join("docs/README.md")).unwrap_or_default();
+    let applicable = docs_readme.lines().find_map(|line| {
+        let idx = line.find("适用版本：")?;
+        let rest = line[idx + "适用版本：".len()..].trim();
+        let value = rest
+            .split(|c: char| c == '。' || c.is_whitespace())
+            .next()
+            .unwrap_or("");
+        Some(value.to_string())
+    });
+    let mut parts = version.split('.');
+    let expected_applicable = format!(
+        "{}.{}.x",
+        parts.next().unwrap_or(""),
+        parts.next().unwrap_or("")
+    );
+    expect_version(
+        "docs/README.md 适用版本",
+        applicable.as_deref(),
+        &expected_applicable,
+        &mut problems,
+    );
+
+    let changelog = std::fs::read_to_string(root.join("CHANGELOG.md")).unwrap_or_default();
+    let heading = format!("## [{version}]");
+    if !changelog
+        .lines()
+        .any(|line| line.trim_start().starts_with(&heading))
+    {
+        problems.push(format!("CHANGELOG.md: missing heading `{heading}`"));
+    }
+
+    if !problems.is_empty() {
+        println!("error: version drift (workspace {version}):");
+        for problem in &problems {
+            println!("  {problem}");
+        }
+        return 1;
+    }
+    println!("versions: ok ({version})");
+    0
 }
 
 // ---------- docs links + H1 (check-docs-links) ----------
@@ -534,5 +921,46 @@ mod tests {
             slug("协议 × 编解码支持矩阵（当前实现口径）"),
             "协议-编解码支持矩阵当前实现口径"
         );
+    }
+
+    #[test]
+    fn feature_tokens_parse_quoted_and_plain_arguments() {
+        assert_eq!(
+            feature_tokens("cargo test --features \"dash,rtsp-server\" --test protocols"),
+            vec!["dash", "rtsp-server"]
+        );
+        assert_eq!(
+            feature_tokens("cargo check --features hls,http-flv"),
+            vec!["hls", "http-flv"]
+        );
+        assert!(feature_tokens("no feature flags here").is_empty());
+    }
+
+    #[test]
+    fn crate_tokens_follow_rtflow_prefix() {
+        assert_eq!(
+            crate_tokens("see rtflow-source and rtflow-shm/src"),
+            vec!["rtflow-source", "rtflow-shm"]
+        );
+        assert!(crate_tokens("rtflow-").is_empty());
+    }
+
+    #[test]
+    fn word_boundaries_reject_crate_name_suffixes() {
+        assert!(!contains_word("rtflow-hls", "hls"));
+        assert!(contains_word("feature `hls` is set", "hls"));
+    }
+
+    #[test]
+    fn toml_and_yaml_scalars_parse() {
+        assert_eq!(
+            toml_quoted("version = \"1.2.3\"", "version").as_deref(),
+            Some("1.2.3")
+        );
+        assert_eq!(
+            yaml_scalar("appVersion: \"1.2.3\"", "appVersion").as_deref(),
+            Some("1.2.3")
+        );
+        assert_eq!(yaml_scalar("tag: 1.2.3", "tag").as_deref(), Some("1.2.3"));
     }
 }
