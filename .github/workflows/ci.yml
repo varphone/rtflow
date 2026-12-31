@@ -168,6 +168,12 @@ jobs:
           npm run verify
       - name: Frontend bundle drift check
         run: git diff --exit-code -- crates/rtflow-admin/src/assets/dist
+      - name: Frontend browser E2E
+        working-directory: crates/rtflow-admin/ui
+        run: |
+          npx playwright-core install --with-deps chromium
+          cargo build -p rtflow-server
+          npm run e2e
 
   feature-matrix:
     runs-on: ubuntu-latest

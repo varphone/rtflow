@@ -139,7 +139,12 @@ src/styles/app.css       设计系统样式（对比度令牌由 scripts/check-a
 ```sh
 npm --prefix crates/rtflow-admin/ui ci   # 首次安装依赖
 npm --prefix crates/rtflow-admin/ui run verify  # typecheck + Vitest + 构建
+npm --prefix crates/rtflow-admin/ui run e2e     # 真实浏览器 E2E（需 Chromium 与 target/debug/rtflow-server）
 ```
 
+`npm run e2e` 会自行启动一份使用临时状态目录的 debug 服务器（随机端口），在桌面 1440×900
+与手机 390×844 两个视口下验证登录、12 个页面（含 axe 无障碍扫描）、抽屉取消/放弃、
+命令面板、零 console 错误与移动端侧栏导航。`CHROME_BIN` 可指定 Chromium；否则使用
+Playwright 安装的浏览器或系统 Chrome（`npx playwright-core install chromium`）。
 新增静态文件需放入 `ui/public/` 并同步 `crates/rtflow-admin/src/api/assets.rs` 的
 `ASSETS` 清单；`scripts/fix-base.mjs` 会把构建后的资源路径替换为 `__BASE__` 占位符。

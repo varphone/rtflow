@@ -98,6 +98,24 @@ if !has_libx264() {
 
 ## 相关文档
 
+## 管理界面浏览器 E2E
+
+`crates/rtflow-admin/ui/e2e/admin-smoke.mjs` 用 `playwright-core` 驱动真实 Chromium，
+自行以临时状态目录和随机端口启动 `target/debug/rtflow-server`，覆盖：
+
+- 登录与 12 个页面挂载；每页执行 axe-core 无障碍扫描（桌面 + 手机双视口）；
+- 抽屉脏修改保护（取消保留、ESC 放弃）、命令面板开关；
+- 桌面/手机零 pageerror 与 console error、手机无横向溢出、移动端侧栏导航。
+
+运行（先 `cargo build -p rtflow-server`）：
+
+```bash
+cd crates/rtflow-admin/ui
+CHROME_BIN=/path/to/chrome npm run e2e   # 或先 npx playwright-core install chromium
+```
+
+CI 的 `quality` job 在 `Frontend verify` 之后执行同一条命令。
+
 - 提交前的完整检查清单：[CONTRIBUTING.md](../../CONTRIBUTING.md)
 - 服务器接入防护与安全配置：[guides/server.md](server.md)
 - 嵌入式目标上的资源约束：[guides/embedded.md](embedded.md)
