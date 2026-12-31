@@ -236,3 +236,41 @@ fn opens_v1_database_and_keeps_proxy_without_outputs() {
     assert_eq!(mounts[0].path, "/legacy");
     assert!(mounts[0].outputs.is_none());
 }
+
+#[test]
+fn schema_upgrades_apply_versioned_steps() {
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.execute_batch(super::schema::SCHEMA).unwrap();
+    connection.pragma_update(None, "user_version", 1).unwrap();
+    let steps = [
+        "CREATE TABLE upgrade_v2 (id INTEGER PRIMARY KEY);",
+        "CREATE TABLE upgrade_v3 (id INTEGER PRIMARY KEY);",
+    ];
+    super::migrate_with(&mut connection, 3, &steps).unwrap();
+    let version: u32 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 3);
+    for table in ["upgrade_v2", "upgrade_v3"] {
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "table {table}");
+    }
+    // Re-running on an up-to-date database is a no-op.
+    super::migrate_with(&mut connection, 3, &steps).unwrap();
+    // An incomplete upgrade chain is rejected instead of half-upgrading.
+    let mut stale = rusqlite::Connection::open_in_memory().unwrap();
+    stale.execute_batch(super::schema::SCHEMA).unwrap();
+    stale.pragma_update(None, "user_version", 1).unwrap();
+    let partial = ["CREATE TABLE partial (id INTEGER);"];
+    assert!(super::migrate_with(&mut stale, 3, &partial).is_err());
+    let still: u32 = stale
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(still, 1);
+}

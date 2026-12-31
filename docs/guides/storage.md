@@ -41,7 +41,7 @@ require_master_key = false
 - 1.0.0 是 schema v1 基线：首次打开空库直接按 `store/schema.rs` 的 `SCHEMA` 建表并写入 `user_version = 1`。
 - 1.0 不提供旧 schema 迁移，也不导入 0.x 的 `paths.json` / `keys.json` / `proxies.toml`：旧库（`user_version > 1`）会被拒绝启动并报 `database schema N is newer than supported 1`，旧文件被忽略。
 - 空库首次启动时，TOML 的 `[[proxy.mounts]]`、`[[srt.pull]]`、`[[srt.push]]` 会播种到业务库；之后 TOML 业务段只读/忽略并打印 warning，修改请走管理 API/控制台。
-- 1.x 小版本不改变 schema 版本；新增表或列直接更新 v1 基线 DDL（1.x 不保留旧库兼容）。
+- 1.x 的 schema 变更采用版本化升级：在 `store/schema.rs` 的 `UPGRADES` 追加步骤、提升 `VERSION` 并补充升级测试（旧库打开时自动按序升级）；不得直接修改 v1 基线或历史升级步骤。
 
 ## API/控制台
 

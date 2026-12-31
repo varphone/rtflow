@@ -85,3 +85,11 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 );
 CREATE INDEX IF NOT EXISTS idempotency_created ON idempotency_keys(created_at);
 "#;
+
+/// Versioned schema upgrades, applied in order when a database is older
+/// than `VERSION`.
+///
+/// Entry `i` upgrades schema version `i + 1` to `i + 2`; the v1 baseline is
+/// [`SCHEMA`]. A 1.x schema change must append a migration step here, bump
+/// `VERSION`, and cover the upgrade path in `store::tests`.
+pub(super) const UPGRADES: &[&str] = &[];

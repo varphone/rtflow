@@ -31,7 +31,7 @@
 ## 规则（新增配置与状态时照此办理）
 
 1. 新的运维参数只进 rtflow.toml（走 Config 结构体与配置校验），不得新开一个并列的手写配置文件；
-2. 新的运行时状态只进 SQLite（新表/列直接更新 store/schema.rs 的 v1 基线 DDL；1.0 起不保留旧 schema 迁移链），不得在 state_dir 新增散文件；HA 本地标量状态进 ha-state.toml；
+2. 新的运行时状态只进 SQLite；v1 基线 DDL 在 `store/schema.rs` 的 `SCHEMA`。1.x 内需要变更 schema 时，在 `UPGRADES` 追加版本化步骤、提升 `VERSION` 并补充升级路径测试（旧库打开时按版本顺序升级，历史步骤不可改）；不得在 state_dir 新增散文件，HA 本地标量状态进 ha-state.toml；
 3. 缓存类文件必须可删可重建，并在本文件登记；
 4. 机器间传输与管理面一律 JSON 线协议，不把 JSON 当作配置文件分发；
 5. YAML 只出现在生态强制场景（Helm、Prometheus、GitHub Actions），且 Helm 侧最终产物仍是 rtflow.toml。

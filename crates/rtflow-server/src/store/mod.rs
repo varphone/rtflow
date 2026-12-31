@@ -150,21 +150,46 @@ impl Store {
             .connection
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let current: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if current > schema::VERSION {
-            return Err(StoreError::Data(format!(
-                "database schema {current} is newer than supported {}",
-                schema::VERSION
-            )));
-        }
-        if current == 0 {
-            let transaction = connection.transaction()?;
-            transaction.execute_batch(schema::SCHEMA)?;
-            transaction.pragma_update(None, "user_version", schema::VERSION)?;
-            transaction.commit()?;
-        }
-        Ok(())
+        migrate_with(connection, schema::VERSION, schema::UPGRADES)
     }
+}
+
+/// Apply the baseline DDL for a fresh database, then any versioned upgrades
+/// needed to reach `version`. `upgrades[i]` upgrades version `i + 1` to
+/// `i + 2`; running this on an up-to-date database is a no-op.
+fn migrate_with(
+    connection: &mut rusqlite::Connection,
+    version: u32,
+    upgrades: &[&str],
+) -> StoreResult<()> {
+    let current: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if current > version {
+        return Err(StoreError::Data(format!(
+            "database schema {current} is newer than supported {version}"
+        )));
+    }
+    if current == version {
+        return Ok(());
+    }
+    let required = version.saturating_sub(1) as usize;
+    if upgrades.len() < required {
+        return Err(StoreError::Data(format!(
+            "schema upgrade path incomplete: version {version} needs {required} step(s), found {}",
+            upgrades.len()
+        )));
+    }
+    let transaction = connection.transaction()?;
+    let mut applied = current;
+    if applied == 0 {
+        transaction.execute_batch(schema::SCHEMA)?;
+        applied = 1;
+    }
+    for step in upgrades.iter().skip(applied.saturating_sub(1) as usize) {
+        transaction.execute_batch(step)?;
+    }
+    transaction.pragma_update(None, "user_version", version)?;
+    transaction.commit()?;
+    Ok(())
 }
 
 fn configure(connection: &Connection, busy: Duration) -> StoreResult<()> {
