@@ -14,7 +14,7 @@
 
 ## 决策
 
-1. **禁止 `#[path]`**（`scripts/check-tree.py` 强制）。
+1. **禁止 `#[path]`**（`cargo xtask check tree` 强制）。
 2. 目录结构即模块结构：`crates/rtflow-rtsp/src/lib.rs` 声明 `message/sdp/range/auth/...`，
    协议适配器各自成 crate（`rtflow-hls`、`rtflow-rtmp`、`rtflow-srt` 等），
    `crates/rtflow-mount/src/`、`crates/rtflow-rtsp-client/src/` 同理。

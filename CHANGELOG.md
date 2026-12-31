@@ -7,6 +7,14 @@
 
 ## [1.0.0]
 
+### Changed
+
+- 架构一致性修复：`cargo xtask check layering` 的依赖解析补全（`.workspace = true` 点分键、内联表、表声明与 target 依赖；此前只识别旧写法，153 条内部依赖边只校验了 29 条）；层表重排为 rtflow-file(7)、rtflow-storage(8)、rtflow-rtsp-server(9)、rtflow-gst(10)，并移除 rtflow-media 对 rtflow-multicast 的无效依赖及 media/hls/mount 的空 `multicast` feature，全量依赖图真实 0 违规、0 环。
+- ONVIF 命名统一为 `onvif-discovery`（feature）、`rtflow::onvif_discovery`（模块）、`rtflow-onvif-discovery`（crate）；`rtflow-server` 移除本地 `onvif-discovery` feature 门控，标准构建直接注册 ONVIF 端点（与 `rtflow` 的 `full` 包含 ONVIF 一致）。
+- `rtflow` 门面新增 `shm` feature 与 `rtflow::shm` 导出，`rtflow-server` 改为经门面使用共享内存；协议适配器统一只在 crate 根导出（移除 `rtflow::protocols` 二级路径）。`rtflow-admin` 的构建特性列表改由 `ControlPlane::features()` 提供，系统页不再固定显示三个能力。
+- 1.0 基线清理：移除 HA 的 `node-id`/`ha-epoch`/`ha-term` 旧文件导入、`[proxy].persist_runtime` 空操作字段；管理错误响应统一为 `{"error": "<消息>"}`；`/api/v1/version` 与 `/.well-known/rtflow` 一致为免鉴权，`/api/v1/*` 的 `public`/`token`/`compat_mediamtx` 规则写入 server 指南。
+- CI `feature-matrix` 的旧 feature 命令（`embedded-gateway`/`experimental-protocols`/`server`）改为 `server-bundle`/`media-protocols`/`rtsp-server`；文档与示例的旧 feature 名、crate 计数（35 个 crate / 33 个发布）、旧 crate 名、旧脚本名、已移除迁移流程与 0.13 版本引用一并清理；CONTRIBUTING 按多 crate 现状重写，`docs/architecture/crates.md`、`features-matrix.md`、`overview.md`、`configuration.md`、storage/server/proxy/admin 指南与 ADR 状态同步。
+
 ### Fixed
 
 - WebRTC TURN 的 HMAC-SHA1 用 expect 断言初始化必成功，触发 CI panic-free 门禁（unwrap/expect/panic 零容忍）：改为不可达错误路径返回零 MAC 的 fail-closed 处理（HMAC 任意密钥长度均可初始化，签名与验签两条路径都安全失败）。

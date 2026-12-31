@@ -2,8 +2,7 @@
 
 ## 分层
 
-workspace 拆分为 33 个 crate（31 个发布，`rtflow-server` 与 `rtflow-testkit` 不发布），依赖只允许从上往下（`scripts/check-layering.py`
-按各 `Cargo.toml` 的依赖图校验，当前 0 违规、0 环）：
+workspace 包含 35 个 `crates/*` crate（33 个发布；`rtflow-server` 与 `rtflow-testkit` 不发布）以及 `xtask` 工具成员。依赖只允许从上往下（`cargo xtask check layering` 按各 `Cargo.toml` 的完整依赖图校验，覆盖 workspace 继承、内联/点分/表声明与 target 依赖；当前 0 违规、0 环）：
 
 ```text
 application
@@ -14,7 +13,7 @@ gateway ── admin ── protocol adapters
    │        ├── http-flv
    │        ├── rtmp, srt, webrtc, gst
    ▼        ▼
-rtsp-server / rtsp-client / source
+rtsp-server / rtsp-client / test-source
    │
 http ── metrics ── mount ── pipeline ── storage ── file
    │
@@ -27,25 +26,27 @@ media
 core
 ```
 
-- `rtflow-core`：`error`、`identity`、`observe`、`metrics`（无状态计数器）。
-- `rtflow-media`：Codec/AccessUnit/描述、位流与时钟工具、`Demuxer`/`VodSource`
+- `rtflow-core`（0）：`error`、`identity`、`observe`、`metrics`（无状态计数器）。
+- `rtflow-media`（1）：Codec/AccessUnit/描述、位流与时钟工具、`Demuxer`/`VodSource`
   抽象、SDP 值类型（`SdpCrypto`/`SdpConnection`）。
-- `rtflow-rtp`、`rtflow-rtcp`、`rtflow-srtp`：RTP 载荷编解包与 jitter、RTCP 包与
-  统计、SRTP/SRTCP。
-- `rtflow-rtsp`：RTSP 消息、SDP、NPT Range、鉴权、Transport；组播在
-  `rtflow-multicast`，TLS 配置在 `rtflow-security`。
-- `rtflow-runtime`（任务监督、控制连接、UDP 批量发送）与 `rtflow-framing`
-  （RTSP 消息与 `$` interleaved frame 的帧化）。
-- `rtflow-mount`（注册表、FrameBus、启动缓存、代理上游状态）、
-  `rtflow-pipeline`（Element DAG）、`rtflow-http`、`rtflow-file`、
-  `rtflow-storage`、`rtflow-metrics`（Prometheus 导出）。
-- `rtflow-rtsp-client`、`rtflow-rtsp-server`、`rtflow-source`（合成测试源）、
-  `rtflow-capture`（本机摄像头/麦克风采集，Linux 设备后端）。
-- 协议适配器：`rtflow-hls`、`rtflow-dash`、`rtflow-http-flv`、`rtflow-rtmp`、
-  `rtflow-srt`、`rtflow-onvif`、`rtflow-webrtc`、`rtflow-gst`。
-- `rtflow-admin`（可选控制台）、`rtflow-protocol-gateway`（多协议编排）。
-- `rtflow`：唯一对外稳定入口，所有路径保持 `rtflow::*`；`rtflow-testkit` 为
-  dev-only 线束。
+- `rtflow-rtp`（2）、`rtflow-rtcp`/`rtflow-srtp`/`rtflow-multicast`/`rtflow-security`（3）：
+  RTP 载荷编解包与 jitter、RTCP 包与统计、SRTP/SRTCP、组播与安全。
+- `rtflow-rtsp`（4）：RTSP 消息、SDP、NPT Range、鉴权、Transport。
+- `rtflow-runtime`（5）：任务监督、控制连接、UDP 批量发送。
+- 第 6 层：`rtflow-rtsp-framing`（RTSP 消息与 `$` interleaved frame 帧化）、
+  `rtflow-mount`（注册表、FrameBus、启动缓存、代理上游状态）、`rtflow-pipeline`
+  （Element DAG）、`rtflow-http`。
+- 第 7 层：`rtflow-file`（容器解复用、文件播放与文件源发布桥接）、`rtflow-metrics`
+  （Prometheus/JSON 导出）、`rtflow-ha`（发布门禁、心跳看门狗与切换）。
+- 第 8 层：`rtflow-storage`（崩溃安全录制与 VOD source）、`rtflow-rtsp-client`、
+  `rtflow-test-source`（合成测试源）、`rtflow-capture`（本机摄像头/麦克风采集）、
+  `rtflow-shm`（共享内存摄入）。
+- 第 9 层：`rtflow-rtsp-server` 与协议适配器 `rtflow-hls`、`rtflow-http-flv`、
+  `rtflow-rtmp`、`rtflow-srt`、`rtflow-onvif-discovery`、`rtflow-webrtc`。
+- 第 10 层：`rtflow-dash`、`rtflow-gst`、`rtflow-admin`（可选控制台）、
+  `rtflow-protocol-gateway`（多协议编排）。
+- `rtflow`（11）：唯一对外稳定入口，所有路径保持 `rtflow::*`；`rtflow-server`（12）
+  为官方应用；`rtflow-testkit`（13）为 dev-only 线束。
 
 能力矩阵：服务端 [rtsp-server-matrix.md](rtsp-server-matrix.md)、客户端
 [rtsp-client-matrix.md](rtsp-client-matrix.md)、RTCP [rtcp-matrix.md](rtcp-matrix.md)、
@@ -58,7 +59,7 @@ ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `car
 | 目录 | 内容 |
 |---|---|
 | `crates/<name>/src/` | 每个 crate 的源码；目录结构即模块结构（无 `#[path]`） |
-| `crates/<name>/tests/` | 该 crate 的集成测试（目前集中在 `crates/rtflow/tests/`） |
+| `crates/<name>/tests/` | 该 crate 的集成测试（`rtflow`、`rtflow-server`、`rtflow-capture`、`rtflow-gst`、`rtflow-onvif-discovery`、`rtflow-shm` 等） |
 | `crates/rtflow/examples/<area>/` | 示例：`server`/`client`/`protocols`/`gateway`/`embedded`，资源在 `examples/assets/` |
 | `crates/rtflow-testkit/` | 不发布的 dev 线束（测试与示例共用） |
 | `tests/fixtures/` | 全仓库共用的媒体夹具 |
@@ -69,12 +70,12 @@ ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `car
 布局规则由 `cargo xtask check layering`、`check tree`、`check docs` 在 CI 中强制；单文件硬上限 800 行（软目标 600 行），超限文件
 登记在 `scripts/tree-baseline.json` 且只允许减少。
 
-## API 稳定性约定（迈向 1.0）
+## API 稳定性约定（1.0 起）
 
 - 会增长的公开枚举（错误、事件、编解码/容器格式、结果与状态类）标 `#[non_exhaustive]`；由协议规范固定集合的枚举保持穷尽，以示该集合是长期承诺。
 - 公开 trait（`Muxer`/`Demuxer`/`Element`/`Authenticator` 等）新增方法视为破坏性变更；确需扩展时优先加带默认实现的方法。
 - 配置与选项结构体新增字段时保持 `Default` 可用，构造点优先用 `..Default::default()`。
-- 破坏性变更仍集中在 minor 发布，并同步记入 `docs/guides/migration/` 与 CHANGELOG。
+- 破坏性变更进入 major 发布，并同步记入 `docs/guides/migration/` 与 CHANGELOG；1.0.0 是全新基线，不保留 0.x 的兼容层。
 
 ## 数据面与所有权
 
@@ -101,13 +102,12 @@ ZLMediaKit/MediaMTX/live555）的兼容性与性能对比测试不进默认 `car
 
 ## 当前边界
 
-共享文件 mount 仍适合循环宣传片；`MountConfig::Vod` 则为每个 RTSP session 创建独立 demux、NPT Range 和 PAUSE 游标。RTSPS 保护 RTSP 控制连接及 TCP interleaved 媒体；UDP RTP 若需加密应使用后续 SRTP transport。组播与 SRTP 已作为可选 feature（`multicast`、`srtp`）实现；ONVIF、转码和集群状态复制仍是独立扩展。
+共享文件 mount 仍适合循环宣传片；`MountConfig::Vod` 则为每个 RTSP session 创建独立 demux、NPT Range 和 PAUSE 游标。RTSPS 保护 RTSP 控制连接及 TCP interleaved 媒体；UDP RTP 若需加密应使用后续 SRTP transport。组播与 SRTP 已作为可选 feature（`multicast`、`srtp`）实现；ONVIF 随默认 `full` 提供（`onvif-discovery`），转码和集群状态复制仍是独立扩展。
 
-## 决策记录与兼容门面
+## 决策记录与版本基线
 
 - 架构决策见 [`docs/architecture/decisions/`](decisions/README.md)：
-  多 crate 发布（0005，取代 0001）、文件=模块（0002）、分层规则（0003）、兼容与弃用（0004）。
-- 0.3 的弃用门面：`protocol`（→ `rtsp`）、`proxy`（→ `mount::{upstream,continuity}`）、
-  `protocol_trait`（→ `gateway::protocol`）、`media_pipeline`（→ `pipeline`+`rtp`）、
-  `server::{MountConfig,MountHandle,…}`（→ `mount`）。迁移表见
-  [`docs/guides/migration/0.2-to-0.3.md`](../guides/migration/0.2-to-0.3.md)。
+  多 crate 发布（0005，取代 0001）、文件=模块（0002）、分层规则（0003）、兼容与弃用（0004，仅适用于 0.x 历史）。
+- 1.0 起不保留 0.x 的弃用门面（`protocol`/`proxy`/`protocol_trait`/`media_pipeline` 等均已移除），
+  公共 API 规范路径唯一：协议适配器位于 crate 根（`rtflow::hls`、`rtflow::dash`…）。
+  历史迁移表见 [`docs/guides/migration/`](../guides/migration/1.0.md)。

@@ -112,7 +112,7 @@ HLS 可在 `/hls/live/cam/index.m3u8` 拉取。
 
 ```bash
 cargo run --example live_vod_gateway \
-  --features "server,rtmp,hls,http-flv,file-storage,mp4,mkv,admin" \
+  --features "rtsp-server,rtmp,hls,http-flv,file-storage,mp4,mkv,admin" \
   --vod-file demo=tests/fixtures/h264-aac.mp4 --vod-cache /tmp/rtflow-vod
 ```
 

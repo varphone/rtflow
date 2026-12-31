@@ -99,7 +99,7 @@ ffprobe rtsp://127.0.0.1:8554/live/cam1
 
 ### Rust
 
-依赖 `rtflow-shm` 后用 `ShmProducer::connect` + `PushFrame::new(...)`，
+在 `rtflow` 依赖上启用 `shm` feature 即可使用 `rtflow::shm::{ShmProducer, PushFrame}`（或直接依赖 `rtflow-shm`），用 `ShmProducer::connect` + `PushFrame::new(...)`；
 示例见 `crates/rtflow-shm/examples/shm_producer.rs`，语义与 C 版一致。
 
 易用性与可观测性接口：

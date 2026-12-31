@@ -189,10 +189,10 @@ jobs:
         run: cargo hack check --feature-powerset --depth 2 --no-dev-deps -p rtflow --skip gstreamer
       - name: Embedded profiles
         run: |
-          cargo check -p rtflow --no-default-features --features embedded-gateway
-          cargo check -p rtflow --no-default-features --features experimental-protocols
+          cargo check -p rtflow --no-default-features --features server-bundle
+          cargo check -p rtflow --no-default-features --features media-protocols
           cargo check -p rtflow --no-default-features --features full
-          cargo check -p rtflow --no-default-features --features "server,tls,srtp"
+          cargo check -p rtflow --no-default-features --features "rtsp-server,tls,srtp"
 
   media-interop:
     runs-on: ubuntu-latest

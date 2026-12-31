@@ -21,9 +21,16 @@ readonly = true
 
 - **运行**：概览（KPI 与异常聚合）、直播流、点播。
 - **配置**：路径、推流密钥、RTSP 拉流、SRT 拉/推、录制任务。
-- **系统**：测试体验、脱敏 TOML、数据库 schema/大小、构建特性。
+- **系统**：测试体验、系统（脱敏 TOML、数据库 schema/大小、构建特性、配置结构）、审计日志、高可用。
 
 管理 API 请求 20 秒超时，网络错误显示可重试的错误条；业务配置写入 SQLite；服务配置只读，修改 `rtflow.toml` 后 SIGHUP 或重启。
+
+### API 与鉴权
+
+- 控制面接口（`/admin/api/v1/paths`、`keys`、`proxies`、`srt`、`recordings`、`vods`、`config*`、`storage`、`ha`、`onvif`、`kick`）由 `rtflow-server` 注册：会话 Cookie + CSRF，或 Basic / Bearer / 静态 API token（`[http] api_tokens`）。
+- 控制台接口（`/admin/api/v1/session|overview|streams|system|testing|audit` 及 `login/logout`）由 `rtflow-admin` 注册：只接受会话 Cookie，写操作另需 CSRF。
+- 完整控制台（含控制面接口）由 `rtflow-server` 固定挂载在 `/admin`；`rtflow-admin` 的 `base_path` 可自定义，但宿主必须把其余控制面接口挂到同一前缀。
+- 错误响应统一为 `{"error": "<人类可读消息>"}`。
 
 系统页展示 HLS 前缀与 RTSP/RTMP 公共基地址，单行显示且可用图标一键复制，并支持复制/下载只读 TOML，并可复制数据库备份命令。
 
@@ -63,8 +70,8 @@ RTSP 地址可直接用 VLC/ffplay 拉流；HLS/DASH/WebRTC 地址在任务行�
   streaming / 已连接 / 录制中）；支持搜索/状态筛选；行操作按实体显示编辑、断开、重启、探测、删除。
 - 空状态提供下一步入口（路径/密钥/拉流/SRT 新建，点播/录制跳转关联页）；新建/编辑使用右侧抽屉；密钥 secret 只显示一次；对话框限制 Tab 焦点、默认聚焦取消并支持 Esc。
 - RTSP 拉流页新建/编辑时可配置直播协议（HLS/HTTP-FLV/DASH/WebRTC）、录制、最大观看数与按周定时窗口；保存后自动创建受管路径策略，列表显示输出/“定时”标签与录制状态，窗口外显示 `scheduled`；详情可跳转直播和点播，删除时同步清理受管策略。
-- 编译启用 `onvif` feature 后，RTSP 拉流页出现“发现设备”：WS-Discovery 扫描局域网设备，输入账号密码读取 profile 的 RTSP 地址，并预填新建拉流抽屉。
-- 所有写操作经过会话 Cookie + CSRF；也支持 Basic/Bearer API。
+- ONVIF 随标准构建提供（`rtflow` 的 `onvif-discovery` feature 默认包含在 `full` 中），RTSP 拉流页出现“发现设备”：WS-Discovery 扫描局域网设备，输入账号密码读取 profile 的 RTSP 地址，并预填新建拉流抽屉。
+- 控制面写操作经会话 Cookie + CSRF，也支持 Basic/Bearer 与静态 API token；控制台自身接口只接受会话 Cookie（见上方“API 与鉴权”）。
 - `#/config/paths` 等 hash 可直接刷新/分享；浏览器标题随页面更新。
 - 表格/抽屉使用细滚动条并跟随主题；全站控件统一 focus-visible 焦点环，并尊重 prefers-reduced-motion；顶栏菜单按钮在桌面收起侧栏为图标模式（持久化），在移动端打开完整抽屉；侧栏显示在线流/代理/SRT 数量；概览提供快捷操作与无流时的推流示例。
 - 概览趋势图可在“接收帧速率 / 订阅连接”之间切换，并选择 2m/5m/15m 时间窗口；

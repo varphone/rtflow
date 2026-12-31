@@ -95,6 +95,6 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo check -p rtflow --no-default-features --features client
-cargo check -p rtflow --no-default-features --features "server,tls,srtp"
+cargo check -p rtflow --no-default-features --features rtsp-client
+cargo check -p rtflow --no-default-features --features "rtsp-server,tls,srtp"
 ```

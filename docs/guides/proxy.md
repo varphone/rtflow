@@ -14,7 +14,6 @@ max_proxies = 128
 max_upstreams_per_proxy = 4
 describe_concurrency = 8
 description_refresh = "300s"      # 空闲时周期性重新 DESCRIBE
-persist_runtime = false           # API 变更写入 state_dir/proxies.toml（0600）
 allow_private_networks = true
 allowed_hosts = []                # host / host:port / *.domain / CIDR
 redirect_policy = "same-origin"   # none | same-origin | any
@@ -50,8 +49,7 @@ jitter = { max_delay = "40ms", max_packets = 128, max_reorder_window = 64 }
 `jitter` 控制上游收流的抖动缓冲（`max_delay` 默认 40ms）：局域网部署可降到
 10–20ms 换取更低的稳态延时，丢包/乱序多的公网链路应保持或调高。观众加入时，
 代理会把 `keyframe_requests` 转发为上游 RTCP PLI（每轨 300ms 节流），首帧不再
-等一个完整 GOP；不支持 PLI 的相机会忽略它，行为退回按自然 IDR 间隔出帧。`persist_runtime=true` 时，运行时 API
-的变更会写入 `state_dir/proxies.toml`（0600），重启后覆盖配置文件的 mount 列表。
+等一个完整 GOP；不支持 PLI 的相机会忽略它，行为退回按自然 IDR 间隔出帧。运行时 API 的变更只写入业务数据库；配置文件里的 `[[proxy.mounts]]` 仅在空库首次启动时播种。
 
 ## 输出与路径策略
 
@@ -100,17 +98,15 @@ schedule = { days = ["mon", "tue", "wed", "thu", "fri"],
 - 窗口外状态在控制台显示为 `scheduled`，配置仍保留，窗口开始时自动恢复；
 - 未配置 `schedule` 的拉流源保持原来的按需/常连行为。
 
-## ONVIF 设备发现（feature: onvif）
+## ONVIF 设备发现（feature: onvif-discovery）
 
-ONVIF 的底层实现位于独立 crate `rtflow-onvif`（WS-Discovery/SOAP 客户端，无内部依赖）；`rtflow` 门面在 `onvif` feature 下将它导出为 `rtflow::onvif`。ONVIF 是**编译期可选**能力，默认不编译。启用：
+ONVIF 的底层实现位于独立 crate `rtflow-onvif-discovery`（WS-Discovery/SOAP 客户端，无内部依赖）；`rtflow` 门面在 `onvif-discovery` feature 下导出为 `rtflow::onvif_discovery`。该 feature 包含在默认的 `full` 中，所以标准 `rtflow-server` 构建即可使用，无需额外编译开关；只有裁剪 `rtflow` 时才需要显式启用：
 
 ```bash
-cargo build -p rtflow-server --features onvif
-# 或
-cargo run -p rtflow-server --features onvif -- --config rtflow.toml
+cargo check -p rtflow --no-default-features --features rtsp-server,onvif-discovery
 ```
 
-启用后控制台“RTSP 拉流”页出现“发现设备”按钮；后端新增：
+启用后控制台“RTSP 拉流”页出现“发现设备”按钮；后端提供以下管理端点：
 
 ```text
 GET  /admin/api/v1/onvif/status

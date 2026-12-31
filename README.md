@@ -11,10 +11,10 @@ WebRTC（WHIP/WHEP）、HLS/LL-HLS、DASH、HTTP-FLV/WS-FLV，以及开箱即用
 - **零转码数据面**：只传递编码后的 `bytes::Bytes`，不解码、不转码；从硬件编码器、
   DMA 缓冲或自定义管线进来的帧，经一次所有权转移即可到达所有订阅端。
 - **两种用法**：直接运行单进程 `rtflow-server`（配置/管理台/指标齐全），或作为库嵌入
-  自己的服务（门面 crate `rtflow`，31 个可发布子 crate）。
+  自己的服务（门面 crate `rtflow`，33 个可发布子 crate）。
 - **面向生产**：有界队列与背压、会话/连接/内存上限、RTCP 质量统计、弱网重传与关键帧
   请求、鉴权与 TLS/SRTP、结构化日志与 Prometheus 指标。
-- **嵌入式同样一等公民**：`embedded-gateway` profile、HiMPP 示例、可裁剪 feature；
+- **嵌入式同样一等公民**：`server-bundle` profile、HiMPP 示例、可裁剪 feature；
   Linux 与 Windows 均有预编译 `rtflow-server`。
 
 当前版本 **1.0.0**（MSRV 1.95）。完整文档入口：[docs/README.md](docs/README.md)。
@@ -91,7 +91,7 @@ async fn main() -> rtflow::Result<()> {
 
 ```toml
 # Cargo.toml
-rtflow = "0.7"   # 默认 full；嵌入式用 --no-default-features --features embedded-gateway
+rtflow = "1.0"   # 默认 full；嵌入式用 --no-default-features --features server-bundle
 ```
 
 ### 3. 拉流代理与浏览器播放
@@ -129,8 +129,8 @@ cargo run --example ipc_camera -- --whep-listen 0.0.0.0:8090
 | WebRTC | 接入 / 分发 | 实验（互操作持续验证） | WHIP 发布、WHEP 播放、WHEP Rust 客户端；ICE/DTLS/SRTP 基于 `webrtc` 0.21，跨 NAT 需 STUN/TURN |
 | ONVIF | 发现 | 实验 | WS-Discovery + SOAP 客户端 |
 
-RTMP/SRT/DASH/WebRTC/ONVIF 通过 `experimental-protocols` 聚合或独立 feature 开启；
-上线前按功能做独立评审。RTSP 2.0（RFC 7826）明确不支持（非 1.0 请求返回 505）。
+RTMP/SRT/DASH/WebRTC 通过 `media-protocols` 聚合或独立 feature 开启；ONVIF 由 `onvif-discovery`
+提供（包含在默认 `full` 中）。上线前按功能做独立评审。RTSP 2.0（RFC 7826）明确不支持（非 1.0 请求返回 505）。
 
 ## 架构一览
 
@@ -147,8 +147,8 @@ RTMP/SRT/DASH/WebRTC/ONVIF 通过 `experimental-protocols` 聚合或独立 featu
       media ── core
 ```
 
-- **33 个 crate**（31 个发布到 crates.io；`rtflow-server` 与 `rtflow-testkit` 不发布），
-  依赖只从上层指向下层，由 `scripts/check-layering.py` 强制无环。
+- **35 个 crate**（33 个发布到 crates.io；`rtflow-server` 与 `rtflow-testkit` 不发布），
+  依赖只从上层指向下层，由 `cargo xtask check layering` 强制无环。
 - 单文件硬上限 800 行；目录结构即模块结构（ADR-0002/0003）。详见
   [架构与扩展约定](docs/architecture/overview.md) 与 [crate 参考](docs/architecture/crates.md)。
 
@@ -195,7 +195,7 @@ WHEP 起播：首帧约 0.5 s，首关键帧 1.2–1.5 s（取决于编码器 GO
 
 嵌入式仍是重点场景，但不再是框架的唯一定位：
 
-- `--no-default-features --features embedded-gateway`：RTSP + TLS + metrics +
+- `--no-default-features --features server-bundle`：RTSP + TLS + metrics +
   HTTP-FLV + HLS 的最小生产集；
 - HiMPP/V4L2 硬件编码帧直接推入 RTSP 的最小路径见
   `crates/rtflow/examples/embedded/ipc_camera.rs` 与
@@ -206,7 +206,7 @@ WHEP 起播：首帧约 0.5 s，首关键帧 1.2–1.5 s（取决于编码器 GO
 ## 示例
 
 ```bash
-cargo run --example camera_live --features "capture,server,logging"   # 本机摄像头直播
+cargo run --example camera_live --features "capture,rtsp-server,logging"   # 本机摄像头直播
 cargo run --example live_stream_demo            # FFmpeg → rtflow → GStreamer 全链路
 cargo run --example ipc_camera -- --web         # IPC 双码流 + 网页播放
 cargo run --example play_client -- rtsp://127.0.0.1:8554/cam/main
@@ -247,7 +247,7 @@ cargo build --examples
 - 版本：`1.0.0`（1.x 起遵循 SemVer：破坏性变更进入 major；1.0.0 不兼容预发布 0.x 的配置与状态 DB，请全新部署）。MSRV 为
   Rust 1.95（edition 2024），以 CI 的 `msrv` job 为准。
 - 平台：Linux 为主要目标；Windows 提供 `rtflow-server` 预编译二进制；嵌入式 Linux/Yocto
-  使用 `embedded-gateway` profile。
+  使用 `server-bundle` profile。
 - 许可：[MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。
 - 参与：[CONTRIBUTING.md](CONTRIBUTING.md)；漏洞报告：[SECURITY.md](SECURITY.md)；
   变更记录：[CHANGELOG.md](CHANGELOG.md)。

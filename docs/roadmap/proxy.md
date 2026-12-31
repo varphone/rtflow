@@ -26,7 +26,7 @@
 - [x] admin CRUD、restart、probe。
 - [x] 审计事件与代理指标（configured/streaming）。
 - [x] 管理页代理只读表格（状态/上游/订阅/重试/错误）。
-- [x] 运行时配置持久化（`persist_runtime`，0600）。
+- [x] 运行时配置持久化（1.0 起仅业务数据库；`persist_runtime` 与 overlay 文件已移除）。
 
 ## M3 — 运行时与时间轴
 
@@ -61,5 +61,5 @@
 ## 已知缺口
 
 - 8h soak 未在本环境执行；已按用户确认以短时 soak 验收，长跑命令见代理指南。
-- 运行时 CRUD 通过 `persist_runtime` 写入覆盖文件，不回写原配置文件。
+- 运行时 CRUD 写入 SQLite（1.0 起）；TOML 的 `[[proxy.mounts]]` 仅在空库首次播种。
 - `restart` 延迟切换依赖订阅者计数归零，极端卡死的会话可能延长等待。

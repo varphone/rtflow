@@ -98,7 +98,7 @@ Kubernetes 部署见 deploy/helm/rtflow-ha/：StatefulSet 三副本（0 号 prim
 
 集群联调参数：各实例的 heartbeat_interval 与 failover_timeout 建议成对调整——联调可用 1s/3s 快速收敛，生产按机房时延与抖动放大（如默认 2s/10s），failover_timeout 过小会把短暂网络抖动误判为对端失联并触发提升。peer_urls 与 peer_file 可混用（取并集去重），扩缩容时只改文件名单、节点无需重启；quorum 未配置时 3+ 节点自动启用（强制 true 时少于 2 个对端且无 peer_file 会被配置校验拒绝），两节点维持超时故障转移。心跳 token 必须全节点一致（不一致时互相 401、全体误判失联），同机联调时对端地址用 127.0.0.1 回环，各实例的 state_dir、media、recordings 全部独立（各用一份 SQLite，靠心跳同步挂载清单而非共享库文件）。
 
-节点身份与 epoch：[ha] node_id 未配置时从 state_dir/node-id 持久生成（启动秒+随机后缀）并跨重启复用；epoch 是持久化单调值（state_dir/ha-epoch 高水位，重启严格递增），不再纯依赖墙钟，同节点重启不会再出现 epoch 相同——跨节点同秒启动由 node_id 字典序定胜负，仅 epoch 与 node_id 全同（多台误配相同 node_id）时全序退化。生产推荐显式配置不同的 node_id。
+节点身份与 epoch：[ha] node_id 未配置时由 rtflow-ha 持久生成并写入 state_dir/ha-state.toml（启动秒+随机后缀）跨重启复用；epoch 与 term 也是该文件中的单调高水位（重启严格递增），不再纯依赖墙钟，同节点重启不会再出现 epoch 相同——跨节点同秒启动由 node_id 字典序定胜负，仅 epoch 与 node_id 全同（多台误配相同 node_id）时全序退化。生产推荐显式配置不同的 node_id。1.0 起不再读取旧的 node-id/ha-epoch/ha-term 散文件。
 
 ## 备灾：打包备份与恢复
 

@@ -3,22 +3,22 @@
 ## 开发环境
 
 - Rust 1.95+（MSRV，CI 固定 1.95 验证 `cargo check --lib`）。
-- `cargo fmt`、`cargo clippy`、`cargo test` 必须全绿；布局脚本见下。
+- `cargo fmt`、`cargo clippy`、`cargo test` 必须全绿；布局与文档门禁统一走 `cargo xtask check`。
 
 ## 提交前检查
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --exclude rtflow-testkit --lib -- \
+  -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic   # panic-free 库代码门禁
 cargo test --workspace --all-targets --no-fail-fast
-cargo test -p rtflow --features experimental-protocols --test protocols   # DASH/RTMP/SRT/WebRTC
-cargo test -p rtflow --features test-source --test rtsp                  # 内置 SyntheticSource
-cargo check -p rtflow --no-default-features --lib   # dev harness enables srtp/multicast (见下)
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-python3 scripts/check-layering.py
-python3 scripts/check-tree.py
-./scripts/check-docs-paths.sh
-python3 scripts/check-docs-links.py
+cargo test -p rtflow --features media-protocols --test protocols   # DASH/RTMP/SRT/WebRTC
+cargo test -p rtflow --features test-source --test rtsp            # 内置 SyntheticSource
+cargo check -p rtflow --no-default-features --lib                  # dev harness enables srtp/multicast (见下)
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+cargo xtask check all     # docs + docs-paths + layering + tree + examples
 ```
 
 快速一键：`./scripts/release-check.sh`。
@@ -50,19 +50,27 @@ fn relax_admission_guard_for_tests() {
 ## 模块布局规则
 
 - 目录结构 = 模块结构，禁止 `#[path]`（ADR-0002）。
-- 依赖只允许从上层指向下层，依赖图 SCC 必须为空（ADR-0003，
-  `scripts/check-layering.py` 强制）。
+- 源码位于 `crates/<name>/src/`；协议适配器是独立 crate，经 `rtflow` 门面在 crate 根 re-export
+  （`rtflow::hls`、`rtflow::dash`、`rtflow::rtmp`、`rtflow::srt`、`rtflow::webrtc`、
+  `rtflow::http_flv`、`rtflow::gst`），不存在第二套 `rtflow::protocols::*` 路径。
+- 依赖只允许从上层指向下层，完整依赖图（含 `.workspace = true`、内联表、表声明、
+  target 依赖）由 `cargo xtask check layering` 按 `xtask/src/layout.rs` 的层表强制，
+  依赖图必须无环（ADR-0003）。新增 crate 必须同时登记层表与
+  [docs/architecture/crates.md](docs/architecture/crates.md)。
 - 单文件软上限 600 行、硬上限 800 行；超限文件登记在
   `scripts/tree-baseline.json`，只允许减少。
-- 新增公共类型时提供唯一规范路径；旧路径只能以 `#[deprecated]` 门面保留
-  一个版本（ADR-0004），并更新迁移指南。
+- 新增公共类型时提供唯一规范路径。1.0 起不保留 0.x 的 `#[deprecated]` 兼容门面
+  （ADR-0004 仅适用于 0.x 历史）；破坏性变更记入 `docs/guides/migration/` 与 CHANGELOG。
 
 ## 新增协议适配器
 
-1. 在 `src/protocols/<name>/` 建模块，`protocols/mod.rs` 按 feature 声明。
-2. `lib.rs` 增加 `pub use protocols::<name>;` 与对应 feature。
-3. 只依赖 `mount`/`media`/`http` 等低层模块，不得依赖 `server` 或 `client`。
-4. 集成测试放 `tests/`，共享线束复用 `tests/support`。
+1. 新建 `crates/rtflow-<协议>/` crate，按 `xtask/src/layout.rs` 的层表登记层级，并在
+   `docs/architecture/crates.md` 补充职责与 feature。
+2. 在 `crates/rtflow/Cargo.toml` 增加 optional 依赖与 facade feature（`dep:rtflow-<协议>` 等），
+   在 `crates/rtflow/src/lib.rs` 用 `#[cfg(feature = "…")] pub use rtflow_<协议> as <模块>;` 导出。
+3. 只依赖更低层的 crate；层表由 `cargo xtask check layering` 校验，不得依赖同层或上层。
+4. 集成测试放该 crate 的 `tests/` 或 `crates/rtflow/tests/`（按 feature 门控），共享线束复用
+   `rtflow-testkit`。
 
 ## 提交信息
 

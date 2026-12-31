@@ -21,16 +21,16 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 
 | 分组 | Feature | 启用内容 | 在 full 中 |
 |---|---|---|---|
-| 客户端 | client | rtflow-rtsp-client | 是 |
-| 服务器 | server | rtflow-rtsp-server | 是 |
+| 客户端 | rtsp-client | rtflow-rtsp-client | 是 |
+| 服务器 | rtsp-server | rtflow-rtsp-server | 是 |
 | 协议 | rtmp | dep rtflow-rtmp（含其 tls） | 是（经 media-protocols） |
 | 协议 | srt | dep rtflow-srt | 是（经 media-protocols） |
-| 协议 | webrtc | http + dep rtflow-webrtc（含 turn） | 是（经 media-protocols） |
+| 协议 | webrtc | http-server + dep rtflow-webrtc（含 turn） | 是（经 media-protocols） |
 | 协议 | dash | hls + dep rtflow-dash | 是（经 media-protocols） |
-| 播放 | http | dep rtflow-http | 是 |
-| 播放 | http-flv | http + dep rtflow-http-flv | 是 |
+| 播放 | http-server | dep rtflow-http | 是 |
+| 播放 | http-flv | http-server + dep rtflow-http-flv | 是 |
 | 播放 | ws-flv | http-flv + rtflow-http-flv/ws | 是 |
-| 播放 | hls | http + mp4 + dep rtflow-hls | 是 |
+| 播放 | hls | http-server + mp4 + dep rtflow-hls | 是 |
 | 格式 | mp4 | rtflow-file/mp4 | 是 |
 | 格式 | mkv | rtflow-file/mkv | 是 |
 | 存储 | file-storage | dep rtflow-file + dep rtflow-storage | 是 |
@@ -42,22 +42,20 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 | 设备 | capture-camera | dep rtflow-capture/camera（Linux V4L2） | 否 |
 | 设备 | capture-microphone | dep rtflow-capture/microphone（Linux ALSA） | 否 |
 | 设备 | capture | capture-camera + capture-microphone（聚合别名） | 否 |
-| 设备 | onvif | dep rtflow-onvif-discovery（WS-Discovery + SOAP） | 是 |
-| 网络 | multicast | media/rtsp/rtsp-client/rtsp-server/mount/hls 的 multicast | 否 |
+| 设备 | onvif-discovery | dep rtflow-onvif-discovery（WS-Discovery + SOAP） | 是 |
+| 网络 | multicast | rtsp/rtsp-client/rtsp-server 的 multicast | 否 |
 | 适配 | gstreamer | dep rtflow-gst（系统 GStreamer 库） | 否 |
 | 组合 | protocol-gateway | dep rtflow-protocol-gateway（多协议编排） | 否 |
-| 工具 | framing | dep rtflow-rtsp-framing（低层帧器，fuzz/工具用） | 否 |
+| 工具 | rtsp-framing | dep rtflow-rtsp-framing（低层帧器，fuzz/工具用） | 否 |
 | 工具 | test-source | dep rtflow-test-source（合成测试源） | 否 |
 | 工具 | third-party | 空标记（第三方互通测试专用，默认不编译） | 否 |
-| 管理 | admin | http + server + hls + dep rtflow-admin | 否（服务端二进制开启） |
+| 工具 | shm | dep rtflow-shm（memfd 共享内存摄入） | 否 |
+| 管理 | admin | http-server + rtsp-server + hls + dep rtflow-admin | 否（服务端二进制开启） |
 
 预设别名：
 
-- full（facade 默认 = full）：核心服务器全量——tls、mp4、mkv、client、
-  server、file-storage、metrics、http、http-flv、hls、ws-flv、logging、
-  media-protocols（dash/rtmp/srt/webrtc）、onvif。
-- server-bundle：单机部署全集（gateway + client + server + tls + metrics + http +
-  http-flv + hls + ws-flv + rtmp + srt，面向嵌入式多协议网关的最小可跑集合。
+- full（facade 默认 = full）：核心服务器全量——tls、mp4、mkv、rtsp-client、rtsp-server、file-storage、metrics、http-server、http-flv、hls、ws-flv、logging、media-protocols（dash/rtmp/srt/webrtc）、onvif-discovery。
+- server-bundle：单机部署全集（protocol-gateway + rtsp-client + rtsp-server + tls + metrics + http-server + http-flv + hls + ws-flv + rtmp + srt），面向嵌入式多协议网关的最小可跑集合。
 - media-protocols：dash + rtmp + srt + webrtc 四个网络协议的聚合。
 - capture：capture-camera + capture-microphone 的聚合别名。
 
@@ -65,10 +63,10 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 
 - 纯 RTSP 客户端（嵌入式最小）：--no-default-features --features rtsp-client
 - 仅播放端点（HLS/FLV）：--no-default-features --features hls,http-flv
-- 多协议网关：--features rtsp-server-bundle
+- 多协议网关：--features server-bundle
 - 完整服务器：--features full，或直接使用 rtflow-server 二进制
   （其 Cargo 已固定开启 full + admin + media-protocols + srtp +
-  multicast + logging + ha）
+  multicast + logging + ha + shm）
 - WebRTC 但不要内置 TURN：rtflow-webrtc --no-default-features
   （turn 为该 crate 的默认 feature，关掉即不编译 TURN 中继与
   hmac/md-5/sha1 依赖；facade 的 webrtc feature 显式开启 turn，
@@ -83,6 +81,7 @@ crate 与能力、默认是否开启，以及常用产品形态的裁剪配方�
 - turn（仅 rtflow-webrtc）：TURN 中继模块与 hmac/md-5/sha1 依赖。
 - mp4/mkv（仅 rtflow-file）：容器解析实现。
 - camera/microphone（仅 rtflow-capture）：Linux 设备后端。
+- shm（仅 rtflow-shm）：memfd 共享内存摄入（Linux）；facade 的 shm 聚合。
 
 服务端二进制（rtflow-server）的产品形态不在 facade feature 裁剪范围：
 它按 Cargo.toml 中钉死的 feature 列表发布，HA/转码/管理面等能力以

@@ -1,7 +1,7 @@
 # rtflow-server 配置与运维
 
 `rtflow-server` 使用单个 TOML 文件启动；运营期数据（路径、密钥、代理、SRT 端点）
-保存在 SQLite。完整字段见 [deploy/rtflow.toml](../../crates/rtflow-server/deploy/rtflow.toml)。
+保存在 SQLite。常用字段（含注释）见 [deploy/rtflow.toml](../../crates/rtflow-server/deploy/rtflow.toml)；完整字段与默认值可通过 `--init-config` 生成或查看控制台“配置结构”。
 
 ## 配置分层
 
@@ -64,7 +64,7 @@ rtflow-server --config rtflow.toml
 ```
 
 - `--check-config`/`--print-config` 不创建数据库。
-- 首次启动自动建库、迁移；旧 `paths.json`/`keys.json`/`proxies.toml` 导入一次。
+- 首次启动自动建库（schema v1 基线）；1.0 不迁移/导入 0.x 数据库与旧 `paths.json`/`keys.json`/`proxies.toml` 文件（旧库会被拒绝，旧文件被忽略）。
 - `SIGHUP` 重新读取服务配置；业务 TOML 段只作为首次 seed，之后修改会打印 ignored。
 
 ## 管理入口
@@ -73,11 +73,23 @@ rtflow-server --config rtflow.toml
 http://<host>:3000/admin
 ```
 
-控制台提供直播/点播/路径/密钥/代理/SRT/录制/系统页面；业务 CRUD 走
-`/admin/api/v1/*`。API 认证支持 Basic、Bearer 和浏览器会话 + CSRF。
+控制台提供概览/直播/点播/路径/密钥/代理/SRT/录制/测试体验/系统/审计/高可用页面；业务 CRUD 走
+`/admin/api/v1/*`。鉴权分两类：控制面接口（路径/密钥/代理/SRT/录制/点播/配置/存储/HA/ONVIF/kick）
+接受会话 Cookie + CSRF、Basic 或 Bearer（含静态 API token）；控制台自身接口
+（session/overview/streams/system/testing/audit）只接受会话 Cookie，写操作另需 CSRF。
+
+## 发现接口 `/api/v1/*`
+
+- `GET /api/v1/time`（DASH 的 UTCTiming 时间源）与 `GET /api/v1/version`、`GET /.well-known/rtflow`
+  无需鉴权（仅名称/版本/时间）。
+- `GET /api/v1/{discovery,vods,srt,proxies,paths,paths/{name}}`：管理鉴权（会话/Basic/Bearer/静态
+  token）；当 `[discovery] public = true` 且未配置 `token` 时开放匿名读取；配置 `token` 后必须带
+  `Authorization: Bearer <token>` 或 `?token=`。
+- `[discovery] compat_mediamtx = true` 时额外提供 MediaMTX 兼容的 `/v3/paths/list` 与
+  `/v3/paths/get/{name}`（遵循同一 `public`/`token` 规则）。
 
 ## 相关文档
 
-- [storage.md](storage.md)：SQLite、主密钥、迁移、备份。
+- [storage.md](storage.md)：SQLite、主密钥、初始化、备份。
 - [proxy.md](proxy.md)：RTSP 拉流代理。
 - [logging.md](logging.md)、[embedded.md](embedded.md)。

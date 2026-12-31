@@ -4,7 +4,7 @@
 帧进入 mount 后，RTSP、录制、代理等所有已有输出都能分发。本文说明支持范围、配置项、
 用法与排查。
 
-适用版本：0.7.x，Linux（V4L2 + ALSA）。其他平台上同名 API 存在，但打开设备返回
+适用版本：1.0.x，Linux（V4L2 + ALSA）。其他平台上同名 API 存在，但打开设备返回
 `Error::Unsupported`。
 
 ## 1. 能力边界
@@ -22,13 +22,13 @@ rtflow 的定位是零转码数据面，因此**不内置编码器**：NV12/YUYV
 
 ```bash
 # 默认：/dev/video0、640x480、30 fps、MJPEG，挂载到 /cam
-cargo run -p rtflow --example camera_live --features "capture,server,logging"
+cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging"
 
 # 查看设备支持的格式与协商结果
-cargo run -p rtflow --example camera_live --features "capture,server,logging" -- --list-formats
+cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging" -- --list-formats
 
 # 同时采集麦克风（摄像头的 USB 音频通常是 plughw:3,0，见 arecord -l）
-cargo run -p rtflow --example camera_live --features "capture,server,logging" -- \
+cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging" -- \
     --mic --mic-device plughw:3,0
 ```
 
@@ -126,13 +126,13 @@ MJPEG 直通只能走 RTSP/JPEG；要让 HLS、HTTP-FLV、WebRTC 也能播，需
 AAC 音频。`gstreamer` feature 提供这条链路（本机摄像头与麦克风实测可用）：
 
 ```bash
-cargo run -p rtflow --example camera_h264_aac --features "gstreamer,server,logging" -- \
+cargo run -p rtflow --example camera_h264_aac --features "gstreamer,rtsp-server,logging" -- \
     --mic-device plughw:3,0
 # rtsp://127.0.0.1:8544/cam  ->  H.264 640x480@30 + AAC 48 kHz mono
 ffprobe -rtsp_transport tcp -show_streams rtsp://127.0.0.1:8544/cam
 ```
 
-管线（`rtflow::protocols::gst::GstPipelineBuilder`）：
+管线（`rtflow::gst::GstPipelineBuilder`）：
 
 ```text
 v4l2src ! image/jpeg,width=640,height=480,framerate=30/1 ! jpegdec
@@ -168,7 +168,7 @@ Opus 是 WebRTC 的默认音频编码：如果同一个挂载点还要给 `/whep
 用这条链就不用为 WebRTC 再转码一次音频。
 
 ```bash
-cargo run -p rtflow --example camera_h264_opus --features "gstreamer,server,logging" -- \
+cargo run -p rtflow --example camera_h264_opus --features "gstreamer,rtsp-server,logging" -- \
     --mic-device plughw:3,0 --audio-bitrate 48
 # rtsp://127.0.0.1:8545/cam -> h264 640x480@30 + opus 48 kHz mono (PT 97)
 ffprobe -rtsp_transport tcp -show_streams rtsp://127.0.0.1:8545/cam   # h264 + opus
@@ -202,7 +202,7 @@ alsasrc device=plughw:3,0 ! audioconvert ! audioresample
 
 ```bash
 # 最低延时：0.5 s GOP + 不回放缓存 + 服务端强制关键帧
-cargo run -p rtflow --example camera_h264_aac --features "gstreamer,server,logging" -- \
+cargo run -p rtflow --example camera_h264_aac --features "gstreamer,rtsp-server,logging" -- \
     --mic-device plughw:3,0 --gop 15 --startup-window-ms 0
 # VLC 侧
 vlc --network-caching=200 rtsp://127.0.0.1:8544/cam
@@ -225,7 +225,7 @@ vlc --network-caching=200 rtsp://127.0.0.1:8544/cam
 `rtflow_gst::encode::Transcoder` 只做编码，把它插进 `rtflow_pipeline`：
 
 ```rust,ignore
-use rtflow::protocols::gst::encode::{Transcoder, TranscoderConfig};
+use rtflow::gst::encode::{Transcoder, TranscoderConfig};
 
 let transcoder = Transcoder::new(TranscoderConfig {
     width: 640, height: 480, fps: 30, bitrate_kbps: 2000,
@@ -247,7 +247,7 @@ let _ = pipeline_builder.link("encode", transcoder);
 ```bash
 cargo test -p rtflow-capture --features camera,microphone            # 单元测试
 cargo test -p rtflow-capture --features camera --test device -- --ignored   # 真实设备
-cargo run -p rtflow --example camera_live --features "capture,server,logging" -- --list-formats
+cargo run -p rtflow --example camera_live --features "capture,rtsp-server,logging" -- --list-formats
 ```
 
 设备用例在无 `/dev/video0` 的机器上会跳过（打印提示后返回），不会让 CI 变红；

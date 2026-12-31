@@ -16,7 +16,7 @@ master_key_file = ""             # 可空；默认 state_dir/master.key
 require_master_key = false
 ```
 
-- 首次启动自动建库、执行迁移；DB/主密钥文件权限 0600，目录 0700。
+- 首次启动自动建库（schema v1 基线）；DB/主密钥文件权限 0600，目录 0700。
 - 主密钥用于加密可恢复的秘密（代理上游密码、SRT passphrase）；推流密钥只存 Argon2id 哈希。
 - 未配置密钥来源时自动生成 `state_dir/master.key`；生产建议用 `RTFLOW_MASTER_KEY` 或备份该文件。`require_master_key=true` 时缺失直接拒绝启动。
 - `--check-config`/`--print-config` 不创建数据库。
@@ -32,20 +32,16 @@ require_master_key = false
 | `idempotency_keys` | POST 幂等重放 |
 | `meta` | schema/seed 状态 |
 
-- `revision` 用于乐观并发；PATCH/DELETE 支持 `If-Match`（同时兼容旧 `updated_at`）。
-- 列表支持 `limit`/`cursor`，默认 200、最大 1000。
+- `revision` 用于乐观并发；PATCH/DELETE 支持 `If-Match: <revision>`。
+- 列表按端点支持 `limit`/`offset` 窗口（默认值与上限因端点而异，上限 1000）。
 - 所有 JSON 列写入前经 serde 类型校验。
 
-## 迁移
+## 初始化与升级
 
-首次打开空库时一次性导入：
-
-1. `state/paths.json`
-2. `state/keys.json`
-3. `state/proxies.toml` 覆盖文件
-4. TOML `[[proxy.mounts]]`、`[[srt.pull]]`、`[[srt.push]]`
-
-导入后旧文件改名为 `*.migrated-<timestamp>` 保留备份；迁移前自动生成 DB `.bak`。之后 TOML 业务段只读/忽略并打印 warning，修改请走管理 API/控制台。`[proxy].persist_runtime` 兼容保留但不再写入。
+- 1.0.0 是 schema v1 基线：首次打开空库直接按 `store/schema.rs` 的 `SCHEMA` 建表并写入 `user_version = 1`。
+- 1.0 不提供旧 schema 迁移，也不导入 0.x 的 `paths.json` / `keys.json` / `proxies.toml`：旧库（`user_version > 1`）会被拒绝启动并报 `database schema N is newer than supported 1`，旧文件被忽略。
+- 空库首次启动时，TOML 的 `[[proxy.mounts]]`、`[[srt.pull]]`、`[[srt.push]]` 会播种到业务库；之后 TOML 业务段只读/忽略并打印 warning，修改请走管理 API/控制台。
+- 1.x 小版本不改变 schema 版本；新增表或列直接更新 v1 基线 DDL（1.x 不保留旧库兼容）。
 
 ## API/控制台
 

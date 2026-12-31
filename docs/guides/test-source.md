@@ -31,7 +31,7 @@ AAC 1024 样本、Opus 960 样本、MP3 1152 样本）。关键帧间隔控制 G
 
 ## 样本与再生
 
-- 样本以 `RTS1` 格式内嵌在 `crates/rtflow-source/src/assets/*.bin`（`include_bytes!`），
+- 样本以 `RTS1` 格式内嵌在 `crates/rtflow-test-source/src/assets/*.bin`（`include_bytes!`），
   离线可用，运行时不依赖 FFmpeg/GStreamer。
 - 仅在 `test-source` feature 下编译，不在 `full` 中。
 - 重新生成：`cargo xtask fixtures test-source`（需要宿主机 FFmpeg）。

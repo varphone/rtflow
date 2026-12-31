@@ -1,7 +1,7 @@
 # ADR-0004：兼容与弃用策略
 
-- 状态：已采纳（2026-11）
-- 相关：布局重构 P4、`docs/guides/migration/0.2-to-0.3.md`
+- 状态：已被 1.0 基线取代（2026-12）：本策略只适用于 0.x 历史；1.0 起不保留 `#[deprecated]` 弃用门面
+- 相关：布局重构 P4、`docs/guides/migration/0.2-to-0.3.md`、`docs/guides/migration/1.0.md`
 
 ## 决策
 

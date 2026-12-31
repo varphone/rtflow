@@ -21,7 +21,7 @@ MPD 内的 `initialization` 与 `media` 是**相对 MPD URL** 的路径，因此
 `?token=...` 会同样追加到 init 和分片 URL。旧客户端请求 `init.mp4`/`init.m4s`
 时按视频轨处理，`segment_N.m4s` 也按视频轨兼容。
 
-`rtflow-server` 依赖的 `rtflow` 开启了 `full`/`experimental-protocols`，因此官方应用默认
+`rtflow-server` 依赖的 `rtflow` 开启了 `full`/`media-protocols`，因此官方应用默认
 包含 DASH；库用户需要显式启用 `rtflow` 的 `dash` feature（它依赖 `hls`）：
 
 ```bash
@@ -146,7 +146,7 @@ dash.js 也可直接加载该 MPD；`crates/rtflow/examples/protocols/dash_serve
 
 ```bash
 cargo test -p rtflow-dash
-cargo test -p rtflow --features "dash http server" --test protocols dash
+cargo test -p rtflow --features "dash,rtsp-server" --test protocols dash
 cargo test -p rtflow-server --test dash
 ```
 

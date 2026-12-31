@@ -25,6 +25,6 @@ workspace 多 crate 发布；`rtflow` 仍是唯一面向用户的**门面**（re
 
 - semver 以各 crate 为准；`rtflow` 的门面版本随 workspace 统一（0.x）。
 - 发布前 `scripts/release-check.sh` 校验 31 处内部依赖版本与 workspace 一致。
-- 新增 crate 必须登记 [crates.md](../crates.md)，并通过 `scripts/check-layering.py`。
+- 新增 crate 必须登记 [crates.md](../crates.md)，并通过 `cargo xtask check layering`。
 - 回退条件：若 crates.io 发布成为无法承受的负担，或用户明确要求单一 crate，可恢复
   ADR-0001 的方案；当前无此需求。

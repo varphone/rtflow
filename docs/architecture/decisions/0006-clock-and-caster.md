@@ -19,7 +19,7 @@
 - 新增时钟注入点默认行为不变：`SystemClock::now()` 与此前直用的 `Instant::now()` 同源，`shutdown_after` 的宽限门限语义不变。
 - 成本核算：`Clock` 经 `Arc<dyn Clock>` 分发，仅在关机宽限计算等冷路径调用；未迁移的热路径保持静态分发。
 - 回退条件：若后续把时钟注入热路径并测得可测延时/吞吐回归，退回该路径直用时钟，保留 trait 供测试使用。
-- 新 caster crate 必须登记 [crates.md](../crates.md) 并通过 `scripts/check-layering.py`，且先提交互通测试方案再实现协议栈。
+- 新 caster crate 必须登记 [crates.md](../crates.md) 并通过 `cargo xtask check layering`，且先提交互通测试方案再实现协议栈。
 
 ## 采用进展（2026-12-27）
 

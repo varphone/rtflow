@@ -1,7 +1,7 @@
 # WebRTC（WHIP/WHEP）
 
 WebRTC 是当前延迟最低的输出/输入协议，适合局域网预览和嵌入式网关。
-`webrtc` feature 默认不进入 `embedded-gateway`；需要时显式启用。
+`webrtc` feature 默认不进入 `server-bundle`；需要时显式启用。
 
 ## 端点
 
@@ -264,8 +264,8 @@ Live 源含软件 x264 编码；120 帧分位）：
 ## 低内存/嵌入式
 
 - 延迟/吞吐测试务必用 release 构建；debug 二进制的媒体路径开销会显著抬高 p95；
-- 默认 `embedded-gateway` 不包含 WebRTC（`cargo check --no-default-features
-  --features embedded-gateway` 通过）；启用后新增 `webrtc`/DTLS/SRTP 依赖；
+- 默认 `server-bundle` 不包含 WebRTC（`cargo check --no-default-features
+  --features server-bundle` 通过）；启用后新增 `webrtc`/DTLS/SRTP 依赖；
 - 每个会话有独立 PeerConnection/ICE socket，建议按内存设置 `max_sessions`；
 - 可用上限：`max_sessions`、`max_sessions_per_mount`、`max_tracks`、`max_frame_bytes`、
   `max_ice_candidates`、`session_timeout`、`session_max_lifetime`；

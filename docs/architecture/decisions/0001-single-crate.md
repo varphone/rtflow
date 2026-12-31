@@ -11,7 +11,7 @@
 
 ## 决策
 
-**保持单个发布 crate**，模块边界由目录、可见性与 `scripts/check-layering.py`
+**保持单个发布 crate**，模块边界由目录、可见性与 `cargo xtask check layering`
 强制；不引入多个发布 crate。
 
 理由：

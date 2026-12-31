@@ -11,7 +11,7 @@
 - `CARGO_REGISTRY_TOKEN`（旧名 `CRATES_IO_TOKEN` 仍兼容）已在 GitHub Secrets 中配置
   （仅发布 job 使用）。缺 token 时 publish job 会显式失败，但 GitHub Release 的二进制
   仍会照常构建上传。
-- 磁盘余量 ≥ 20 GB（`cargo package --workspace` 会构建 31 个 crate）。
+- 磁盘余量 ≥ 20 GB（`cargo package --workspace` 会构建 33 个 crate）。
 
 ## 1. 冻结与版本
 
@@ -74,7 +74,7 @@ git push origin v1.0.0
 
 ### crates.io 新 crate 限流
 
-首次发布时 31 个 crate 都是「新 crate」，crates.io 会限速（429 `You have
+首次发布时 33 个 crate 都是「新 crate」，crates.io 会限速（429 `You have
 published too many new crates`）。`scripts/publish-crates.sh` 因此按 60 s 间隔
 逐个上传、遇到 429 退避 120 s、跳过已发布版本，可重复执行；中断后用
 `workflow_dispatch` 手动触发 `Publish` workflow 续传，不必重跑门禁：
