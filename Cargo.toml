@@ -104,7 +104,7 @@ tracing-log = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Resolution pin: transmux 0.34.1 requires broadcast-dash =0.4.1 / broadcast-common
 # 15.1+, which do not build together (see the broadcast pins above).
-transmux = { version = "=0.34.0", default-features = false, features = ["std", "hls"] }
+transmux = { version = "=0.34.1", default-features = false, features = ["std", "hls"] }
 url = "2.5"
 webrtc = { version = "0.21" }
 zeroize = "1"
